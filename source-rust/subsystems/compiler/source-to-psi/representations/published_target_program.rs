@@ -82,6 +82,139 @@ pub struct RuntimePermissionDeclarations {
 }
 
 impl RuntimePermissionDeclarations {
+    /// Construct checked runtime permission declarations directly from
+    /// source-free grant pairs and service summaries without `TypedTrees`.
+    #[allow(dead_code)]
+    pub fn from_parts(
+        grants: &[(
+            symbols::root_grants::AuthoredRootGrant,
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+        )],
+        services: Vec<RuntimeServiceDeclaration>,
+    ) -> Self {
+        let root_grants: Arc<[symbols::root_grants::AuthoredRootGrant]> =
+            grants.iter().map(|(grant, _)| grant.clone()).collect();
+        let root_grant_packages: Arc<[Option<semantic_vocabulary::PackageKeyIdentity>]> =
+            grants.iter().map(|(_, package)| *package).collect();
+        Self {
+            root_grants,
+            root_grant_packages,
+            services: services.into(),
+        }
+    }
+
+    /// Extract checked Product boundary service declarations directly from frozen
+    /// `SyntaxTrees` and `SourceMap` without `TypedTrees`.
+    #[allow(dead_code)]
+    pub fn from_side_tables(
+        syntax: &syntax_trees::SyntaxTrees,
+        sources: &crate::source_inputs::SourceMap,
+        grants: &[(
+            symbols::root_grants::AuthoredRootGrant,
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+        )],
+    ) -> Self {
+        let unavailable = |reason: &str| {
+            vec![
+                Diagnostic::error(format!(
+                    "cannot identify the accepted declaration: {reason}"
+                ))
+                .with_refusal_kind(PublicationRefusalKind::RuntimePermissionDeclarationInvalid),
+            ]
+        };
+        let mut toolchain_digests: Vec<Option<Result<[u8; 32], String>>> = Vec::new();
+        let mut services = Vec::new();
+
+        for &handle in syntax.root_item_handles() {
+            let syntax_trees::item::Item::Trait(trait_def) = syntax.root_item(handle) else {
+                continue;
+            };
+            if !trait_def.is_boundary {
+                continue;
+            }
+            let span = trait_def.name.source_span();
+            let Some(file) = sources.get(span.source_id) else {
+                continue;
+            };
+            if file.dependency_scope != source_provenance::DependencyScope::Product {
+                continue;
+            }
+            let trait_name = trait_def.name.as_str(syntax);
+            let package = file.package_identity;
+            let is_process_exit_service = file.origin.is_toolchain()
+                && trait_name == "ProcessExit"
+                && file
+                    .path
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .ends_with("process/process_exit.omg");
+
+            let owner = if let Some(pkg) = package {
+                Ok(RuntimeNominalOwner::Package(pkg))
+            } else if file.origin.is_toolchain() {
+                let slot_idx = file.source_id.0;
+                if toolchain_digests.len() <= slot_idx {
+                    toolchain_digests.resize_with(slot_idx + 1, || None);
+                }
+                toolchain_digests[slot_idx]
+                    .get_or_insert_with(|| {
+                        source_admission::source_identity::toolchain_source_identity_digest(file)
+                    })
+                    .as_ref()
+                    .copied()
+                    .map(RuntimeNominalOwner::ToolchainSource)
+                    .map_err(|reason| unavailable(reason))
+            } else {
+                Err(unavailable(
+                    "declaration without package or toolchain custody",
+                ))
+            };
+
+            let display_path = trait_name.to_owned();
+            let identity = if display_path.is_empty() {
+                Err(unavailable("declaration without a stable path"))
+            } else {
+                owner.clone().map(|owner| RuntimeNominalIdentity {
+                    owner,
+                    path: display_path.clone(),
+                })
+            };
+
+            let requirements = syntax
+                .items
+                .state_signatures(trait_def.machines)
+                .iter()
+                .map(|&sig_handle| {
+                    let method = syntax.items.state_signature(sig_handle);
+                    let method_name = method.name.as_str(syntax);
+                    let method_path = format!("{display_path}::{method_name}");
+                    let method_identity = if method_name.is_empty() {
+                        Err(unavailable("declaration without a stable path"))
+                    } else {
+                        owner.clone().map(|owner| RuntimeNominalIdentity {
+                            owner,
+                            path: method_path.clone(),
+                        })
+                    };
+                    RuntimeServiceRequirementDeclaration {
+                        callable: method_path,
+                        identity: method_identity,
+                    }
+                })
+                .collect();
+
+            services.push(RuntimeServiceDeclaration {
+                display_path,
+                package,
+                is_process_exit_service,
+                identity,
+                requirements,
+            });
+        }
+
+        Self::from_parts(grants, services)
+    }
+
     pub(crate) fn from_checked(
         source: &source_state::TypedTrees,
         grants: &[symbols::root_grants::AuthoredRootGrant],
@@ -401,6 +534,90 @@ mod tests {
             Some(diagnostics::RefusalKind::Publication(
                 PublicationRefusalKind::RuntimePermissionDeclarationInvalid
             ))
+        );
+    }
+
+    #[test]
+    fn runtime_declarations_from_side_tables_extracts_boundary_services_and_requirements() {
+        let pkg = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let product_id = source_text::SourceId(0);
+        let build_id = source_text::SourceId(1);
+        let sources = crate::source_inputs::SourceMap::from_files(vec![
+            source_admission::SourceFile {
+                source_id: product_id,
+                path: std::path::PathBuf::from("service.omg"),
+                package_root: std::path::PathBuf::from("."),
+                source: Arc::from("boundary trait Clock { machine now() -> u64 reaches none; }"),
+                origin: source_admission::SourceOrigin::User,
+                package_identity: Some(pkg),
+                resolution_stratum: source_admission::SourceResolutionStratum::Base,
+                dependency_scope: source_provenance::DependencyScope::Product,
+            },
+            source_admission::SourceFile {
+                source_id: build_id,
+                path: std::path::PathBuf::from("build.omg"),
+                package_root: std::path::PathBuf::from("."),
+                source: Arc::from("boundary trait BuildOnly { machine skip() reaches none; }"),
+                origin: source_admission::SourceOrigin::User,
+                package_identity: Some(pkg),
+                resolution_stratum: source_admission::SourceResolutionStratum::Base,
+                dependency_scope: source_provenance::DependencyScope::Build,
+            },
+        ]);
+
+        let mut syntax = syntax_trees::SyntaxTrees::new(product_id);
+        let mut scratch = tokens::TokenScratch::default();
+        for file in sources.files() {
+            let lexed = source_lexer::lex_unit_reusing(&file.source, &mut scratch).expect("lexes");
+            source_parser::parse_with_origin(
+                &mut syntax,
+                file.source_id,
+                Arc::clone(&file.source),
+                Some(false),
+                &lexed,
+            )
+            .expect("parses");
+        }
+
+        let grant = AuthoredRootGrant {
+            selector: "Clock".to_owned(),
+            subject: RootGrantSubject::Provider {
+                declaration: "Clock".to_owned(),
+                application: None,
+            },
+            subject_package: Some(pkg),
+            selecting_machine: symbols::SymbolHandle::from_arena_index(0),
+            source_span: Default::default(),
+            selected_targets: Vec::new(),
+        };
+        let declarations = RuntimePermissionDeclarations::from_side_tables(
+            &syntax,
+            &sources,
+            &[(grant, Some(pkg))],
+        );
+        assert_eq!(declarations.root_provider_grants(pkg).unwrap().len(), 1);
+        let clock = declarations
+            .service_declaration("Clock", pkg, false)
+            .expect("Product boundary trait extracted without TypedTrees");
+        assert_eq!(
+            clock.identity().unwrap(),
+            &RuntimeNominalIdentity {
+                owner: RuntimeNominalOwner::Package(pkg),
+                path: "Clock".to_owned(),
+            }
+        );
+        assert_eq!(
+            clock.requirement_identity("Clock::now", "Clock").unwrap(),
+            &RuntimeNominalIdentity {
+                owner: RuntimeNominalOwner::Package(pkg),
+                path: "Clock::now".to_owned(),
+            }
+        );
+        // Build-scoped boundary traits must not leak into Product runtime declarations.
+        assert!(
+            declarations
+                .service_declaration("BuildOnly", pkg, false)
+                .is_err()
         );
     }
 }

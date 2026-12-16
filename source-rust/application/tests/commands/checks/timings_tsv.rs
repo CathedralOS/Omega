@@ -98,10 +98,16 @@ fn parse_tsv_rows(stderr: &str) -> Vec<TsvRow> {
 }
 
 fn find_row<'a>(rows: &'a [TsvRow], scope_prefix: &str, stage: &str) -> &'a TsvRow {
+    find_row_any(rows, scope_prefix, &[stage])
+}
+
+fn find_row_any<'a>(rows: &'a [TsvRow], scope_prefix: &str, stages: &[&str]) -> &'a TsvRow {
     rows.iter()
-        .find(|row| row.scope.starts_with(scope_prefix) && row.stage == stage)
+        .find(|row| {
+            row.scope.starts_with(scope_prefix) && stages.iter().any(|stage| row.stage == *stage)
+        })
         .unwrap_or_else(|| {
-            panic!("missing row for scope `{scope_prefix}` and stage `{stage}` in:\n{rows:#?}")
+            panic!("missing row for scope `{scope_prefix}` and stages `{stages:?}` in:\n{rows:#?}")
         })
 }
 
@@ -167,17 +173,37 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
         "Psi 00 output tokens must equal Psi 01 input tokens"
     );
 
-    let build_resolve = find_row(&rows, "Build", "Psi 02: SyntaxTrees -> SymbolResolvedTrees");
-    let build_type = find_row(&rows, "Build", "Psi 03: SymbolResolvedTrees -> TypedTrees");
-    let build_prepare = find_row(
+    let build_resolve = find_row_any(
         &rows,
         "Build",
-        "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
+        &[
+            "Psi 02: SyntaxTrees -> ResolvedSideTable",
+            "Psi 02: SyntaxTrees -> SymbolResolvedTrees",
+        ],
     );
-    let build_lower = find_row(
+    let build_type = find_row_any(
         &rows,
         "Build",
-        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        &[
+            "Psi 03: ResolvedSideTable -> TypedSideTable",
+            "Psi 03: SymbolResolvedTrees -> TypedTrees",
+        ],
+    );
+    let build_prepare = find_row_any(
+        &rows,
+        "Build",
+        &[
+            "typed-source-preparation: TypedSideTable -> PreparedSideTable",
+            "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
+        ],
+    );
+    let build_lower = find_row_any(
+        &rows,
+        "Build",
+        &[
+            "Psi 05: PreparedSideTable -> LoweredProgram",
+            "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        ],
     );
     let build_check = find_row(&rows, "Build", "Psi 06: LoweredProgram -> CheckedProgram");
     let _build_interpret = find_row(
@@ -195,25 +221,37 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
         "Build Stage 05 output lowered_instructions must equal Build Stage 06 input lowered_instructions"
     );
 
-    let resolve = find_row(
+    let resolve = find_row_any(
         &rows,
         "Product (source)",
-        "Psi 02: SyntaxTrees -> SymbolResolvedTrees",
+        &[
+            "Psi 02: SyntaxTrees -> ResolvedSideTable",
+            "Psi 02: SyntaxTrees -> SymbolResolvedTrees",
+        ],
     );
-    let typing = find_row(
+    let typing = find_row_any(
         &rows,
         "Product (source)",
-        "Psi 03: SymbolResolvedTrees -> TypedTrees",
+        &[
+            "Psi 03: ResolvedSideTable -> TypedSideTable",
+            "Psi 03: SymbolResolvedTrees -> TypedTrees",
+        ],
     );
-    let prepare = find_row(
+    let prepare = find_row_any(
         &rows,
         "Product (source)",
-        "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
+        &[
+            "typed-source-preparation: TypedSideTable -> PreparedSideTable",
+            "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
+        ],
     );
-    let lower = find_row(
+    let lower = find_row_any(
         &rows,
         "Product (source)",
-        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        &[
+            "Psi 05: PreparedSideTable -> LoweredProgram",
+            "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        ],
     );
     let check = find_row(
         &rows,
@@ -347,10 +385,13 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     assert_nonzero_counts(parse, "tokens", "syntax_nodes");
     assert_eq!(lex.output_units, parse.input_units);
 
-    let lower = find_row(
+    let lower = find_row_any(
         &rows,
         "Product (source)",
-        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        &[
+            "Psi 05: PreparedSideTable -> LoweredProgram",
+            "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        ],
     );
     let check = find_row(
         &rows,
@@ -415,7 +456,8 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     for expected in [
         "Psi 00: SourceFiles -> TokenStreams",
         "Psi 01: TokenStreams -> SyntaxTrees",
-        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        "Psi 05:",
+        "-> LoweredProgram",
         "Psi 06: LoweredProgram -> CheckedProgram",
         "Native 04: AbstractOperations -> TargetOperations",
         "Native 15: Objects -> ExecutableImage",
