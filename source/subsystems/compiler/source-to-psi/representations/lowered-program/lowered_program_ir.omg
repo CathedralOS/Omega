@@ -7,9 +7,11 @@
 public const MAX_LOWERED_MACHINES: u64 = 128u64;
 public const MAX_LOWERED_LOCALS: u64 = 512u64;
 public const MAX_LOWERED_BLOCKS: u64 = 512u64;
-public const MAX_LOWERED_INSTS: u64 = 2048u64;
+// One instruction stream and one argument pool cover the entire program.
+// The system Build uses 8,690 instructions and 7,595 arguments across 28 machines.
+public const MAX_LOWERED_INSTS: u64 = 10240u64;
+public const MAX_LOWERED_ARGS: u64 = 8192u64;
 public const MAX_LITERAL_BYTES: u64 = 262144u64;
-public const MAX_LOWERED_ARGS: u64 = 1024u64;
 
 public const VALUE_NONE: u32 = 0u32;
 public const BLOCK_NONE: u32 = 0u32;

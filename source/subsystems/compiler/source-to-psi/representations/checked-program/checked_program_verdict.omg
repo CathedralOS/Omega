@@ -3,8 +3,9 @@
 // Shared across Stage 06 (writer) and Stage 07 (immutable reader) via the
 // zero-dependency `checked_program` leaf representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
-
-public const MAX_CHECKED_VALUES: u64 = 2048u64;
+// Each one-based lowered instruction ID has a verdict row. The Stage 06
+// capacity tests check the final ID across both representation packages.
+public const MAX_CHECKED_VALUES: u64 = 10240u64;
 
 // Fail-closed Stage 06 lowered-form checker refusal kinds.
 public const CHECK_REFUSAL_NONE: u8 = 0u8;
@@ -126,28 +127,6 @@ public machine record_refusal(
     }
 }
 
-machine clear_bounds(
-    verdict: @mutable CheckedProgramVerdict,
-    index: u64
-)
-    requires index <= MAX_CHECKED_VALUES
-    terminates by MAX_CHECKED_VALUES - index
-{
-    transition index < MAX_CHECKED_VALUES {
-        true -> {
-            verdict.ranges[index] = Interval { .. };
-            verdict.index_minimum_length[index] = 0;
-            verdict.exact_arithmetic_proved[index] = false;
-            verdict.moved_into_argument[index] = 0;
-            verdict.moved_into_local[index] = 0;
-            verdict.payload_case[index] = 0;
-            verdict.literal_domain[index] = 0;
-            clear_bounds(verdict, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
 public machine init_checked_verdict(
     verdict: @mutable CheckedProgramVerdict
 ) {
@@ -157,7 +136,15 @@ public machine init_checked_verdict(
     verdict.checked_inst_count = 0u32;
     verdict.discharged_obligations = 0u32;
     verdict.unproved_obligations = 0;
-    clear_bounds(verdict, 0u64);
+    // Reused storage must lose every prior proof, including the tail
+    // beyond the next program. Clear the dense columns in bulk.
+    verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
+    verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();
+    verdict.exact_arithmetic_proved = zero_value::<[bool; MAX_CHECKED_VALUES]>();
+    verdict.moved_into_argument = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+    verdict.moved_into_local = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+    verdict.payload_case = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+    verdict.literal_domain = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
         machine_index: 0u32,
