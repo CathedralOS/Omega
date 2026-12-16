@@ -26,9 +26,7 @@ use syntax_trees::item::{
 use syntax_trees::statement::{
     StatementHandle, StatementNode, TransitionGuardNode, TransitionTargetNode,
 };
-use syntax_trees::types::{
-    FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
-};
+use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{
     CoercionEntry, CoercionKind, FieldApplicationEntry, FixedArrayExtent, REFERENCE_ACCESS_MUTABLE,
@@ -1038,8 +1036,7 @@ impl<'input> SideTableTyper<'input> {
                 base_type,
                 constraints,
             } => {
-                for constraint in self.ast.type_references.constraints(*constraints) {
-                    let TypeConstraintNode::Domain(domain_constraint) = constraint;
+                for domain_constraint in self.ast.type_references.constraints(*constraints) {
                     for &arg in self
                         .ast
                         .type_references
