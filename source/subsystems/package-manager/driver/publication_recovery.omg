@@ -1,0 +1,104 @@
+// The transaction owner supplies fresh observations under the project lock
+// before every change. Keep the initial intent until the last removal.
+use {package_manager_transaction_review_and_state}/publication_journal.omg as journal;
+use {pm_publication_transaction}/publication_transaction.omg as transaction;
+use {wire}/record_views.omg as views;
+use {wire}/hashes/blake3.omg;
+
+public data Action [copy] {
+    case InvalidJournal;
+    case ChangedJournal;
+    case DifferentCommand;
+    case ChangedProposal;
+    case ChangedBuild;
+    case ChangedLock;
+    case MissingProposal;
+    case ReplaceBuild(offset: u64, length: u64);
+    case ReplaceLock(offset: u64, length: u64, create: bool);
+    case RemoveProposal;
+    case RemoveJournal;
+}
+
+machine matches(
+    contents: @[u8],
+    intent: @[u8],
+    span: |journal|::JournalByteSpan
+) -> bool {
+    |views|::view_bytes_equal(intent, |views|::FieldSpan { offset: span.offset, length: span.length }, contents)
+}
+
+machine classify(
+    intent: @[u8],
+    contents: @[u8],
+    present: bool,
+    has_before: bool,
+    before: |journal|::JournalByteSpan,
+    after: |journal|::JournalByteSpan
+) -> |transaction|::FileContentMatch {
+    // If publication was a no-op, take the completed edge first.
+    match {
+        present && matches(contents, intent, after) -> |transaction|::FileContentMatch::MatchesAfter,
+        present && has_before && matches(contents, intent, before) -> |transaction|::FileContentMatch::MatchesBefore,
+        !present && !has_before && contents.length == 0 -> |transaction|::FileContentMatch::MatchesBefore,
+        _ -> |transaction|::FileContentMatch::ThirdPartyEdit
+    }
+}
+
+machine proposal_matches(
+    intent: @[u8],
+    offset: u64,
+    proposal: @[u8]
+) -> bool {
+    let digest: |blake3|::Hash = |blake3|::hash(proposal);
+    let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@digest);
+    |views|::view_bytes_equal(intent, |views|::FieldSpan { offset: offset, length: 64 }, @hex.bytes[..])
+}
+
+// The build file always exists in a journaled pair. A missing lock can be
+// intentional, and must be distinguished from an existing zero-byte lock.
+public machine next_action(
+    update: bool,
+    intent: @[u8],
+    pending: @[u8],
+    has_proposal: bool,
+    proposal: @[u8],
+    build: @[u8],
+    has_lock: bool,
+    lock: @[u8],
+    file_limit: u64,
+    journal_limit: u64
+) -> Action {
+    let view: |journal|::RecoveredJournalView = |journal|::recover_publication_journal(intent, file_limit, journal_limit);
+    transition {
+        view.status != |journal|::JOURNAL_OK -> Action::InvalidJournal,
+        !|views|::view_bytes_equal(intent, |views|::FieldSpan { offset: 0, length: intent.length }, pending) -> Action::ChangedJournal,
+        update != (view.command_kind == |journal|::COMMAND_UPDATE) -> Action::DifferentCommand,
+        proposal.length > file_limit || (!has_proposal && proposal.length != 0) || (has_proposal && !proposal_matches(intent, view.digest_offset, proposal)) ->
+            Action::ChangedProposal,
+        _ -> {
+            let build_state: |transaction|::FileContentMatch = classify(intent, build, true, true, view.before_build, view.after_build);
+            let lock_state: |transaction|::FileContentMatch = classify(intent, lock, has_lock, view.has_before_lock, view.before_lock, view.after_lock);
+            match |transaction|::evaluate_apply_preconditions(has_proposal, build_state, lock_state) {
+                |transaction|::ApplyPreconditionStatus::BuildConcurrentEdit -> Action::ChangedBuild,
+                |transaction|::ApplyPreconditionStatus::LockConcurrentEdit -> Action::ChangedLock,
+                |transaction|::ApplyPreconditionStatus::MissingProposalBeforeCompletion -> Action::MissingProposal,
+                |transaction|::ApplyPreconditionStatus::Admitted ->
+                    match {
+                        build_state in |transaction|::FileContentMatch::MatchesBefore ->
+                            Action::ReplaceBuild {
+                                offset: view.after_build.offset,
+                                length: view.after_build.length
+                            },
+                        lock_state in |transaction|::FileContentMatch::MatchesBefore ->
+                            Action::ReplaceLock {
+                                offset: view.after_lock.offset,
+                                length: view.after_lock.length,
+                                create: !has_lock
+                            },
+                        has_proposal -> Action::RemoveProposal,
+                        _ -> Action::RemoveJournal
+                    }
+            }
+        }
+    }
+}

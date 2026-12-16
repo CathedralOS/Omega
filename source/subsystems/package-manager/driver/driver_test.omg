@@ -1,3 +1,4 @@
+use driver/publication_recovery.omg as recovery;
 use driver/cache_policy.omg;
 use driver/driver.omg as pm_driver;
 use driver/publication_lifecycle.omg;
@@ -1433,4 +1434,85 @@ public machine test_pathless_check_keeps_the_nearest_entry_and_stops_at_the_volu
     require_condition(|staged|::observe_check_entry(@mutable entries, 19, false) in |staged|::CheckObservation::NotFile);
     require_condition(|staged|::observe_check_entry(@mutable entries, 19, true) in |staged|::CheckObservation::Multiple);
     require_condition(entries.selected_length == 27);
+}
+
+public trait PublicationRecoveryTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Independent BLAKE3("abc") reference, as recorded by the Rust publisher.
+machine recovery_journal(
+    before_lock: bool,
+    before_build: @[u8],
+    buffer: @mutable [u8]
+) -> u64
+    ensures result <= buffer.length
+    crashes? Trap
+{
+    let encoded: |pub_journal|::JournalEncodeResult = |pm_driver|::encode_publication_commit_journal(
+        |pub_journal|::COMMAND_UPDATE,
+        "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
+        before_build,
+        "new\nbuild",
+        before_lock,
+        "oldlock",
+        "newlock",
+        4096,
+        4096,
+        buffer
+    );
+    transition encoded.status == |pub_journal|::JOURNAL_OK && encoded.bytes_written > 0 && encoded.bytes_written <= buffer.length {
+        true -> encoded.bytes_written,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_recovery_restarts_after_each_publication_step()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable journal: [u8; 512];
+    let length: u64 = recovery_journal(true, "oldbuild", @mutable journal[..]);
+    let intent: @[u8] = @journal[..length];
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceLock);
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveProposal);
+    require_condition(|recovery|::next_action(true, intent, intent, false, "", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveJournal);
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "newlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
+}
+
+public machine test_recovery_rejects_unrelated_edits_before_either_write()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable journal: [u8; 512];
+    let length: u64 = recovery_journal(true, "oldbuild", @mutable journal[..]);
+    let intent: @[u8] = @journal[..length];
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "changed", 4096, 4096) in |recovery|::Action::ChangedLock);
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "edited", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedBuild);
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abC", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::ChangedProposal);
+    require_condition(|recovery|::next_action(true, intent, intent, false, "", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::MissingProposal);
+    require_condition(|recovery|::next_action(true, intent, "changed", true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedJournal);
+    require_condition(|recovery|::next_action(false, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::DifferentCommand);
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 80) in |recovery|::Action::InvalidJournal);
+}
+
+public machine test_recovery_distinguishes_absent_lock_and_noop_build()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable journal: [u8; 512];
+    let length: u64 = recovery_journal(false, "new\nbuild", @mutable journal[..]);
+    let intent: @[u8] = @journal[..length];
+    let missing: |recovery|::Action = |recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", false, "", 4096, 4096);
+    require_condition(
+        match missing {
+            |recovery|::Action::ReplaceLock { create,.. } -> create,
+            _ -> false
+        }
+    );
+    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", true, "", 4096, 4096) in |recovery|::Action::ChangedLock);
 }

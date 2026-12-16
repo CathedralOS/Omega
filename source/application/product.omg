@@ -45,7 +45,15 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bounded-process" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bounded-process/capture_and_syscalls" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/filesystem" }));
+    let custody: DependencyDescription = |dependency|::from_source(Source::Path { location: "../foundation/filesystem" });
+    let custody_reach: [BoundaryServiceReference; 5] = [
+        Build::service::<|fsauth|::FilesystemContentRead>(builder),
+        Build::service::<|fsauth|::FilesystemContentWrite>(builder),
+        Build::service::<|fsauth|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fsauth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fsauth|::FilesystemNamespaceMutation>(builder)
+    ];
+    _ = |dependency|::add(builder, custody, @custody_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/worker-host" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/policy" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inspection" }));
