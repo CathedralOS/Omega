@@ -4766,7 +4766,7 @@ machine lower_instance(
                             let used: u64 = clauses.used as u64;
                             let owner: u32 = program.machine_count;
                             match start > 0 && used <= clauses.items.length {
-                                true -> lower_contracts(tables, resolved, typed, prepared, clauses, start - 1, count, owner, machine_sym, program),
+                                true -> lower_contracts(source, tables, resolved, typed, prepared, clauses, start - 1, count, owner, machine_sym, program),
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                             };
                         },
@@ -4778,6 +4778,7 @@ machine lower_instance(
     }
 
     machine lower_contracts(
+        source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -4808,7 +4809,8 @@ machine lower_instance(
                     |machines|::ClauseKind::Requires -> {
                         match machine_id > 0 {
                             true ->
-                                |parameter_bounds|::lower(
+                                |parameter_bounds|::lower_with_source(
+                                    source,
                                     tables,
                                     resolved,
                                     typed,
@@ -4824,7 +4826,8 @@ machine lower_instance(
                     |machines|::ClauseKind::Ensures -> {
                         match machine_id > 0 {
                             true ->
-                                |parameter_bounds|::lower(
+                                |parameter_bounds|::lower_with_source(
+                                    source,
                                     tables,
                                     resolved,
                                     typed,
@@ -4851,7 +4854,7 @@ machine lower_instance(
                     },
                     _ -> {}
                 };
-                lower_contracts(tables, resolved, typed, prepared, page, slot + 1, remaining - 1, machine_id, machine_sym, program)
+                lower_contracts(source, tables, resolved, typed, prepared, page, slot + 1, remaining - 1, machine_id, machine_sym, program)
             }
         }
     }

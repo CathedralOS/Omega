@@ -3557,3 +3557,299 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
     require_ok(|lowerer|::is_ok(@program));
     require_ok(program.inst_count == 1u32 && program.insts[0].op == |lpir|::OP_STORE_LOCAL && program.insts[0].arg_b == |lpir|::VALUE_NONE);
 }
+
+public machine test_float_bounds_and_direct_result_param_equality_twins()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    tables.text.sources[0].generation = 1u32;
+    tables.text.count = 1u64;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+
+    let fn_sym: u32 = 10u32;
+    let x_sym: u32 = 11u32;
+    let m_sym: u32 = 12u32;
+    let mut_m_sym: u32 = 13u32;
+    let rec_sym: u32 = 14u32;
+    let self_sym: u32 = 15u32;
+    let val_field_sym: u32 = 16u32;
+    resolved.symbol_count = 20u32;
+    resolved.symbol_kind[val_field_sym - 1u32] = |rside|::KIND_FIELD;
+    resolved.symbol_parent[val_field_sym - 1u32] = rec_sym;
+    prepared.sym_field_offset[val_field_sym - 1u32] = 0u32;
+
+    // Expr 0: x (f32 param), Expr 1: 1.25f32 (materialized), Expr 2: 2.75f32 (materialized)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[0] = x_sym;
+    typed.expr_types[0] = |tside|::TYPE_F32;
+
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Float {
+        spelling: |fspell|::FloatSpelling {
+            kind: |fspell|::FLOAT_KIND_MATERIALIZED,
+            format: |fspell|::FLOAT_FMT_F32,
+            presented_bits: 1067450368u64,
+            ..
+        }
+    };
+    typed.expr_types[1] = |tside|::TYPE_F32;
+    prepared.expr_const[1] = |pside|::const_float();
+
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Float {
+        spelling: |fspell|::FloatSpelling {
+            kind: |fspell|::FLOAT_KIND_MATERIALIZED,
+            format: |fspell|::FLOAT_FMT_F32,
+            presented_bits: 1076887552u64,
+            ..
+        }
+    };
+    typed.expr_types[2] = |tside|::TYPE_F32;
+    prepared.expr_const[2] = |pside|::const_float();
+
+    // Expr 3: x >= 1.25f32, Expr 4: x <= 2.75f32
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::GreaterOrEqual,
+            left: make_handle(0u64),
+            right: make_handle(1u64),
+            ..
+        }
+    };
+    typed.expr_types[3] = |tside|::TYPE_BOOL;
+
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::LessOrEqual,
+            left: make_handle(0u64),
+            right: make_handle(2u64),
+            ..
+        }
+    };
+    typed.expr_types[4] = |tside|::TYPE_BOOL;
+
+    // Expr 5: x != 1.25f32 (negative twin: float != must remain residual because NaN satisfies !=)
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::NotEqual,
+            left: make_handle(0u64),
+            right: make_handle(1u64),
+            ..
+        }
+    };
+    typed.expr_types[5] = |tside|::TYPE_BOOL;
+
+    // Expr 6: result (u64), Expr 7: m (immutable u64 param), Expr 8: result == m
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.result_owner[6] = fn_sym;
+    typed.expr_types[6] = |tside|::TYPE_U64;
+
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[7] = m_sym;
+    typed.expr_types[7] = |tside|::TYPE_U64;
+
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(6u64),
+            right: make_handle(7u64),
+            ..
+        }
+    };
+    typed.expr_types[8] = |tside|::TYPE_BOOL;
+
+    // Expr 9: mut_m (mutable u64 param), Expr 10: result == mut_m (negative twin: mutable param must stay residual)
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[9] = mut_m_sym;
+    typed.expr_types[9] = |tside|::TYPE_U64;
+
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(6u64),
+            right: make_handle(9u64),
+            ..
+        }
+    };
+    typed.expr_types[10] = |tside|::TYPE_BOOL;
+
+    // Expr 11: value (field of Reading), Expr 12: value <= 2.75f32
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[11] = val_field_sym;
+    typed.expr_types[11] = |tside|::TYPE_F32;
+
+    tables.expressions.nodes[12] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::LessOrEqual,
+            left: make_handle(11u64),
+            right: make_handle(2u64),
+            ..
+        }
+    };
+    typed.expr_types[12] = |tside|::TYPE_BOOL;
+
+    // Expr 13: NaN f64, Expr 14: x >= NaN (negative twin: NaN literal must stay residual)
+    tables.expressions.nodes[13] = |exprs|::ExpressionNode::Float {
+        spelling: |fspell|::FloatSpelling {
+            kind: |fspell|::FLOAT_KIND_MATERIALIZED,
+            format: |fspell|::FLOAT_FMT_F32,
+            presented_bits: 2143289344u64,
+            ..
+        }
+    };
+    typed.expr_types[13] = |tside|::TYPE_F32;
+    prepared.expr_const[13] = |pside|::const_float();
+
+    tables.expressions.nodes[14] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::GreaterOrEqual,
+            left: make_handle(0u64),
+            right: make_handle(13u64),
+            ..
+        }
+    };
+    typed.expr_types[14] = |tside|::TYPE_BOOL;
+    tables.expressions.count = 15u64;
+
+    mutable clauses: |machines|::ClausePage;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(3u64) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(4u64) };
+    clauses.facts[2] = |machines|::ProofFact::Expression { value: make_handle(8u64) };
+    clauses.facts[3] = |machines|::ProofFact::Expression { value: make_handle(12u64) };
+    clauses.facts[4] = |machines|::ProofFact::Expression { value: make_handle(5u64) };
+    clauses.facts[5] = |machines|::ProofFact::Expression { value: make_handle(10u64) };
+    clauses.facts[6] = |machines|::ProofFact::Expression { value: make_handle(14u64) };
+    clauses.fact_count = 7u32;
+    typed.fact_values[0] = make_handle(3u64);
+    typed.fact_values[1] = make_handle(4u64);
+    typed.fact_values[2] = make_handle(8u64);
+    typed.fact_values[3] = make_handle(12u64);
+    typed.fact_values[4] = make_handle(5u64);
+    typed.fact_values[5] = make_handle(10u64);
+    typed.fact_values[6] = make_handle(14u64);
+    resolved.scalar_guarantee_owner[2] = fn_sym;
+    resolved.scalar_guarantee_owner[5] = fn_sym;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    let _p_x: u32 = |lpir|::append_local(@mutable program, x_sym, |tside|::TYPE_F32, true, false);
+    let p_m: u32 = |lpir|::append_local(@mutable program, m_sym, |tside|::TYPE_U64, true, false);
+    let _p_mut: u32 = |lpir|::append_local(@mutable program, mut_m_sym, |tside|::TYPE_U64, true, true);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        param_start: 0u32,
+        param_count: 3u32,
+        return_type: |tside|::TYPE_U64,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive 1: f32 requires x >= 1.25f32 && x <= 2.75f32 lowers to exact order-key interval.
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0u64, 2u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(!program.residual_requires[0]);
+    let f32_ok: bool = match program.locals[0].entry_range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1067450368i128 && maximum == 1076887552i128,
+        _ -> false
+    };
+    require_ok(f32_ok);
+
+    // Positive 2: ensures result == m lowers to result_embeddings[0] = p_m.
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(2u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0] && program.result_embeddings[0] == p_m);
+
+    // Positive 3: data Reading requires value <= 2.75f32 lowers to FieldBound with order-key endpoint.
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(3u64, 1u64),
+        |pbounds|::Target::Record { symbol: rec_sym, subject: self_sym },
+        @mutable program
+    );
+    require_ok(program.field_bound_count == 1u64 && program.field_bounds[0].upper && program.field_bounds[0].endpoint == 1076887552u64);
+
+    // Negative twin 1: float `!=` stays residual (NaN satisfies `!=`).
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(4u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(program.residual_requires[0]);
+
+    // Negative twin 2: `ensures result == mut_m` on a mutable param stays residual.
+    program.result_embeddings[0] = 0u32;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(5u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(program.residual_ensures[0]);
+
+    // Negative twin 3: comparison against NaN literal stays residual.
+    program.residual_requires[0] = false;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(6u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(program.residual_requires[0]);
+}

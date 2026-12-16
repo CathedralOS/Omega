@@ -94,7 +94,8 @@ machine emit(
                             match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
                                 true -> {
                                     let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
-                                    |parameter_bounds|::lower(
+                                    |parameter_bounds|::lower_with_source(
+                                        source,
                                         @roots.tables,
                                         resolved,
                                         typed,
@@ -123,7 +124,8 @@ machine emit(
                                     && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 {
                                 true -> {
                                     program.domain_bounds[slot] = |lpir|::DomainBounds { carrier: carrier, complete: true, .. };
-                                    |parameter_bounds|::lower(
+                                    |parameter_bounds|::lower_with_source(
+                                        source,
                                         @roots.tables,
                                         resolved,
                                         typed,

@@ -36,7 +36,8 @@ public machine window(
     };
     let length: |bounds|::Operand = |bounds|::Operand {
         range: effective_extent,
-        local: |bounds|::stable_local(program, instruction.arg_a)
+        local: |bounds|::stable_local(program, instruction.arg_a),
+        ..
     };
     let start: |bounds|::Operand = endpoint(program, typed, verdict, instruction.arg_b as u64, |bounds|::zero());
     let stop: |bounds|::Operand = endpoint(program, typed, verdict, instruction.imm_u64, length);
