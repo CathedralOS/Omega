@@ -278,6 +278,13 @@ pub fn register_occurs_once(
                 return false;
             }
             if let Some(case) = &successor.structural_case {
+                if matches!(
+                    case.source,
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                        if pointer == register
+                ) {
+                    occurrences += 1;
+                }
                 occurrences +=
                     case.payloads
                         .iter()

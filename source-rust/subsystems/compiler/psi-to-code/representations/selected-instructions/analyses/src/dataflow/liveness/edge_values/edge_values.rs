@@ -111,8 +111,26 @@ impl<'function> FunctionIndex<'function> {
 pub(crate) fn has_edge_use(function: &SelectedFunction, register: VirtualRegisterId) -> bool {
     function.blocks.iter().any(|block| {
         terminator_successors(&block.terminator).iter().any(|edge| {
-            edge.structural_case.as_ref().is_some_and(|case| {
-                case.payloads.iter().any(|payload| {
+            edge.structural_bindings.iter().any(|binding| {
+                matches!(
+                    binding.transport,
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument,
+                        ..
+                    } | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Register(argument),
+                        ..
+                    } | selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(argument),
+                        ..
+                    } if argument == register
+                )
+            }) || edge.structural_case.as_ref().is_some_and(|case| {
+                matches!(
+                    case.source,
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                        if pointer == register
+                ) || case.payloads.iter().any(|payload| {
                     matches!(
                         payload.transport,
                         selected_instructions::SelectedCasePayloadTransport::Registers {
