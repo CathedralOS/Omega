@@ -102,13 +102,13 @@ mod post_allocation;
 #[path = "src/frame_planning/stack_demand/mod.rs"]
 mod stack_demand;
 
-pub use allocation::assign_scalar_homes;
 pub use allocation::{
     AllocationResult, PostAllocationInvariantError, RetainedAllocation,
     verify_frame_layout_disjointness, verify_function_register_homes,
     verify_post_allocation_invariants, verify_spill_reload_not_clobbered,
     verify_spill_slot_disjointness,
 };
+pub use allocation::{ScalarHome, assign_scalar_homes};
 pub use instruction_roster::SelectedInstructionRoster;
 pub use post_allocation::{
     OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,

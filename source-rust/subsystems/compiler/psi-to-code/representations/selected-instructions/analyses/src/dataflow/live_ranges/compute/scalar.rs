@@ -1,7 +1,7 @@
 //! Liveness for a single scalar register class with explicit parallel copies.
 //! Selection names the sources of an edge transfer as reads in the predecessor
 //! and its destinations as simultaneous definitions at the successor's entry.
-//! Fixed scratch, call staging and call preservation belong to the target.
+//! The selector marks calls after argument staging and before result copies.
 
 use register_model::RegisterClassId;
 use selected_instructions::{
@@ -23,6 +23,14 @@ pub struct ScalarBlock {
 pub struct ScalarInstruction {
     pub reads: Vec<ValueId>,
     pub write: Option<ValueId>,
+    pub call: bool,
+}
+
+/// Dense virtual register indices address all three tables in value order.
+pub struct ScalarRanges {
+    pub values: Vec<ValueId>,
+    pub crosses_call: Vec<bool>,
+    pub ranges: FunctionLiveRanges,
 }
 
 /// Register IDs are dense indices into the returned, value-sorted name table.
@@ -32,11 +40,12 @@ pub fn compute_scalar_ranges(
     machine: MachineId,
     blocks: &[ScalarBlock],
     class: RegisterClassId,
-) -> Result<(Vec<ValueId>, FunctionLiveRanges), String> {
+) -> Result<ScalarRanges, String> {
     let mut definitions = Vec::new();
     let mut reads = Vec::new();
     let mut block_domains = Vec::with_capacity(blocks.len());
     let mut predecessors = vec![Vec::new(); blocks.len()];
+    let mut calls = vec![Vec::new(); blocks.len()];
     for (index, block) in blocks.iter().enumerate() {
         for target in &block.successors {
             let successor = blocks
@@ -52,6 +61,9 @@ pub fn compute_scalar_ranges(
             end = end
                 .checked_add(2)
                 .ok_or("scalar instruction point overflow")?;
+            if instruction.call {
+                calls[index].push(LiveRangePoint(end - 1));
+            }
             for &value in &instruction.reads {
                 reads.push((value, index, end - 1));
             }
@@ -71,6 +83,7 @@ pub fn compute_scalar_ranges(
     let mut reads = reads.into_iter().peekable();
     let mut values = Vec::with_capacity(definitions.len());
     let mut virtual_registers = Vec::with_capacity(definitions.len());
+    let mut crosses_call = Vec::with_capacity(definitions.len());
     let mut ends = vec![0; blocks.len()];
     let mut touched = Vec::new();
     for (value, definition, start) in definitions {
@@ -99,7 +112,7 @@ pub fn compute_scalar_ranges(
             pending += 1;
         }
         touched.sort_unstable();
-        let fragments = touched
+        let fragments: Vec<_> = touched
             .drain(..)
             .map(|block| LiveRangeFragment {
                 block: block_domains[block].block,
@@ -107,6 +120,13 @@ pub fn compute_scalar_ranges(
                 end: LiveRangePoint(std::mem::take(&mut ends[block])),
             })
             .collect();
+        // The call boundary separates operand reads from result writes.
+        // A dying argument and a newly defined result can use volatile homes.
+        crosses_call.push(fragments.iter().any(|fragment| {
+            let calls = &calls[fragment.block.0 as usize];
+            let next = calls.partition_point(|point| *point <= fragment.start);
+            calls.get(next).is_some_and(|point| *point < fragment.end)
+        }));
         let register = u32::try_from(values.len()).map_err(|_| "too many scalar values")?;
         values.push(value);
         virtual_registers.push(VirtualLiveRange {
@@ -122,9 +142,10 @@ pub fn compute_scalar_ranges(
         return Err(format!("undefined scalar {value:?}"));
     }
     let interference = super::interference_with_domains(&virtual_registers, &block_domains);
-    Ok((
+    Ok(ScalarRanges {
         values,
-        FunctionLiveRanges {
+        crosses_call,
+        ranges: FunctionLiveRanges {
             machine,
             block_domains,
             virtual_registers,
@@ -136,5 +157,5 @@ pub fn compute_scalar_ranges(
             architectural_units: Vec::new(),
             interference,
         },
-    ))
+    })
 }
