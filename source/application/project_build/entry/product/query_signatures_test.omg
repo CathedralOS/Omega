@@ -1,0 +1,315 @@
+use product/query_signatures.omg as signatures;
+use product/query_answers.omg as answers;
+use {build_evaluation_host_product_queries}/description_contents.omg as contents;
+use {build_inputs}/package_construction.omg as bytes;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/owner.omg as retained;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+
+public trait QuerySignatureTests {
+    machine run(
+        product: @mutable |symbols|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine equal(
+    buffer: @[u8],
+    part: |records|::ByteSpan,
+    expected: @[u8]
+) -> bool {
+    part.start <= buffer.length && part.len <= buffer.length - part.start && |bytes|::bytes_equal(@buffer[part.start..part.start + part.len], expected)
+}
+
+machine name(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(7, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start, end: end } })
+}
+
+machine insert(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    label: @[u8],
+    parent: u32,
+    kind: u8,
+    slot: u32,
+    start: u64
+) -> u32 {
+    let id: u32 = |symbols|::intern_name(@mutable product.names, label);
+    |symbols|::insert_symbol_raw(product, kind, parent, id, true, slot, start, start +| label.length)
+}
+
+// The selected formal has absolute page slot 2 and local position 1.
+// Its sibling participates in the requirement key.
+public machine test_declared_boundary_signature_and_formal(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: address, this: u64) reaches none; }";
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source = |custody|::TextSpan { start: 98, len: 115 };
+    file.path = |custody|::TextSpan { start: 0, len: 11 };
+    file.package_root = |custody|::TextSpan { start: 0, len: 2 };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 115);
+    let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    mutable second: |syntax|::PageHandleSpan = first;
+    second.start.arena_index = 2;
+    mutable definition: |machines|::TraitDefinition = |machines|::TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: name(22, 25),
+        machines: first,
+        ..
+    };
+    definition.machines.count = 2;
+    mutable members: [|ids|::Identifier; 2];
+    members[1] = name(70, 73);
+    mutable page: |machines|::MachinePage;
+    page.used = 2;
+    page.items[1] = |machines|::Machine { bodyless: true, path: second, parameters: second, .. };
+    page.items[1].parameters.count = 2;
+    tables.type_references.used = 2;
+    tables.type_references.names[0] = name(80, 87);
+    tables.type_references.names[1] = name(95, 98);
+    let left: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: first,.. } }
+    );
+    let right: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: second,.. } }
+    );
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 3;
+    parameters.items[1] = |machines|::StateParameterNode { name: name(74, 78), type_reference: left, .. };
+    parameters.items[2] = |machines|::StateParameterNode { name: name(89, 93), type_reference: right, .. };
+
+    let owner: u32 = insert(product, "Ops", |symbols|::ROOT_SYMBOL, |symbols|::KIND_TRAIT, 0, 22);
+    let requirement: u32 = insert(product, "run", owner, |symbols|::KIND_STATE, 1, 70);
+    let seed: u32 = insert(product, "seed", requirement, |symbols|::KIND_PARAMETER, 1, 74);
+    let formal: u32 = insert(product, "this", requirement, |symbols|::KIND_PARAMETER, 2, 89);
+    let address_id: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "address"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    let number: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "u64"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    mutable typed: |typing|::TypedSyntaxSideTable;
+    |typing|::init_typed_side_table(@mutable typed);
+    check(left.arena_index == 1 && right.arena_index == 2);
+    check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && requirement > 0 && (requirement as u64) <= |symbols|::MAX_SYMBOLS);
+    check((requirement as u64) <= typed.sym_types.length && (requirement as u64) <= typed.boundary_owner.length);
+    check(seed > 0 && (seed as u64) <= typed.sym_types.length && formal > 0 && (formal as u64) <= typed.sym_types.length);
+    check(number > 0 && (number as u64) <= typed.sym_types.length && address_id > 0 && (address_id as u64) <= typed.sym_types.length);
+    let index: u64 = (requirement - 1) as u64;
+    product.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    product.machine_name_spans[index] = members[1].source_span;
+    product.machine_overloads[index].parameters = 2;
+    product.machine_overloads[index].parameter_count = 2;
+    product.type_syms[0] = address_id;
+    product.type_syms[1] = number;
+    typed.sym_types[(address_id - 1) as u64] = |typing|::TYPE_ADDRESS;
+    typed.sym_types[(number - 1) as u64] = |typing|::TYPE_U64;
+    typed.sym_types[(seed - 1) as u64] = |typing|::TYPE_ADDRESS;
+    typed.sym_types[(formal - 1) as u64] = |typing|::TYPE_U64;
+    typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
+    typed.type_ref_types[1] = |typing|::TYPE_U64;
+    typed.boundary_owner[index] = owner;
+    typed.pool.args_count = 3;
+    typed.pool.args[1] = |typing|::TYPE_ADDRESS;
+    typed.pool.args[2] = |typing|::TYPE_U64;
+    typed.sym_types[index] = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 1, 2, |typing|::TYPE_UNIT);
+
+    mutable build: |custody|::SourceFile = file;
+    build.source_id.index = 3;
+    build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    build.source = |custody|::TextSpan { start: 11, len: 87 };
+    mutable query: |queries|::Query;
+    mutable names: |symbols|::NamePool;
+    query.operation = |ops|::BUILD_OP_PARAMETER_DESCRIPTION;
+    query.occurrence = 1;
+    query.result_type = 77;
+    query.selecting_machine = |syntax|::SyntaxSourceSpan {
+        source_id: 3,
+        span: |syntax|::SyntaxSpan { start: 8, end: 13 }
+    };
+    query.operand.source_span = |syntax|::SyntaxSourceSpan {
+        source_id: 3,
+        span: |syntax|::SyntaxSpan { start: 54, end: 63 }
+    };
+    query.operand.subject.written = |syntax|::SyntaxSpan { start: 64, end: 83 };
+    query.operand.subject.name = |symbols|::intern_name(@mutable names, "|h|::Ops::run::this");
+    let selected: u32 = |answers|::selected(@query, @names, "h", product);
+    check(selected == formal);
+    mutable rows: [|answers|::Declaration; 3];
+    mutable arena: [u8; 1024];
+    mutable payload: [u8; 2048];
+    check(|signatures|::prepare(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        selected,
+        @mutable rows,
+        @mutable arena[..]
+    ));
+    match |answers|::describe(@query, @names, @build, "h", @file, product, @rows[..], @arena[..], pool, @mutable payload[..]) {
+        |answers|::Answer::Described { record, written } ->
+            match record {
+                |contents|::Description::Parameter { record as item } -> {
+                    check(written > 0 && written <= payload.length && item.declaration_position == 1 && item.source_revision.len > 32);
+                    check(equal(
+                        @payload[..written],
+                        item.requirement_application,
+                        "named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u64\\)\\)\\)),result-dispatch())"
+                    ));
+                    check(equal(
+                        @payload[..written],
+                        item.requirement_identity,
+                        "package:0100000000000000000000000000000000000000000000000000000000000000::declaration(path(page.omg::Ops::run),named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u64\\)\\)\\)),result-dispatch()))"
+                    ));
+                    check(equal(
+                        @payload[..written],
+                        item.parameter_identity,
+                        "package:0100000000000000000000000000000000000000000000000000000000000000::page.omg::Ops::run::this"
+                    ));
+                    check(equal(@payload[..written], item.qualified_type, "named(name(compiler-type\\(atom\\(u64\\)\\)))"));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!|signatures|::prepare(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        selected,
+        @mutable rows,
+        @mutable arena[..48]
+    ));
+    check(rows[0].symbol == 0 && rows[1].symbol == 0 && rows[2].symbol == 0);
+    typed.pool.args[1] = |typing|::TYPE_U64;
+    check(!|signatures|::prepare(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        selected,
+        @mutable rows,
+        @mutable arena[..]
+    ));
+    typed.pool.args[1] = |typing|::TYPE_ADDRESS;
+    page.items[1].parameters.start.generation = 8;
+    check(!|signatures|::prepare(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        selected,
+        @mutable rows,
+        @mutable arena[..]
+    ));
+    page.items[1].parameters.start.generation = 7;
+    parameters.items[2].is_erased = true;
+    check(!|signatures|::prepare(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        selected,
+        @mutable rows,
+        @mutable arena[..]
+    ));
+    parameters.items[2].is_erased = false;
+    product.machine_name_spans[index].source_id = 3;
+    check(!|signatures|::prepare(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        selected,
+        @mutable rows,
+        @mutable arena[..]
+    ));
+}
