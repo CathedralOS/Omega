@@ -443,19 +443,173 @@ fn array_extent_carrier(
     }
 }
 
+struct DemandedConstCollector<'a> {
+    program: &'a TypedTrees,
+    demanded: &'a DeclarationSelection,
+    seen_types: arena::HandleSet<TypeReferenceNode>,
+    seen_expressions: arena::HandleSet<crate::source_state::expression::ExpressionNode>,
+    const_expressions: arena::HandleSet<TypeReferenceNode>,
+    visited_types: Vec<TypeReferenceHandle>,
+    visited_expressions: Vec<ExpressionHandle>,
+    alias_applications: Vec<(SymbolHandle, arena::HandleSpan<TypeReferenceHandle>)>,
+}
+
+impl<'a> DemandedConstCollector<'a> {
+    fn collect(program: &'a TypedTrees, demanded: &'a DeclarationSelection) -> Self {
+        let mut collector = Self {
+            program,
+            demanded,
+            seen_types: arena::HandleSet::new(),
+            seen_expressions: arena::HandleSet::new(),
+            const_expressions: arena::HandleSet::new(),
+            visited_types: Vec::new(),
+            visited_expressions: Vec::new(),
+            alias_applications: Vec::new(),
+        };
+        crate::source_state::references::visit_program(program, &mut collector);
+        collector
+    }
+}
+
+impl Extend<SymbolHandle> for DemandedConstCollector<'_> {
+    fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
+}
+
+impl crate::source_state::references::TypedReferences for DemandedConstCollector<'_> {
+    fn collects_symbols(&self) -> bool {
+        false
+    }
+
+    fn declaration(&mut self, symbol: SymbolHandle) -> bool {
+        self.demanded
+            .contains(self.program.refusal_declaration(symbol))
+    }
+
+    fn applied_data_members(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
+        if let Some(data) = program.data_application_definition(reference) {
+            for field in program.data_member_fields(program.data_members(data)) {
+                crate::source_state::references::visit_type_reference(
+                    program,
+                    self,
+                    field.type_reference,
+                );
+            }
+        }
+    }
+
+    fn type_alias_application(
+        &mut self,
+        _: &TypedTrees,
+        application: &crate::source_state::type_aliases::TypeAliasApplication,
+    ) -> bool {
+        self.alias_applications
+            .push((application.declaration, application.arguments));
+        true
+    }
+
+    fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
+        if !self.seen_types.insert(reference) {
+            return false;
+        }
+        if !self
+            .program
+            .type_reference_table
+            .contains_type_reference(reference)
+        {
+            return true;
+        }
+        match self.program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::ConstExpression(_) => {
+                self.const_expressions.insert(reference);
+            }
+            TypeReferenceNode::FixedArray {
+                length: FixedArrayLength::Expression(_),
+                ..
+            }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::Constrained { .. } => {
+                self.visited_types.push(reference);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn expression(&mut self, expression: ExpressionHandle) -> bool {
+        if !self.seen_expressions.insert(expression) {
+            return false;
+        }
+        if self
+            .program
+            .expression_table
+            .expression_is_valid(expression)
+        {
+            match self.program.expression_table.expression(expression) {
+                crate::source_state::expression::ExpressionNode::Call(call)
+                    if !call.machine_arguments.is_empty()
+                        && !self
+                            .program
+                            .expression_table
+                            .static_machine_application_is_valid(
+                                call.authored_machine_application,
+                            ) =>
+                {
+                    self.visited_expressions.push(expression);
+                }
+                crate::source_state::expression::ExpressionNode::Name(path)
+                    if path.static_application.is_valid() =>
+                {
+                    self.visited_expressions.push(expression);
+                }
+                crate::source_state::expression::ExpressionNode::MachineValue(_)
+                | crate::source_state::expression::ExpressionNode::Cast(_) => {
+                    self.visited_expressions.push(expression);
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+}
+
 /// Collects closed non-literal const argument expressions (plus bare literals
 /// for domain-qualified or predicate-bearing parameters) whose resolved type
-/// is eligible for checked evaluation.
-fn pending(program: &TypedTrees) -> Vec<Job> {
+/// is eligible for checked evaluation. When `demanded` names a finite
+/// declaration closure, restricts discovery to operands reachable from those
+/// declarations.
+fn pending(program: &TypedTrees, demanded: Option<&DeclarationSelection>) -> Vec<Job> {
+    let mut selected = demanded
+        .filter(|selection| selection.explicit_symbols().is_some())
+        .map(|selection| DemandedConstCollector::collect(program, selection));
+    if let Some(collector) = selected.as_mut() {
+        if collector.const_expressions.is_empty() {
+            return Vec::new();
+        }
+        if collector.visited_types.len() > 1 {
+            collector
+                .visited_types
+                .sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        }
+        if collector.visited_expressions.len() > 1 {
+            collector
+                .visited_expressions
+                .sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        }
+    }
+    let selected = selected.as_ref();
     let mut found = Vec::new();
     let mut array_arguments = Vec::new();
     let mut generic_arguments = Vec::new();
-    let expression = |argument: &TypeReferenceHandle| match program
-        .type_reference_table
-        .type_reference(*argument)
-    {
-        TypeReferenceNode::ConstExpression(expression) => Some(*expression),
-        _ => None,
+    let expression = |argument: &TypeReferenceHandle| {
+        if let Some(collector) = selected
+            && !collector.const_expressions.contains(argument)
+        {
+            return None;
+        }
+        match program.type_reference_table.type_reference(*argument) {
+            TypeReferenceNode::ConstExpression(expression) => Some(*expression),
+            _ => None,
+        }
     };
     let has_expression = |arguments: &[TypeReferenceHandle]| {
         arguments
@@ -498,66 +652,86 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
                 }
             }
         };
-    for (_, node) in program.type_reference_table.type_reference_rows() {
-        match node {
-            TypeReferenceNode::FixedArray {
-                length: FixedArrayLength::Expression(argument),
-                ..
-            } => {
-                if let Some(expression) = expression(argument) {
-                    array_arguments.push((*argument, expression));
-                }
+    let mut visit_type_node = |node: &TypeReferenceNode| match node {
+        TypeReferenceNode::FixedArray {
+            length: FixedArrayLength::Expression(argument),
+            ..
+        } => {
+            if let Some(expression) = expression(argument) {
+                array_arguments.push((*argument, expression));
             }
-            TypeReferenceNode::Generic {
-                base_symbol,
-                arguments,
-                ..
-            } => {
-                let arguments = program
-                    .type_reference_table
-                    .type_reference_handles(*arguments);
-                if has_expression(arguments)
-                    && program.symbols.symbols().nodes().is_valid(*base_symbol)
+        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            ..
+        } => {
+            let arguments = program
+                .type_reference_table
+                .type_reference_handles(*arguments);
+            if has_expression(arguments) && program.symbols.symbols().nodes().is_valid(*base_symbol)
+            {
+                let builtin = program.integer_family_parameter(*base_symbol);
+                let parameters = match builtin.as_ref() {
+                    Some(parameter) => arena::RootRows::from_slice(std::slice::from_ref(parameter)),
+                    None => program.declaration_type_parameters(*base_symbol),
+                };
+                collect_with_extra(*base_symbol, parameters, arguments, &[]);
+            }
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            for constraint in program.type_reference_table.constraints(*constraints) {
+                if let crate::source_state::types::TypeConstraintNode::Domain(domain) = constraint
+                    && domain.subject
+                        == crate::source_state::types::DomainConstraintSubject::Declared
+                    && has_expression(&domain.arguments)
+                    && let Some(definition) = program.domain_definition(domain.symbol)
                 {
-                    let builtin = program.integer_family_parameter(*base_symbol);
-                    let parameters = match builtin.as_ref() {
-                        Some(parameter) => {
-                            arena::RootRows::from_slice(std::slice::from_ref(parameter))
-                        }
-                        None => program.declaration_type_parameters(*base_symbol),
-                    };
-                    collect_with_extra(*base_symbol, parameters, arguments, &[]);
-                }
-            }
-            TypeReferenceNode::Constrained {
-                base_type,
-                constraints,
-            } => {
-                for constraint in program.type_reference_table.constraints(*constraints) {
-                    if let crate::source_state::types::TypeConstraintNode::Domain(domain) =
-                        constraint
-                        && domain.subject
-                            == crate::source_state::types::DomainConstraintSubject::Declared
-                        && has_expression(&domain.arguments)
-                        && let Some(definition) = program.domain_definition(domain.symbol)
+                    let all_params = program.domain_type_parameters(definition);
+                    let index_params =
+                        crate::source_state::domain::index_parameters(program, definition);
+                    let extra_buf;
+                    let extra: &[(SymbolHandle, CarrierBinding)] = if all_params.len()
+                        == index_params.len() + 1
                     {
-                        let all_params = program.domain_type_parameters(definition);
-                        let index_params =
-                            crate::source_state::domain::index_parameters(program, definition);
-                        let extra_buf;
-                        let extra: &[(SymbolHandle, CarrierBinding)] =
-                            if all_params.len() == index_params.len() + 1 {
-                                extra_buf =
-                                    [(all_params[0].symbol, CarrierBinding::TypeRef(*base_type))];
-                                &extra_buf[..]
-                            } else {
-                                &[]
-                            };
-                        collect_with_extra(domain.symbol, index_params, &domain.arguments, extra);
-                    }
+                        extra_buf = [(all_params[0].symbol, CarrierBinding::TypeRef(*base_type))];
+                        &extra_buf[..]
+                    } else {
+                        &[]
+                    };
+                    collect_with_extra(domain.symbol, index_params, &domain.arguments, extra);
                 }
             }
-            _ => {}
+        }
+        _ => {}
+    };
+    if let Some(collector) = selected {
+        for &handle in &collector.visited_types {
+            visit_type_node(program.type_reference_table.type_reference(handle));
+        }
+    } else {
+        for (_, node) in program.type_reference_table.type_reference_rows() {
+            visit_type_node(node);
+        }
+    }
+    drop(visit_type_node);
+    if let Some(collector) = selected {
+        for &(declaration, arguments) in &collector.alias_applications {
+            let arguments = program
+                .type_reference_table
+                .type_reference_handles(arguments);
+            if has_expression(arguments) && program.symbols.symbols().nodes().is_valid(declaration)
+            {
+                let builtin = program.integer_family_parameter(declaration);
+                let parameters = match builtin.as_ref() {
+                    Some(parameter) => arena::RootRows::from_slice(std::slice::from_ref(parameter)),
+                    None => program.declaration_type_parameters(declaration),
+                };
+                collect_with_extra(declaration, parameters, arguments, &[]);
+            }
         }
     }
     // A conformance or an inherited requirement owns its argument list
@@ -575,6 +749,11 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
         }
     };
     for implementation in program.conformances() {
+        if demanded.is_some_and(|selection| {
+            !selection.contains(program.refusal_declaration(implementation.symbol))
+        }) {
+            continue;
+        }
         trait_arguments(
             implementation.trait_symbol,
             program
@@ -583,6 +762,11 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
         );
     }
     for declaration in program.traits() {
+        if demanded.is_some_and(|selection| {
+            !selection.contains(program.refusal_declaration(declaration.symbol))
+        }) {
+            continue;
+        }
         for parent in declaration
             .refines
             .iter()
@@ -597,6 +781,11 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
         }
     }
     for machine in program.machines() {
+        if demanded.is_some_and(|selection| {
+            !selection.contains(program.refusal_declaration(machine.symbol))
+        }) {
+            continue;
+        }
         for edge in program.machine_trait_conformances(machine) {
             trait_arguments(
                 edge.symbol,
@@ -630,24 +819,35 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
     type Application<'a> = (SymbolHandle, &'a [StaticMachineArgument]);
     fn visit_static_arg<'a>(
         program: &'a TypedTrees,
+        selected: Option<&DemandedConstCollector<'_>>,
         current: &'a StaticMachineArgument,
         queue: &mut Vec<Application<'a>>,
     ) {
         if let Some(application) = &current.application {
-            visit_application(program, current.symbol, &application.arguments, queue);
+            visit_application(
+                program,
+                selected,
+                current.symbol,
+                &application.arguments,
+                queue,
+            );
             if let Some(member) = program.expression_table.static_member(application.member) {
-                visit_static_arg(program, member, queue);
+                visit_static_arg(program, selected, member, queue);
             }
         }
     }
     fn visit_application<'a>(
         program: &'a TypedTrees,
+        selected: Option<&DemandedConstCollector<'_>>,
         declaration: SymbolHandle,
         args: &'a [StaticMachineArgument],
         queue: &mut Vec<Application<'a>>,
     ) {
         if args.iter().any(|arg| {
             arg.type_reference.is_valid()
+                && selected.is_none_or(|collector| {
+                    collector.const_expressions.contains(&arg.type_reference)
+                })
                 && matches!(
                     program
                         .type_reference_table
@@ -658,7 +858,7 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             queue.push((declaration, args));
         }
         for arg in args {
-            visit_static_arg(program, arg, queue);
+            visit_static_arg(program, selected, arg, queue);
         }
     }
     let mut pending_static_apps = Vec::new();
@@ -670,6 +870,7 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
         };
         visit_application(
             program,
+            selected,
             declaration,
             program
                 .expression_table
@@ -677,7 +878,8 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             &mut pending_static_apps,
         );
     }
-    for (handle, node) in program.expression_table.expression_entries() {
+    let mut visit_expression_entry = |handle: ExpressionHandle| {
+        let node = program.expression_table.expression(handle);
         match node {
             crate::source_state::expression::ExpressionNode::Call(call)
                 if !call.machine_arguments.is_empty()
@@ -687,6 +889,7 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             {
                 visit_application(
                     program,
+                    selected,
                     call.target_symbol,
                     &call.machine_arguments,
                     &mut pending_static_apps,
@@ -695,15 +898,15 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             crate::source_state::expression::ExpressionNode::Name(path)
                 if path.static_application.is_valid() =>
             {
-                if let Some(selected) = program
+                if let Some(selected_member) = program
                     .expression_table
                     .static_member(path.static_application)
                 {
-                    visit_static_arg(program, selected, &mut pending_static_apps);
+                    visit_static_arg(program, selected, selected_member, &mut pending_static_apps);
                 }
             }
             crate::source_state::expression::ExpressionNode::MachineValue(value) => {
-                visit_static_arg(program, &value.selected, &mut pending_static_apps);
+                visit_static_arg(program, selected, &value.selected, &mut pending_static_apps);
             }
             crate::source_state::expression::ExpressionNode::Cast(cast) => {
                 let mut collect_domain = |symbol, identity, argument_span| {
@@ -762,7 +965,17 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             }
             _ => {}
         }
+    };
+    if let Some(collector) = selected {
+        for &handle in &collector.visited_expressions {
+            visit_expression_entry(handle);
+        }
+    } else {
+        for (handle, _) in program.expression_table.expression_entries() {
+            visit_expression_entry(handle);
+        }
     }
+    drop(visit_expression_entry);
     for (declaration, static_args) in pending_static_apps {
         let Some(parameters) = callable_parameters(program, declaration) else {
             continue;
@@ -961,7 +1174,7 @@ impl<'input> Arguments<'input> {
         demanded: &DeclarationSelection,
         providers: crate::compile_time_invocations::ConstantProviderInputs<'input>,
     ) -> Self {
-        let found = pending(program);
+        let found = pending(program, Some(demanded));
         if found.is_empty() {
             return Self {
                 providers,
