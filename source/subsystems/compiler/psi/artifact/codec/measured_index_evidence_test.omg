@@ -1,0 +1,137 @@
+use canonical_publish.omg as publish;
+use codec_test.omg as fixtures;
+use integer_evidence.omg as integer;
+use measured_index_evidence.omg as measured;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/integer_types.omg as integers;
+use {psi_artifact_wire}/callable_and_contract_catalog.omg as contracts;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_semantics_structural_projections}/primitive_place.omg as place;
+use {psi_semantics_structural_projections}/static_path.omg as path;
+
+public trait MeasuredIndexTests {
+    machine run(
+        buffers: @mutable |fixtures|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine goal(
+    field: u64
+) -> |place|::MeasuredIndexGoal {
+    let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
+    let segments: [|path|::PathSegment; 2] = [
+        |path|::PathSegment { kind: |path|::SP_SEG_FIELD, a: 99, .. },
+        |path|::PathSegment { kind: |path|::SP_SEG_RUNTIME_INDEX, a: 4294967301, b: 17 }
+    ];
+    let operations: [|place|::LengthOperation; 1] = [|place|::LengthOperation { operand: |place|::LengthOperand::ByteField { field: 8 }, place: 1, path: |path|::PathSpan { start: 0, len: 0 }, result: 4294967302, result_type: count }];
+    |place|::measured_index_goal(@operations[..], @segments[..], 1, |path|::PathSpan { start: 0, len: 2 }, field, count)
+}
+
+machine read_value(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    id: u64
+)
+    crashes? Trap
+{
+    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 1);
+    |fixtures|::require_ok(|wire|::read_id(reader, bytes).value == id);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == |places|::SCALAR_INTEGER);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == |places|::INT_WIRE_UNSIGNED);
+    |fixtures|::require_ok(|wire|::read_u16(reader, bytes).value == 64);
+}
+
+machine read_goal(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+)
+    crashes? Trap
+{
+    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 5);
+    read_value(reader, bytes, 4294967301);
+    read_value(reader, bytes, 4294967302);
+}
+
+machine round_trip(
+    input: @|publish|::CanonicalPublishInput,
+    expected_assumptions: u64,
+    expected_axioms: u64
+)
+    crashes? Trap
+{
+    |fixtures|::require_ok(input.evidence_seal_count == 1);
+    let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
+    |fixtures|::require_ok(seal.machine_id == 9 && seal.obligation_id == 17 && seal.payload_offset == 0);
+    let size: u64 = input.evidence_payload_len;
+    |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
+    let bytes: @[u8] = @input.evidence_payload_bytes[..size];
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    read_goal(@mutable reader, bytes);
+    let width: u64 = reader.offset;
+    reader.offset = 0;
+    |fixtures|::require_ok(|contracts|::decode_proposition_stream(@mutable reader, bytes) == |codec|::CODEC_OK && reader.offset == width);
+    let assumptions: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+    let axioms: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+    |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == expected_assumptions);
+    |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == expected_axioms);
+    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes) == |codec|::CODEC_OK && reader.offset == size);
+    // The final node concludes the same goal from children 2 and 3.
+    |fixtures|::require_ok(size >= 9 && width <= size - 9);
+    reader.offset = size - 9 - width;
+    |fixtures|::require_ok(|wire|::read_u8(@mutable reader, bytes).value == 21);
+    read_goal(@mutable reader, bytes);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 2);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 3 && reader.offset == size);
+}
+
+public machine test_live_length_not_literal_extent(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies MeasuredIndexTests::run
+    crashes? Trap
+{
+    let length: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 4, hi_mag: 18446744073709551615, .. };
+    let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
+    let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|measured|::push(@mutable buffers.input, 9, goal(8), literal, length));
+    round_trip(@buffers.input, 1, 1);
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|measured|::push(@mutable buffers.input, 9, goal(8), bounded, length));
+    round_trip(@buffers.input, 2, 0);
+}
+
+public machine test_refuse_missing_measurement_or_unproved_separation(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies MeasuredIndexTests::run
+    crashes? Trap
+{
+    let length: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 4, hi_mag: 9, .. };
+    let unknown: |integer|::OperandFact = |publish|::operand_fact_unknown();
+    mutable index: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(!|measured|::push(@mutable buffers.input, 9, goal(7), index, length));
+    |fixtures|::require_ok(!|measured|::push(@mutable buffers.input, 9, goal(8), index, unknown));
+    |fixtures|::require_ok(!|measured|::push(@mutable buffers.input, 9, goal(8), unknown, length));
+    |fixtures|::require_ok(!|measured|::push(
+        @mutable buffers.input,
+        9,
+        |place|::MeasuredIndexGoal::LessThan { obligation: 17, index: 5, length: 5 },
+        index,
+        length
+    ));
+    index.hi_mag = 4;
+    |fixtures|::require_ok(!|measured|::push(@mutable buffers.input, 9, goal(8), index, length));
+    index.hi_mag = 3;
+    index.lo_mag = 5;
+    |fixtures|::require_ok(!|measured|::push(@mutable buffers.input, 9, goal(8), index, length));
+    index.lo_neg = 1;
+    |fixtures|::require_ok(!|measured|::push(@mutable buffers.input, 9, goal(8), index, length));
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
+}

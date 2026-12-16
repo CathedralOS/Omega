@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use codec_test.omg as ctest;
+use measured_index_evidence_test.omg as measured;
 use module_inspection_test.omg as mitest;
 use module_psi_report_test.omg as mrtest;
 
@@ -8,6 +9,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_artifact_codec" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/scalars/proof-bearing-scalar" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/structural/structural-projections" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../identities/applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
@@ -30,6 +32,7 @@ machine build(
     _ = builder.tests.group::<|ctest|::CodecTests::run, |ctest|::with_codec_bufs>();
     _ = builder.tests.group::<|ctest|::PublishTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|ctest|::CanonicalPublishSealTests::run, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|measured|::MeasuredIndexTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|mitest|::ModuleInspectionTests::run, |mitest|::with_module_inspection_bufs>();
     _ = builder.tests.group::<|mrtest|::ModuleReportTests::run, |mrtest|::with_module_report_bufs>();
 }
