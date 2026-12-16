@@ -2160,3 +2160,178 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
+
+public machine test_boundary_generic_call_and_const_value_spec_args()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let btrait_name: u32 = |rside|::intern_name(@mutable resolved.names, "BoundedValue");
+    let bound_name: u32 = |rside|::intern_name(@mutable resolved.names, "bound");
+    let fwd_name: u32 = |rside|::intern_name(@mutable resolved.names, "forward");
+    let cap_name: u32 = |rside|::intern_name(@mutable resolved.names, "Cap");
+    let max_name: u32 = |rside|::intern_name(@mutable resolved.names, "Maximum");
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+
+    let btrait_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, btrait_name, true, 0u32, 0u64, 12u64);
+    let bound_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, btrait_sym, bound_name, true, 0u32, 13u64, 18u64);
+    let cap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, bound_sym, cap_name, false, 0u32, 19u64, 22u64);
+    let fwd_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fwd_name, true, 1u32, 23u64, 30u64);
+    let max_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, fwd_sym, max_name, false, 1u32, 31u64, 38u64);
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 2u32, 39u64, 43u64);
+    require_ok(cap_sym != 0u32 && max_sym != 0u32);
+
+    match btrait_sym > 0u32 && (btrait_sym as u64) <= resolved.symbol_is_boundary_trait.length && bound_sym > 0u32 && (bound_sym as u64) <= resolved.type_parameters.length
+            && fwd_sym > 0u32 && (fwd_sym as u64) <= resolved.type_parameters.length {
+        false -> require_ok(false),
+        true -> {
+            resolved.symbol_is_boundary_trait[(btrait_sym - 1u32) as u64] = true;
+            resolved.type_parameters[(bound_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.type_parameters[(fwd_sym - 1u32) as u64] = make_span(1u64, 1u64);
+        }
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.type_count = 2u32;
+
+    // Expression 0: callee path (unresolved on callee_slot, resolved on call expr_slot 1)
+    tables.expressions.nodes[0] = make_name_node();
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            target_is_static: true,
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    // Expression 2: `forward::<64>()`
+    tables.expressions.nodes[2] = make_name_node();
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(2u64),
+            target_is_static: true,
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    // Expression 4: `forward::<128>()`
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(2u64),
+            target_is_static: true,
+            machine_arguments: make_span(1u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.count = 5u64;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 64u64,.. }, .. };
+    tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 128u64,.. }, .. };
+    tables.expressions.static_count = 2u32;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(4u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.count = 3u32;
+    tables.statements.handle_count = 3u32;
+
+    // Boundary call expr 1: callee_slot 0 has SYMBOL_NONE, call expr_slot 1 has bound_sym.
+    resolved.expr_syms[0] = |rside|::SYMBOL_NONE;
+    resolved.expr_syms[1] = bound_sym;
+    resolved.expr_syms[2] = fwd_sym;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let nullary_u64_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+    match bound_sym > 0u32 && (bound_sym as u64) <= typed.boundary_owner.length && (bound_sym as u64) <= typed.sym_types.length {
+        false -> require_ok(false),
+        true -> {
+            typed.boundary_owner[(bound_sym - 1u32) as u64] = btrait_sym;
+            typed.sym_types[(bound_sym - 1u32) as u64] = nullary_u64_sig;
+        }
+    };
+    let app_id: u32 = |tside|::retain_boundary_application(@mutable typed, bound_sym, |tside|::TYPE_NONE, 0u32, nullary_u64_sig, 0u64, 0u64);
+    require_ok(app_id != 0u32);
+
+    let bound_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+    let fwd_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+        ..
+    };
+    let main_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 3u64), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+
+    // Positive: boundary generic call binds to CallTarget::Boundary{app_id} even when callee_slot==SYMBOL_NONE,
+    // and forward::<64>() / forward::<128>() record distinct const-value specializations with type_args==0.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, bound_decl, bound_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, fwd_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    match prepared.calls[1].target {
+        |pside|::CallTarget::Boundary { application } -> require_ok(application == app_id),
+        _ -> require_ok(false)
+    };
+    let spec64: u32 = |pside|::machine_spec(prepared.calls[3]);
+    let spec128: u32 = |pside|::machine_spec(prepared.calls[4]);
+    require_ok(spec64 != |pside|::SPEC_NONE && spec128 != |pside|::SPEC_NONE && spec64 != spec128);
+    let slot64: u64 = (spec64 - 1u32) as u64;
+    let slot128: u64 = (spec128 - 1u32) as u64;
+    require_ok(slot64 < |pside|::MAX_SPECS && slot128 < |pside|::MAX_SPECS);
+    let arg64: u64 = prepared.specs.arg_start[slot64] as u64;
+    let arg128: u64 = prepared.specs.arg_start[slot128] as u64;
+    require_ok(arg64 < |pside|::MAX_SPEC_ARGS && arg128 < |pside|::MAX_SPEC_ARGS);
+    require_ok(prepared.specs.type_args[arg64] == |rside|::SYMBOL_NONE && prepared.specs.type_args[arg128] == |rside|::SYMBOL_NONE);
+    let cv64: |pside|::ConstValue = |pside|::argument_const_value(@prepared.specs, arg64);
+    let cv128: |pside|::ConstValue = |pside|::argument_const_value(@prepared.specs, arg128);
+    require_ok(cv64.kind == |pside|::CONST_UINT && cv64.u64_val == 64u64 && cv128.kind == |pside|::CONST_UINT && cv128.u64_val == 128u64);
+
+    // Negative twin 1: boundary generic call with wrong static argument count (0 instead of 1) fails closed.
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            target_is_static: true,
+            machine_arguments: make_span(0u64, 0u64),
+            ..
+        }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, bound_decl, bound_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, fwd_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    // Negative twin 2: boundary call with missing boundary application fails closed with UNRESOLVED_CALL_TARGET.
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            target_is_static: true,
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    typed.boundary_count = 0u64;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, bound_decl, bound_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, fwd_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
