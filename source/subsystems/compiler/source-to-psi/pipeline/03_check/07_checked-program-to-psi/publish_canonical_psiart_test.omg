@@ -3466,6 +3466,7 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
     program.insts[3].type_id = locator;
     program.insts[4] = |lowered_ir|::LoweredInst {
         op: |lowered_ir|::OP_BOUNDARY_CALL,
+        implicit_discard: false,
         selection: 1,
         arg_a: commit,
         arg_b: 1,
