@@ -1712,46 +1712,116 @@ machine check_overload(
         i: u64
     )
         requires i <= slot && slot < |rside|::MAX_SYMBOLS
-        terminates by slot - i
     {
         let span: |rel|::SyntaxSpan = resolved.machine_name_spans[slot].span;
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
+        let group_u64: u64 = item.group as u64;
         transition {
             identity == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span.start, span.end, 0, 0),
-            i == slot -> {},
-            !|rside|::resolved_overload_member(resolved, i, item.group) -> scan(resolved, parameters, slot, identity, typed, i + 1),
-            _ -> {
-                let prior: u32 = get_sym_type(typed, (i + 1) as u32);
-                let prior_id: u32 = parameter_identity(prior, typed);
-                let count: u64 = |tside|::type_data_b(@typed.pool, identity) as u64;
-                let entries: [|call_select|::OverloadGroupEntry; 2] = [
-                    |call_select|::OverloadGroupEntry {
-                        bucket_key: item.group,
-                        ordinal: i as u32,
-                        callable_identity: prior_id
-                    },
-                    |call_select|::OverloadGroupEntry {
-                        bucket_key: item.group,
-                        ordinal: slot as u32,
-                        callable_identity: identity
-                    }
-                ];
-                let collision: |call_select|::DuplicateOverloadResult = |call_select|::check_duplicate_result_overloads(@entries[..]);
+            i == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 -> {
+                let parent: u32 = resolved.symbol_parent[group_u64 - 1];
+                let name: u32 = resolved.symbol_name[group_u64 - 1];
+                scan_chain(resolved, parameters, slot, identity, typed, |rside|::first_parent_name_symbol(resolved, parent, name), slot)
+            },
+            _ -> scan_linear(resolved, parameters, slot, identity, typed, i)
+        }
+    }
+
+    machine check_prior(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        slot: u64,
+        identity: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        i: u64
+    ) -> bool
+        requires i < slot && slot < |rside|::MAX_SYMBOLS
+    {
+        let span: |rel|::SyntaxSpan = resolved.machine_name_spans[slot].span;
+        let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
+        let prior: u32 = get_sym_type(typed, (i + 1) as u32);
+        let prior_id: u32 = parameter_identity(prior, typed);
+        let count: u64 = |tside|::type_data_b(@typed.pool, identity) as u64;
+        let entries: [|call_select|::OverloadGroupEntry; 2] = [
+            |call_select|::OverloadGroupEntry {
+                bucket_key: item.group,
+                ordinal: i as u32,
+                callable_identity: prior_id
+            },
+            |call_select|::OverloadGroupEntry {
+                bucket_key: item.group,
+                ordinal: slot as u32,
+                callable_identity: identity
+            }
+        ];
+        let collision: |call_select|::DuplicateOverloadResult = |call_select|::check_duplicate_result_overloads(@entries[..]);
+        transition {
+            prior == |tside|::TYPE_NONE || prior_id == |tside|::TYPE_NONE -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                false
+            },
+            collision.found && same_modifiers(parameters, resolved.machine_overloads[i].parameters, item.parameters, count, 0) -> {
+                |tside|::record_refusal(
+                    typed,
+                    |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                    span.start,
+                    span.end,
+                    collision.callable_identity,
+                    collision.earliest_ordinal
+                );
+                false
+            },
+            _ -> true
+        }
+    }
+
+    machine scan_chain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        slot: u64,
+        identity: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        symbol: u32,
+        remaining: u64
+    )
+        requires slot < |rside|::MAX_SYMBOLS
+        terminates by remaining
+    {
+        let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
+        transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
+            true -> {},
+            false -> {
+                let i: u64 = (symbol - 1u32) as u64;
+                let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
                 transition {
-                    prior == |tside|::TYPE_NONE || prior_id == |tside|::TYPE_NONE ->
-                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
-                    collision.found && same_modifiers(parameters, resolved.machine_overloads[i].parameters, item.parameters, count, 0) ->
-                        |tside|::record_refusal(
-                            typed,
-                            |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
-                            span.start,
-                            span.end,
-                            collision.callable_identity,
-                            collision.earliest_ordinal
-                        ),
-                    _ -> scan(resolved, parameters, slot, identity, typed, i + 1)
+                    i >= slot -> {},
+                    !|rside|::resolved_overload_member(resolved, i, item.group) ->
+                        scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
+                    check_prior(resolved, parameters, slot, identity, typed, i) ->
+                        scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
+                    _ -> {}
                 }
             }
+        }
+    }
+
+    machine scan_linear(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        slot: u64,
+        identity: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        i: u64
+    )
+        requires i <= slot && slot < |rside|::MAX_SYMBOLS
+        terminates by slot - i
+    {
+        let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
+        transition {
+            i == slot -> {},
+            !|rside|::resolved_overload_member(resolved, i, item.group) -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
+            check_prior(resolved, parameters, slot, identity, typed, i) -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
+            _ -> {}
         }
     }
 

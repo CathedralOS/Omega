@@ -2055,6 +2055,62 @@ machine request_body(
         slot: u64
     )
         requires slot <= MAX_SYMBOLS
+    {
+        let owner_u64: u64 = owner as u64;
+        transition slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[owner_u64 - 1] != 0u32 {
+            true -> {
+                let parent: u32 = resolved.symbol_parent[owner_u64 - 1];
+                let name: u32 = resolved.symbol_name[owner_u64 - 1];
+                let first_sym: u32 = |rside|::first_parent_name_symbol(resolved, parent, name);
+                group_chain(resolved, owner, public_only, demand, first_sym, MAX_SYMBOLS)
+            },
+            false -> group_scan(resolved, owner, public_only, demand, slot)
+        }
+    }
+
+    machine group_chain(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        public_only: bool,
+        demand: BodyDemand,
+        symbol: u32,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition symbol == SYMBOL_NONE || remaining == 0 {
+            true -> {},
+            false -> {
+                let slot: u64 = (symbol - 1) as u64;
+                let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
+                match slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+                    true -> {
+                        let header: |rside|::MachineOverload = resolved.machine_overloads[slot];
+                        let applicable: bool = match demand {
+                            BodyDemand::Reference -> true,
+                            BodyDemand::Callee -> true,
+                            BodyDemand::Call { count } -> header.parameter_count == count
+                        };
+                        match header.group == owner && applicable && (!public_only || resolved.symbol_is_public[slot]) {
+                            true -> request(resolved, slot, demand),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                group_chain(resolved, owner, public_only, demand, next_sym, remaining - 1)
+            }
+        }
+    }
+
+    machine group_scan(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        public_only: bool,
+        demand: BodyDemand,
+        slot: u64
+    )
+        requires slot <= MAX_SYMBOLS
         terminates by MAX_SYMBOLS - slot
     {
         transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
@@ -2070,7 +2126,7 @@ machine request_body(
                     true -> request(resolved, slot, demand),
                     false -> {}
                 };
-                group(resolved, owner, public_only, demand, slot + 1)
+                group_scan(resolved, owner, public_only, demand, slot + 1)
             }
         }
     }
