@@ -2194,3 +2194,119 @@ fn types_accessor_layout_storage_and_reflect_parameter_and_refuses_mismatch() {
         typed_invalid.refusals()
     );
 }
+
+#[test]
+fn enforces_positional_implementation_binder_and_nominal_callback_satisfies_contracts() {
+    // 1. Positional implementation binder: positive (`Seven satisfies Reading`) passes,
+    //    negative (`Other satisfies Loose`, not `Reading`) fails closed with `ContractMismatch`.
+    let binder_valid = "
+        trait Reading { machine floor() -> u64; }
+        Seven satisfies Reading { machine floor() -> u64 { 7u64 } }
+        trait Carrier<Mark, const Reader: Reading, Tag> {
+            machine floor() -> u64 { Reading::floor::<Reader>() }
+        }
+        Chosen satisfies Carrier<u64, Seven, i32> {}
+        machine main() -> u64 { Chosen::floor() }
+    ";
+    let typed_binder_valid = parse_resolve_and_type(binder_valid);
+    assert!(
+        typed_binder_valid.is_ok(),
+        "valid positional implementation binder must pass Stage 03, got stage02={:?}, stage03={:?}",
+        typed_binder_valid.resolved.refusals(),
+        typed_binder_valid.refusals()
+    );
+
+    let binder_invalid = "
+        trait Reading { machine floor() -> u64; }
+        trait Loose { machine floor() -> u64; }
+        Other satisfies Loose { machine floor() -> u64 { 6u64 } }
+        trait Carrier<Mark, const Reader: Reading, Tag> {
+            machine floor() -> u64 { Reading::floor::<Reader>() }
+        }
+        Chosen satisfies Carrier<u64, Other, i32> {}
+        machine main() -> u64 { Chosen::floor() }
+    ";
+    let typed_binder_invalid = parse_resolve_and_type(binder_invalid);
+    assert!(
+        typed_binder_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "mismatched positional implementation binder must refuse with ContractMismatch, got stage02={:?}, stage03={:?}",
+        typed_binder_invalid.resolved.refusals(),
+        typed_binder_invalid.refusals()
+    );
+
+    // 2. Nominal callback `satisfies`: positive (`bump satisfies StepContract::step`) passes,
+    //    negative (`noise` without `satisfies`) fails closed with `ContractMismatch`.
+    let callback_valid = "
+        trait StepContract { machine step(value: u64) -> u64; }
+        machine bump(value: u64) -> u64 satisfies StepContract::step { value }
+        machine walk<const Step: StepContract::step>(value: u64) -> u64 { Step(value) }
+        machine main() -> u64 { walk::<bump>(35u64) }
+    ";
+    let typed_callback_valid = parse_resolve_and_type(callback_valid);
+    assert!(
+        typed_callback_valid.is_ok(),
+        "nominal callback satisfying StepContract::step must pass Stage 03, got stage02={:?}, stage03={:?}",
+        typed_callback_valid.resolved.refusals(),
+        typed_callback_valid.refusals()
+    );
+
+    let callback_invalid = "
+        trait StepContract { machine step(value: u64) -> u64; }
+        machine noise(value: u64) -> u64 { value }
+        machine walk<const Step: StepContract::step>(value: u64) -> u64 { Step(value) }
+        machine main() -> u64 { walk::<noise>(35u64) }
+    ";
+    let typed_callback_invalid = parse_resolve_and_type(callback_invalid);
+    assert!(
+        typed_callback_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "nominal callback lacking satisfies clause must refuse with ContractMismatch, got stage02={:?}, stage03={:?}",
+        typed_callback_invalid.resolved.refusals(),
+        typed_callback_invalid.refusals()
+    );
+}
+
+#[test]
+fn types_forward_declared_trait_conformance_and_refuses_signature_mismatch() {
+    let valid = "
+        data Plan { count: u64; }
+        IssuedBy satisfies Policy {
+            machine plan(x: u64) -> Plan { Plan { count: x } }
+        }
+        trait Policy {
+            machine plan(x: u64) -> Plan;
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "conformance before forward-declared trait in the same file must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    let invalid = "
+        data Plan { count: u64; }
+        IssuedBy satisfies Policy {
+            machine plan(x: u64) -> bool { true }
+        }
+        trait Policy {
+            machine plan(x: u64) -> Plan;
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "wrong return type on forward-declared trait conformance must refuse with ContractMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
