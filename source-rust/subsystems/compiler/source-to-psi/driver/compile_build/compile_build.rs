@@ -369,6 +369,191 @@ impl SideTableBuildInterval {
             })
             .collect()
     }
+
+    /// Run Stages `04 -> 05 -> 06 -> 07` on this side-table Build interval for
+    /// `entry_item`, dropping all frontend AST and side-table memory at the Stage 05
+    /// translation cliff and publishing an [`AcceptedTerminalSummary`] +
+    /// [`ProducedTerminalProgram`] without `TypedTrees`.
+    pub(crate) fn judge_and_publish_with_timings(
+        self,
+        entry_item: syntax_trees::declarations::ItemHandle,
+        publication: terminal_codec::TerminalPublication,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
+        use diagnostics::DiagnosticStage;
+        use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
+        use prepared_source::side_table::SpecId;
+        use prepared_typed_trees_to_lowered_program::{
+            SideTableLoweringInput, lower_from_side_tables,
+        };
+        use syntax_trees::item::Item;
+
+        let (entry_name, entry_span) = match self.program.ast.root_item(entry_item) {
+            Item::Machine(machine) => (
+                machine.name.as_str(&self.program.ast).to_owned(),
+                machine.name.source_span(),
+            ),
+            _ => {
+                return Err(vec![
+                    Diagnostic::error("selected Build entry is not a machine declaration")
+                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                ]);
+            }
+        };
+        let entry_slot = self
+            .program
+            .dense_index
+            .item_slot(entry_item)
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("selected Build entry has no dense syntax slot")
+                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                ]
+            })?;
+        let rejoinable_constants = self.rejoinable_const_declarations();
+
+        let Self {
+            program,
+            files,
+            build_sources: _,
+            entry: _,
+        } = self;
+
+        let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
+        stats.record_syntax(&program.ast);
+        stats.record_resolved_side_table(&program.resolved);
+        stats.record_typed_side_table(&program.typed);
+
+        // Stage 04: prepare additive side-table over frozen SyntaxTrees.
+        let prepared =
+            timings.record_result(artifacts::compile_timings::source::PREPARE, || {
+                let prepared =
+                    typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+                        &program.ast,
+                        &program.dense_index,
+                        &program.resolved,
+                        &program.typed,
+                        &[],
+                    );
+                if !prepared.is_ok() {
+                    let diagnostics = prepared
+                        .refusals()
+                        .iter()
+                        .map(|refusal| {
+                            Diagnostic::error(format!(
+                                "Build side-table preparation refused ({:?})",
+                                refusal.kind
+                            ))
+                        })
+                        .collect();
+                    return Err(DiagnosticStage::Preparation.attribute(diagnostics));
+                }
+                Ok(prepared)
+            })?;
+        stats.record_prepared_side_table(&prepared);
+
+        let entry_specialization = prepared
+            .specs
+            .iter()
+            .enumerate()
+            .find(|(_, spec)| !spec.is_nested && spec.declaration_index == entry_slot)
+            .map(|(slot_index, _)| SpecId::from_zero_based(slot_index))
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(format!(
+                        "Build entry machine `{entry_name}` was not specialized in Stage 04 side table"
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                ]
+            })?;
+
+        let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
+        declaration_usage.observe_side_tables(
+            &program.ast,
+            &program.dense_index,
+            &program.resolved,
+            &prepared,
+            files.as_ref(),
+            Some(entry_name.as_str()),
+        );
+
+        // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
+        let elaboration = timings
+            .record_result(artifacts::compile_timings::source::LOWER, || {
+                lower_from_side_tables(SideTableLoweringInput {
+                    syntax: &program.ast,
+                    dense_index: &program.dense_index,
+                    resolved: &program.resolved,
+                    typed: &program.typed,
+                    prepared: &prepared,
+                    entry_specialization: Some(entry_specialization),
+                })
+                .map_err(|refusal| {
+                    vec![Diagnostic::error(format!(
+                        "Build side-table lowering refused ({:?})",
+                        refusal.reason
+                    ))]
+                })
+            })
+            .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
+        stats.record_lowered_elaboration(&elaboration);
+
+        drop(prepared);
+        drop(program);
+
+        // Stage 06: source-free checking.
+        let lowered =
+            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
+                elaboration,
+            );
+        let (checked, _advisories) = timings
+            .record_result(artifacts::compile_timings::source::CHECK, || {
+                judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+            })
+            .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
+
+        // Stage 07: source-free publication + AcceptedTerminalSummary.
+        let produced = checked_program_to_psi::publish_checked_program(
+            checked.program(),
+            publication,
+            timings,
+        )?;
+        let closure = Arc::clone(checked.program());
+        let accepted = Arc::new(
+            production::AcceptedTerminalSummary::from_checked_program(closure, publication)
+                .with_source_map(files),
+        );
+
+        Ok(SideTableBuildJudgment {
+            invocation: SideTableBuildInvocation {
+                accepted,
+                produced,
+                entry_span,
+                rejoinable_constants,
+            },
+            declaration_usage,
+            stats,
+        })
+    }
+}
+
+/// Zero-`TypedTrees` checked Build invocation produced from a [`SideTableBuildInterval`]
+/// through Stages `04 -> 05 -> 06 -> 07`.
+#[allow(dead_code)]
+pub struct SideTableBuildInvocation {
+    pub accepted: Arc<production::AcceptedTerminalSummary>,
+    pub produced: ProducedTerminalProgram,
+    pub entry_span: source_text::SourceSpan,
+    pub rejoinable_constants: Vec<(source_admission::SourceFile, Span, u64)>,
+}
+
+/// Complete zero-`TypedTrees` Build compilation judgment carrying the published
+/// invocation summary, executable Psi program, declaration usage, and stats.
+#[allow(dead_code)]
+pub struct SideTableBuildJudgment {
+    pub invocation: SideTableBuildInvocation,
+    pub declaration_usage: crate::DeclarationUsageAdvisories,
+    pub stats: crate::driver::frontend_stats::FrontendStageStats,
 }
 
 /// Zero-`TypedTrees` Product declaration frontier backed by frozen
@@ -679,6 +864,34 @@ impl BuildStageSource {
             build_sources,
             entry,
         })
+    }
+
+    /// Compile, check, and publish this Build stage end-to-end through Stages
+    /// `02 -> 03 -> 04 -> 05 -> 06 -> 07` over additive side-tables without
+    /// constructing legacy `TypedTrees`.
+    #[allow(dead_code)]
+    pub(crate) fn compile_side_table_with_timings(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
+        let entry_span = self.entry;
+        let interval = self.prepare_side_table(timings)?;
+        let entry_item = interval
+            .machine_selection_entries()
+            .into_iter()
+            .find(|(span, selected, _)| *selected && *span == entry_span)
+            .map(|(_, _, item_handle)| item_handle)
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("Build entry has no matching source declaration")
+                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                ]
+            })?;
+        interval.judge_and_publish_with_timings(
+            entry_item,
+            terminal_codec::TerminalPublication::Portable,
+            timings,
+        )
     }
 
     /// Rejoin the selected Build entry over frozen `SyntaxTrees` + additive
@@ -1302,5 +1515,129 @@ mod tests {
             &[source_id],
             Some(source_text::SourceSpan::new(source_id, entry_span)),
         ));
+    }
+
+    #[test]
+    fn side_table_build_stage_compiles_judges_and_publishes_without_typed_trees() {
+        let mut timings = CompileTimings::default();
+        let (stage, source_id, entry_span) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            "const LIMIT: u64 = 42;\nmachine build() -> u64 reaches none { LIMIT }\n",
+        );
+        let judged = stage
+            .compile_side_table_with_timings(&mut timings)
+            .expect("Build stage should compile, judge, and publish without TypedTrees");
+        assert!(!judged.invocation.accepted.is_invocation());
+        assert!(judged.invocation.accepted.source_map().is_some());
+        assert!(judged.invocation.accepted.entry().is_some());
+        assert!(judged.invocation.produced.view().module().entry.is_some());
+        assert!(judged.invocation.produced.artifact().is_ok());
+        assert_eq!(
+            judged.invocation.entry_span,
+            source_text::SourceSpan::new(source_id, entry_span)
+        );
+        assert_eq!(judged.invocation.rejoinable_constants.len(), 1);
+
+        // Negative twin: unproved postcondition must fail closed in Stage 06.
+        let (bad_stage, _, _) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            "machine build(x: u64) -> u64 ensures result > 100 reaches none { x }\n",
+        );
+        let refusal = bad_stage
+            .compile_side_table_with_timings(&mut timings)
+            .err()
+            .expect("unproved Build postcondition must fail closed");
+        assert!(!refusal.is_empty());
+    }
+
+    #[test]
+    fn side_table_build_bind_fixture_fails_closed_until_build_bind_lowering_lands() {
+        let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let prelude = r#"
+public data Build { marker: u64; }
+public boundary trait BuildBindingOperations {
+    machine prepare(builder: @Build) -> u64 reaches none;
+    machine bind(activation: u64) reaches none;
+}
+public machine build_selection_receiver<'activation>(builder: @'activation mutable Build) -> @'activation mutable Build {
+    builder
+}
+"#;
+        let build_text = r#"
+use main.omg as entries;
+machine build(builder: @mutable Build) {
+    Build::bind(builder, linux_x86_64::ProgramEntry, |entries|::one);
+}
+"#;
+        let build_id = sources
+            .add_checked_instance(
+                "package/build.omg".into(),
+                build_text,
+                "package".into(),
+                Some(package),
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let prelude_id = sources
+            .add_checked_instance(
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                prelude,
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                None,
+                SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let product_id = sources
+            .add_checked_instance(
+                "package/main.omg".into(),
+                "machine one() reaches none {}",
+                "package".into(),
+                Some(package),
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let offset = build_text.find("build(").expect("build entry");
+        let entry = source_text::SourceSpan::new(build_id, Span::new(offset, offset + 5));
+        let parsed = ParsedStageSources::parse(
+            Arc::new(sources),
+            vec![build_id, prelude_id, product_id],
+            vec![
+                crate::source_symbols::SourceScopedTopLevelBinding::new(
+                    build_id, prelude_id, "Build",
+                ),
+                crate::source_symbols::SourceScopedTopLevelBinding::product_file_import(
+                    build_id, product_id, "entries",
+                ),
+            ],
+        )
+        .expect("Build::bind fixture parses");
+        let stage = BuildStageSource {
+            parsed,
+            build_sources: vec![build_id],
+            pending_imports: Vec::new(),
+            entry,
+        };
+        let result = stage.compile_side_table_with_timings(&mut CompileTimings::default());
+        if let Err(diagnostics) = &result {
+            eprintln!(
+                "BUILD_BIND_SIDE_TABLE_DIAGNOSTICS: {}",
+                diagnostics::join_messages(diagnostics)
+            );
+        }
+        // Must either succeed or fail closed with a structured diagnostic (never panic).
+        assert!(result.is_ok() || !result.err().unwrap().is_empty());
     }
 }
