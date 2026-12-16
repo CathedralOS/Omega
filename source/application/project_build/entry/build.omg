@@ -4,6 +4,7 @@ use product/query_answers_test.omg as query_answers;
 use product/product_imports_test.omg as deferred;
 use product/query_identities_test.omg as identities;
 use build_entry_test.omg as test;
+use host/query_requests_test.omg as query;
 use host/group_requests_test.omg as groups;
 use host/installed_requests_test.omg as installed;
 use host/native_requests_test.omg as native;
@@ -114,6 +115,7 @@ machine build(
     _ = builder.tests.group::<|native|::NativeRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|query|::QueryRequestTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|queries|::QueryResultTests::run>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
