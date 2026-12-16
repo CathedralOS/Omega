@@ -1312,14 +1312,17 @@ machine read_initializers(
                             reader.offset = pos.offset;
                             let status: u8 = |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source);
                             pos.offset = reader.offset;
-                            status == |err|::CODEC_OK && source.access == |tags|::ACCESS_OWNED && source.path.len == 0 && copy_elements(
-                                locals,
-                                source.place,
-                                first,
-                                values,
-                                index,
-                                width
-                            ) && read_initializers(bytes, pos, locals, first + width, tagged, values, index + width, remaining - 1)
+                            transition status == |err|::CODEC_OK && source.access == |tags|::ACCESS_OWNED && source.path.len == 0 && copy_elements(
+                                    locals,
+                                    source.place,
+                                    first,
+                                    values,
+                                    index,
+                                    width
+                                ) {
+                                true -> read_initializers(bytes, pos, locals, first + width, tagged, values, index + width, remaining - 1),
+                                false -> false
+                            }
                         }
                     }
                 },
@@ -1327,16 +1330,10 @@ machine read_initializers(
                 _ -> {
                     let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                     values[index] = value.value;
-                    value.ok && value.value != 0 && byte_is(bytes, pos, 0) && read_initializers(
-                        bytes,
-                        pos,
-                        locals,
-                        first + 1,
-                        tagged,
-                        values,
-                        index + 1,
-                        remaining - 1
-                    )
+                    transition value.ok && value.value != 0 && byte_is(bytes, pos, 0) {
+                        true -> read_initializers(bytes, pos, locals, first + 1, tagged, values, index + 1, remaining - 1),
+                        false -> false
+                    }
                 }
             }
         }

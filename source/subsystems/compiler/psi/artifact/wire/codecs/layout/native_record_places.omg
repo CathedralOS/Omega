@@ -151,8 +151,12 @@ machine inventory_rows(
         index == records.length -> layout_index == layouts.length,
         selected && records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
             inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-        !selected && index == 0 && records[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR ->
-            scalar_type(bytes, @records[0], false).tag != 0 && inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+        !selected && index == 0 && records[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
+            transition scalar_type(bytes, @records[0], false).tag != 0 {
+                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+                false -> false
+            }
+        },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
             let element: u64 = record_index(records, row.target_type, 0);
