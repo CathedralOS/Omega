@@ -3,6 +3,7 @@
 
 use {backend_calling_conventions}/vocabulary.omg as voc;
 
+public const IA32_APIC_BASE: u32 = 27u32; // 0x0000_001b
 public const IA32_MTRRCAP: u32 = 254u32; // 0x0000_00fe
 public const IA32_MTRR_PHYSBASE0: u32 = 512u32; // 0x0000_0200
 public const IA32_MTRR_PHYSMASK9: u32 = 531u32; // 0x0000_0213
@@ -40,11 +41,12 @@ public data MsrStateEffectsResult [copy] {
     clobbered_state: |voc|::MachineStateSet;
 }
 
-machine is_mtrr_read_selector(
+machine is_read_only_control_selector(
     selector: u32
 ) -> bool {
-    selector == IA32_MTRRCAP || (selector >= IA32_MTRR_PHYSBASE0 && selector <= IA32_MTRR_PHYSMASK9) || selector == IA32_MTRR_FIX64K_00000 || selector == IA32_MTRR_FIX16K_80000
-        || selector == IA32_MTRR_FIX16K_A0000 || (selector >= IA32_MTRR_FIX4K_C0000 && selector <= IA32_MTRR_FIX4K_F8000) || selector == IA32_MTRR_DEF_TYPE
+    selector == IA32_APIC_BASE || selector == IA32_MTRRCAP || (selector >= IA32_MTRR_PHYSBASE0 && selector <= IA32_MTRR_PHYSMASK9) || selector == IA32_MTRR_FIX64K_00000
+        || selector == IA32_MTRR_FIX16K_80000 || selector == IA32_MTRR_FIX16K_A0000 || (selector >= IA32_MTRR_FIX4K_C0000 && selector <= IA32_MTRR_FIX4K_F8000)
+        || selector == IA32_MTRR_DEF_TYPE
 }
 
 public machine x86_64_model_specific_register_state(
@@ -67,7 +69,7 @@ public machine x86_64_model_specific_register_state(
                     },
                 _ -> {
                     transition {
-                        is_ctrl_common || is_mtrr_read_selector(selector) ->
+                        is_ctrl_common || is_read_only_control_selector(selector) ->
                             MsrStateEffectsResult { error: MSR_OK, machine_state: ctrl, clobbered_state: empty },
                         is_seg -> MsrStateEffectsResult { error: MSR_OK, machine_state: seg, clobbered_state: empty },
                         _ -> MsrStateEffectsResult {
