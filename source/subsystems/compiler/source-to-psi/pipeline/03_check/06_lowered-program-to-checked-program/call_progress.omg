@@ -699,8 +699,13 @@ public machine tarjan_scc_csr(
                                 let eslot: u64 = eid - 1u64;
                                 dfs_edge[top] = edge_next[eslot];
                                 let active_edge: bool = filter_kind == EDGE_NONE || edge_kind[eslot] == filter_kind;
-                                let target: u64 = edge_to[eslot];
-                                transition !active_edge || target >= node_count {
+                                // A filtered edge has no successor in this traversal.
+                                // Bound the selected node before indexing every node table.
+                                let target: u64 = match active_edge {
+                                    true -> edge_to[eslot],
+                                    false -> node_count
+                                };
+                                transition target >= node_count {
                                     true ->
                                         tarjan_step(
                                             sp,
