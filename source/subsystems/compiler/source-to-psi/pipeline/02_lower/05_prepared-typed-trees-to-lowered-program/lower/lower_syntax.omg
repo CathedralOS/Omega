@@ -1941,6 +1941,10 @@ machine schedule_tests(
                     push_work_ext(stack, action, subject, empty, edges.on_true, edges.on_false, program);
                 },
                 |rows|::Selector::Variant { subject, head,.. } -> push_work_ext(stack, WORK_BRANCH, subject, head, selected, missed, program),
+                |rows|::Selector::Domain { subject, head, symbol } -> {
+                    push_work_ext(stack, WORK_BRANCH, head, empty, selected, missed, program);
+                    push_work_ext(stack, WORK_MEMBERSHIP, subject, head, symbol, 0u32, program);
+                },
                 |rows|::Selector::Compare { subject, expected } -> {
                     push_work_ext(stack, WORK_BRANCH, subject, expected, selected, missed, program);
                     push_work(stack, WORK_EXPR_EXPAND, expected, 0, program);
