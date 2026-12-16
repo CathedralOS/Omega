@@ -60,6 +60,60 @@ public machine max_u64(
     }
 }
 
+public const LICM_LOAD_PACKED_32: u8 = 1u8;
+public const LICM_LOAD_PACKED_64: u8 = 2u8;
+public const LICM_LOAD_PACKED_128: u8 = 3u8;
+public const LICM_LOAD_PACKED_256: u8 = 4u8;
+
+// Mirrors `licm.rs::packed_vec_load_info` (`#18441`): recognizes 4-, 8-, 16-, and
+// 32-byte invariant vector loads; wider/unknown loads return 0 (fail closed).
+public machine packed_vec_load_width(
+    load_kind: u8
+) -> u32 {
+    match load_kind {
+        1u8 -> 4u32,
+        2u8 -> 8u32,
+        3u8 -> 16u32,
+        4u8 -> 32u32,
+        _ -> 0u32
+    }
+}
+
+// Mirrors `licm.rs::hoist_invariants` `vector_classes` (`#18441`): XMM, YMM, and
+// ZMM views overlap on x86-64, so all live packed values share one pressure budget,
+// including wider temporaries that cannot themselves be hoisted.
+public data SharedVectorClasses [copy] {
+    vec128_class: u32;
+    has_vec256: bool;
+    vec256_class: u32;
+    has_vec512: bool;
+    vec512_class: u32;
+}
+
+public machine is_shared_vector_class(
+    classes: SharedVectorClasses,
+    reg_class: u32
+) -> bool {
+    reg_class == classes.vec128_class || (classes.has_vec256 && reg_class == classes.vec256_class) || (classes.has_vec512 && reg_class == classes.vec512_class)
+}
+
+public machine shared_allocatable_vector_views(
+    views_128: u64,
+    has_vec256: bool,
+    views_256: u64,
+    has_vec512: bool,
+    views_512: u64
+) -> u64 {
+    let m1: u64 = match has_vec256 {
+        true -> min_u64(views_128, views_256),
+        false -> views_128
+    };
+    match has_vec512 {
+        true -> min_u64(m1, views_512),
+        false -> m1
+    }
+}
+
 public machine compute_vec_headroom(
     allocatable_vecs: u64,
     peak_live_vecs: u64
