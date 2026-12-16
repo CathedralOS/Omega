@@ -104,6 +104,7 @@ public const ADMIT_OP_BIT_OR: u8 = 8u8;
 public const ADMIT_OP_BIT_XOR: u8 = 9u8;
 public const ADMIT_OP_SHIFT: u8 = 10u8;
 public const ADMIT_OP_NOT: u8 = 11;
+public const ADMIT_OP_CONST_BOOL: u8 = 12;
 public const ADMIT_OP_COMPARE: u8 = 13u8;
 public const ADMIT_OP_CALL_MACHINE: u8 = 16u8;
 public const ADMIT_OP_CALL_EXTERNAL: u8 = 17u8;
@@ -118,6 +119,12 @@ public const ADMIT_OP_MAX: u8 = 24u8;
 public const ADMIT_OP_TRAPPING_INTEGER: u8 = 25u8;
 // Stage 00 folds the five admitted opcodes into Rust's IntegerArithmetic.
 public const ABSTRACT_OP_INTEGER_ARITHMETIC: u8 = 26u8;
+
+public machine scalar_constant(
+    kind: u8
+) -> bool {
+    kind == ADMIT_OP_CONST_INT || kind == ADMIT_OP_CONST_BOOL
+}
 
 // Conversions retain the source carrier until selection. Only the
 // checked form has a machine-local representability obligation.
@@ -360,8 +367,6 @@ public data AdmittedOpInput [copy] {
     shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
     obligation: u64;
-    scalar_application_kind: u8;
-    carrier_matches_result: bool;
     call_target_id: u64;
     call_arg_count: u64;
     call_arguments: [u64; MAX_ABSTRACT_CALL_ARGS];

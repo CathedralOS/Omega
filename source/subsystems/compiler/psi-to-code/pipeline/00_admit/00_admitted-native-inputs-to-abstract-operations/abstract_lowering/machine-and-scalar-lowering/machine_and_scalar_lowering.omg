@@ -1,8 +1,7 @@
 // 1:1 Omega port of `00_admit/00_admitted-native-inputs-to-abstract-operations`
 // machine, terminator, and scalar operation lowering admission rules:
 // 1. `operations/scalars/*`: integer arithmetic overflow-policy/obligation checks,
-//    shift and trapping-integer operand checks, IEEE float compare/policy checks,
-//    and scalar-application materializability checks.
+//    shift operand checks and IEEE float comparison checks.
 // 2. `operations/machine/terminator.rs`: jump/conditional/case successor arity
 //    checks and machine return-kind agreement.
 // 3. `operations/operations.rs` & `operations/machine/operation/calls.rs`: dense
@@ -10,19 +9,6 @@
 //    completion-claim merging.
 
 use {operation_operands}/integer_arithmetic.omg as integer;
-
-public const SCALAR_APP_BOOLEAN: u8 = 0u8;
-public const SCALAR_APP_INTEGER: u8 = 1u8;
-public const SCALAR_APP_IEEE_FLOAT: u8 = 2u8;
-public const SCALAR_APP_CALLABLE: u8 = 3u8;
-public const SCALAR_APP_HOST_ADDRESS: u8 = 4u8;
-public const SCALAR_APP_UNDETERMINED_NAN: u8 = 5u8;
-public const SCALAR_APP_WIDE_INTEGER: u8 = 6u8;
-
-public const MATERIALIZE_OK: u8 = 0u8;
-public const MATERIALIZE_UNADMITTED_CALLABLE: u8 = 1u8;
-public const MATERIALIZE_UNMATERIALIZABLE: u8 = 2u8;
-public const MATERIALIZE_CARRIER_MISMATCH: u8 = 3u8;
 
 public const MACHINE_RESULT_UNIT: u8 = 0u8;
 public const MACHINE_RESULT_SCALAR: u8 = 1u8;
@@ -73,27 +59,6 @@ public machine admit_ieee_float_compare(
     right_format_id: u32
 ) -> bool {
     result_is_boolean && left_is_float && right_is_float && left_format_id == right_format_id
-}
-
-// Mirrors `scalars/scalar_applications.rs::lower` materializability and carrier rules.
-public machine classify_scalar_application(
-    value_kind: u8,
-    carrier_matches_result: bool
-) -> u8 {
-    match carrier_matches_result {
-        false -> MATERIALIZE_CARRIER_MISMATCH,
-        _ -> {
-            match value_kind == SCALAR_APP_BOOLEAN || value_kind == SCALAR_APP_INTEGER || value_kind == SCALAR_APP_IEEE_FLOAT {
-                true -> MATERIALIZE_OK,
-                _ -> {
-                    match value_kind == SCALAR_APP_CALLABLE {
-                        true -> MATERIALIZE_UNADMITTED_CALLABLE,
-                        _ -> MATERIALIZE_UNMATERIALIZABLE
-                    }
-                }
-            }
-        }
-    }
 }
 
 // Mirrors `machine/terminator.rs::lower_terminator` jump/conditional/case successor checks.

@@ -133,8 +133,6 @@ machine seed_constant_add_input(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         has_immediate: true,
         immediate_magnitude: 19u64,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
         ..
     };
     input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
@@ -144,8 +142,6 @@ machine seed_constant_add_input(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         has_immediate: true,
         immediate_magnitude: 23u64,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
         ..
     };
     input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
@@ -157,8 +153,6 @@ machine seed_constant_add_input(
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         overflow_policy: 0u8,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
         ..
     };
 }
@@ -386,8 +380,6 @@ public machine test_linux_dying_copy_adds_no_code(
         left_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
         ..
     };
     let copied: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(

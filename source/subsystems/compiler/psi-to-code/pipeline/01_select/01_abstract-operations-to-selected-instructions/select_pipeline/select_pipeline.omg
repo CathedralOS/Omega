@@ -639,7 +639,7 @@ machine select_single_operation(
             let op_kind: u8 = operation.operation_kind;
             let is_arithmetic: bool = op_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
             let emit_pos: u64 = out_selected.instruction_count;
-            match op_kind == |abstract_ir|::ADMIT_OP_CONST_INT {
+            match |abstract_ir|::scalar_constant(op_kind) {
                 true -> {
                     let norm_kind: u64 = |word|::normalization(operation.result_scalar_type);
                     let emitted: bool = |word|::append(
@@ -1697,7 +1697,7 @@ machine collect_use_owners(
                     op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
                         reserve_arguments(state, owner, @op.call_arguments[..], op.call_arg_count, 0);
                     },
-                    op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT -> {},
+                    |abstract_ir|::scalar_constant(op.operation_kind) -> {},
                     _ -> {
                         reserve(state, owner, op.left_value_id);
                         reserve(state, owner, op.right_value_id);

@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine test_scalar_arithmetic_shift_float_and_application_rules()
+machine test_scalar_arithmetic_shift_and_float_rules()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {
@@ -35,12 +35,6 @@ machine test_scalar_arithmetic_shift_float_and_application_rules()
     assert_true(!|integer|::shift_policy_valid(|integer|::IntegerShiftPolicy { kind: |integer|::SHIFT_POLICY_WRAPPING, obligation: 1 }));
     assert_true(|machine_and_scalar_lowering|::admit_ieee_float_compare(true, true, true, 64u32, 64u32));
     assert_true(!|machine_and_scalar_lowering|::admit_ieee_float_compare(true, true, true, 32u32, 64u32));
-
-    // Scalar application classification.
-    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_INTEGER, true) == |machine_and_scalar_lowering|::MATERIALIZE_OK);
-    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_CALLABLE, true) == |machine_and_scalar_lowering|::MATERIALIZE_UNADMITTED_CALLABLE);
-    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_UNDETERMINED_NAN, true) == |machine_and_scalar_lowering|::MATERIALIZE_UNMATERIALIZABLE);
-    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_BOOLEAN, false) == |machine_and_scalar_lowering|::MATERIALIZE_CARRIER_MISMATCH);
 }
 
 machine test_terminator_arity_and_return_agreement()

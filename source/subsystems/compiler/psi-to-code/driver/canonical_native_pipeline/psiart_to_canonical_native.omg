@@ -325,8 +325,6 @@ machine lower_arith_scalar_op(
                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                 overflow_policy: policy,
                 obligation: op.obligation,
-                scalar_application_kind: 1u8,
-                carrier_matches_result: true,
                 ..
             };
             ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1 }
@@ -358,8 +356,6 @@ machine lower_shift_scalar_op(
         right_value_id: op.right,
         result_scalar_type: map_scalar_type(ty),
         register_class: |abstract_ir|::REG_CLASS_GPR64,
-        scalar_application_kind: 1,
-        carrier_matches_result: true,
         ..
     };
     transition dest_cursor < OP_CAPACITY {
@@ -438,8 +434,6 @@ machine lower_compare_scalar_op(
                 left_value_id: op.left,
                 right_value_id: op.right,
                 register_class: |abstract_ir|::REG_CLASS_GPR64,
-                scalar_application_kind: 1,
-                carrier_matches_result: true,
                 ..
             };
             ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1 }
@@ -501,14 +495,15 @@ machine lower_one_scalar_op(
                 false -> failed_scalar_op(dest_cursor),
                 true -> {
                     out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                        operation_kind: match op_kind == |scalar_body|::BOOLEAN_CONSTANT {
+                            true -> |abstract_ir|::ADMIT_OP_CONST_BOOL,
+                            false -> |abstract_ir|::ADMIT_OP_CONST_INT
+                        },
                         result_value_id: op.result.id,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                         has_immediate: true,
                         immediate_magnitude: op.constant,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
                         ..
                     };
                     ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1u64 }
@@ -527,8 +522,6 @@ machine lower_one_scalar_op(
                         left_value_id: op.left,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        scalar_application_kind: 1,
-                        carrier_matches_result: true,
                         ..
                     };
                     ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1 }
@@ -565,8 +558,6 @@ machine lower_one_scalar_op(
                         left_value_id: op.left,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
                         ..
                     };
                     ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1u64 }
@@ -589,8 +580,6 @@ machine lower_one_scalar_op(
                         right_value_id: op.right,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
                         ..
                     };
                     ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1u64 }
@@ -696,8 +685,6 @@ machine lower_one_scalar_op(
                         call_target_id: op.callee,
                         call_arg_count: arg_count,
                         call_arguments: values,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
                         ..
                     };
                     ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1u64 }
