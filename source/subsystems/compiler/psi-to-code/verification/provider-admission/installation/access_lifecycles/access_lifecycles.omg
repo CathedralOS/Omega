@@ -321,11 +321,11 @@ data DedupedIdList [copy] {
 // =========================================================================
 
 machine plans_are_sorted(
-    plans: @[AccessLifecyclePlanRow; 16],
+    plans: @[AccessLifecyclePlanRow],
     check_index: u64,
     plan_count: u64
 ) -> bool
-    requires check_index <= plan_count && plan_count <= MAX_PLANS
+    requires check_index <= plan_count && plan_count <= plans.length
     terminates by plan_count - check_index
 {
     transition check_index < plan_count {
@@ -339,11 +339,11 @@ machine plans_are_sorted(
 }
 
 machine insert_plan_step(
-    plans: @mutable [AccessLifecyclePlanRow; 16],
+    plans: @mutable [AccessLifecyclePlanRow],
     shift_index: u64,
     key_plan: AccessLifecyclePlanRow
 )
-    requires shift_index < MAX_PLANS
+    requires shift_index < plans.length
     terminates by shift_index
 {
     transition shift_index > 0 && key_plan.boundary_id < plans[shift_index - 1].boundary_id {
@@ -358,11 +358,11 @@ machine insert_plan_step(
 }
 
 machine sort_plans_loop(
-    plans: @mutable [AccessLifecyclePlanRow; 16],
+    plans: @mutable [AccessLifecyclePlanRow],
     outer_index: u64,
     plan_count: u64
 )
-    requires outer_index <= plan_count && plan_count <= MAX_PLANS
+    requires outer_index <= plan_count && plan_count <= plans.length
     terminates by plan_count - outer_index
 {
     transition outer_index < plan_count {
@@ -376,13 +376,13 @@ machine sort_plans_loop(
 }
 
 machine collect_primitive_plans_loop(
-    input_plans: @[AccessLifecyclePlanRow; 16],
+    input_plans: @[AccessLifecyclePlanRow],
     input_count: u64,
     scan_index: u64,
-    output_plans: @mutable [AccessLifecyclePlanRow; 16],
+    output_plans: @mutable [AccessLifecyclePlanRow],
     output_count: u64
 ) -> u64
-    requires scan_index <= input_count && input_count <= MAX_PLANS
+    requires scan_index <= input_count && input_count <= input_plans.length && input_count <= output_plans.length
     requires output_count <= scan_index
     ensures result <= input_count
     terminates by input_count - scan_index
@@ -401,12 +401,12 @@ machine collect_primitive_plans_loop(
 }
 
 machine dedup_plans_last_wins_loop(
-    plans: @mutable [AccessLifecyclePlanRow; 16],
+    plans: @mutable [AccessLifecyclePlanRow],
     plan_count: u64,
     read_index: u64,
     write_index: u64
 ) -> u64
-    requires read_index <= plan_count && plan_count <= MAX_PLANS
+    requires read_index <= plan_count && plan_count <= plans.length
     requires write_index <= read_index
     ensures result <= plan_count
     terminates by plan_count - read_index
@@ -432,27 +432,27 @@ machine dedup_plans_last_wins_loop(
 // Filters `CompilerPrimitive` plans, stably sorts by boundary ID, and
 // deduplicates with last-write-wins compaction matching `settle_native_lifecycles`.
 public machine compact_primitive_plans(
-    input_plans: @[AccessLifecyclePlanRow; 16],
+    input_plans: @[AccessLifecyclePlanRow],
     input_count: u64
 ) -> CompactPlansResult
-    requires input_count <= MAX_PLANS
+    requires input_count <= MAX_PLANS && input_count <= input_plans.length
     ensures result.plan_count <= MAX_PLANS
 {
     mutable compacted: CompactPlansResult;
-    let filtered_count: u64 = collect_primitive_plans_loop(input_plans, input_count, 0, @mutable compacted.plans, 0);
+    let filtered_count: u64 = collect_primitive_plans_loop(input_plans, input_count, 0, @mutable compacted.plans[..], 0);
     match filtered_count <= 1 {
         true -> {
             compacted.plan_count = filtered_count;
             compacted
         },
         _ -> {
-            match plans_are_sorted(@compacted.plans, 0, filtered_count) {
+            match plans_are_sorted(@compacted.plans[..], 0, filtered_count) {
                 true -> {},
                 _ -> {
-                    sort_plans_loop(@mutable compacted.plans, 1, filtered_count);
+                    sort_plans_loop(@mutable compacted.plans[..], 1, filtered_count);
                 }
             };
-            compacted.plan_count = dedup_plans_last_wins_loop(@mutable compacted.plans, filtered_count, 0, 0);
+            compacted.plan_count = dedup_plans_last_wins_loop(@mutable compacted.plans[..], filtered_count, 0, 0);
             compacted
         }
     }
@@ -463,12 +463,12 @@ public machine compact_primitive_plans(
 // =========================================================================
 
 machine find_schema_index_loop(
-    schemas: @[StructuralSchemaRow; 16],
+    schemas: @[StructuralSchemaRow],
     schema_count: u64,
     schema_type_id: u64,
     schema_index: u64
 ) -> u64
-    requires schema_index <= schema_count && schema_count <= MAX_SCHEMAS
+    requires schema_index <= schema_count && schema_count <= schemas.length
     ensures result <= schema_count
     terminates by schema_count - schema_index
 {
@@ -483,11 +483,11 @@ machine find_schema_index_loop(
 }
 
 machine schemas_have_duplicate_id_loop(
-    schemas: @[StructuralSchemaRow; 16],
+    schemas: @[StructuralSchemaRow],
     schema_count: u64,
     scan_index: u64
 ) -> bool
-    requires scan_index <= schema_count && schema_count <= MAX_SCHEMAS
+    requires scan_index <= schema_count && schema_count <= schemas.length
     terminates by schema_count - scan_index
 {
     transition scan_index < schema_count {
@@ -501,12 +501,12 @@ machine schemas_have_duplicate_id_loop(
 }
 
 machine field_id_exists_loop(
-    fields: @[StructuralFieldRow; 8],
+    fields: @[StructuralFieldRow],
     field_count: u64,
     target_field_id: u64,
     field_index: u64
 ) -> bool
-    requires field_index <= field_count && field_count <= MAX_FIELDS
+    requires field_index <= field_count && field_count <= fields.length
     terminates by field_count - field_index
 {
     transition field_index < field_count {
@@ -520,14 +520,14 @@ machine field_id_exists_loop(
 }
 
 machine check_image_fields_loop(
-    record_fields: @[StructuralFieldRow; 8],
+    record_fields: @[StructuralFieldRow],
     record_field_count: u64,
-    image_fields: @[u64; 8],
+    image_fields: @[u64],
     image_field_count: u64,
     image_index: u64
 ) -> bool
-    requires record_field_count <= MAX_FIELDS
-    requires image_index <= image_field_count && image_field_count <= MAX_IMAGE_FIELDS
+    requires record_field_count <= record_fields.length
+    requires image_index <= image_field_count && image_field_count <= image_fields.length
     terminates by image_field_count - image_index
 {
     transition image_index < image_field_count {
@@ -565,17 +565,17 @@ machine schema_initial_phase(
 }
 
 machine runtime_value_dfs_loop(
-    schemas: @[StructuralSchemaRow; 16],
+    schemas: @[StructuralSchemaRow],
     schema_count: u64,
-    stack: @mutable [DfsFrame; 16],
+    stack: @mutable [DfsFrame],
     stack_depth: u64,
     active_mask: u64,
     verified_mask: u64,
     visited_nodes: u64,
     remaining_steps: u64
 ) -> RuntimeValueCheckResult
-    requires schema_count <= MAX_SCHEMAS
-    requires stack_depth <= MAX_SCHEMAS
+    requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length
+    requires stack_depth <= stack.length
     requires remaining_steps <= MAX_DFS_STEPS
     requires visited_nodes <= MAX_DFS_STEPS + 1
     requires visited_nodes + remaining_steps <= MAX_DFS_STEPS + 1
@@ -585,7 +585,7 @@ machine runtime_value_dfs_loop(
         true -> {
             let top_index: u64 = stack_depth - 1;
             let frame: DfsFrame = stack[top_index];
-            match frame.schema_index >= schema_count {
+            match frame.schema_index >= schema_count || frame.schema_index >= schemas.length {
                 true -> RuntimeValueCheckResult {
                         status: STATUS_ERR_SCHEMA_ABSENT,
                         verified_mask: verified_mask,
@@ -679,7 +679,7 @@ machine runtime_value_dfs_loop(
                                                                                                         remaining_steps - 1
                                                                                                     ),
                                                                                                 _ ->
-                                                                                                    match stack_depth >= MAX_SCHEMAS {
+                                                                                                    match stack_depth >= stack.length {
                                                                                                         true ->
                                                                                                             RuntimeValueCheckResult {
                                                                                                                 status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
@@ -813,7 +813,7 @@ machine runtime_value_dfs_loop(
                                                                                                                 remaining_steps - 1
                                                                                                             ),
                                                                                                         _ ->
-                                                                                                            match stack_depth >= MAX_SCHEMAS {
+                                                                                                            match stack_depth >= stack.length {
                                                                                                                 true ->
                                                                                                                     RuntimeValueCheckResult {
                                                                                                                         status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
@@ -910,7 +910,7 @@ machine runtime_value_dfs_loop(
                                                                                         remaining_steps - 1
                                                                                     ),
                                                                                 _ ->
-                                                                                    match stack_depth >= MAX_SCHEMAS {
+                                                                                    match stack_depth >= stack.length {
                                                                                         true ->
                                                                                             RuntimeValueCheckResult {
                                                                                                 status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
@@ -980,11 +980,11 @@ machine runtime_value_dfs_loop(
 }
 
 public machine require_image_contract(
-    schemas: @[StructuralSchemaRow; 16],
+    schemas: @[StructuralSchemaRow],
     schema_count: u64,
     plan: @AccessLifecyclePlanRow
 ) -> RuntimeValueCheckResult
-    requires schema_count <= MAX_SCHEMAS
+    requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length
 {
     match plan.operation_kind < LIFECYCLE_OPERATION_VIEW || plan.operation_kind > LIFECYCLE_OPERATION_RETIRE {
         true -> RuntimeValueCheckResult {
@@ -1012,7 +1012,7 @@ public machine require_image_contract(
                             },
                         _ -> {
                             let schema_index: u64 = find_schema_index_loop(schemas, schema_count, plan.schema_type_id, 0);
-                            match schema_index >= schema_count {
+                            match schema_index >= schema_count || schema_index >= schemas.length {
                                 true -> RuntimeValueCheckResult {
                                         status: STATUS_ERR_SCHEMA_ABSENT,
                                         verified_mask: 0,
@@ -1037,9 +1037,9 @@ public machine require_image_contract(
                                                     let image_fields_ok: bool = match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE {
                                                         true ->
                                                             check_image_fields_loop(
-                                                                @schema.fields,
+                                                                @schema.fields[..],
                                                                 schema.field_count,
-                                                                @plan.image_fields,
+                                                                @plan.image_fields[..],
                                                                 plan.image_field_count,
                                                                 0
                                                             ),
@@ -1060,7 +1060,7 @@ public machine require_image_contract(
                                                                 field_cursor: 0
                                                             };
                                                             let root_bit: u64 = 1 << schema_index;
-                                                            runtime_value_dfs_loop(schemas, schema_count, @mutable stack, 1, root_bit, 0, 1, MAX_DFS_STEPS)
+                                                            runtime_value_dfs_loop(schemas, schema_count, @mutable stack[..], 1, root_bit, 0, 1, MAX_DFS_STEPS)
                                                         }
                                                     }
                                                 }
@@ -1079,7 +1079,7 @@ public machine require_image_contract(
 // =========================================================================
 
 machine selected_profile_call_loop(
-    calls: @[InstalledProviderCallRow; 16],
+    calls: @[InstalledProviderCallRow],
     call_count: u64,
     caller_machine_id: u64,
     producer_operation_id: u64,
@@ -1088,7 +1088,7 @@ machine selected_profile_call_loop(
     match_count: u64,
     matched_index: u64
 ) -> SelectedCallLookupResult
-    requires call_index <= call_count && call_count <= MAX_INSTALLED_CALLS
+    requires call_index <= call_count && call_count <= calls.length
     requires match_count <= call_index
     requires matched_index <= call_count
     terminates by call_count - call_index
@@ -1129,7 +1129,7 @@ machine selected_profile_call_loop(
                         call_index: call_count
                     },
                 _ ->
-                    match match_count > 1 || matched_index >= call_count {
+                    match match_count > 1 || matched_index >= call_count || matched_index >= calls.length {
                         true -> SelectedCallLookupResult {
                                 status: STATUS_ERR_PROFILE_CALL_MISMATCH,
                                 call_index: call_count
@@ -1148,24 +1148,24 @@ machine selected_profile_call_loop(
 }
 
 public machine selected_profile_call(
-    calls: @[InstalledProviderCallRow; 16],
+    calls: @[InstalledProviderCallRow],
     call_count: u64,
     caller_machine_id: u64,
     producer_operation_id: u64,
     requirement_boundary_id: u64
 ) -> SelectedCallLookupResult
-    requires call_count <= MAX_INSTALLED_CALLS
+    requires call_count <= calls.length
 {
     selected_profile_call_loop(calls, call_count, caller_machine_id, producer_operation_id, requirement_boundary_id, 0, 0, call_count)
 }
 
 machine paths_equal_loop(
-    left_path: @[u64; 8],
-    right_path: @[u64; 8],
+    left_path: @[u64],
+    right_path: @[u64],
     path_len: u64,
     segment_index: u64
 ) -> bool
-    requires segment_index <= path_len && path_len <= MAX_PATH_SEGMENTS
+    requires segment_index <= path_len && path_len <= left_path.length && path_len <= right_path.length
     terminates by path_len - segment_index
 {
     transition segment_index < path_len {
@@ -1179,13 +1179,13 @@ machine paths_equal_loop(
 }
 
 machine paths_equal(
-    left_path: @[u64; 8],
+    left_path: @[u64],
     left_len: u64,
-    right_path: @[u64; 8],
+    right_path: @[u64],
     right_len: u64
 ) -> bool
-    requires left_len <= MAX_PATH_SEGMENTS
-    requires right_len <= MAX_PATH_SEGMENTS
+    requires left_len <= left_path.length
+    requires right_len <= right_path.length
 {
     match left_len == right_len {
         true -> paths_equal_loop(left_path, right_path, left_len, 0),
@@ -1194,12 +1194,12 @@ machine paths_equal(
 }
 
 machine place_in_visited_loop(
-    visited: @[u64; 16],
+    visited: @[u64],
     visited_count: u64,
     place_id: u64,
     visit_index: u64
 ) -> bool
-    requires visit_index <= visited_count && visited_count <= MAX_TRACE_STEPS
+    requires visit_index <= visited_count && visited_count <= visited.length
     terminates by visited_count - visit_index
 {
     transition visit_index < visited_count {
@@ -1213,12 +1213,12 @@ machine place_in_visited_loop(
 }
 
 machine find_move_step_loop(
-    move_steps: @[MoveStagingStepRow; 16],
+    move_steps: @[MoveStagingStepRow],
     move_step_count: u64,
     destination_place_id: u64,
     step_index: u64
 ) -> u64
-    requires step_index <= move_step_count && move_step_count <= MAX_TRACE_STEPS
+    requires step_index <= move_step_count && move_step_count <= move_steps.length
     ensures result <= move_step_count
     terminates by move_step_count - step_index
 {
@@ -1233,12 +1233,12 @@ machine find_move_step_loop(
 }
 
 machine copy_prefix_loop(
-    source_path: @[u64; 8],
+    source_path: @[u64],
     prefix_len: u64,
-    dest_path: @mutable [u64; 8],
+    dest_path: @mutable [u64],
     copy_index: u64
 )
-    requires copy_index <= prefix_len && prefix_len <= MAX_PATH_SEGMENTS
+    requires copy_index <= prefix_len && prefix_len <= source_path.length && prefix_len <= dest_path.length
     terminates by prefix_len - copy_index
 {
     transition copy_index < prefix_len {
@@ -1251,15 +1251,15 @@ machine copy_prefix_loop(
 }
 
 machine copy_suffix_loop(
-    suffix_path: @[u64; 8],
+    suffix_path: @[u64],
     suffix_len: u64,
     prefix_len: u64,
-    dest_path: @mutable [u64; 8],
+    dest_path: @mutable [u64],
     copy_index: u64
 )
     requires copy_index <= suffix_len
-    requires prefix_len <= MAX_PATH_SEGMENTS && suffix_len <= MAX_PATH_SEGMENTS
-    requires prefix_len + suffix_len <= MAX_PATH_SEGMENTS
+    requires suffix_len <= suffix_path.length && prefix_len <= dest_path.length
+    requires suffix_len <= dest_path.length - prefix_len
     terminates by suffix_len - copy_index
 {
     transition copy_index < suffix_len {
@@ -1272,7 +1272,7 @@ machine copy_suffix_loop(
 }
 
 machine trace_consumed_storage_loop(
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     visited_count: u64,
     current_place_id: u64,
     current_path_len: u64,
@@ -1280,20 +1280,20 @@ machine trace_consumed_storage_loop(
     current_position_id: u64,
     supplied_root: u64,
     supplied_path_len: u64,
-    supplied_path: @[u64; 8],
-    move_steps: @[MoveStagingStepRow; 16],
+    supplied_path: @[u64],
+    move_steps: @[MoveStagingStepRow],
     move_step_count: u64,
     step_count: u64
 ) -> ConsumedStorageTraceResult
-    requires visited_count <= step_count && step_count <= MAX_TRACE_STEPS
+    requires visited_count <= step_count && step_count <= MAX_TRACE_STEPS && MAX_TRACE_STEPS <= visited.length
     requires current_path_len <= MAX_PATH_SEGMENTS
-    requires supplied_path_len <= MAX_PATH_SEGMENTS
-    requires move_step_count <= MAX_TRACE_STEPS
+    requires supplied_path_len <= supplied_path.length
+    requires move_step_count <= move_steps.length
     terminates by MAX_TRACE_STEPS - step_count
 {
     transition step_count < MAX_TRACE_STEPS {
         true -> {
-            let matches_supplied: bool = current_place_id == supplied_root && paths_equal(@current_path, current_path_len, supplied_path, supplied_path_len);
+            let matches_supplied: bool = current_place_id == supplied_root && paths_equal(@current_path[..], current_path_len, supplied_path, supplied_path_len);
             match matches_supplied {
                 true ->
                     ConsumedStorageTraceResult {
@@ -1318,7 +1318,7 @@ machine trace_consumed_storage_loop(
                         _ -> {
                             visited[visited_count] = current_place_id;
                             let step_index: u64 = find_move_step_loop(move_steps, move_step_count, current_place_id, 0);
-                            match step_index >= move_step_count {
+                            match step_index >= move_step_count || step_index >= move_steps.length {
                                 true ->
                                     ConsumedStorageTraceResult {
                                         status: STATUS_OK,
@@ -1365,8 +1365,14 @@ machine trace_consumed_storage_loop(
                                                             },
                                                         true -> {
                                                             mutable merged_path: [u64; 8];
-                                                            copy_prefix_loop(@step.source_path, step.source_path_len, @mutable merged_path, 0);
-                                                            copy_suffix_loop(@current_path, current_path_len, step.source_path_len, @mutable merged_path, 0);
+                                                            copy_prefix_loop(@step.source_path[..], step.source_path_len, @mutable merged_path[..], 0);
+                                                            copy_suffix_loop(
+                                                                @current_path[..],
+                                                                current_path_len,
+                                                                step.source_path_len,
+                                                                @mutable merged_path[..],
+                                                                0
+                                                            );
                                                             trace_consumed_storage_loop(
                                                                 visited,
                                                                 visited_count + 1,
@@ -1406,23 +1412,23 @@ machine trace_consumed_storage_loop(
 public machine resolve_unchanged_consumed_storage(
     initial_place_id: u64,
     initial_path_len: u64,
-    initial_path: @[u64; 8],
+    initial_path: @[u64],
     initial_position_id: u64,
     supplied_root: u64,
     supplied_path_len: u64,
-    supplied_path: @[u64; 8],
-    move_steps: @[MoveStagingStepRow; 16],
+    supplied_path: @[u64],
+    move_steps: @[MoveStagingStepRow],
     move_step_count: u64
 ) -> ConsumedStorageTraceResult
-    requires initial_path_len <= MAX_PATH_SEGMENTS
-    requires supplied_path_len <= MAX_PATH_SEGMENTS
-    requires move_step_count <= MAX_TRACE_STEPS
+    requires initial_path_len <= MAX_PATH_SEGMENTS && initial_path_len <= initial_path.length
+    requires supplied_path_len <= supplied_path.length
+    requires move_step_count <= move_steps.length
 {
     mutable visited: [u64; 16];
     mutable starting_path: [u64; 8];
-    copy_prefix_loop(initial_path, initial_path_len, @mutable starting_path, 0);
+    copy_prefix_loop(initial_path, initial_path_len, @mutable starting_path[..], 0);
     trace_consumed_storage_loop(
-        @mutable visited,
+        @mutable visited[..],
         0,
         initial_place_id,
         initial_path_len,
@@ -1438,12 +1444,12 @@ public machine resolve_unchanged_consumed_storage(
 }
 
 machine find_local_step_loop(
-    local_steps: @[LocalStoreInitStepRow; 16],
+    local_steps: @[LocalStoreInitStepRow],
     local_step_count: u64,
     local_place_id: u64,
     step_index: u64
 ) -> u64
-    requires step_index <= local_step_count && local_step_count <= MAX_TRACE_STEPS
+    requires step_index <= local_step_count && local_step_count <= local_steps.length
     ensures result <= local_step_count
     terminates by local_step_count - step_index
 {
@@ -1458,21 +1464,21 @@ machine find_local_step_loop(
 }
 
 machine trace_profile_producer_loop(
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     visited_count: u64,
     current_place_id: u64,
-    local_steps: @[LocalStoreInitStepRow; 16],
+    local_steps: @[LocalStoreInitStepRow],
     local_step_count: u64,
     step_count: u64
 ) -> ProfileProducerTraceResult
-    requires visited_count <= step_count && step_count <= MAX_TRACE_STEPS
-    requires local_step_count <= MAX_TRACE_STEPS
+    requires visited_count <= step_count && step_count <= MAX_TRACE_STEPS && MAX_TRACE_STEPS <= visited.length
+    requires local_step_count <= local_steps.length
     terminates by MAX_TRACE_STEPS - step_count
 {
     transition step_count < MAX_TRACE_STEPS {
         true -> {
             let step_index: u64 = find_local_step_loop(local_steps, local_step_count, current_place_id, 0);
-            match step_index >= local_step_count {
+            match step_index >= local_step_count || step_index >= local_steps.length {
                 true ->
                     ProfileProducerTraceResult {
                         status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
@@ -1554,13 +1560,13 @@ machine trace_profile_producer_loop(
 
 public machine resolve_unchanged_profile_producer(
     initial_place_id: u64,
-    local_steps: @[LocalStoreInitStepRow; 16],
+    local_steps: @[LocalStoreInitStepRow],
     local_step_count: u64
 ) -> ProfileProducerTraceResult
-    requires local_step_count <= MAX_TRACE_STEPS
+    requires local_step_count <= local_steps.length
 {
     mutable visited: [u64; 16];
-    trace_profile_producer_loop(@mutable visited, 0, initial_place_id, local_steps, local_step_count, 0)
+    trace_profile_producer_loop(@mutable visited[..], 0, initial_place_id, local_steps, local_step_count, 0)
 }
 
 machine bind_profile_operands_loop(
@@ -1598,7 +1604,7 @@ machine bind_profile_operands_loop(
                                 _ -> {
                                     let producer: ProfileProducerTraceResult = resolve_unchanged_profile_producer(
                                         profile_arg.place_id,
-                                        @input.local_steps,
+                                        @input.local_steps[..],
                                         input.local_step_count
                                     );
                                     match producer.status != STATUS_OK {
@@ -1606,7 +1612,7 @@ machine bind_profile_operands_loop(
                                         _ -> {
                                             let req_boundary: u64 = input.plan.profile_requirement_boundaries[operand_index];
                                             let call_lookup: SelectedCallLookupResult = selected_profile_call(
-                                                @input.installed_calls,
+                                                @input.installed_calls[..],
                                                 input.installed_call_count,
                                                 input.caller_machine_id,
                                                 producer.producer_operation_id,
@@ -1644,12 +1650,12 @@ machine bind_profile_operands_loop(
                                                                                             let consumed: ConsumedStorageTraceResult = resolve_unchanged_consumed_storage(
                                                                                                 storage_arg.place_id,
                                                                                                 backing_len,
-                                                                                                @backing_path,
+                                                                                                @backing_path[..],
                                                                                                 input.call_position_id,
                                                                                                 call_row.supplied_storage_root,
                                                                                                 call_row.supplied_storage_path_len,
-                                                                                                @call_row.supplied_storage_path,
-                                                                                                @input.move_steps,
+                                                                                                @call_row.supplied_storage_path[..],
+                                                                                                @input.move_steps[..],
                                                                                                 input.move_step_count
                                                                                             );
                                                                                             match consumed.status != STATUS_OK {
@@ -1658,9 +1664,9 @@ machine bind_profile_operands_loop(
                                                                                                     match consumed.resolved_place_id != call_row.supplied_storage_root
                                                                                                             || consumed.resolved_path_len > MAX_PATH_SEGMENTS
                                                                                                             || !paths_equal(
-                                                                                                            @consumed.resolved_path,
+                                                                                                            @consumed.resolved_path[..],
                                                                                                             consumed.resolved_path_len,
-                                                                                                            @call_row.supplied_storage_path,
+                                                                                                            @call_row.supplied_storage_path[..],
                                                                                                             call_row.supplied_storage_path_len
                                                                                                         ) {
                                                                                                         true -> STATUS_ERR_EXTENT_MISMATCH,
@@ -1723,12 +1729,12 @@ public machine bind_profile(
 // =========================================================================
 
 machine find_compacted_plan_loop(
-    plans: @[AccessLifecyclePlanRow; 16],
+    plans: @[AccessLifecyclePlanRow],
     plan_count: u64,
     boundary_id: u64,
     plan_index: u64
 ) -> u64
-    requires plan_index <= plan_count && plan_count <= MAX_PLANS
+    requires plan_index <= plan_count && plan_count <= plans.length
     ensures result <= plan_count
     terminates by plan_count - plan_index
 {
@@ -1743,11 +1749,11 @@ machine find_compacted_plan_loop(
 }
 
 machine settle_lifecycle_sites_loop(
-    plans: @[AccessLifecyclePlanRow; 16],
+    plans: @[AccessLifecyclePlanRow],
     plan_count: u64,
-    schemas: @[StructuralSchemaRow; 16],
+    schemas: @[StructuralSchemaRow],
     schema_count: u64,
-    call_sites: @[LifecycleCallSiteRow; 16],
+    call_sites: @[LifecycleCallSiteRow],
     call_site_count: u64,
     has_installation: bool,
     site_index: u64,
@@ -1756,9 +1762,9 @@ machine settle_lifecycle_sites_loop(
     image_checks_performed: u64,
     result: @mutable LifecycleSettlementResult
 )
-    requires plan_count <= MAX_PLANS
-    requires schema_count <= MAX_SCHEMAS
-    requires site_index <= call_site_count && call_site_count <= MAX_OPERATIONS
+    requires plan_count <= MAX_PLANS && plan_count <= plans.length
+    requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length
+    requires site_index <= call_site_count && call_site_count <= MAX_OPERATIONS && call_site_count <= call_sites.length
     requires result.settlement_count <= site_index
     requires image_checks_performed <= site_index
     terminates by call_site_count - site_index
@@ -1784,7 +1790,7 @@ machine settle_lifecycle_sites_loop(
                     ),
                 _ -> {
                     let plan_index: u64 = find_compacted_plan_loop(plans, plan_count, site.boundary_id, 0);
-                    match plan_index >= plan_count {
+                    match plan_index >= plan_count || plan_index >= plans.length {
                         true ->
                             settle_lifecycle_sites_loop(
                                 plans,
@@ -1901,11 +1907,11 @@ machine settle_lifecycle_sites_loop(
 }
 
 machine find_invalid_plan_execution_loop(
-    raw_plans: @[AccessLifecyclePlanRow; 16],
+    raw_plans: @[AccessLifecyclePlanRow],
     raw_plan_count: u64,
     plan_index: u64
 ) -> u64
-    requires plan_index <= raw_plan_count && raw_plan_count <= MAX_PLANS
+    requires plan_index <= raw_plan_count && raw_plan_count <= raw_plans.length
     ensures result <= raw_plan_count
     terminates by raw_plan_count - plan_index
 {
@@ -1920,21 +1926,21 @@ machine find_invalid_plan_execution_loop(
 }
 
 public machine settle_native_lifecycles(
-    raw_plans: @[AccessLifecyclePlanRow; 16],
+    raw_plans: @[AccessLifecyclePlanRow],
     raw_plan_count: u64,
-    schemas: @[StructuralSchemaRow; 16],
+    schemas: @[StructuralSchemaRow],
     schema_count: u64,
-    call_sites: @[LifecycleCallSiteRow; 16],
+    call_sites: @[LifecycleCallSiteRow],
     call_site_count: u64,
     has_installation: bool
 ) -> LifecycleSettlementResult
-    requires raw_plan_count <= MAX_PLANS
-    requires schema_count <= MAX_SCHEMAS
-    requires call_site_count <= MAX_OPERATIONS
+    requires raw_plan_count <= MAX_PLANS && raw_plan_count <= raw_plans.length
+    requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length
+    requires call_site_count <= MAX_OPERATIONS && call_site_count <= call_sites.length
 {
     mutable settled: LifecycleSettlementResult;
     let invalid_exec_index: u64 = find_invalid_plan_execution_loop(raw_plans, raw_plan_count, 0);
-    match invalid_exec_index < raw_plan_count {
+    match invalid_exec_index < raw_plan_count && invalid_exec_index < raw_plans.length {
         true -> {
             settled.status = STATUS_ERR_CONTRACT_REFUSED;
             settled.error_boundary_id = raw_plans[invalid_exec_index].boundary_id;
@@ -1946,7 +1952,7 @@ public machine settle_native_lifecycles(
                 true -> settled,
                 _ -> {
                     settle_lifecycle_sites_loop(
-                        @compacted.plans,
+                        @compacted.plans[..],
                         compacted.plan_count,
                         schemas,
                         schema_count,
@@ -1977,11 +1983,11 @@ public machine settle_native_lifecycles(
 // =========================================================================
 
 machine u64_list_is_sorted(
-    values: @[u64; 16],
+    values: @[u64],
     check_index: u64,
     value_count: u64
 ) -> bool
-    requires check_index <= value_count && value_count <= MAX_BOUNDARIES
+    requires check_index <= value_count && value_count <= values.length
     terminates by value_count - check_index
 {
     transition check_index < value_count {
@@ -1995,11 +2001,11 @@ machine u64_list_is_sorted(
 }
 
 machine insert_u64_step(
-    values: @mutable [u64; 16],
+    values: @mutable [u64],
     shift_index: u64,
     key_value: u64
 )
-    requires shift_index < MAX_BOUNDARIES
+    requires shift_index < values.length
     terminates by shift_index
 {
     transition shift_index > 0 && key_value < values[shift_index - 1] {
@@ -2014,11 +2020,11 @@ machine insert_u64_step(
 }
 
 machine sort_u64_loop(
-    values: @mutable [u64; 16],
+    values: @mutable [u64],
     outer_index: u64,
     value_count: u64
 )
-    requires outer_index <= value_count && value_count <= MAX_BOUNDARIES
+    requires outer_index <= value_count && value_count <= values.length
     terminates by value_count - outer_index
 {
     transition outer_index < value_count {
@@ -2032,12 +2038,12 @@ machine sort_u64_loop(
 }
 
 machine dedup_u64_loop(
-    values: @mutable [u64; 16],
+    values: @mutable [u64],
     value_count: u64,
     read_index: u64,
     write_index: u64
 ) -> u64
-    requires read_index <= value_count && value_count <= MAX_BOUNDARIES
+    requires read_index <= value_count && value_count <= values.length
     requires write_index <= read_index
     ensures result <= value_count
     terminates by value_count - read_index
@@ -2058,12 +2064,12 @@ machine dedup_u64_loop(
 }
 
 machine copy_u64_16_loop(
-    source_values: @[u64; 16],
+    source_values: @[u64],
     value_count: u64,
-    dest_values: @mutable [u64; 16],
+    dest_values: @mutable [u64],
     copy_index: u64
 )
-    requires copy_index <= value_count && value_count <= MAX_BOUNDARIES
+    requires copy_index <= value_count && value_count <= source_values.length && value_count <= dest_values.length
     terminates by value_count - copy_index
 {
     transition copy_index < value_count {
@@ -2076,39 +2082,39 @@ machine copy_u64_16_loop(
 }
 
 machine sort_and_dedup_u64(
-    input_values: @[u64; 16],
+    input_values: @[u64],
     value_count: u64
 ) -> DedupedIdList
-    requires value_count <= MAX_BOUNDARIES
+    requires value_count <= MAX_BOUNDARIES && value_count <= input_values.length
     ensures result.count <= MAX_BOUNDARIES
 {
     mutable out: DedupedIdList;
-    copy_u64_16_loop(input_values, value_count, @mutable out.values, 0);
+    copy_u64_16_loop(input_values, value_count, @mutable out.values[..], 0);
     match value_count <= 1 {
         true -> {
             out.count = value_count;
             out
         },
         _ -> {
-            match u64_list_is_sorted(@out.values, 0, value_count) {
+            match u64_list_is_sorted(@out.values[..], 0, value_count) {
                 true -> {},
                 _ -> {
-                    sort_u64_loop(@mutable out.values, 1, value_count);
+                    sort_u64_loop(@mutable out.values[..], 1, value_count);
                 }
             };
-            out.count = dedup_u64_loop(@mutable out.values, value_count, 0, 0);
+            out.count = dedup_u64_loop(@mutable out.values[..], value_count, 0, 0);
             out
         }
     }
 }
 
 machine find_empty_release_boundary_loop(
-    boundaries: @[EmptyReleaseBoundaryRow; 16],
+    boundaries: @[EmptyReleaseBoundaryRow],
     boundary_count: u64,
     boundary_id: u64,
     boundary_index: u64
 ) -> u64
-    requires boundary_index <= boundary_count && boundary_count <= MAX_BOUNDARIES
+    requires boundary_index <= boundary_count && boundary_count <= boundaries.length
     ensures result <= boundary_count
     terminates by boundary_count - boundary_index
 {
@@ -2129,15 +2135,15 @@ machine is_run_custody_execution(
 }
 
 machine settle_empty_releases_loop(
-    unique_reached: @[u64; 16],
+    unique_reached: @[u64],
     unique_count: u64,
-    boundaries: @[EmptyReleaseBoundaryRow; 16],
+    boundaries: @[EmptyReleaseBoundaryRow],
     boundary_count: u64,
     reached_index: u64,
     result: @mutable EmptyReleaseSettlementResult
 )
-    requires reached_index <= unique_count && unique_count <= MAX_BOUNDARIES
-    requires boundary_count <= MAX_BOUNDARIES
+    requires reached_index <= unique_count && unique_count <= MAX_BOUNDARIES && unique_count <= unique_reached.length
+    requires boundary_count <= boundaries.length
     requires result.settlement_count <= reached_index
     terminates by unique_count - reached_index
 {
@@ -2145,7 +2151,7 @@ machine settle_empty_releases_loop(
         true -> {
             let boundary_id: u64 = unique_reached[reached_index];
             let decl_index: u64 = find_empty_release_boundary_loop(boundaries, boundary_count, boundary_id, 0);
-            match decl_index >= boundary_count || !boundaries[decl_index].declared {
+            match decl_index >= boundary_count || decl_index >= boundaries.length || !boundaries[decl_index].declared {
                 true -> {
                     result.status = STATUS_ERR_BOUNDARY_ABSENT;
                     result.error_boundary_id = boundary_id;
@@ -2200,11 +2206,11 @@ machine settle_empty_releases_loop(
 }
 
 machine find_duplicate_empty_release_boundary_loop(
-    boundaries: @[EmptyReleaseBoundaryRow; 16],
+    boundaries: @[EmptyReleaseBoundaryRow],
     boundary_count: u64,
     scan_index: u64
 ) -> u64
-    requires scan_index <= boundary_count && boundary_count <= MAX_BOUNDARIES
+    requires scan_index <= boundary_count && boundary_count <= boundaries.length
     ensures result <= boundary_count
     terminates by boundary_count - scan_index
 {
@@ -2219,17 +2225,17 @@ machine find_duplicate_empty_release_boundary_loop(
 }
 
 public machine settle_empty_releases(
-    reached_boundary_ids: @[u64; 16],
+    reached_boundary_ids: @[u64],
     reached_count: u64,
-    boundaries: @[EmptyReleaseBoundaryRow; 16],
+    boundaries: @[EmptyReleaseBoundaryRow],
     boundary_count: u64
 ) -> EmptyReleaseSettlementResult
-    requires reached_count <= MAX_BOUNDARIES
-    requires boundary_count <= MAX_BOUNDARIES
+    requires reached_count <= MAX_BOUNDARIES && reached_count <= reached_boundary_ids.length
+    requires boundary_count <= boundaries.length
 {
     mutable settled: EmptyReleaseSettlementResult;
     let dup_index: u64 = find_duplicate_empty_release_boundary_loop(boundaries, boundary_count, 0);
-    match dup_index < boundary_count {
+    match dup_index < boundary_count && dup_index < boundaries.length {
         true -> {
             settled.status = STATUS_ERR_CONTRACT_REFUSED;
             settled.error_boundary_id = boundaries[dup_index].boundary_id;
@@ -2237,7 +2243,7 @@ public machine settle_empty_releases(
         },
         _ -> {
             let unique_reached: DedupedIdList = sort_and_dedup_u64(reached_boundary_ids, reached_count);
-            settle_empty_releases_loop(@unique_reached.values, unique_reached.count, boundaries, boundary_count, 0, @mutable settled);
+            settle_empty_releases_loop(@unique_reached.values[..], unique_reached.count, boundaries, boundary_count, 0, @mutable settled);
             match settled.status != STATUS_OK {
                 true -> {
                     settled.settlement_count = 0;
@@ -2250,12 +2256,12 @@ public machine settle_empty_releases(
 }
 
 machine find_accessor_row_loop(
-    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
     boundary_id: u64,
     accessor_index: u64
 ) -> u64
-    requires accessor_index <= accessor_count && accessor_count <= MAX_ACCESS_VIEW_PLANS
+    requires accessor_index <= accessor_count && accessor_count <= accessor_rows.length
     ensures result <= accessor_count
     terminates by accessor_count - accessor_index
 {
@@ -2270,11 +2276,11 @@ machine find_accessor_row_loop(
 }
 
 machine find_duplicate_accessor_boundary_loop(
-    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
     scan_index: u64
 ) -> u64
-    requires scan_index <= accessor_count && accessor_count <= MAX_ACCESS_VIEW_PLANS
+    requires scan_index <= accessor_count && accessor_count <= accessor_rows.length
     ensures result <= accessor_count
     terminates by accessor_count - scan_index
 {
@@ -2289,22 +2295,22 @@ machine find_duplicate_accessor_boundary_loop(
 }
 
 public machine is_generated_accessor_boundary(
-    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
     boundary_id: u64
 ) -> bool
-    requires accessor_count <= MAX_ACCESS_VIEW_PLANS
+    requires accessor_count <= accessor_rows.length
 {
     find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0) < accessor_count
 }
 
 machine u64_list_contains_loop(
-    values: @[u64; 16],
+    values: @[u64],
     value_count: u64,
     target: u64,
     scan_index: u64
 ) -> bool
-    requires scan_index <= value_count && value_count <= MAX_BOUNDARIES
+    requires scan_index <= value_count && value_count <= values.length
     terminates by value_count - scan_index
 {
     transition scan_index < value_count {
@@ -2318,16 +2324,16 @@ machine u64_list_contains_loop(
 }
 
 machine collect_unsettled_accessors_loop(
-    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
-    already_settled: @[u64; 16],
+    already_settled: @[u64],
     already_settled_count: u64,
     collect_index: u64,
-    out_values: @mutable [u64; 16],
+    out_values: @mutable [u64],
     out_count: u64
 ) -> u64
-    requires collect_index <= accessor_count && accessor_count <= MAX_ACCESS_VIEW_PLANS
-    requires already_settled_count <= MAX_BOUNDARIES
+    requires collect_index <= accessor_count && accessor_count <= accessor_rows.length && accessor_count <= out_values.length
+    requires already_settled_count <= already_settled.length
     requires out_count <= collect_index
     ensures result <= accessor_count
     terminates by accessor_count - collect_index
@@ -2365,16 +2371,16 @@ machine collect_unsettled_accessors_loop(
 }
 
 machine filter_reached_accessors_loop(
-    reached_boundary_ids: @[u64; 16],
+    reached_boundary_ids: @[u64],
     reached_count: u64,
-    unsettled_ids: @[u64; 16],
+    unsettled_ids: @[u64],
     unsettled_count: u64,
     reached_index: u64,
-    out_candidates: @mutable [u64; 16],
+    out_candidates: @mutable [u64],
     out_count: u64
 ) -> u64
-    requires reached_index <= reached_count && reached_count <= MAX_BOUNDARIES
-    requires unsettled_count <= MAX_BOUNDARIES
+    requires reached_index <= reached_count && reached_count <= reached_boundary_ids.length && reached_count <= out_candidates.length
+    requires unsettled_count <= unsettled_ids.length
     requires out_count <= reached_index
     ensures result <= reached_count
     terminates by reached_count - reached_index
@@ -2412,15 +2418,15 @@ machine filter_reached_accessors_loop(
 }
 
 machine settle_accessors_loop(
-    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
-    candidates: @[u64; 16],
+    candidates: @[u64],
     candidate_count: u64,
     candidate_index: u64,
     result: @mutable AccessorSettlementResult
 )
-    requires accessor_count <= MAX_ACCESS_VIEW_PLANS
-    requires candidate_index <= candidate_count && candidate_count <= MAX_BOUNDARIES
+    requires accessor_count <= accessor_rows.length
+    requires candidate_index <= candidate_count && candidate_count <= MAX_BOUNDARIES && candidate_count <= candidates.length
     requires result.settlement_count <= candidate_index
     terminates by candidate_count - candidate_index
 {
@@ -2428,7 +2434,7 @@ machine settle_accessors_loop(
         true -> {
             let boundary_id: u64 = candidates[candidate_index];
             let row_index: u64 = find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0);
-            match row_index >= accessor_count {
+            match row_index >= accessor_count || row_index >= accessor_rows.length {
                 true -> {
                     result.status = STATUS_ERR_CONTRACT_REFUSED;
                     result.error_boundary_id = boundary_id;
@@ -2502,16 +2508,16 @@ machine settle_accessors_loop(
 }
 
 public machine settle_native_accessors(
-    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
-    already_settled_boundaries: @[u64; 16],
+    already_settled_boundaries: @[u64],
     already_settled_count: u64,
-    reached_boundary_ids: @[u64; 16],
+    reached_boundary_ids: @[u64],
     reached_count: u64
 ) -> AccessorSettlementResult
-    requires accessor_count <= MAX_ACCESS_VIEW_PLANS
-    requires already_settled_count <= MAX_BOUNDARIES
-    requires reached_count <= MAX_BOUNDARIES
+    requires accessor_count <= MAX_ACCESS_VIEW_PLANS && accessor_count <= accessor_rows.length
+    requires already_settled_count <= already_settled_boundaries.length
+    requires reached_count <= MAX_BOUNDARIES && reached_count <= reached_boundary_ids.length
 {
     mutable settled: AccessorSettlementResult;
     match accessor_count == 0 {
@@ -2521,7 +2527,7 @@ public machine settle_native_accessors(
         },
         _ -> {
             let dup_index: u64 = find_duplicate_accessor_boundary_loop(accessor_rows, accessor_count, 0);
-            match dup_index < accessor_count {
+            match dup_index < accessor_count && dup_index < accessor_rows.length {
                 true -> {
                     settled.status = STATUS_ERR_CONTRACT_REFUSED;
                     settled.error_boundary_id = accessor_rows[dup_index].boundary_id;
@@ -2535,10 +2541,10 @@ public machine settle_native_accessors(
                         already_settled_boundaries,
                         already_settled_count,
                         0,
-                        @mutable unsettled_raw,
+                        @mutable unsettled_raw[..],
                         0
                     );
-                    let unique_unsettled: DedupedIdList = sort_and_dedup_u64(@unsettled_raw, unsettled_count);
+                    let unique_unsettled: DedupedIdList = sort_and_dedup_u64(@unsettled_raw[..], unsettled_count);
                     match unique_unsettled.count == 0 {
                         true -> {
                             settled.skipped_empty_plans_fast_path = true;
@@ -2549,14 +2555,14 @@ public machine settle_native_accessors(
                             let candidate_count: u64 = filter_reached_accessors_loop(
                                 reached_boundary_ids,
                                 reached_count,
-                                @unique_unsettled.values,
+                                @unique_unsettled.values[..],
                                 unique_unsettled.count,
                                 0,
-                                @mutable candidates_raw,
+                                @mutable candidates_raw[..],
                                 0
                             );
-                            let unique_candidates: DedupedIdList = sort_and_dedup_u64(@candidates_raw, candidate_count);
-                            settle_accessors_loop(accessor_rows, accessor_count, @unique_candidates.values, unique_candidates.count, 0, @mutable settled);
+                            let unique_candidates: DedupedIdList = sort_and_dedup_u64(@candidates_raw[..], candidate_count);
+                            settle_accessors_loop(accessor_rows, accessor_count, @unique_candidates.values[..], unique_candidates.count, 0, @mutable settled);
                             match settled.status != STATUS_OK {
                                 true -> {
                                     settled.settlement_count = 0;
