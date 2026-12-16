@@ -1,14 +1,6 @@
 use super::*;
 
 impl DescriptorAnalysis<'_> {
-    pub fn call_origins(
-        &mut self,
-        identity: MachineId,
-        result: PlaceId,
-    ) -> Option<Vec<DescriptorCallOrigin>> {
-        self.try_call_origins(identity, result).ok()
-    }
-
     pub fn try_call_origins(
         &mut self,
         identity: MachineId,

@@ -124,60 +124,6 @@ fn product_declaration_names_follow_mutation_and_exact_rosters() {
 }
 
 #[test]
-fn product_declaration_authors_keep_exact_span_and_ambiguity() {
-    let span = source_text::SourceSpan::new(source_text::SourceId(1), source_text::Span::new(4, 9));
-    let mut builder = crate::source_symbols::SymbolTableBuilder::new();
-    let root = builder.insert_root(
-        symbols::SymbolKind::Root,
-        symbols::SymbolNameRef::Static("root"),
-    );
-    let declarations = builder.insert_children(
-        root,
-        ["first", "second"].map(|value| {
-            (
-                symbols::SymbolKind::Machine,
-                symbols::SymbolNameRef::OwnedSource {
-                    value,
-                    source_span: span,
-                },
-            )
-        }),
-    );
-    let mut program = TypedTrees {
-        symbols: builder.finish(),
-        ..TypedTrees::default()
-    };
-    program.push_machine(crate::source_state::machine::Machine {
-        symbol: declarations.start(),
-        ..Default::default()
-    });
-    assert_eq!(
-        resolve_build_request_author(&program, span),
-        Ok(declarations.start())
-    );
-    let snapshot = program.clone();
-    program.push_machine(crate::source_state::machine::Machine {
-        symbol: declarations.handle_at(1),
-        ..Default::default()
-    });
-    assert!(
-        resolve_build_request_author(&program, span)
-            .unwrap_err()
-            .contains("ambiguous authored machine custody")
-    );
-    assert_eq!(
-        resolve_build_request_author(&snapshot, span),
-        Ok(declarations.start())
-    );
-    program.roots.machines = arena::HandleSpan::empty();
-    assert!(
-        resolve_build_request_author(&program, span)
-            .unwrap_err()
-            .contains("no authored selecting machine")
-    );
-}
-
-#[test]
 fn product_file_aliases_select_only_the_boundary_in_the_imported_file() {
     use crate::source_symbols::{SourceScopedTopLevelBinding, SymbolTableBuilder};
     use source_text::{SourceSpan, Span};

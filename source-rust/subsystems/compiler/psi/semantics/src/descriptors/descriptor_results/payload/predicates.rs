@@ -425,53 +425,6 @@ impl<'machine> TerminalScalarExpressions<'machine> {
         self.types.get(&value).copied()
     }
 
-    pub fn unexpanded_operation(
-        &self,
-        operation: &terminal_psi::Operation,
-    ) -> Result<Option<ScalarTerm>, String> {
-        use terminal_psi::OperationKind;
-        match operation.kind {
-            OperationKind::IntegerConstant { value } => {
-                let ScalarType::Integer(scalar_type) = operation.result.expect_scalar().scalar_type
-                else {
-                    return Err("integer literal has a noninteger scalar carrier".into());
-                };
-                return Ok(Some(ScalarTerm::Integer { scalar_type, value }));
-            }
-            OperationKind::BooleanConstant { value } => {
-                return Ok(Some(ScalarTerm::Boolean(value)));
-            }
-            OperationKind::ReadScalarApplication { application } => {
-                return Ok(Some(ScalarTerm::Application {
-                    application,
-                    scalar_type: operation.result.expect_scalar().scalar_type,
-                }));
-            }
-            _ => {}
-        }
-        let equation = match crate::goal_free_scalar_leaf_semantics(operation, &self.types)
-            .map_err(|reason| {
-                format!("scalar operation has invalid canonical semantics: {reason:?}")
-            })? {
-            Some(semantics) => Some(semantics.result_equation().clone()),
-            None => crate::proof_bearing_scalar_leaf_semantics(operation, &self.types)
-                .map_err(|reason| {
-                    format!("scalar operation has invalid checked semantics: {reason:?}")
-                })?
-                .map(|semantics| semantics.result_equation().clone()),
-        };
-        Ok(match equation {
-            Some(mut eq) => {
-                if let Proposition::Equal(_, right) = &mut eq {
-                    Some(std::mem::replace(right, ScalarTerm::Boolean(false)))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        })
-    }
-
     fn step_denotation(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
         if let Some(existing) = self.step_denotations.borrow().get(&value) {
             return existing.clone();

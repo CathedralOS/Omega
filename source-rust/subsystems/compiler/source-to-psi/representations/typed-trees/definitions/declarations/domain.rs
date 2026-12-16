@@ -186,14 +186,6 @@ impl DomainDefinition {
         !self.content_projections.is_empty() || self.access_policy.is_some()
     }
 
-    /// An empty theory has nothing about contents left to translate.
-    /// No proposition alone does not prove the declaration is empty.
-    pub fn has_complete_empty_theory(&self) -> bool {
-        self.has_complete_predicate_theory()
-            && self.predicate_presence == language_core::DomainPredicatePresence::Absent
-            && self.facts.is_empty()
-    }
-
     /// Forgetting qualification must not hide access rules. An unjudged
     /// policy cannot establish that no such rules remain.
     pub fn requires_access_retention(&self) -> bool {
@@ -204,34 +196,6 @@ impl DomainDefinition {
                 AccessPlanJudgment::Unevaluated | AccessPlanJudgment::Unjudged(_) => true,
             })
     }
-}
-
-#[cfg(test)]
-#[test]
-fn issuer_clauses_do_not_make_an_empty_content_theory_nonempty() {
-    let mut definition = DomainDefinition::default();
-    assert!(definition.has_complete_empty_theory());
-    definition.access_policy = Some(DomainAccessPolicy {
-        selection: Default::default(),
-        source_span: Default::default(),
-        plan: AccessPlanJudgment::Unevaluated,
-    });
-    assert!(
-        definition.has_complete_empty_theory(),
-        "parsed issuance has its own authority check, separate from predicate completeness"
-    );
-    definition.predicate_presence = language_core::DomainPredicatePresence::Present;
-    assert!(!definition.has_complete_empty_theory());
-    assert!(
-        !definition.has_complete_predicate_theory(),
-        "a declared predicate without retained clauses is unavailable, not true"
-    );
-    definition.predicate_presence = language_core::DomainPredicatePresence::Absent;
-    definition.alias = Some(DomainAliasDefinition {
-        constituents: Vec::new(),
-    });
-    assert!(!definition.has_complete_empty_theory());
-    assert!(!definition.has_complete_predicate_theory());
 }
 
 impl Default for DomainDefinition {

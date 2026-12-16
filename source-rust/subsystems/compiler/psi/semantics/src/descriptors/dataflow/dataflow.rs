@@ -299,14 +299,6 @@ impl DescriptorStoredEffect {
             .collect()
     }
 }
-pub(crate) fn call_origins(
-    types: &[StructuralTypeDeclaration],
-    machines: &[DescriptorMachine],
-    identity: MachineId,
-    result: PlaceId,
-) -> Option<Vec<DescriptorCallOrigin>> {
-    DescriptorAnalysis::new(types, machines).call_origins(identity, result)
-}
 
 fn may_contain_descriptor(
     kind: DescriptorSlotKind,

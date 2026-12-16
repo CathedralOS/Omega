@@ -71,32 +71,3 @@ pub(crate) fn decode_provider_candidate(
 ) -> Result<ProviderCandidateConformance, CodecError> {
     Candidate::read(reader)
 }
-
-pub fn encode_provider_candidate_record(
-    candidate: &ProviderCandidateConformance,
-) -> Result<Vec<u8>, CodecError> {
-    let mut writer = Writer::default();
-    writer.u16(super::FORMAT_MARKER);
-    writer.u16(terminal_psi::VocabularyMarker::CURRENT.get());
-    encode_provider_candidate(&mut writer, candidate)?;
-    Ok(writer.finish())
-}
-
-pub fn decode_provider_candidate_record(
-    bytes: &[u8],
-) -> Result<ProviderCandidateConformance, CodecError> {
-    let mut reader = Reader::new(bytes);
-    let format = reader.u16()?;
-    if format != super::FORMAT_MARKER {
-        return Err(CodecError::UnsupportedFormatMarker(format));
-    }
-    let marker = reader.u16()?;
-    if marker != terminal_psi::VocabularyMarker::CURRENT.get() {
-        return Err(CodecError::UnsupportedVocabularyMarker(marker));
-    }
-    let candidate = decode_provider_candidate(&mut reader)?;
-    if reader.remaining() != 0 {
-        return Err(CodecError::TrailingBytes(reader.remaining()));
-    }
-    Ok(candidate)
-}

@@ -1715,15 +1715,6 @@ impl DescriptorDefinition {
     }
 }
 
-pub fn reconstruct_call_origins(
-    types: &[StructuralTypeDeclaration],
-    machines: &[DescriptorMachine],
-    caller: MachineId,
-    result: PlaceId,
-) -> Option<Vec<DescriptorCallOrigin>> {
-    dataflow::call_origins(types, machines, caller, result)
-}
-
 pub(crate) fn external_backing<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
