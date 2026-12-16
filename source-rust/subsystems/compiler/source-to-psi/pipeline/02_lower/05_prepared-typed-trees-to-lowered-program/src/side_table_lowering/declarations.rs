@@ -1113,21 +1113,11 @@ fn lower_machine_signature(
             })
     });
 
+    // Omission means Never for every machine, including private helpers.
+    // A missing refinement clause inherits its base contract separately.
     let operational = OperationalCeilings {
-        suspension: if specialized_suspends {
-            Some(true)
-        } else if machine_decl.is_public {
-            Some(false)
-        } else {
-            None
-        },
-        blocking: if specialized_blocks {
-            Some(true)
-        } else if machine_decl.is_public {
-            Some(false)
-        } else {
-            None
-        },
+        suspension: Some(specialized_suspends),
+        blocking: Some(specialized_blocks),
         must_suspend: machine_decl.suspend_modality == language_core::OperationalModality::Must,
         must_block: machine_decl.block_modality == language_core::OperationalModality::Must,
         must_crash: false,

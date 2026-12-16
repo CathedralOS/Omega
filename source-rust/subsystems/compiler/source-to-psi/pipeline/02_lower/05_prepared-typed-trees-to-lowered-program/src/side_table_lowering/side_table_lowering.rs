@@ -850,18 +850,41 @@ fn lower_from_side_tables_internal(
                 .unwrap_or("entry");
             let machine_identity = identities.intern(machine_name);
             let state_identity = identities.intern(&format!("{machine_name}::{state_name}"));
-            let semantic_identity =
-                identities.intern(&format!("side_table::{machine_name}#{}", machine_id.get()));
-            let callable_identity = identities.intern(&format!("machine {machine_name}"));
-            let result_identity = identities.intern("result");
+            // The proof roster names a concrete callable. Distinct methods,
+            // states and specializations can all share the written name.
+            let path = format!("side_table::{machine_name}#{}", machine_id.get());
+            let semantic_identity = identities.intern(&path);
+            let callable_identity = identities.intern(&format!("machine {path}"));
+            // Saved scalar bodies are checked against the declaration's wire
+            // types. Use the same atom encoding as the terminal consumer.
+            let result_identity = match signature.result {
+                None => identities.intern("unit"),
+                Some(result) => {
+                    identities.intern(scalar_identity(result).as_deref().unwrap_or("result"))
+                }
+            };
             if let Some(terminal_machine) = elaboration
                 .module
                 .machines
                 .iter_mut()
                 .find(|machine| machine.id == machine_id)
             {
-                let parameter_types = (0..terminal_machine.parameter_order.len())
-                    .map(|index| identities.intern(&format!("param_{index}")))
+                let parameter_types = signature
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .filter(|(position, _)| !signature.is_erased(*position))
+                    .enumerate()
+                    .map(|(index, (position, &ty))| {
+                        // A borrowed scalar travels as a place. Keep the
+                        // existing opaque slot for non-scalar transport.
+                        if signature.borrowed(position).is_none()
+                            && let Some(identity) = scalar_identity(ty)
+                        {
+                            return identities.intern(&identity);
+                        }
+                        identities.intern(&format!("param_{index}"))
+                    })
                     .collect();
                 let contract = side_table_machine_contract_commitment(
                     machine_id,
@@ -1058,6 +1081,13 @@ fn lower_from_side_tables_internal(
         scratch_stats,
         extra_root_machines,
     ))
+}
+
+fn scalar_identity(ty: crate::body::ValueType) -> Option<String> {
+    let crate::body::ValueType::Scalar(scalar, _) = ty else {
+        return None;
+    };
+    terminal_semantics::calls::owned_activation::scalar_identity(scalar)
 }
 
 /// Computes a deterministic non-zero 32-byte contract commitment for a side-table-lowered
