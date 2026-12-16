@@ -37,6 +37,18 @@ machine matches_core(
     }
 }
 
+machine author_of(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    caller: u32
+) -> |syntax|::SyntaxSourceSpan {
+    let slot: u64 = (caller as u64) -| 1;
+    transition {
+        caller == 0 || caller > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |syntax|::SyntaxSourceSpan { .. },
+        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> |syntax|::SyntaxSourceSpan { .. },
+        _ -> resolved.machine_name_spans[slot]
+    }
+}
+
 // The emitter already checked the applied signature, closed service owner
 // and structural result. Rejoin the exact installed member and its call.
 public machine retain(
@@ -61,7 +73,6 @@ public machine retain(
             let app: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
             let caller: u32 = program.machines[machine_id - 1].sym_id;
             let member: u64 = app.symbol as u64;
-            let owner: u64 = caller as u64;
             let record: u32 = |types|::type_data_a(@typed.pool, inst.type_id);
             transition {
                 inst.arg_a != row.commit || !|types|::valid_description(typed, row) || row.names.start.generation == 0 -> absent,
@@ -69,10 +80,8 @@ public machine retain(
                 resolved.symbol_parent[member - 1] != resolved.selection_protocol || !|symbols|::name_equals(@resolved.names, resolved.symbol_name[member - 1], |ops|::selection_protocol_requirement_name(row.protocol)) ->
                     absent,
                 !matches_core(resolved, row.route.operation, app.description_declaration, record) -> absent,
-                caller == 0 || caller > resolved.symbol_count || owner > resolved.machine_name_spans.length || resolved.symbol_kind[owner - 1] != |symbols|::KIND_MACHINE ->
-                    absent,
                 _ -> {
-                    let author: |syntax|::SyntaxSourceSpan = resolved.machine_name_spans[owner - 1];
+                    let author: |syntax|::SyntaxSourceSpan = author_of(resolved, caller);
                     mutable saved: |types|::ProductOperands = row.operands;
                     transition {
                         author.source_id != saved.source_span.source_id || author.span.start >= author.span.end || author.span.end > saved.source_span.span.start ->
