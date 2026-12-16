@@ -21,8 +21,8 @@ use crate::wasm::lower::activation::{
 };
 use crate::wasm::lower::imports_exports::intern_type_vec;
 use crate::wasm::lower::scalar::{
-    emit_checked_int_conversion, emit_trap_if_true, emit_trapping_integer_op, integer_bit_width,
-    scalar_to_val_type,
+    emit_checked_int_conversion, emit_integer_carrier, emit_trap_if_true, emit_trapping_integer_op,
+    emit_wrapping_count, integer_bit_width, scalar_to_val_type,
 };
 use crate::wasm::lower::storage::{
     emit_addr_add, emit_addr_const, emit_addr_load, emit_addr_store, emit_memory_copy_const_len,
@@ -239,6 +239,9 @@ pub(super) fn lower_operation(
                     (_, IntegerArithmeticOperator::Remainder, false) => Instruction::I64RemU,
                 };
                 out.push(insn);
+                if policy == IntegerOverflowPolicy::Wrapping {
+                    emit_integer_carrier(*scalar_type, ctx.is_memory64, out);
+                }
             }
             out.push(Instruction::LocalSet(dst));
         }
@@ -261,6 +264,7 @@ pub(super) fn lower_operation(
                 out.push(Instruction::I64Const(-1));
                 out.push(Instruction::I64Xor);
             }
+            emit_integer_carrier(*scalar_type, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::IntegerBitwiseAnd {
@@ -306,6 +310,7 @@ pub(super) fn lower_operation(
         AbstractOperation::IntegerShift {
             result,
             value_type,
+            count_type,
             policy,
             direction,
             value,
@@ -315,11 +320,11 @@ pub(super) fn lower_operation(
             let sc = ScalarType::Integer(*value_type);
             let vt = scalar_to_val_type(sc, ctx.is_memory64);
             let l = ctx.ensure_value_as_type(*value, vt, out);
-            let r = ctx.ensure_value_as_type(*count, vt, out);
             let dst = ctx.bind_value(*result, vt);
             ctx.value_scalars.insert(*result, sc);
 
             if matches!(policy, IntegerShiftPolicy::Exact { .. }) {
+                let r = ctx.ensure_value_as_type(*count, vt, out);
                 let prim = match direction {
                     IntegerShiftDirection::Left => TrappingIntegerPrimitive::ShiftLeft,
                     IntegerShiftDirection::Right => TrappingIntegerPrimitive::ShiftRight,
@@ -338,7 +343,10 @@ pub(super) fn lower_operation(
             } else {
                 let signed = value_type.sign() == IntegerSign::Signed;
                 out.push(Instruction::LocalGet(l));
-                out.push(Instruction::LocalGet(r));
+                let count_vt =
+                    scalar_to_val_type(ScalarType::Integer(*count_type), ctx.is_memory64);
+                out.push(Instruction::LocalGet(ctx.get_value_local(*count, count_vt)));
+                emit_wrapping_count(*value_type, *count_type, ctx.is_memory64, out);
                 let insn = match (vt, direction, signed) {
                     (ValType::I32, IntegerShiftDirection::Left, _) => Instruction::I32Shl,
                     (ValType::I32, IntegerShiftDirection::Right, true) => Instruction::I32ShrS,
@@ -348,6 +356,9 @@ pub(super) fn lower_operation(
                     (_, IntegerShiftDirection::Right, false) => Instruction::I64ShrU,
                 };
                 out.push(insn);
+                if *direction == IntegerShiftDirection::Left {
+                    emit_integer_carrier(*value_type, ctx.is_memory64, out);
+                }
             }
             out.push(Instruction::LocalSet(dst));
         }

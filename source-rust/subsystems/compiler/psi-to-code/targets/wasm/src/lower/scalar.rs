@@ -284,11 +284,7 @@ pub fn emit_trapping_integer_op(
             } else {
                 Instruction::I64Shl
             });
-            if bits < 32 {
-                out.push(Instruction::I64ExtendI32U);
-                emit_mask_or_sext(bits, signed, out);
-                out.push(Instruction::I32WrapI64);
-            }
+            emit_integer_carrier(int_ty, is_memory64, out);
         }
         TrappingIntegerPrimitive::ShiftRight => {
             let rhs = rhs_local.expect("shr count");
@@ -347,18 +343,91 @@ pub fn emit_trap_if_true(out: &mut Vec<Instruction>) {
     out.push(Instruction::End);
 }
 
-fn emit_mask_or_sext(bits: u32, signed: bool, out: &mut Vec<Instruction>) {
-    if bits == 8 && signed {
+/// Restore the declared carrier on the stack before another operation
+/// observes the result through its wider Wasm local.
+pub(super) fn emit_integer_carrier(ty: IntegerType, memory64: bool, out: &mut Vec<Instruction>) {
+    let bits = integer_bit_width(ty, memory64);
+    let signed = ty.sign() == IntegerSign::Signed;
+    match (bits, signed) {
+        (8, true) => out.push(Instruction::I32Extend8S),
+        (16, true) => out.push(Instruction::I32Extend16S),
+        (1..=31, true) => {
+            let shift = Instruction::I32Const((32 - bits) as i32);
+            out.extend([
+                shift.clone(),
+                Instruction::I32Shl,
+                shift,
+                Instruction::I32ShrS,
+            ]);
+        }
+        (1..=31, false) => out.extend([
+            Instruction::I32Const(((1u32 << bits) - 1) as i32),
+            Instruction::I32And,
+        ]),
+        (33..=63, true) => {
+            let shift = Instruction::I64Const(i64::from(64 - bits));
+            out.extend([
+                shift.clone(),
+                Instruction::I64Shl,
+                shift,
+                Instruction::I64ShrS,
+            ]);
+        }
+        (33..=63, false) => out.extend([
+            Instruction::I64Const(((1u64 << bits) - 1) as i64),
+            Instruction::I64And,
+        ]),
+        _ => {}
+    }
+}
+
+/// Reduce the count modulo the shifted value's width. Keep the full count
+/// until reduction, including negative counts and high bits of i64 operands.
+pub(super) fn emit_wrapping_count(
+    value: IntegerType,
+    count: IntegerType,
+    memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    let width = integer_bit_width(value, memory64);
+    let wide_value = integer_to_val_type(value, memory64) == ValType::I64;
+    let wide_count = integer_to_val_type(count, memory64) == ValType::I64;
+    if width.is_power_of_two() {
+        match (wide_count, wide_value) {
+            (true, false) => out.push(Instruction::I32WrapI64),
+            (false, true) => out.push(Instruction::I64ExtendI32U),
+            _ => {}
+        }
+        // WebAssembly already masks by the width of the register.
+        if width < 32 {
+            out.extend([
+                Instruction::I32Const((width - 1) as i32),
+                Instruction::I32And,
+            ]);
+        }
+        return;
+    }
+    let signed = count.sign() == IntegerSign::Signed;
+    if !wide_count {
+        out.push(if signed {
+            Instruction::I64ExtendI32S
+        } else {
+            Instruction::I64ExtendI32U
+        });
+    }
+    let modulus = Instruction::I64Const(i64::from(width));
+    if signed {
+        // The signed remainder is in (-width, width).
+        out.extend([
+            modulus.clone(),
+            Instruction::I64RemS,
+            modulus.clone(),
+            Instruction::I64Add,
+        ]);
+    }
+    out.extend([modulus, Instruction::I64RemU]);
+    if !wide_value {
         out.push(Instruction::I32WrapI64);
-        out.push(Instruction::I32Extend8S);
-        out.push(Instruction::I64ExtendI32S);
-    } else if bits == 16 && signed {
-        out.push(Instruction::I32WrapI64);
-        out.push(Instruction::I32Extend16S);
-        out.push(Instruction::I64ExtendI32S);
-    } else if bits < 64 && !signed {
-        out.push(Instruction::I64Const(((1u64 << bits) - 1) as i64));
-        out.push(Instruction::I64And);
     }
 }
 
