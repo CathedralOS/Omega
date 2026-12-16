@@ -22,7 +22,13 @@ use super::schema;
 use super::validation;
 use crate::compile_time_invocations::BuildTimeValue;
 use crate::compile_time_invocations::constants::side_table::resolve_array_extent_from_side_tables;
-use crate::compile_time_invocations::side_table::SideTableContext;
+use crate::compile_time_invocations::side_table::{
+    SideTableContext, SideTableExecutionRequest, settle_side_table_demands,
+};
+use prepared_source::side_table::{PreparedSideTable, SpecId};
+use symbol_resolved_trees::side_table::ResolvedSideTable;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use typed_trees::side_table::TypedSideTable;
 
 /// One closed `data` declaration reflected from additive side-tables for fixed-layout planning.
 pub struct SideTableLayoutDemand {
@@ -96,6 +102,75 @@ pub fn discover_fixed_layouts_from_side_tables(
     }
     demands.sort_unstable_by_key(|demand| demand.symbol_id);
     Ok(demands)
+}
+
+/// Reflects, executes, and validates fixed-layout policies for the specified
+/// `(data_symbol_id, policy_specialization)` pairs directly through additive
+/// side-tables without reading `TypedTrees`.
+///
+/// Fails closed if any `data_symbol_id` does not resolve to a closed `Item::Data`
+/// or if any policy's returned layout violates alignment, bounds, or overlap rules.
+pub fn prepare_fixed_layouts_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    target: &LayoutTargetFacts,
+    policy_bindings: &[(u32, SpecId)],
+) -> Result<Vec<(u32, SideTableEvaluatedLayout)>, Vec<Diagnostic>> {
+    if policy_bindings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let context = SideTableContext {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+    };
+    let mut requests = Vec::with_capacity(policy_bindings.len());
+    for &(data_symbol_id, policy_specialization) in policy_bindings {
+        let data_item = syntax
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find(|&item_handle| {
+                matches!(syntax.items.item(item_handle), Item::Data(_))
+                    && resolved
+                        .item_symbol(dense_index, item_handle)
+                        .map(|symbol| symbol.raw())
+                        == Some(data_symbol_id)
+            })
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(format!(
+                        "fixed-layout demand for symbol {data_symbol_id} has no closed data declaration"
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]
+            })?;
+        let (schema, field_names) = reflect_data_layout_schema_from_side_tables(
+            &context, data_item, target,
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            ]
+        })?;
+        requests.push(SideTableExecutionRequest::FixedLayout {
+            data_symbol_id,
+            policy_specialization,
+            schema,
+            field_names,
+            prerequisites: Vec::new(),
+        });
+    }
+    let settled =
+        settle_side_table_demands(syntax, dense_index, resolved, typed, prepared, &requests)?;
+    Ok(settled.evaluated_layouts)
 }
 
 /// Reflects one frozen `Item::Data` declaration into a [`LayoutSchema`] and its
@@ -314,13 +389,23 @@ fn side_table_type_geometry(
     type_id: TypeId,
     target: &LayoutTargetFacts,
 ) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
+    let mut visiting = Vec::new();
+    side_table_type_geometry_inner(context, type_id, target, &mut visiting)
+}
+
+fn side_table_type_geometry_inner(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    target: &LayoutTargetFacts,
+    visiting: &mut Vec<u32>,
+) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
     let row = context
         .typed
         .type_pool
         .row(type_id)
         .ok_or("layout field type id is out of bounds")?;
     match row.kind {
-        TypeKind::Unit => Ok((
+        TypeKind::Unit | TypeKind::Never => Ok((
             StorageGeometry {
                 byte_size: 0,
                 byte_alignment: 1,
@@ -375,14 +460,15 @@ fn side_table_type_geometry(
         TypeKind::PolicyInteger | TypeKind::ConstInteger => {
             let carrier = TypeId::new(row.data_first)
                 .ok_or("policy/const integer type has no carrier type")?;
-            side_table_type_geometry(context, carrier, target)
+            side_table_type_geometry_inner(context, carrier, target, visiting)
         }
         TypeKind::Array => {
             let element_type =
                 TypeId::new(row.data_first).ok_or("array type has no element type")?;
             let length = resolve_array_extent_from_side_tables(context, type_id)
                 .ok_or("array layout field has no evaluated constant extent")?;
-            let (element_geom, _) = side_table_type_geometry(context, element_type, target)?;
+            let (element_geom, _) =
+                side_table_type_geometry_inner(context, element_type, target, visiting)?;
             let stride = align_up(element_geom.byte_size, element_geom.byte_alignment)?;
             let total_size = stride
                 .checked_mul(length)
@@ -405,7 +491,8 @@ fn side_table_type_geometry(
             for &element_raw in element_ids {
                 let element_type =
                     TypeId::new(element_raw).ok_or("tuple element has invalid type id")?;
-                let (geom, _) = side_table_type_geometry(context, element_type, target)?;
+                let (geom, _) =
+                    side_table_type_geometry_inner(context, element_type, target, visiting)?;
                 offset = align_up(offset, geom.byte_alignment)?;
                 offset = offset
                     .checked_add(geom.byte_size)
@@ -420,6 +507,120 @@ fn side_table_type_geometry(
                 },
                 PlanLaidSchemaFieldKind::Nested,
             ))
+        }
+        TypeKind::Data => {
+            let data_symbol_id = row.data_first;
+            if visiting.contains(&data_symbol_id) {
+                return Err(format!(
+                    "recursive data declaration (symbol {data_symbol_id}) cannot have a fixed layout"
+                ));
+            }
+            let data_item = context
+                .syntax
+                .roots
+                .items
+                .iter()
+                .copied()
+                .find(|&item_handle| {
+                    matches!(context.syntax.items.item(item_handle), Item::Data(_))
+                        && context
+                            .resolved
+                            .item_symbol(context.dense_index, item_handle)
+                            .map(|symbol| symbol.raw())
+                            == Some(data_symbol_id)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "nested layout field references data symbol {data_symbol_id} with no root declaration"
+                    )
+                })?;
+            let Item::Data(data) = context.syntax.items.item(data_item) else {
+                unreachable!();
+            };
+            visiting.push(data_symbol_id);
+            let mut record_offset = 0u64;
+            let mut record_align = 1u64;
+            let mut has_variants = false;
+            let mut max_variant_size = 0u64;
+            let mut max_variant_align = 1u64;
+
+            for member in context.syntax.items.data_members(data.members) {
+                match member {
+                    DataMember::Field(field) if !field.relevance.is_erased() => {
+                        let type_slot = context
+                            .dense_index
+                            .type_reference_slot(field.type_reference)
+                            .ok_or("nested data field type reference is not indexed")?;
+                        let field_type = context
+                            .typed
+                            .type_reference_type(type_slot)
+                            .ok_or("nested data field has no resolved side-table type")?;
+                        let (geom, _) =
+                            side_table_type_geometry_inner(context, field_type, target, visiting)?;
+                        record_offset = align_up(record_offset, geom.byte_alignment)?;
+                        record_offset = record_offset
+                            .checked_add(geom.byte_size)
+                            .ok_or("nested data layout byte size overflows u64")?;
+                        record_align = record_align.max(geom.byte_alignment);
+                    }
+                    DataMember::Variant(variant) => {
+                        has_variants = true;
+                        let mut variant_offset = 0u64;
+                        let mut variant_align = 1u64;
+                        for payload_field in context
+                            .syntax
+                            .items
+                            .data_payload_fields(variant.payload)
+                            .iter()
+                            .filter(|candidate| !candidate.relevance.is_erased())
+                        {
+                            let type_slot = context
+                                .dense_index
+                                .type_reference_slot(payload_field.type_reference)
+                                .ok_or("nested variant payload type reference is not indexed")?;
+                            let field_type = context
+                                .typed
+                                .type_reference_type(type_slot)
+                                .ok_or("nested variant payload has no resolved side-table type")?;
+                            let (geom, _) = side_table_type_geometry_inner(
+                                context, field_type, target, visiting,
+                            )?;
+                            variant_offset = align_up(variant_offset, geom.byte_alignment)?;
+                            variant_offset = variant_offset
+                                .checked_add(geom.byte_size)
+                                .ok_or("nested variant layout byte size overflows u64")?;
+                            variant_align = variant_align.max(geom.byte_alignment);
+                        }
+                        max_variant_size =
+                            max_variant_size.max(align_up(variant_offset, variant_align)?);
+                        max_variant_align = max_variant_align.max(variant_align);
+                    }
+                    DataMember::Field(_) | DataMember::Retired(_) => {}
+                }
+            }
+            visiting.pop();
+
+            let geometry = if has_variants {
+                let tag_align = target.case_tag_alignment.max(1);
+                let total_align = tag_align.max(max_variant_align);
+                let payload_offset = align_up(target.case_tag_size, max_variant_align)?;
+                let total_size = align_up(
+                    payload_offset
+                        .checked_add(max_variant_size)
+                        .ok_or("nested tagged enum layout byte size overflows u64")?,
+                    total_align,
+                )?;
+                StorageGeometry {
+                    byte_size: total_size,
+                    byte_alignment: total_align,
+                }
+            } else {
+                StorageGeometry {
+                    byte_size: align_up(record_offset, record_align)?,
+                    byte_alignment: record_align,
+                }
+            };
+            Ok((geometry, PlanLaidSchemaFieldKind::Nested))
         }
         _ => Err(format!(
             "side-table layout reflection does not yet support type kind {:?}",

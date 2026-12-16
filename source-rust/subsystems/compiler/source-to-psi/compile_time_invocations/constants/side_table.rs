@@ -9,11 +9,17 @@
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use numeric_literals::EvaluatedConstant;
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
+use symbol_resolved_trees::side_table::ResolvedSideTable;
+use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::Item;
-use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind};
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use terminal_interpreter::TerminalScalarValue;
+use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
 use crate::compile_time_invocations::BuildTimeValue;
-use crate::compile_time_invocations::side_table::SideTableContext;
+use crate::compile_time_invocations::side_table::{
+    SideTableContext, SideTableExecutionRequest, settle_side_table_demands,
+};
 
 /// One compile-time constant evaluated directly from additive side-tables.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +95,124 @@ pub fn evaluate_constants_from_side_tables(
     }
     results.sort_unstable_by_key(|entry| entry.symbol_id);
     Ok(results)
+}
+
+/// Settles any unevaluated `Item::Const` declarations whose initializers are
+/// direct calls to prepared pure compile-time helper machines (with constant
+/// scalar arguments), installs their evaluated results into `prepared`, and
+/// returns the complete validated [`SideTableEvaluatedConstant`] roster.
+pub fn prepare_constants_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
+    let mut requests = Vec::new();
+    for &item_handle in &syntax.roots.items {
+        let Item::Const(constant) = syntax.items.item(item_handle) else {
+            continue;
+        };
+        let Some(symbol) = resolved.item_symbol(dense_index, item_handle) else {
+            continue;
+        };
+        let symbol_id = symbol.raw();
+        if prepared.symbol_const_value(symbol_id).is_some() {
+            continue;
+        }
+        let initializer = constant.value();
+        if !initializer.is_valid() {
+            continue;
+        }
+        let ExpressionNode::Call(call) = syntax.expressions.expression(initializer) else {
+            continue;
+        };
+        let callee_symbol = resolved
+            .expression_symbol(dense_index, initializer)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| resolved.expression_symbol(dense_index, call.callee))
+                    .flatten()
+            })
+            .map(|sym| sym.raw());
+        let Some(callee_symbol_id) = callee_symbol else {
+            continue;
+        };
+        let Some(entry_specialization) = prepared.find_specialization(callee_symbol_id, &[]) else {
+            continue;
+        };
+        let mut scalar_arguments = Vec::new();
+        let mut all_scalar_args_const = true;
+        for &arg_expr in syntax.expressions.expression_handles(call.arguments) {
+            let Some(arg_slot) = dense_index.expression_slot(arg_expr) else {
+                all_scalar_args_const = false;
+                break;
+            };
+            let Some(const_val) = prepared.expression_const_value(arg_slot) else {
+                all_scalar_args_const = false;
+                break;
+            };
+            match const_val {
+                PreparedConstValue::Int(v) => {
+                    let Some(scalar) = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Signed,
+                        64,
+                    )
+                    .ok()
+                    .and_then(|ty| {
+                        TerminalScalarValue::from_integer_big(ty, bignum::BigInt::from(v))
+                    }) else {
+                        all_scalar_args_const = false;
+                        break;
+                    };
+                    scalar_arguments.push(scalar);
+                }
+                PreparedConstValue::Uint(v) => {
+                    let Some(scalar) = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .ok()
+                    .and_then(|ty| {
+                        TerminalScalarValue::from_integer_big(ty, bignum::BigInt::from(v))
+                    }) else {
+                        all_scalar_args_const = false;
+                        break;
+                    };
+                    scalar_arguments.push(scalar);
+                }
+                PreparedConstValue::Bool(v) => {
+                    scalar_arguments.push(TerminalScalarValue::Boolean(v));
+                }
+                _ => {
+                    all_scalar_args_const = false;
+                    break;
+                }
+            }
+        }
+        if all_scalar_args_const {
+            requests.push(SideTableExecutionRequest::Constant {
+                symbol_id,
+                entry_specialization,
+                scalar_arguments,
+                prerequisites: Vec::new(),
+            });
+        }
+    }
+
+    if !requests.is_empty() {
+        settle_side_table_demands(syntax, dense_index, resolved, typed, prepared, &requests)?;
+    }
+
+    let context = SideTableContext {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+    };
+    evaluate_constants_from_side_tables(&context)
 }
 
 /// Resolves the concrete element count of a fixed-size array [`TypeId`] using
