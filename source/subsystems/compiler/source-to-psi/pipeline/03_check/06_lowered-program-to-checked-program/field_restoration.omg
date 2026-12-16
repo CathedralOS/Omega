@@ -238,7 +238,9 @@ machine proves(
         bound.depth == 0 || value == 0 || value > verdict.ranges.length -> false,
         _ -> {
             let range: |checks|::Interval = verdict.ranges[value - 1];
-            range.known && |ir|::field_range_holds(bound, range.minimum, range.maximum)
+            let endpoint: i128 = bound.endpoint as i128;
+            range.known && range.minimum <= range.maximum && (!bound.lower || range.minimum > endpoint || (!bound.strict && range.minimum == endpoint))
+                && (!bound.upper || range.maximum < endpoint || (!bound.strict && range.maximum == endpoint))
         }
     }
 }
