@@ -473,6 +473,21 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         82,
         ConstructorResult::Arity
     );
+    constructor_fixture(
+        "use a.omg as src; machine read() { let x: |src|::Optional<bool> = |src|::Optional; }public data Optional<T> { case Some(value: T); case None; }",
+        84,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine take(x: |src|::Optional<u64>) {} machine read() { take(|src|::Optional); }public data Optional<T> { case Some(value: T); case None; }",
+        100,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read(flag: bool) -> |src|::Optional<u64> { match flag { true -> |src|::Optional::None, false -> |src|::Optional::Some { value: 1 } } }public data Optional<T> { case Some(value: T); case None; }",
+        160,
+        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+    );
 }
 
 public machine test_imported_constructor_width_inferred()
@@ -859,6 +874,44 @@ machine check_lifetime_instance(
     }
 }
 
+// Check every occurrence selected by resolution, including empty cases
+// nested in an arm or repeated in an assignment.
+machine check_empty_cases(
+    pool: @|types|::TypePool,
+    page: @|type_batch|::TypedPage,
+    bindings: @|resolve_batch|::ResolvedPage,
+    count: u64,
+    owner: u32,
+    empty_case: u32,
+    argument: u32,
+    found: bool
+)
+    crashes? Trap
+    terminates by count
+{
+    transition {
+        count == 0 -> check(found),
+        count > page.expr_types.length || count > bindings.expr_syms.length -> {
+            crash Trap;
+        },
+        _ -> {
+            let slot: u64 = count - 1;
+            let selected: bool = empty_case != 0 && bindings.expr_syms[slot] == empty_case;
+            match selected {
+                true -> {
+                    let instance: u32 = page.expr_types[slot];
+                    check(|types|::type_kind(pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
+                    check(|types|::type_data_a(pool, instance) == owner && |types|::type_data_c(pool, instance) == 1);
+                    let index: u64 = |types|::type_data_b(pool, instance) as u64;
+                    check(index < pool.args.length && pool.args[index] == argument);
+                },
+                false -> {}
+            };
+            check_empty_cases(pool, page, bindings, slot, owner, empty_case, argument, found || selected)
+        }
+    }
+}
+
 machine constructor_fixture(
     bytes: @[u8],
     split: u64,
@@ -972,12 +1025,8 @@ machine constructor_fixture(
                         |side|::lookup_name_id(@symbols.names, "None"),
                         |side|::KIND_VARIANT
                     );
-                    let instance: u32 = output[0].expr_types[0];
-                    check(empty_case != 0 && first.expr_syms[0] == empty_case);
-                    check(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
-                    check(|types|::type_data_a(@typed.pool, instance) == owner && |types|::type_data_c(@typed.pool, instance) == 1);
-                    let index: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
-                    check(index < typed.pool.args.length && typed.pool.args[index] == argument);
+                    let count: u64 = pages[0].parsed.roots.tables.expressions.count;
+                    check_empty_cases(@typed.pool, @output[0], @first, count, owner, empty_case, argument, false);
                 },
                 ConstructorResult::ByteView -> {
                     check(result in |type_batch|::ModuleResult::Complete);

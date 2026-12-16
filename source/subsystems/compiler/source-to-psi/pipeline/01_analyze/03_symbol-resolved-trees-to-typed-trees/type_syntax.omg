@@ -547,10 +547,16 @@ machine case_destination_type(
     let actual: u32 = get_expr_type(typed, handle);
     let index: u64 = handle.arena_index as u64;
     transition {
-        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_kind(@typed.pool, actual) != |tside|::TY_KIND_DATA ->
-            actual,
+        |tside|::type_kind(@typed.pool, actual) != |tside|::TY_KIND_DATA -> actual,
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
             actual,
+        // A declaration has the same nominal type as its cases. Only the
+        // selected case or a record literal constructs a value of that type.
+        tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name && |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[index - 1]) == |rside|::KIND_DATA -> {
+            reject_destination(@tables.expressions, handle, |tside|::TypeEvidence::None, expected, actual, typed);
+            actual
+        },
+        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_INSTANCE -> actual,
         _ -> {
             let owner: u64 = |tside|::type_data_a(@typed.pool, expected) as u64;
             let variant: u32 = resolved.expr_syms[index - 1];
@@ -2898,6 +2904,7 @@ machine check_destructure(
 // keeps those cases available for the enclosing destination.
 machine unify_match_arms(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     expression: |exprs|::TableMatchExpression,
     expected_type: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -2908,7 +2915,7 @@ machine unify_match_arms(
     transition {
         count == 0 -> |tside|::TYPE_UNIT,
         first > 0 && first <= tables.expressions.arms.length && count <= tables.expressions.arms.length - (first - 1) ->
-            join_arms(tables, first - 1, 0, count, |tside|::TYPE_NONE, generic_expected, expected_type, typed),
+            join_arms(tables, resolved, first - 1, 0, count, |tside|::TYPE_NONE, generic_expected, expected_type, typed),
         _ -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |tside|::TYPE_NONE
@@ -2917,6 +2924,7 @@ machine unify_match_arms(
 
     machine join_arms(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
         base: u64,
         offset: u64,
         count: u64,
@@ -2931,7 +2939,7 @@ machine unify_match_arms(
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let arm_value: |rel|::PageHandle = tables.expressions.arms[base + offset].value;
-                let candidate: u32 = get_expr_type(typed, arm_value);
+                let candidate: u32 = case_destination_type(tables, resolved, arm_value, expected_type, typed);
                 let unified: u32 = match {
                     generic_expected && candidate != |tside|::TYPE_NONE -> expected_type,
                     offset == 0 -> candidate,
@@ -2949,7 +2957,7 @@ machine unify_match_arms(
                         );
                         |tside|::TYPE_NONE
                     },
-                    false -> join_arms(tables, base, offset + 1u64, count, unified, generic_expected, expected_type, typed)
+                    false -> join_arms(tables, resolved, base, offset + 1u64, count, unified, generic_expected, expected_type, typed)
                 }
             },
             // Only an anonymous integer join can take its enclosing
@@ -4533,7 +4541,7 @@ machine finish_expression_type(
                                 |flow|::ends_in_crash(@tables.statements, value) || |flow|::ends_in_dispatch(@tables.statements, value) -> |tside|::TYPE_NEVER,
                                 _ -> |tside|::TYPE_UNIT
                             },
-                        |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value, expected_type, typed),
+                        |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, resolved, value, expected_type, typed),
                         |exprs|::ExpressionNode::Membership { expression } -> {
                             let selected: u32 = membership_target(
                                 source,
