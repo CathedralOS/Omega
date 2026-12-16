@@ -97,36 +97,33 @@ public machine empty_clause(
 }
 
 machine check_encodable_loop(
-    items: @[AssociatedClause; 8],
+    items: @[AssociatedClause],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= items.length
+    terminates by items.length - idx
 {
-    match (idx < len) && (idx < 8u64) {
+    match (idx < len) && (idx < items.length) {
         false -> true,
         true ->
             match items[idx].encodable {
                 false -> false,
-                true ->
-                    match idx < 7u64 {
-                        true -> check_encodable_loop(items, len, idx + 1u64),
-                        false -> true
-                    }
+                true -> check_encodable_loop(items, len, idx + 1u64)
             }
     }
 }
 
 // Stable insertion of element `key_item` downward into sorted prefix `arr[0..pos]`.
 machine stable_insert_down(
-    arr: @mutable [AssociatedClause; 8],
+    arr: @mutable [AssociatedClause],
     key_item: AssociatedClause,
     pos: u64
 ) -> bool
+    requires arr.length > 0u64
     terminates by pos
 {
-    match (pos > 0u64) && (pos < 8u64) {
+    match (pos > 0u64) && (pos < arr.length) {
         false -> {
             arr[0u64] = key_item;
             true
@@ -149,35 +146,32 @@ machine stable_insert_down(
 }
 
 machine stable_sort_loop(
-    arr: @mutable [AssociatedClause; 8],
+    arr: @mutable [AssociatedClause],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires arr.length > 0u64 && idx <= arr.length
+    terminates by arr.length - idx
 {
-    match (idx < len) && (idx < 8u64) {
+    match (idx < len) && (idx < arr.length) {
         false -> true,
         true -> {
             let item: AssociatedClause = arr[idx];
             _ = stable_insert_down(arr, item, idx);
-            match idx < 7u64 {
-                true -> stable_sort_loop(arr, len, idx + 1u64),
-                false -> true
-            }
+            stable_sort_loop(arr, len, idx + 1u64)
         }
     }
 }
 
 machine has_adjacent_dup(
-    arr: @[AssociatedClause; 8],
+    arr: @[AssociatedClause],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match (idx < 7u64) && (idx + 1u64 < len) && (idx + 1u64 < 8u64) {
+    match (idx < arr.length) && (idx + 1u64 < len) && (idx + 1u64 < arr.length) {
         false -> false,
         true ->
             match arr[idx].order_key == arr[idx + 1u64].order_key {
@@ -188,23 +182,23 @@ machine has_adjacent_dup(
 }
 
 machine dedup_sorted_loop(
-    arr: @mutable [AssociatedClause; 8],
+    arr: @mutable [AssociatedClause],
     len: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires read_idx <= 8u64
-    terminates by 8u64 - read_idx
+    requires read_idx <= arr.length
+    terminates by arr.length - read_idx
 {
-    match (read_idx < len) && (read_idx < 8u64) && (write_idx > 0u64) && (write_idx <= 8u64) {
+    match (read_idx < len) && (read_idx < arr.length) && (write_idx > 0u64) && (write_idx <= arr.length) {
         false -> write_idx,
         true -> {
             let prev_w: u64 = write_idx - 1u64;
             let cur: AssociatedClause = arr[read_idx];
-            let next_w: u64 = match (prev_w < 8u64) && (arr[prev_w].order_key == cur.order_key) {
+            let next_w: u64 = match (prev_w < arr.length) && (arr[prev_w].order_key == cur.order_key) {
                 true -> write_idx,
                 false ->
-                    match write_idx < 8u64 {
+                    match write_idx < arr.length {
                         true -> {
                             arr[write_idx] = cur;
                             write_idx + 1u64
@@ -212,10 +206,7 @@ machine dedup_sorted_loop(
                         false -> write_idx
                     }
             };
-            match read_idx < 7u64 {
-                true -> dedup_sorted_loop(arr, len, read_idx + 1u64, next_w),
-                false -> next_w
-            }
+            dedup_sorted_loop(arr, len, read_idx + 1u64, next_w)
         }
     }
 }
@@ -235,15 +226,15 @@ public machine associated_clauses(
                         true -> ClausesResult { status: 0u64, items: input, len: 1u64, did_sort: false }
                     },
                 false ->
-                    match check_encodable_loop(@input, len, 0u64) {
+                    match check_encodable_loop(@input[..], len, 0u64) {
                         false -> ClausesResult { status: 1u64, items: input, len: 0u64, did_sort: false },
                         true -> {
                             mutable out: [AssociatedClause; 8] = input;
-                            _ = stable_sort_loop(@mutable out, len, 1u64);
-                            match (repeated_mode == 1u64) && has_adjacent_dup(@out, len, 0u64) {
+                            _ = stable_sort_loop(@mutable out[..], len, 1u64);
+                            match (repeated_mode == 1u64) && has_adjacent_dup(@out[..], len, 0u64) {
                                 true -> ClausesResult { status: 2u64, items: out, len: 0u64, did_sort: true },
                                 false -> {
-                                    let final_len: u64 = dedup_sorted_loop(@mutable out, len, 1u64, 1u64);
+                                    let final_len: u64 = dedup_sorted_loop(@mutable out[..], len, 1u64, 1u64);
                                     ClausesResult { status: 0u64, items: out, len: final_len, did_sort: true }
                                 }
                             }
@@ -284,10 +275,10 @@ public machine float_meaning_source(
 public machine substitute_canonical_equal(
     lhs_formal: u64,
     rhs_formal: u64,
-    actuals: @[u64; 8],
+    actuals: @[u64],
     actual_len: u64
 ) -> CanonicalEqualResult {
-    match (lhs_formal > 0u64) && (rhs_formal > 0u64) && (lhs_formal <= actual_len) && (rhs_formal <= actual_len) && (actual_len <= 8u64) {
+    match (lhs_formal > 0u64) && (rhs_formal > 0u64) && (lhs_formal <= actual_len) && (rhs_formal <= actual_len) && (actual_len <= actuals.length) {
         false -> CanonicalEqualResult { status: 7u64, left: 0u64, right: 0u64 },
         true -> {
             let l_val: u64 = actuals[lhs_formal - 1u64];

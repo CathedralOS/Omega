@@ -88,7 +88,7 @@ public machine test_call_argument_lanes_and_fast_paths()
         boundary_normal_return: true,
         observes_storage: false
     };
-    let s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args, 4u64);
+    let s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args[..], 4u64);
     assert_true(s.status == |c|::status_ok());
     assert_true(s.op_kind == |c|::op_call_structural_scalar());
     assert_true(!s.ended_path);
@@ -105,7 +105,7 @@ public machine test_call_argument_lanes_and_fast_paths()
     assert_true(s.extra_signature_clones == 0u64);
 
     // Pure scalar call -> OperationKind::Call.
-    let pure_s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args, 1u64);
+    let pure_s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args[..], 1u64);
     assert_true(pure_s.status == |c|::status_ok());
     assert_true(pure_s.op_kind == |c|::op_call());
 }
@@ -141,7 +141,7 @@ public machine test_call_completion_no_normal_and_empty_result()
         boundary_normal_return: false,
         observes_storage: false
     };
-    let s1: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_unit(), 0u64, 0u64, no_norm_sig, @args, 1u64);
+    let s1: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_unit(), 0u64, 0u64, no_norm_sig, @args[..], 1u64);
     assert_true(s1.status == |c|::status_ok());
     assert_true(s1.op_kind == |c|::op_invoke_no_normal());
     assert_true(s1.ended_path && !s1.emitted_eliminate_empty);
@@ -165,7 +165,18 @@ public machine test_call_completion_no_normal_and_empty_result()
         boundary_normal_return: true,
         observes_storage: false
     };
-    let s2: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_selected(), false, false, false, |c|::result_record(), 0u64, 0u64, empty_sig, @args, 1u64);
+    let s2: |c|::CallLoweringSummary = |c|::lower_call(
+        |c|::target_selected(),
+        false,
+        false,
+        false,
+        |c|::result_record(),
+        0u64,
+        0u64,
+        empty_sig,
+        @args[..],
+        1u64
+    );
     assert_true(s2.status == |c|::status_ok());
     assert_true(s2.op_kind == |c|::op_call_machine());
     assert_true(s2.ended_path && s2.emitted_eliminate_empty);
@@ -193,7 +204,7 @@ public machine test_call_completion_no_normal_and_empty_result()
         0u64,
         0u64,
         silent_boundary,
-        @args,
+        @args[..],
         0u64
     );
     assert_true(s3.status == |c|::status_err_boundary_termination());
@@ -235,12 +246,12 @@ public machine test_readable_contents_view_split_and_payload_read()
         field_id: 2u64
     };
 
-    assert_true(|r|::readable_contents(|r|::access_shared(), @steps, 3u64));
-    assert_true(!|r|::readable_contents(|r|::access_write_only(), @steps, 3u64));
+    assert_true(|r|::readable_contents(|r|::access_shared(), @steps[..], 3u64));
+    assert_true(!|r|::readable_contents(|r|::access_write_only(), @steps[..], 3u64));
 
-    let split: |r|::ViewSplit = |r|::find_element_view_projection(@steps, 3u64);
+    let split: |r|::ViewSplit = |r|::find_element_view_projection(@steps[..], 3u64);
     assert_true(split.found && (split.position == 1u64) && !split.has_copyable_referent_suffix);
-    assert_true(|r|::check_element_view_static_suffix(@steps, 2u64, 3u64));
+    assert_true(|r|::check_element_view_static_suffix(@steps[..], 2u64, 3u64));
 
     // Step 2 replaced with copyable Referent -> split finds copyable referent at offset 0.
     steps[2u64] = |r|::PathStep {
@@ -252,7 +263,7 @@ public machine test_readable_contents_view_split_and_payload_read()
         case_id: 0u64,
         field_id: 0u64
     };
-    let split2: |r|::ViewSplit = |r|::find_element_view_projection(@steps, 3u64);
+    let split2: |r|::ViewSplit = |r|::find_element_view_projection(@steps[..], 3u64);
     assert_true(split2.found && split2.has_copyable_referent_suffix && (split2.referent_rel_offset == 0u64));
 
     // Write-only reference step blocks readability.
@@ -265,11 +276,11 @@ public machine test_readable_contents_view_split_and_payload_read()
         case_id: 0u64,
         field_id: 0u64
     };
-    assert_true(!|r|::readable_contents(|r|::access_shared(), @steps, 3u64));
+    assert_true(!|r|::readable_contents(|r|::access_shared(), @steps[..], 3u64));
 
     // Payload read planning.
-    assert_true(|r|::plan_payload_read(true, @steps, 2u64) == |r|::payload_use_bound_param());
-    assert_true(|r|::plan_payload_read(false, @steps, 2u64) == |r|::payload_read_projected());
+    assert_true(|r|::plan_payload_read(true, @steps[..], 2u64) == |r|::payload_use_bound_param());
+    assert_true(|r|::plan_payload_read(false, @steps[..], 2u64) == |r|::payload_read_projected());
     steps[1u64] = |r|::PathStep {
         kind: |r|::step_payload(),
         owner_shape: |r|::shape_plain_record(),
@@ -279,7 +290,7 @@ public machine test_readable_contents_view_split_and_payload_read()
         case_id: 1u64,
         field_id: 0u64
     };
-    assert_true(|r|::plan_payload_read(false, @steps, 2u64) == |r|::payload_refuse_nested());
+    assert_true(|r|::plan_payload_read(false, @steps[..], 2u64) == |r|::payload_refuse_nested());
 }
 
 public machine test_structural_equal_and_collection_length_plans()

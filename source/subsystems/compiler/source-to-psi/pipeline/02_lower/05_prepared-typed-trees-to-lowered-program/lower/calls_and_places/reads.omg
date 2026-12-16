@@ -97,14 +97,14 @@ machine is_write_only_step(
 }
 
 machine readable_steps_loop(
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     step_count: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= steps.length
+    terminates by steps.length - pos
 {
-    match (pos < step_count) && (pos < 16u64) {
+    match (pos < step_count) && (pos < steps.length) {
         false -> true,
         true ->
             match is_write_only_step(steps[pos]) {
@@ -116,7 +116,7 @@ machine readable_steps_loop(
 
 public machine readable_contents(
     root_access: u64,
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     step_count: u64
 ) -> bool {
     match root_access == access_write_only() {
@@ -133,15 +133,15 @@ public data ViewSplit [copy] {
 }
 
 machine find_copyable_referent_loop(
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     start: u64,
     end: u64,
     pos: u64
 ) -> ViewSplit
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= steps.length
+    terminates by steps.length - pos
 {
-    match (pos < end) && (pos < 16u64) {
+    match (pos < end) && (pos < steps.length) {
         false -> ViewSplit {
                 found: true,
                 position: start,
@@ -168,14 +168,14 @@ machine find_copyable_referent_loop(
 }
 
 machine find_view_split_loop(
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     step_count: u64,
     pos: u64
 ) -> ViewSplit
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= steps.length
+    terminates by steps.length - pos
 {
-    match (pos < step_count) && (pos < 16u64) {
+    match (pos < step_count) && (pos < steps.length) {
         false -> ViewSplit {
                 found: false,
                 position: 0u64,
@@ -203,21 +203,21 @@ machine find_view_split_loop(
 }
 
 public machine find_element_view_projection(
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     step_count: u64
 ) -> ViewSplit {
     find_view_split_loop(steps, step_count, 0u64)
 }
 
 machine check_element_view_static_suffix_loop(
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     pos: u64,
     end: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= steps.length
+    terminates by steps.length - pos
 {
-    match (pos < end) && (pos < 16u64) {
+    match (pos < end) && (pos < steps.length) {
         false -> true,
         true -> {
             let st: PathStep = steps[pos];
@@ -231,11 +231,11 @@ machine check_element_view_static_suffix_loop(
 }
 
 public machine check_element_view_static_suffix(
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     pos: u64,
     end: u64
 ) -> bool {
-    match pos <= 16u64 {
+    match pos <= steps.length {
         true -> check_element_view_static_suffix_loop(steps, pos, end),
         false -> true
     }
@@ -257,14 +257,14 @@ public machine payload_refuse_nested(
 }
 
 machine path_has_payload_step(
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     step_count: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= steps.length
+    terminates by steps.length - pos
 {
-    match (pos < step_count) && (pos < 16u64) {
+    match (pos < step_count) && (pos < steps.length) {
         false -> false,
         true ->
             match steps[pos].kind == step_payload() {
@@ -276,7 +276,7 @@ machine path_has_payload_step(
 
 public machine plan_payload_read(
     has_selected_param: bool,
-    steps: @[PathStep; 16],
+    steps: @[PathStep],
     step_count: u64
 ) -> u64 {
     match has_selected_param {
