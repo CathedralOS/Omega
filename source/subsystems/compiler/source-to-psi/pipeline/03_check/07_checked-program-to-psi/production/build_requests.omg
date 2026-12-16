@@ -12,6 +12,7 @@ use production/product_queries.omg as queries;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
 use production/group_bindings.omg as groups;
+use production/native_selections.omg as native;
 
 public data Request [copy] {
     case Unsupported;
@@ -30,6 +31,8 @@ public data Request [copy] {
     case DescribeProductService(occurrence: u32, operand: |types|::ProductOperands);
     case PrepareUnsafe(occurrence: u32, atom: u8);
     case EnableUnsafe(occurrence: u32, atom: u8);
+    case PrepareNative(occurrence: u32, operand: |types|::ProductOperands);
+    case CommitNative(occurrence: u32, preparation: u64, storage: u64, locator: |native|::Locator);
 }
 
 public data Call [copy] {
@@ -48,6 +51,7 @@ public data Companions {
     providers: |providers|::Bindings;
     groups: |groups|::Bindings;
     service_names: |symbols|::NamePool;
+    native_names: |symbols|::NamePool;
     count: u64;
     calls: [Call; |codec|::CANONICAL_MAX_STRUCT_OPS];
     refused: bool;
@@ -238,47 +242,104 @@ public machine provider_action(
     }
 }
 
+// A native requirement names a single Product declaration. Both calls
+// must belong to the installed protocol and its exact target helper.
+public machine native_action(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    occurrence: u32,
+    application: u32
+) -> |native|::Action {
+    let id: u64 = occurrence as u64;
+    let absent: |native|::Action = |native|::Action::Absent;
+    transition {
+        id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> absent,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let exporting: bool = row.route.operation == |ops|::BUILD_OP_NATIVE_EXPORT;
+            let installed: bool = match row.receiver {
+                |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
+                _ -> false
+            };
+            let protocol: u8 = match exporting {
+                true -> |ops|::SEL_PROTO_EXPORT_NATIVE,
+                false -> |ops|::SEL_PROTO_BIND_NATIVE
+            };
+            transition {
+                row.route.kind != |symbols|::CALL_PRODUCT || (!exporting && row.route.operation != |ops|::BUILD_OP_NATIVE_BINDING) -> absent,
+                !installed || row.protocol != protocol || row.names.count != 1 || row.values.count != 2 -> absent,
+                row.target == 0 || row.target != resolved.selection_target || row.requirement_symbol != 0 -> absent,
+                application != row.prepare && application != row.commit -> absent,
+                !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) -> absent,
+                _ -> {
+                    let ty: u32 = applied_operand(resolved, typed, row, true);
+                    let locator: |native|::Locator = |native|::classify(resolved, typed, ty, exporting);
+                    match {
+                        locator in |native|::Locator::Invalid -> absent,
+                        application == row.prepare -> |native|::Action::Prepare,
+                        _ -> |native|::Action::Commit { ty: ty, locator: locator }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine option_member(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     row: |types|::BuildSelection,
     targeted: bool
 ) -> |providers|::Action {
+    let option: u32 = applied_operand(resolved, typed, row, targeted);
+    transition {
+        !targeted && installed_record(resolved, typed, option, "BuildTarget") -> |providers|::Action::Option { ty: option, target: true, targeted: false },
+        installed_record(resolved, typed, option, "CompositionMode") -> |providers|::Action::Option { ty: option, target: false, targeted: targeted },
+        _ -> |providers|::Action::Absent
+    }
+}
+
+// Both operations end in a single owned generic argument. The applied
+// member and the last parameter must identify the same source type.
+machine applied_operand(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    row: |types|::BuildSelection,
+    targeted: bool
+) -> u32 {
     let id: u64 = (row.commit as u64) -| 1;
     let signature: u32 = |types|::applied_boundary_signature(typed, row.commit);
     let first: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
     let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
     let next: u64 = first + 1;
-    let option_at: u64 = match targeted {
+    let argument_at: u64 = match targeted {
         true -> first + 2,
         false -> next
     };
-    let absent: |providers|::Action = |providers|::Action::Absent;
     transition {
-        row.commit == 0 || id >= typed.boundary_applications.length || |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> absent,
-        |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT || (targeted && count != 3) || (!targeted && count != 2) -> absent,
-        option_at >= (typed.pool.args_count as u64) || option_at >= typed.pool.args.length -> absent,
-        first >= typed.pool.args.length || next >= typed.pool.args.length -> absent,
-        typed.pool.args[first] != |types|::TYPE_U64 || (targeted && typed.pool.args[next] != |types|::TYPE_U64) -> absent,
+        row.commit == 0 || id >= typed.boundary_applications.length || |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> 0,
+        |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT || (targeted && count != 3) || (!targeted && count != 2) -> 0,
+        argument_at >= (typed.pool.args_count as u64) || argument_at >= typed.pool.args.length -> 0,
+        first >= typed.pool.args.length || next >= typed.pool.args.length -> 0,
+        typed.pool.args[first] != |types|::TYPE_U64 || (targeted && typed.pool.args[next] != |types|::TYPE_U64) -> 0,
         _ -> {
             let app: |types|::BoundaryApplication = typed.boundary_applications[id];
             let args: u32 = app.member_arguments;
             let at: u64 = |types|::type_data_b(@typed.pool, args) as u64;
             let member: u64 = app.symbol as u64;
             let slot: u64 = member -| 1;
-            let option: u32 = typed.pool.args[option_at];
+            let argument: u32 = typed.pool.args[argument_at];
             transition {
-                member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> absent,
+                member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> 0,
                 resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
-                    absent,
-                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], |ops|::selection_protocol_requirement_name(row.protocol)) -> absent,
-                resolved.type_parameters[slot].count != 1 || resolved.generic_binders[slot].lifetimes != 0 -> absent,
-                args == 0 || |types|::type_data_c(@typed.pool, args) != 1 || at >= typed.pool.args.length || at >= (typed.pool.args_count as u64) -> absent,
-                typed.pool.args[at] != option -> absent,
-                !targeted && installed_record(resolved, typed, option, "BuildTarget") ->
-                    |providers|::Action::Option { ty: option, target: true, targeted: false },
-                installed_record(resolved, typed, option, "CompositionMode") -> |providers|::Action::Option { ty: option, target: false, targeted: targeted },
-                _ -> absent
+                    0,
+                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], |ops|::selection_protocol_requirement_name(row.protocol)) -> 0,
+                resolved.type_parameters[slot].count != 1 || resolved.generic_binders[slot].lifetimes != 0 -> 0,
+                app.receiver != 0 || |types|::type_kind(@typed.pool, args) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, args) != app.symbol ->
+                    0,
+                args == 0 || |types|::type_data_c(@typed.pool, args) != 1 || at >= typed.pool.args.length || at >= (typed.pool.args_count as u64) -> 0,
+                typed.pool.args[at] != argument -> 0,
+                _ -> argument
             }
         }
     }

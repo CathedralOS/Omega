@@ -15,6 +15,7 @@ use production/product_queries.omg as queries;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
 use production/group_bindings.omg as groups;
+use production/native_selections.omg as native;
 use production/machine_results.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
@@ -25,6 +26,7 @@ public data Catalog {
     pending_roots: |roots|::Pending;
     pending_providers: |roots|::Pending;
     pending_groups: |roots|::Pending;
+    pending_native: |roots|::Pending;
     applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
     owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
 }
@@ -93,7 +95,7 @@ machine owner_of(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     row: |types|::BoundaryApplication,
-    provider: |providers|::Action,
+    applied: bool,
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
 ) -> u32 {
@@ -101,7 +103,7 @@ machine owner_of(
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 || resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
-        !(provider in |providers|::Action::Option) && (row.member_arguments != 0 || resolved.type_parameters[id - 1].count != 0) -> 0,
+        !applied && (row.member_arguments != 0 || resolved.type_parameters[id - 1].count != 0) -> 0,
         (resolved.generic_binders[id - 1].lifetimes != 0 && !independent_result(typed, shape, input)) -> 0,
         typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER || typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER -> 0,
         _ -> {
@@ -154,6 +156,67 @@ public machine selection_request(
     }
 }
 
+// Bind a native commit to its actual activation instruction. The same
+// authored selection can appear more than once in a lowered program.
+machine native_request(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    machine_id: u64,
+    boundary: u64,
+    action: |native|::Action,
+    map: @|storage|::TypeMap,
+    input: @|codec|::CanonicalPublishInput,
+    catalog: @mutable Catalog
+) -> |requests|::Request
+    requires slot < program.insts.length
+{
+    let inst: |ir|::LoweredInst = program.insts[slot];
+    let id: u64 = inst.selection as u64;
+    let first: u64 = inst.arg_b as u64;
+    let absent: |requests|::Request = |requests|::Request::Unsupported;
+    transition {
+        id == 0 || id > typed.selection_count || id > typed.selections.length -> absent,
+        first >= program.args.length || first >= program.arg_count -> absent,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[id - 1];
+            transition action {
+                |native|::Action::Absent -> absent,
+                |native|::Action::Prepare -> {
+                    mutable saved: |types|::ProductOperands = row.operands;
+                    transition {
+                        saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> absent,
+                        saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> absent,
+                        _ -> {
+                            saved.subject.name = |roots|::keep(@typed.selection_names, saved.subject.name, @mutable catalog.requests.native_names);
+                            transition saved.subject.name != 0 && |roots|::remember(slot, catalog.requests.count, @mutable catalog.pending_native) {
+                                false -> absent,
+                                true -> |requests|::Request::PrepareNative { occurrence: inst.selection, operand: saved }
+                            }
+                        }
+                    }
+                },
+                |native|::Action::Commit { ty, locator } -> {
+                    let activation: u64 = program.args[first] as u64;
+                    let at: u64 = |roots|::lookup(program, activation, inst.selection, row.prepare, @catalog.pending_native);
+                    let storage_id: u64 = |native|::declared_storage(input, boundary, map, ty, locator);
+                    transition {
+                        at == 0 || at > catalog.requests.count || at > catalog.requests.calls.length || storage_id == 0 -> absent,
+                        catalog.requests.calls[at - 1].machine_id != machine_id -> absent,
+                        !|roots|::consume(activation, @mutable catalog.pending_native) -> absent,
+                        _ -> |requests|::Request::CommitNative {
+                                occurrence: inst.selection,
+                                preparation: at,
+                                storage: storage_id,
+                                locator: locator
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine emit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -192,8 +255,14 @@ public machine emit(
                 true -> |requests|::provider_action(resolved, typed, inst.selection, inst.arg_a),
                 false -> |providers|::Action::Absent
             };
+            let locator: |native|::Action = match catalog.collect_requests && inst.selection != 0 {
+                true -> |requests|::native_action(resolved, typed, inst.selection, inst.arg_a),
+                false -> |native|::Action::Absent
+            };
             let selecting: bool = !(provider in |providers|::Action::Absent);
-            let owner: u32 = owner_of(resolved, typed, row, provider, shape, input);
+            let recording: bool = !(locator in |native|::Action::Absent);
+            let applied: bool = (provider in |providers|::Action::Option) || (locator in |native|::Action::Commit);
+            let owner: u32 = owner_of(resolved, typed, row, applied, shape, input);
             let selected: bool = owner != 0 && owner == resolved.selection_protocol;
             let binding: bool = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
             let grouping: bool = selected && catalog.collect_requests && |requests|::test_group(resolved, typed, program, inst.selection, inst.arg_a);
@@ -213,7 +282,7 @@ public machine emit(
                         false -> |requests|::Request::Unsupported
                     }
                 },
-                binding || selecting || grouping -> |requests|::Request::Unsupported,
+                binding || selecting || grouping || recording -> |requests|::Request::Unsupported,
                 selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
                 catalog.collect_requests -> |requests|::classify(resolved, typed, row.symbol, signature),
                 _ -> |requests|::Request::Unsupported
@@ -244,8 +313,9 @@ public machine emit(
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             transition {
-                row.description_protocol != 0 && (binding || selecting || grouping || !(request in |requests|::Request::ProductQuery)) -> |args|::Emitted { .. },
-                selected && !binding && !selecting && !grouping && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
+                row.description_protocol != 0 && (binding || selecting || grouping || recording || !(request in |requests|::Request::ProductQuery)) ->
+                    |args|::Emitted { .. },
+                selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
                 shape.referent != 0 && !grouping -> |args|::Emitted { .. },
                 grouping && inst.type_id != |types|::TYPE_U64 && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
                     |args|::Emitted { .. },
@@ -284,6 +354,18 @@ public machine emit(
                                 },
                                 false -> {}
                             }
+                        },
+                        recording -> {
+                            let captured: |requests|::Request = native_request(typed, program, slot, machine_id, id, locator, map, input, catalog);
+                            |requests|::retain(
+                                @mutable catalog.requests,
+                                |requests|::Call {
+                                    machine_id: machine_id,
+                                    operation_id: op,
+                                    boundary_id: id,
+                                    request: captured
+                                }
+                            )
                         },
                         _ ->
                             |requests|::retain(

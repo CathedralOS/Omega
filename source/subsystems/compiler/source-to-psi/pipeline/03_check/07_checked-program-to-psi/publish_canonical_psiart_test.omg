@@ -9,6 +9,7 @@ use production/build_requests.omg as requests;
 use production/root_bindings.omg as roots;
 use production/provider_options.omg as options;
 use production/provider_bindings.omg as providers;
+use production/native_selections.omg as native;
 use production/field_projection.omg as projection;
 use production/machine_results.omg as results;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
@@ -3140,6 +3141,220 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
         @mutable bufs.workspace.boundaries.pending_providers,
         @mutable bufs.workspace.boundaries.requests.providers
     ));
+}
+
+public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
+    let signature: u32 = |typed_table|::applied_boundary_signature(@typed, prepare);
+    let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
+    require_ok(argument < typed.pool.args.length);
+    let borrow: u32 = typed.pool.args[argument];
+    let owner: u32 = resolved.selection_protocol;
+    let target: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_target");
+    resolved.selection_target = target;
+    let declaration: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "ForeignBinding");
+    require_ok(declaration > 0 && declaration as u64 <= resolved.core_vocabulary.length && declaration as u64 <= typed.data_parameters.length);
+    let index: u64 = (declaration - 1) as u64;
+    let widths: u32 = typed.pool.args_count;
+    let object: u32 = |typed_table|::intern_u64_argument(@mutable typed.pool, 12);
+    let symbol: u32 = |typed_table|::intern_u64_argument(@mutable typed.pool, 5);
+    let version: u32 = |typed_table|::intern_u64_argument(@mutable typed.pool, 0);
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, object));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, symbol));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, version));
+    typed.data_parameters[index].arguments = 3;
+    let locator: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, declaration, widths, 3);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let last: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, locator));
+    let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "bind_native", first, |typed_table|::TYPE_UNIT);
+    require_ok(prepare == 1 && commit == 2);
+    let member: u32 = typed.boundary_applications[1].symbol;
+    require_ok(member != 0 && member as u64 <= resolved.type_parameters.length);
+    resolved.type_parameters[(member - 1) as u64].count = 1;
+    let applied: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, member, last, 1);
+    typed.boundary_applications[1].member_arguments = applied;
+    mutable row: |typed_table|::BuildSelection;
+    row.prepare = prepare;
+    row.commit = commit;
+    row.protocol = |build_ops|::SEL_PROTO_BIND_NATIVE;
+    row.receiver = |typed_table|::SelectionReceiver::Helper { symbol: resolved.selection_receiver };
+    row.route.kind = |resolved_table|::CALL_PRODUCT;
+    row.route.operation = |build_ops|::BUILD_OP_NATIVE_BINDING;
+    row.target = target;
+    row.names.count = 1;
+    row.values.count = 2;
+    row.operands.source_span.source_id = 8;
+    row.operands.source_span.span.start = 3;
+    row.operands.source_span.span.end = 14;
+    row.operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|io|::Channel::read");
+    row.operands.subject.written.start = 17;
+    row.operands.subject.written.end = 36;
+    typed.selections[0] = row;
+    typed.selection_count = 1;
+    require_ok(|requests|::native_action(@resolved, @typed, 1, prepare) in |native|::Action::Absent);
+    resolved.core_vocabulary[index] = |vocabulary|::CoreVocabularyResult {
+        found: true,
+        vocab: |vocabulary|::CoreVocabulary {
+            tag: |vocabulary|::CV_EXTERNAL_BINDING,
+            sub: |vocabulary|::EXT_BIND_FOREIGN
+        }
+    };
+    require_ok(|requests|::native_action(@resolved, @typed, 1, prepare) in |native|::Action::Prepare);
+    require_ok(|requests|::native_action(@resolved, @typed, 1, commit) in |native|::Action::Commit);
+    typed.selections[0].target = resolved.selection_receiver;
+    require_ok(|requests|::native_action(@resolved, @typed, 1, prepare) in |native|::Action::Absent);
+    typed.selections[0] = row;
+    require_ok((widths as u64) < typed.pool.args.length);
+    typed.pool.args[widths as u64] = |typed_table|::TYPE_U64;
+    require_ok(|requests|::native_action(@resolved, @typed, 1, commit) in |native|::Action::Absent);
+    typed.pool.args[widths as u64] = object;
+    resolved.core_vocabulary[index].vocab.sub = |vocabulary|::EXT_BIND_FOREIGN_EXPORT;
+    require_ok(|requests|::native_action(@resolved, @typed, 1, prepare) in |native|::Action::Absent);
+    match |native|::classify(@resolved, @typed, locator, true) {
+        |native|::Locator::Export { symbol_length, version_length, section_length } ->
+            require_ok(symbol_length == 12 && version_length == 5 && section_length == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    resolved.core_vocabulary[index].vocab.sub = |vocabulary|::EXT_BIND_FOREIGN;
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
+    bufs.workspace.boundaries.collect_requests = true;
+    bufs.workspace.input.structural_type_count = 2;
+    bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec { id: 1, shape_tag: |type_wire|::TAG_SUM, .. };
+    bufs.workspace.input.structural_types[1] = |canonical_publish|::PublishedStructuralTypeSpec { id: 2, .. };
+    require_ok(locator > 0 && locator as u64 <= bufs.workspace.storage_types.ids.length);
+    bufs.workspace.storage_types.ids[(locator - 1) as u64] = 1;
+    program.inst_count = 5;
+    program.arg_count = 4;
+    program.args[0] = 1;
+    program.args[1] = 2;
+    program.args[2] = 3;
+    program.args[3] = 4;
+    program.insts[0].type_id = borrow;
+    program.insts[1] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_BOUNDARY_CALL,
+        selection: 1,
+        arg_a: prepare,
+        imm_u64: 1,
+        type_id: |typed_table|::TYPE_U64,
+        ..
+    };
+    program.insts[2].type_id = |typed_table|::TYPE_U64;
+    program.insts[3].type_id = locator;
+    program.insts[4] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_BOUNDARY_CALL,
+        selection: 1,
+        arg_a: commit,
+        arg_b: 1,
+        imm_u64: 3,
+        type_id: |typed_table|::TYPE_UNIT
+    };
+    bufs.workspace.value_places[0] = |projection|::Place {
+        id: 1,
+        storage: 2,
+        access: |declaration|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    bufs.workspace.value_places[3] = |projection|::Place { id: 2, storage: 1, access: |declaration|::ACCESS_OWNED, .. };
+    bufs.workspace.val_remap[1] = 1;
+    bufs.workspace.val_remap[2] = 2;
+    bufs.workspace.val_types[1] = |scalar_body|::unsigned_type(64);
+    bufs.workspace.val_types[2] = |scalar_body|::unsigned_type(64);
+    mutable moves: [u32; 5];
+    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64), .. };
+    require_ok(|boundaries|::emit(
+        @resolved,
+        @typed,
+        @program,
+        1,
+        3,
+        5,
+        result,
+        |results|::Shape { source: |typed_table|::TYPE_U64, .. },
+        @bufs.workspace.val_remap[..],
+        @bufs.workspace.val_types[..],
+        @bufs.workspace.value_places[..],
+        @bufs.workspace.storage_types,
+        @moves[..],
+        @mutable bufs.workspace.boundaries,
+        @mutable bufs.workspace.input
+    ).ok);
+    require_ok(!bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.pending_native.count == 1);
+    require_ok(|boundaries|::emit(
+        @resolved,
+        @typed,
+        @program,
+        4,
+        3,
+        8,
+        |scalar_body|::ScalarValue { .. },
+        |results|::Shape { source: |typed_table|::TYPE_UNIT, .. },
+        @bufs.workspace.val_remap[..],
+        @bufs.workspace.val_types[..],
+        @bufs.workspace.value_places[..],
+        @bufs.workspace.storage_types,
+        @moves[..],
+        @mutable bufs.workspace.boundaries,
+        @mutable bufs.workspace.input
+    ).ok);
+    require_ok(!bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.pending_native.count == 0);
+    require_ok(bufs.workspace.boundaries.requests.count == 2);
+    typed.selection_names = zero_value::<|resolved_table|::NamePool>();
+    match bufs.workspace.boundaries.requests.calls[0].request {
+        |requests|::Request::PrepareNative { occurrence, operand } -> {
+            require_ok(occurrence == 1 && operand.source_span.source_id == 8);
+            require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.native_names, operand.subject.name, "|io|::Channel::read"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match bufs.workspace.boundaries.requests.calls[1].request {
+        |requests|::Request::CommitNative { occurrence, preparation, storage, locator as captured } -> {
+            require_ok(occurrence == 1 && preparation == 1 && storage == 1);
+            match captured {
+                |native|::Locator::Import { object_length, symbol_length, version_length } ->
+                    require_ok(object_length == 12 && symbol_length == 5 && version_length == 0),
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(|boundaries|::emit(
+        @resolved,
+        @typed,
+        @program,
+        4,
+        3,
+        9,
+        |scalar_body|::ScalarValue { .. },
+        |results|::Shape { source: |typed_table|::TYPE_UNIT, .. },
+        @bufs.workspace.val_remap[..],
+        @bufs.workspace.val_types[..],
+        @bufs.workspace.value_places[..],
+        @bufs.workspace.storage_types,
+        @moves[..],
+        @mutable bufs.workspace.boundaries,
+        @mutable bufs.workspace.input
+    ).ok);
+    require_ok(bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.requests.count == 2);
 }
 
 public machine test_path_bindings_pair_only_their_own_activations(
