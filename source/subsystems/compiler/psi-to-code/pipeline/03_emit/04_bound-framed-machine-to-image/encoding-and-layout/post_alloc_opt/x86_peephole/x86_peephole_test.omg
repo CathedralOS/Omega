@@ -486,3 +486,71 @@ public machine test_high_limb_carry_folding()
     assert_true(spill_rows[2u64].len == 4u8 && spill_rows[2u64].bytes[1u64] == 0x8bu8);
     assert_true(spill_rows[4u64].len == 4u8 && spill_rows[4u64].bytes[0u64] == 0x4cu8 && spill_rows[4u64].bytes[1u64] == 0x89u8);
 }
+
+// Mirrors `tests.rs` VEX store/use-def/maskmov checks (`#18942`, `#18981`):
+// `vmovntdq` and `vmovlps`/`vmovhps` classify as stores (never writing `reg`),
+// invalid reg-reg memory-only forms fail closed, and `vmaskmovdqu` (`0xf7`) is rejected.
+public machine test_vex_simd_mem_gpr_and_vec_use_def_classification()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. `vmovntdq [rsi], xmm1` (`c5 f9 e7 0e`): store to non-SP, reads rsi (bit 6), reads xmm1, writes 0.
+    let vmovntdq_rsi: [u8; 4] = [0xc5u8, 0xf9u8, 0xe7u8, 0x0eu8];
+    let eff_nt: |xp|::VexMemEffectResult = |xp|::classify_vex_simd_mem(@vmovntdq_rsi[..]);
+    assert_true(eff_nt.effect == |xp|::VEX_MEM_STORE_OTHER);
+    let gpr_nt: |xp|::VexGprReadsResult = |xp|::decode_vex_simd_gpr_reads(@vmovntdq_rsi[..]);
+    assert_true(gpr_nt.valid && gpr_nt.gpr_reads == (1u16 << 6u16));
+    let vec_nt: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovntdq_rsi[..]);
+    assert_true(vec_nt.valid && vec_nt.reads == (1u16 << 1u16) && vec_nt.writes == 0u16);
+
+    // 2. `vmovntdq [rsp+16], ymm2` (`c5 fd e7 54 24 10`): 32-byte SP store at offset 16.
+    let vmovntdq_sp: [u8; 6] = [0xc5u8, 0xfdu8, 0xe7u8, 0x54u8, 0x24u8, 0x10u8];
+    let eff_nt_sp: |xp|::VexMemEffectResult = |xp|::classify_vex_simd_mem(@vmovntdq_sp[..]);
+    assert_true(eff_nt_sp.effect == |xp|::VEX_MEM_STORE_SP && eff_nt_sp.sp_offset == 16i64 && eff_nt_sp.sp_size == 32u8);
+    let gpr_nt_sp: |xp|::VexGprReadsResult = |xp|::decode_vex_simd_gpr_reads(@vmovntdq_sp[..]);
+    assert_true(gpr_nt_sp.valid && gpr_nt_sp.gpr_reads == (1u16 << 4u16));
+    let vec_nt_sp: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovntdq_sp[..]);
+    assert_true(vec_nt_sp.valid && vec_nt_sp.reads == (1u16 << 2u16) && vec_nt_sp.writes == 0u16);
+
+    // 3. `vmovlps [rsi], xmm3` (`c5 f8 13 1e`): store reading xmm3 and rsi, writing 0.
+    let vmovlps_rsi: [u8; 4] = [0xc5u8, 0xf8u8, 0x13u8, 0x1eu8];
+    let eff_lps: |xp|::VexMemEffectResult = |xp|::classify_vex_simd_mem(@vmovlps_rsi[..]);
+    assert_true(eff_lps.effect == |xp|::VEX_MEM_STORE_OTHER);
+    let vec_lps: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovlps_rsi[..]);
+    assert_true(vec_lps.valid && vec_lps.reads == (1u16 << 3u16) && vec_lps.writes == 0u16);
+
+    // 4. Negative twins: invalid reg-reg `vmovntdq` (`c5 f9 e7 c8`) and `vmovlps` (`c5 f8 13 c8`) fail closed.
+    let bad_nt_reg: [u8; 4] = [0xc5u8, 0xf9u8, 0xe7u8, 0xc8u8];
+    assert_true(|xp|::classify_vex_simd_mem(@bad_nt_reg[..]).effect == |xp|::VEX_MEM_UNKNOWN);
+    assert_true(!|xp|::decode_vex_simd_gpr_reads(@bad_nt_reg[..]).valid);
+    assert_true(!|xp|::decode_vex_vec_use_def(@bad_nt_reg[..]).valid);
+    let bad_lps_reg: [u8; 4] = [0xc5u8, 0xf8u8, 0x13u8, 0xc8u8];
+    assert_true(|xp|::classify_vex_simd_mem(@bad_lps_reg[..]).effect == |xp|::VEX_MEM_UNKNOWN);
+    assert_true(!|xp|::decode_vex_simd_gpr_reads(@bad_lps_reg[..]).valid);
+    assert_true(!|xp|::decode_vex_vec_use_def(@bad_lps_reg[..]).valid);
+
+    // 5. Negative twins: `vmaskmovdqu` (`map 1, pp=1, 0xf7`) rejected everywhere (writes `[rdi]`).
+    assert_true(|xp|::vex_simd_mem_op_imm_len(1u8, 1u8, 0xf7u8) == |xp|::VEX_IMM_NONE);
+    let maskmov_reg: [u8; 4] = [0xc5u8, 0xf9u8, 0xf7u8, 0xc8u8];
+    assert_true(|xp|::classify_vex_simd_mem(@maskmov_reg[..]).effect == |xp|::VEX_MEM_UNKNOWN);
+    assert_true(!|xp|::decode_vex_simd_gpr_reads(@maskmov_reg[..]).valid);
+    assert_true(!|xp|::decode_vex_vec_use_def(@maskmov_reg[..]).valid);
+    let maskmov_mem: [u8; 4] = [0xc5u8, 0xf9u8, 0xf7u8, 0x0eu8];
+    assert_true(|xp|::classify_vex_simd_mem(@maskmov_mem[..]).effect == |xp|::VEX_MEM_UNKNOWN);
+    assert_true(!|xp|::decode_vex_simd_gpr_reads(@maskmov_mem[..]).valid);
+    assert_true(!|xp|::decode_vex_vec_use_def(@maskmov_mem[..]).valid);
+
+    // 6. Positive twins: load (`vmovdqu xmm1, [rsi]`), zeroing (`vpxor xmm2, xmm2, xmm2`), 3-op (`vpaddd xmm3, xmm1, xmm2`).
+    let vmovdqu_load: [u8; 4] = [0xc5u8, 0xfau8, 0x6fu8, 0x0eu8];
+    assert_true(|xp|::classify_vex_simd_mem(@vmovdqu_load[..]).effect == |xp|::VEX_MEM_NONE_OR_LOAD);
+    let vec_load: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovdqu_load[..]);
+    assert_true(vec_load.valid && vec_load.reads == 0u16 && vec_load.writes == (1u16 << 1u16));
+
+    let vpxor_zero: [u8; 4] = [0xc5u8, 0xe9u8, 0xefu8, 0xd2u8];
+    let vec_zero: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vpxor_zero[..]);
+    assert_true(vec_zero.valid && vec_zero.reads == 0u16 && vec_zero.writes == (1u16 << 2u16));
+
+    let vpaddd_3op: [u8; 4] = [0xc5u8, 0xf1u8, 0xfeu8, 0xdau8];
+    let vec_add: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vpaddd_3op[..]);
+    assert_true(vec_add.valid && vec_add.reads == ((1u16 << 1u16) | (1u16 << 2u16)) && vec_add.writes == (1u16 << 3u16));
+}

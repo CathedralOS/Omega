@@ -1478,3 +1478,71 @@ public machine run_spill_reload_dataflow(
         }
     }
 }
+
+// =========================================================================
+// #18942 Barrier x86-64 `%rsp` escape detection and multi-word AArch64
+// extended-register `SP` escape scanning.
+// Mirrors `spill_reload.rs::{x86_64_barrier_escapes_rsp, StackEscapeInfo::build}`.
+// =========================================================================
+
+// Detect single-instruction x86-64 forms that `decode_x86_64` treats as barriers
+// (`cmovcc r, rsp` and `push rsp`) yet copy `%rsp` into another register or memory.
+public machine x86_64_barrier_escapes_rsp(
+    bytes: @[u8]
+) -> bool {
+    transition {
+        bytes.length == 1u64 -> bytes[0u64] == 0x54u8,
+        bytes.length == 3u64 -> {
+            let b0: u8 = bytes[0u64];
+            let b1: u8 = bytes[1u64];
+            let modrm: u8 = bytes[2u64];
+            b0 == 0x0fu8 && b1 >= 0x40u8 && b1 <= 0x4fu8 && (modrm >> 6u8) == 3u8 && (modrm & 7u8) == X86_RSP
+        },
+        bytes.length == 4u64 -> {
+            let rex: u8 = bytes[0u64];
+            let b1: u8 = bytes[1u64];
+            let b2: u8 = bytes[2u64];
+            let modrm: u8 = bytes[3u64];
+            (rex & 0xf2u8) == 0x40u8 && b1 == 0x0fu8 && b2 >= 0x40u8 && b2 <= 0x4fu8 && (modrm >> 6u8) == 3u8 && ((modrm & 7u8) | ((rex & 1u8) << 3u8)) == X86_RSP
+        },
+        _ -> false
+    }
+}
+
+// Detect AArch64 extended-register `add`/`adds`/`sub`/`subs` with `Rn = SP (31)`
+// and a GPR destination (`Rd != 31`), which escapes an SP-derived address.
+public machine aarch64_word_escapes_sp_extended(
+    word: u32
+) -> bool {
+    (word & 0x1fe0_0000u32) == 0x0b20_0000u32 && ((word >> 5u32) & 0x1fu32) == 31u32 && (word & 0x1fu32) != 31u32
+}
+
+// Scan every 4-byte word in an AArch64 instruction row for extended-register SP
+// escapes; fails closed (`true`) when `bytes.length` is not a multiple of 4.
+public machine aarch64_row_has_extended_sp_escape(
+    bytes: @[u8]
+) -> bool {
+    match (bytes.length % 4u64) != 0u64 {
+        true -> true,
+        false -> scan_words(bytes, 0u64)
+    }
+
+    machine scan_words(
+        buf: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= buf.length
+        terminates by buf.length - offset
+    {
+        transition buf.length >= 4u64 && offset <= buf.length - 4u64 {
+            false -> false,
+            true -> {
+                let word: u32 = (buf[offset] as u32) | ((buf[offset + 1u64] as u32) << 8u32) | ((buf[offset + 2u64] as u32) << 16u32) | ((buf[offset + 3u64] as u32) << 24u32);
+                match aarch64_word_escapes_sp_extended(word) {
+                    true -> true,
+                    false -> scan_words(buf, offset + 4u64)
+                }
+            }
+        }
+    }
+}
