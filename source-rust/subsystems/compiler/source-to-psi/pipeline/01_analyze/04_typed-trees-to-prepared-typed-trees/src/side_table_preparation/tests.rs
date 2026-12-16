@@ -2961,3 +2961,198 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
         "mismatched applied conformance const arg [3, 6] != [3, 7] must fail closed with ConformanceMismatch"
     );
 }
+
+#[test]
+fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args() {
+    use syntax_trees::expression::StaticMachineArgument;
+    use syntax_trees::item::TypeParameter;
+
+    let build_program = |pass_wrong_arity: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+
+        // Nested machine `up` (inside `push_heap<T>`), leaf body.
+        let up_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("up"),
+            statements: HandleSpan::empty(),
+            ..Default::default()
+        });
+        let up_state_ref = syntax.items.append_state_handle(up_state);
+        let up_item = syntax.items.append_item(Item::Machine(Machine {
+            name: Identifier::generated("up"),
+            states: HandleSpan::from_parts(up_state_ref, 1),
+            ..Default::default()
+        }));
+
+        // Nested machine `place` (inside `push_heap<T>`), calls sibling nested `up()`.
+        let call_up_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: ExpressionHandle::default(),
+                    target: Identifier::generated("up"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: Default::default(),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let place_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_up_expr));
+        let place_stmt_ref = syntax.items.append_statement_handle(place_stmt);
+        let place_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("place"),
+            statements: HandleSpan::from_parts(place_stmt_ref, 1),
+            ..Default::default()
+        });
+        let place_state_ref = syntax.items.append_state_handle(place_state);
+        let place_item = syntax.items.append_item(Item::Machine(Machine {
+            name: Identifier::generated("place"),
+            states: HandleSpan::from_parts(place_state_ref, 1),
+            ..Default::default()
+        }));
+
+        // Generic parent `push_heap<T>` calling nested `place()`.
+        let call_place_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: ExpressionHandle::default(),
+                    target: Identifier::generated("place"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: Default::default(),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let push_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_place_expr));
+        let push_stmt_ref = syntax.items.append_statement_handle(push_stmt);
+        let push_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("push_heap"),
+            statements: HandleSpan::from_parts(push_stmt_ref, 1),
+            ..Default::default()
+        });
+        let push_state_ref = syntax.items.append_state_handle(push_state);
+        let t_param_handle = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("T"),
+            ..Default::default()
+        });
+        let t_param = HandleSpan::from_parts(t_param_handle, 1);
+        let push_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("push_heap"),
+            type_parameters: t_param,
+            states: HandleSpan::from_parts(push_state_ref, 1),
+            nested_machines: HandleSpan::from_parts(up_item, 2),
+            ..Default::default()
+        }));
+
+        // Monomorphic `main` calling `push_heap::<u64>()` (or wrong arity `::<u64, u64>()`).
+        let u64_arg = StaticMachineArgument {
+            path: Box::new([Identifier::generated("u64")]),
+            ..Default::default()
+        };
+        let static_args = if pass_wrong_arity {
+            vec![u64_arg.clone(), u64_arg].into_boxed_slice()
+        } else {
+            vec![u64_arg].into_boxed_slice()
+        };
+        let call_push_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: ExpressionHandle::default(),
+                    target: Identifier::generated("push_heap"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: static_args,
+                    arguments: Default::default(),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let main_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_push_expr));
+        let main_stmt_ref = syntax.items.append_statement_handle(main_stmt);
+        let main_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("main"),
+            statements: HandleSpan::from_parts(main_stmt_ref, 1),
+            ..Default::default()
+        });
+        let main_state_ref = syntax.items.append_state_handle(main_state);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("main"),
+            states: HandleSpan::from_parts(main_state_ref, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_up = SymbolId::from_zero_based(1);
+        let sym_place = SymbolId::from_zero_based(2);
+        let sym_push = SymbolId::from_zero_based(3);
+        let sym_main = SymbolId::from_zero_based(4);
+        resolved.bind_item_symbol(&dense, up_item, sym_up);
+        resolved.bind_item_symbol(&dense, place_item, sym_place);
+        resolved.bind_item_symbol(&dense, push_item, sym_push);
+        resolved.bind_item_symbol(&dense, main_item, sym_main);
+        resolved.bind_expression_symbol(&dense, call_up_expr, sym_up);
+        resolved.bind_expression_symbol(&dense, call_place_expr, sym_place);
+        resolved.bind_expression_symbol(&dense, call_push_expr, sym_push);
+
+        let typed = build_typed_side_table(&syntax, 8);
+        let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+        (prepared, sym_place, sym_up)
+    };
+
+    let (prepared, sym_place, sym_up) = build_program(false);
+    assert!(
+        prepared.is_ok(),
+        "nested machines inside generic parent must specialize cleanly, got: {:?}",
+        prepared.refusals()
+    );
+    assert!(
+        prepared
+            .find_monomorphic_specialization(sym_place.raw())
+            .is_none(),
+        "nested machine inside generic parent must not be seeded as monomorphic"
+    );
+    let place_spec = prepared
+        .specs
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.declaration_symbol_id == sym_place.raw())
+        .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
+        .expect("nested `place` must receive a specialization inheriting `[u64]`");
+    assert_eq!(
+        prepared.specialization_type_args(place_spec),
+        &[TypeId::U64.raw()]
+    );
+    let up_spec = prepared
+        .specs
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.declaration_symbol_id == sym_up.raw())
+        .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
+        .expect("transitively called nested `up` must also inherit `[u64]`");
+    assert_eq!(
+        prepared.specialization_type_args(up_spec),
+        &[TypeId::U64.raw()]
+    );
+
+    // Negative twin: wrong static arity on the generic parent fails closed.
+    let (bad_prepared, _, _) = build_program(true);
+    assert!(
+        bad_prepared
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::StaticArityMismatch),
+        "mismatched static arity on generic parent must fail closed with StaticArityMismatch"
+    );
+}
