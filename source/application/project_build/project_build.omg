@@ -1406,6 +1406,7 @@ machine visit_children(
     command: SourceCommand,
     path: @[u8],
     target: u8,
+    requester: |acquisition|::Requester,
     root: @[u8],
     base_dir: @[u8],
     host: @|requests|::Host,
@@ -1436,7 +1437,7 @@ machine visit_children(
                     let selected: |acquisition|::Result = blocks? |acquisition|::capture(
                         host,
                         slot,
-                        |acquisition|::Requester::Workspace,
+                        requester,
                         root,
                         base_dir,
                         |hosted|::HostTarget::profile(),
@@ -1471,7 +1472,7 @@ machine visit_children(
                                     };
                                     transition retained {
                                         |children|::Result::Retained ->
-                                            blocks? visit_children(command, path, target, root, base_dir, host, library, child, slot + 1),
+                                            blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child, slot + 1),
                                         |children|::Result::NotPackage -> fail_child(command, name, "dependency Build did not return a package"),
                                         |children|::Result::NeedsDependencies -> fail_child(command, name, "dependency Build requires its own prepared inputs"),
                                         _ -> fail_child(command, name, child_reason(retained))
@@ -1512,11 +1513,22 @@ public machine continue_build(
     transition {
         !needs_children(outcome) || |installed|::pending(@runtime.dependencies) == 0 ->
             report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]),
-        used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
+        inputs.child || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
             source_error(command, "", path, "", ": ", "invalid retained Build entry"),
         _ -> {
             let manifest: @[u8] = @inputs.pool[stage.start..stage.start + stage.len];
-            let base_dir: @[u8] = |planner|::manifest_directory_slice(manifest);
+            // Build and run hold the canonical directory of the explicit
+            // local entry. Successors keep that package's acquisition origin.
+            // External capture currently supports Linux host paths.
+            let profile: u8 = |hosted|::HostTarget::profile();
+            let requester: |acquisition|::Requester = match profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 {
+                true -> |acquisition|::Requester::ExternalLocal,
+                false -> |acquisition|::Requester::Workspace
+            };
+            let base_dir: @[u8] = match requester {
+                |acquisition|::Requester::ExternalLocal -> "",
+                _ -> |planner|::manifest_directory_slice(manifest)
+            };
             let host: @|requests|::Host = @runtime.dependencies.host;
             child.cursor.inventory.count = 0;
             child.cursor.inventory.used = 0;
@@ -1525,7 +1537,7 @@ public machine continue_build(
             child.cursor.inventory.issue = |capture|::Issue::None;
             child.cursor.selected = |requests|::Source::Unknown;
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
-            let complete: bool = blocks? visit_children(command, path, target, root, base_dir, host, children, child, 0);
+            let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child, 0);
             match complete {
                 false -> {},
                 true -> {
