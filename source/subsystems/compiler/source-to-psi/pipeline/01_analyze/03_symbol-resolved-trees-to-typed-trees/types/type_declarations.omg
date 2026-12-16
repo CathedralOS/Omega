@@ -1149,16 +1149,21 @@ public machine bind_callable(
                 true -> {
                     let contract: |tside|::CallableContract = typed.callable_contracts[source];
                     let waiting: |tside|::WaitingContract = typed.waiting[source];
-                    let slot: u64 = destination -| 1;
                     transition {
-                        slot >= typed.callable_contracts.length || slot >= typed.waiting.length || typed.sym_types[source] != ty || contract.signature == 0 ->
+                        typed.sym_types[source] != ty || contract.signature == 0 ->
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
                         require_closed && !contract.service_reach_is_explicit ->
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start, span.end, 0, ty),
                         destination == 0 -> {},
                         _ -> {
-                            typed.callable_contracts[slot] = contract;
-                            typed.waiting[slot] = waiting;
+                            let slot: u64 = destination - 1;
+                            transition slot < typed.callable_contracts.length && slot < typed.waiting.length {
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                                true -> {
+                                    typed.callable_contracts[slot] = contract;
+                                    typed.waiting[slot] = waiting;
+                                }
+                            }
                         }
                     }
                 }
