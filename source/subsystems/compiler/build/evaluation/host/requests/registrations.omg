@@ -1,0 +1,149 @@
+// build/evaluation/host/requests/requests.rs::Registrations.
+// The request adapter calls issue only after admitting and retaining a
+// dependency. Guest copies name the original row for the entire activation,
+// including after a coordinator drains the request queue.
+use activation_handles.omg as handles;
+
+public data Purpose [copy] {
+    case Product;
+    case Build;
+}
+
+public data Dependency [copy] {
+    purpose: Purpose;
+    request_ordinal: u64;
+}
+
+public data Registration [copy] {
+    marker: |handles|::MintedMarker;
+    dependency: Dependency;
+    prepared: bool;
+}
+
+public data Registrations [copy] {
+    owner: |handles|::ActivationHandles;
+    count: u64;
+    product_count: u64;
+    awaiting: |handles|::DecodedSlot;
+}
+
+public machine issue(
+    state: @mutable Registrations,
+    issued: @mutable [Registration],
+    purpose: Purpose,
+    structural_type: u64
+) -> |handles|::MintedMarker {
+    let slot: u64 = state.count;
+    transition {
+        slot >= issued.length -> |handles|::MintedMarker { status: |handles|::HANDLE_ERR_CAPACITY, .. },
+        state.product_count > slot || state.awaiting.found -> |handles|::MintedMarker { status: |handles|::HANDLE_ERR_INVALID_ACTIVATION, .. },
+        _ -> {
+            let marker: |handles|::MintedMarker = |handles|::mint_activation_handle(state.owner, |handles|::HANDLE_KIND_REGISTRATION, slot, structural_type);
+            transition marker.status == |handles|::HANDLE_OK {
+                false -> marker,
+                true -> {
+                    // The marker addresses all registrations. The coordinator
+                    // counts only requests of the same purpose.
+                    let ordinal: u64 = match purpose {
+                        Purpose::Product -> state.product_count,
+                        Purpose::Build -> slot - state.product_count
+                    };
+                    issued[slot] = Registration {
+                        marker: marker,
+                        dependency: Dependency { purpose: purpose, request_ordinal: ordinal },
+                        prepared: false
+                    };
+                    state.count = slot + 1;
+                    match purpose {
+                        Purpose::Product -> {
+                            state.product_count = state.product_count + 1;
+                        },
+                        Purpose::Build -> {}
+                    };
+                    marker
+                }
+            }
+        }
+    }
+}
+
+public data Lookup [copy] {
+    case Unknown;
+    case Registered(slot: u64, dependency: Dependency, prepared: bool);
+}
+
+public machine lookup(
+    state: @Registrations,
+    issued: @[Registration],
+    identity: u64,
+    structural_type: u64
+) -> Lookup {
+    let decoded: |handles|::DecodedSlot = |handles|::decode_activation_slot(state.owner, |handles|::HANDLE_KIND_REGISTRATION, identity);
+    transition {
+        !decoded.found || structural_type == 0 || state.count > issued.length || decoded.slot >= state.count -> Lookup::Unknown,
+        _ -> {
+            let row: Registration = issued[decoded.slot];
+            match row.marker.status == |handles|::HANDLE_OK && row.marker.opaque_identity == identity && row.marker.structural_type == structural_type {
+                true -> Lookup::Registered {
+                        slot: decoded.slot,
+                        dependency: row.dependency,
+                        prepared: row.prepared
+                    },
+                false -> Lookup::Unknown
+            }
+        }
+    }
+}
+
+public data Readiness [copy] {
+    case Invalid;
+    case Awaiting(dependency: Dependency);
+    case Ready;
+}
+
+public machine prepare(
+    state: @mutable Registrations,
+    issued: @[Registration],
+    identity: u64,
+    structural_type: u64
+) -> Readiness {
+    transition lookup(state, issued, identity, structural_type) {
+        Lookup::Unknown -> Readiness::Invalid,
+        Lookup::Registered { slot, dependency, prepared } -> {
+            transition {
+                prepared -> Readiness::Ready,
+                state.awaiting.found && state.awaiting.slot != slot -> Readiness::Invalid,
+                _ -> {
+                    state.awaiting = |handles|::DecodedSlot { found: true, slot: slot };
+                    Readiness::Awaiting { dependency: dependency }
+                }
+            }
+        }
+    }
+}
+
+public machine dependency_prepared(
+    state: @mutable Registrations,
+    issued: @mutable [Registration]
+) -> bool {
+    let slot: u64 = state.awaiting.slot;
+    transition {
+        !state.awaiting.found || state.count > issued.length || slot >= state.count -> false,
+        _ -> {
+            let marker: |handles|::MintedMarker = issued[slot].marker;
+            transition lookup(state, @issued[..], marker.opaque_identity, marker.structural_type) {
+                Lookup::Registered { slot as found, prepared,.. } -> {
+                    transition found == slot && !prepared {
+                        false -> false,
+                        true -> {
+                            issued[slot].prepared = true;
+                            state.awaiting = |handles|::DecodedSlot { .. };
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
