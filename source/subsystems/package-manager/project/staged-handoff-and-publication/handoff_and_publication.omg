@@ -11,6 +11,8 @@ Staged Build handoff, dependency settlement, checked lock publication, and works
 
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
+use {wire}/record_views.omg as views;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 
 public const PURPOSE_PRODUCT: u8 = 0;
 public const PURPOSE_BUILD: u8 = 1;
@@ -42,6 +44,7 @@ public const ERR_DUPLICATE_STAGED_ALIAS: u8 = 12;
 public const ERR_PREPARED_WITHOUT_REGISTRATION: u8 = 13;
 public const ERR_INVALID_PURPOSE: u8 = 14;
 public const ERR_DUPLICATE_PREPARED: u8 = 15;
+public const ERR_INVALID_STAGED_NAME: u8 = 16;
 
 // Publication / proposal errors (`checked.rs` + `package_change.rs`)
 public const ERR_ASSOCIATION_MISMATCH: u8 = 20;
@@ -250,11 +253,17 @@ public data PreparedEntry [copy] {
     purpose: u8;
     ordinal: u64;
     settled_identity: u64;
+    package_name: |views|::FieldSpan;
+}
+
+public data Alias [copy] {
+    case Declared;
+    case Explicit(name: |views|::FieldSpan);
 }
 
 public data IssuedDepRequest [copy] {
     purpose: u8;
-    alias_id: u64;
+    alias: Alias;
     forwarded: bool;
 }
 
@@ -262,6 +271,10 @@ public data IssuedDepRequest [copy] {
 // to the preparation so later library assembly uses the same settlement.
 public data SuccessorBinding [copy] {
     prepared_index: u64;
+    // Explicit names borrow the issuer's text, defaults borrow the
+    // package name retained by the selected preparation.
+    explicit: bool;
+    name: |views|::FieldSpan;
     supply_library: bool;
     retain_input: bool;
 }
@@ -354,25 +367,43 @@ machine check_demanded_sources_loop(
     }
 }
 
+machine read_name(
+    text: @[u8],
+    span: |views|::FieldSpan
+) -> @[u8] {
+    transition {
+        span.offset > text.length || span.length > text.length - span.offset -> @text[..0],
+        _ -> @text[span.offset..span.offset + span.length]
+    }
+}
+
+// AliasRef::Explicit and AliasRef::Settled may point at different buffers.
+// Compare the effective spelling within the request's own purpose.
 machine alias_seen_loop(
-    seen: @[IssuedDepRequest],
-    count: u64,
+    issued: @[IssuedDepRequest],
+    bindings: @[SuccessorBinding],
+    aliases: @[u8],
+    names: @[u8],
     purpose: u8,
-    alias_id: u64,
+    spelling: @[u8],
     idx: u64
 ) -> bool
-    requires count <= seen.length, idx <= count
-    terminates by count - idx
+    requires idx <= issued.length, issued.length <= bindings.length
+    terminates by issued.length - idx
 {
-    transition idx < count {
+    transition idx < issued.length {
+        false -> false,
         true -> {
-            let k: IssuedDepRequest = seen[idx];
-            match k.purpose == purpose && k.alias_id == alias_id {
+            let prior: SuccessorBinding = bindings[idx];
+            let same: bool = match prior.explicit {
+                true -> |views|::view_bytes_equal(aliases, prior.name, spelling),
+                false -> |views|::view_bytes_equal(names, prior.name, spelling)
+            };
+            transition issued[idx].purpose == purpose && same {
                 true -> true,
-                false -> alias_seen_loop(seen, count, purpose, alias_id, idx + 1u64)
+                false -> alias_seen_loop(issued, bindings, aliases, names, purpose, spelling, idx + 1)
             }
-        },
-        false -> false
+        }
     }
 }
 
@@ -419,6 +450,8 @@ machine join_registrations(
     demands: @[DemandedSource],
     prepared: @[PreparedEntry],
     issued: @[IssuedDepRequest],
+    aliases: @[u8],
+    names: @[u8],
     bindings: @mutable [SuccessorBinding],
     index: u64,
     products: u64,
@@ -444,15 +477,32 @@ machine join_registrations(
                 false -> index - products
             };
             let row: u64 = find_prepared_loop(prepared, prepared.length, request.purpose, ordinal, 0);
+            let declared: |views|::FieldSpan = match row < prepared.length {
+                true -> prepared[row].package_name,
+                false -> |views|::FieldSpan { .. }
+            };
+            let name: |views|::FieldSpan = match request.alias {
+                Alias::Declared -> declared,
+                Alias::Explicit { name as supplied } -> supplied
+            };
+            let explicit: bool = request.alias in Alias::Explicit;
+            let duplicate: bool = match explicit {
+                true -> alias_seen_loop(@issued[..index], @bindings[..index], aliases, names, request.purpose, read_name(aliases, name), 0),
+                false -> alias_seen_loop(@issued[..index], @bindings[..index], aliases, names, request.purpose, read_name(names, name), 0)
+            };
             transition {
                 request.purpose > PURPOSE_BUILD -> SuccessorInputsSummary { err: ERR_INVALID_PURPOSE, .. },
-                alias_seen_loop(issued, index, request.purpose, request.alias_id, 0) -> SuccessorInputsSummary { err: ERR_DUPLICATE_STAGED_ALIAS, .. },
                 row >= prepared.length -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
+                !|declarations|::project_name_is_valid(read_name(names, declared)) || (explicit && !|declarations|::project_name_is_valid(read_name(aliases, name))) ->
+                    SuccessorInputsSummary { err: ERR_INVALID_STAGED_NAME, .. },
+                duplicate -> SuccessorInputsSummary { err: ERR_DUPLICATE_STAGED_ALIAS, .. },
                 _ -> {
                     let supply: bool = request.forwarded || product;
                     let retain: bool = product || is_demanded_loop(demands, demands.length, request.purpose, ordinal, 0);
                     bindings[index] = SuccessorBinding {
                         prepared_index: row,
+                        explicit: explicit,
+                        name: name,
                         supply_library: supply,
                         retain_input: retain
                     };
@@ -460,6 +510,8 @@ machine join_registrations(
                         demands,
                         prepared,
                         issued,
+                        aliases,
+                        names,
                         bindings,
                         index + 1,
                         count_if(products, product, index + 1),
@@ -479,6 +531,8 @@ public machine validate_successor_inputs(
     prep_count: u64,
     issued: @[IssuedDepRequest],
     issued_len: u64,
+    aliases: @[u8],
+    names: @[u8],
     bindings: @mutable [SuccessorBinding]
 ) -> SuccessorInputsSummary
     requires demand_count <= demands.length, prep_count <= prepared.length, issued_len <= issued.length
@@ -492,7 +546,7 @@ public machine validate_successor_inputs(
                 derr != STATUS_OK -> SuccessorInputsSummary { err: derr, .. },
                 issued_len != prep_count -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
                 issued_len > bindings.length -> SuccessorInputsSummary { err: ERR_CAPACITY, .. },
-                _ -> join_registrations(@demands[..demand_count], @prepared[..prep_count], @issued[..issued_len], bindings, 0, 0, 0, 0)
+                _ -> join_registrations(@demands[..demand_count], @prepared[..prep_count], @issued[..issued_len], aliases, names, bindings, 0, 0, 0, 0)
             }
         }
     }
