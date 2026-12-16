@@ -28,7 +28,7 @@ machine scalar_array_inventory(
         rows.length < 2 -> false,
         index == rows.length -> true,
         index == 0 && scalar_type(bytes, @rows[0], false).tag == 0 -> false,
-        index > 0 && array_extent(bytes, @rows[index], rows[0].header.type_id, false) == 0 -> false,
+        index > 0 && !array_extent(bytes, @rows[index], rows[0].header.type_id, false).ok -> false,
         _ -> scalar_array_inventory(bytes, rows, index + 1)
     }
 }
@@ -81,16 +81,24 @@ machine scalar_type(
     }
 }
 
+// A literal zero still names a valid scalar array. Keep wire errors
+// separate from the number of elements.
+data ArrayExtent [copy] {
+    ok: bool;
+    length: u64;
+}
+
 machine array_extent(
     bytes: @[u8],
     row: @|catalog|::StructuralRow,
     element_type: u64,
     anonymous: bool
-) -> u64 {
+) -> ArrayExtent {
+    let invalid: ArrayExtent = ArrayExtent { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     transition {
         !plain_storage(row, |types|::TAG_FIXED_ARRAY, anonymous) || row.target_type != element_type || row.payload_end > bytes.length || reader.offset >= row.payload_end ->
-            0,
+            invalid,
         _ -> {
             let input: @[u8] = @bytes[..row.payload_end];
             let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, input);
@@ -98,10 +106,10 @@ machine array_extent(
             let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, input);
             transition {
                 element.status != |codec|::CODEC_OK || element.value != element_type || tag.status != |codec|::CODEC_OK || tag.value != |types|::EXTENT_LITERAL ->
-                    0,
+                    invalid,
                 // Native storage projection uses u32 byte geometry.
-                length.status != |codec|::CODEC_OK || reader.offset != row.payload_end || length.value > 4294967295u64 / 8u64 -> 0,
-                _ -> length.value
+                length.status != |codec|::CODEC_OK || reader.offset != row.payload_end || length.value > 4294967295u64 / 8u64 -> invalid,
+                _ -> ArrayExtent { ok: true, length: length.value }
             }
         }
     }
@@ -146,7 +154,8 @@ machine inventory_rows(
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
             let element: u64 = record_index(records, row.target_type, 0);
-            transition element < index && array_extent(bytes, @row, row.target_type, row.header.declaration_identity == 0) != 0 {
+            let extent: ArrayExtent = array_extent(bytes, @row, row.target_type, row.header.declaration_identity == 0);
+            transition element < index && extent.ok && extent.length != 0 {
                 true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 false -> false
             }
@@ -370,10 +379,11 @@ machine read_storage(
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let element: u64 = records[index].target_type;
             let anonymous: bool = records[index].header.declaration_identity == 0;
-            place.extent = array_extent(bytes, @records[index], element, anonymous);
+            let extent: ArrayExtent = array_extent(bytes, @records[index], element, anonymous);
+            place.extent = extent.length;
             let target: u64 = record_index(records, element, 0);
             transition {
-                place.extent == 0 -> false,
+                !extent.ok || (target < records.length && place.extent == 0) -> false,
                 target < records.length -> {
                     let width: u64 = records[target].field_count;
                     let total: u64 = place.extent *| width;
