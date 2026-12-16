@@ -20,6 +20,7 @@ public const ORIGIN_OTHER: u8 = 0u8;
 public const ORIGIN_INSTRUCTION_RESULT: u8 = 1u8;
 public const ORIGIN_INSTRUCTION_SCRATCH: u8 = 2u8;
 public const ORIGIN_SPILL_ADDRESS: u8 = 3u8;
+public const ORIGIN_ENTRY_DEFINED: u8 = 4u8;
 
 public const NO_ID: u32 = 4294967295u32;
 

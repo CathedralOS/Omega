@@ -152,14 +152,25 @@ machine disqualify_edge_regs_loop(
     }
 }
 
+public machine build_reg_use_summaries_with_metadata(
+    operands: @[SummaryOperand],
+    edge_regs: @[u32],
+    entry_and_spill_regs: @[u32],
+    summaries: @mutable [RegUseSummary]
+) -> u8 {
+    clear_summaries_loop(summaries, 0u64);
+    _ = disqualify_edge_regs_loop(entry_and_spill_regs, 0u64, summaries);
+    _ = accumulate_summaries_loop(operands, 0u64, summaries);
+    disqualify_edge_regs_loop(edge_regs, 0u64, summaries)
+}
+
 public machine build_reg_use_summaries(
     operands: @[SummaryOperand],
     edge_regs: @[u32],
     summaries: @mutable [RegUseSummary]
 ) -> u8 {
-    clear_summaries_loop(summaries, 0u64);
-    _ = accumulate_summaries_loop(operands, 0u64, summaries);
-    disqualify_edge_regs_loop(edge_regs, 0u64, summaries)
+    let no_meta_regs: [u32; 0] = [];
+    build_reg_use_summaries_with_metadata(operands, edge_regs, @no_meta_regs[..], summaries)
 }
 
 public machine sole_use(
@@ -342,5 +353,42 @@ public machine compute_function_fold_steps(
                 }
             }
         }
+    }
+}
+
+machine redensify_spill_vregs_loop(
+    spill_vregs: @mutable [u32],
+    removed_vregs_sorted: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= spill_vregs.length
+    terminates by spill_vregs.length - idx
+{
+    transition idx >= spill_vregs.length {
+        true -> true,
+        _ -> {
+            let lowered: LowerIdResult = lower_id_sorted(spill_vregs[idx], removed_vregs_sorted);
+            transition !lowered.ok {
+                true -> false,
+                _ -> {
+                    spill_vregs[idx] = lowered.value;
+                    redensify_spill_vregs_loop(spill_vregs, removed_vregs_sorted, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19132` (`function_rewrite.rs::redensify`): lowers every
+// `SpillAddress::register` and `LocalStorageSlotId::Spill::register` reference
+// after victim virtual registers are removed. Fails closed if `removed_vregs_sorted`
+// is not strictly sorted or any spill reference points to a removed victim register.
+public machine redensify_spill_vregs(
+    spill_vregs: @mutable [u32],
+    removed_vregs_sorted: @[u32]
+) -> bool {
+    transition !is_strictly_sorted_u32(removed_vregs_sorted) {
+        true -> false,
+        _ -> redensify_spill_vregs_loop(spill_vregs, removed_vregs_sorted, 0u64)
     }
 }

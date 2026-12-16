@@ -430,3 +430,63 @@ public machine test_literal_fold_fail_closed_and_not_equal_parity(
     require_true(!|ar|::lower_id_sorted(10u32, @bufs.removed[0u64..2u64]).ok);
     require_true(!|ar|::shift_settlement_index(10u32, @bufs.removed[0u64..2u64]).ok);
 }
+
+public machine test_entry_spill_disqualification_and_redensify_spill_vregs(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+{
+    // 1. Entry-defined / SpillAddress / LocalStorageSlotId::Spill registers are disqualified,
+    //    while an ordinary single-def single-use literal register remains foldable.
+    bufs.sum_ops[0u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 0u32,
+        operand: 0u16,
+        vreg: 0u32,
+        access: |pp|::ACCESS_DEF
+    };
+    bufs.sum_ops[1u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 2u32,
+        operand: 1u16,
+        vreg: 0u32,
+        access: |pp|::ACCESS_USE
+    };
+    bufs.sum_ops[2u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 1u32,
+        operand: 0u16,
+        vreg: 1u32,
+        access: |pp|::ACCESS_DEF
+    };
+    bufs.sum_ops[3u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 3u32,
+        operand: 1u16,
+        vreg: 1u32,
+        access: |pp|::ACCESS_USE
+    };
+    let no_edges: [u32; 0] = [];
+    let spill_meta: [u32; 1] = [1u32];
+    _ = |ar|::build_reg_use_summaries_with_metadata(@bufs.sum_ops[0u64..4u64], @no_edges[..], @spill_meta[..], @mutable bufs.summaries[..]);
+    require_true(|ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32).found);
+    require_true(!|ar|::sole_use(@bufs.summaries[..], 0u32, 1u32, 1u32).found);
+
+    // 2. redensify_spill_vregs lowers surviving spill register IDs past removed victims [1, 4].
+    let removed_victims: [u32; 2] = [1u32, 4u32];
+    mutable spill_refs: [u32; 3] = [0u32, 3u32, 6u32];
+    require_true(|ar|::redensify_spill_vregs(@mutable spill_refs[..], @removed_victims[..]));
+    require_true(spill_refs[0u64] == 0u32 && spill_refs[1u64] == 2u32 && spill_refs[2u64] == 4u32);
+
+    // Fail closed if a spill ref hits a removed victim register (4) or removed array is unsorted.
+    mutable bad_spill_refs: [u32; 2] = [0u32, 4u32];
+    require_true(!|ar|::redensify_spill_vregs(@mutable bad_spill_refs[..], @removed_victims[..]));
+    let unsorted_victims: [u32; 2] = [4u32, 1u32];
+    mutable spill_refs2: [u32; 2] = [0u32, 6u32];
+    require_true(!|ar|::redensify_spill_vregs(@mutable spill_refs2[..], @unsorted_victims[..]));
+}

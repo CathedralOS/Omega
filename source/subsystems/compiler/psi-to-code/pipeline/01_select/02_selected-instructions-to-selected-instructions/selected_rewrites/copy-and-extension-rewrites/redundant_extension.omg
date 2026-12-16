@@ -326,10 +326,52 @@ machine ext_err(
     }
 }
 
-public machine admit_redundant_extension(
+machine has_terminator_def_of_vreg(
+    terminator_operands: @[|cr|::SelectedOperand],
+    vreg: u32,
+    op_index: u64
+) -> bool
+    requires op_index <= terminator_operands.length
+    terminates by terminator_operands.length - op_index
+{
+    transition op_index >= terminator_operands.length {
+        true -> false,
+        _ -> {
+            let op: |cr|::SelectedOperand = terminator_operands[op_index];
+            transition op.access != |cr|::ACCESS_USE && op.virtual_register == vreg {
+                true -> true,
+                _ -> has_terminator_def_of_vreg(terminator_operands, vreg, op_index + 1u64)
+            }
+        }
+    }
+}
+
+machine has_successor_param_def_of_vreg(
+    successor_bindings: @[|cr|::SuccessorBinding],
+    vreg: u32,
+    binding_index: u64
+) -> bool
+    requires binding_index <= successor_bindings.length
+    terminates by successor_bindings.length - binding_index
+{
+    transition binding_index >= successor_bindings.length {
+        true -> false,
+        _ -> {
+            let b: |cr|::SuccessorBinding = successor_bindings[binding_index];
+            transition b.has_parameter && b.parameter_vreg == vreg {
+                true -> true,
+                _ -> has_successor_param_def_of_vreg(successor_bindings, vreg, binding_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine admit_redundant_extension_with_cfg(
     insts: @[ExtInstruction],
     operands: @[|cr|::SelectedOperand],
     vregs: @[|cr|::VirtualRegister],
+    terminator_operands: @[|cr|::SelectedOperand],
+    successor_bindings: @[|cr|::SuccessorBinding],
     extension_id: u32,
     base_scan_steps: u64,
     budget_limit: u64
@@ -359,6 +401,8 @@ public machine admit_redundant_extension(
                                         insts,
                                         operands,
                                         vregs,
+                                        terminator_operands,
+                                        successor_bindings,
                                         ext_idx,
                                         ext_inst,
                                         form,
@@ -377,10 +421,25 @@ public machine admit_redundant_extension(
     }
 }
 
+public machine admit_redundant_extension(
+    insts: @[ExtInstruction],
+    operands: @[|cr|::SelectedOperand],
+    vregs: @[|cr|::VirtualRegister],
+    extension_id: u32,
+    base_scan_steps: u64,
+    budget_limit: u64
+) -> RedundantExtensionAdmission {
+    let empty_term_ops: [|cr|::SelectedOperand; 0] = [];
+    let empty_succ_bindings: [|cr|::SuccessorBinding; 0] = [];
+    admit_redundant_extension_with_cfg(insts, operands, vregs, @empty_term_ops[..], @empty_succ_bindings[..], extension_id, base_scan_steps, budget_limit)
+}
+
 machine admit_ext_after_pair(
     insts: @[ExtInstruction],
     operands: @[|cr|::SelectedOperand],
     vregs: @[|cr|::VirtualRegister],
+    terminator_operands: @[|cr|::SelectedOperand],
+    successor_bindings: @[|cr|::SuccessorBinding],
     ext_idx: u64,
     ext_inst: ExtInstruction,
     form: ExtensionForm,
@@ -411,8 +470,25 @@ machine admit_ext_after_pair(
                                     let row_ok: bool = ext_inst.constraint_matches_ext && ext_inst.constraint_use_class == val_reg.reg_class && ext_inst.constraint_def_class == out_reg.reg_class;
                                     transition !row_ok {
                                         true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
-                                        _ ->
-                                            admit_ext_producer(insts, operands, ext_idx, ext_inst, form, value_vreg, output_vreg, base_scan_steps, budget_limit)
+                                        _ -> {
+                                            transition val_reg.origin_kind == |cr|::ORIGIN_ENTRY_DEFINED || val_reg.has_entry_fixed_view {
+                                                true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
+                                                _ ->
+                                                    admit_ext_producer(
+                                                        insts,
+                                                        operands,
+                                                        terminator_operands,
+                                                        successor_bindings,
+                                                        ext_idx,
+                                                        ext_inst,
+                                                        form,
+                                                        value_vreg,
+                                                        output_vreg,
+                                                        base_scan_steps,
+                                                        budget_limit
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -427,6 +503,8 @@ machine admit_ext_after_pair(
 machine admit_ext_producer(
     insts: @[ExtInstruction],
     operands: @[|cr|::SelectedOperand],
+    terminator_operands: @[|cr|::SelectedOperand],
+    successor_bindings: @[|cr|::SuccessorBinding],
     ext_idx: u64,
     ext_inst: ExtInstruction,
     form: ExtensionForm,
@@ -435,39 +513,44 @@ machine admit_ext_producer(
     base_scan_steps: u64,
     budget_limit: u64
 ) -> RedundantExtensionAdmission {
-    let prod: UniqueProducerResult = find_unique_producer(insts, operands, value_vreg, 0u64, 0u8, 0u64, 0u16);
-    transition prod.count != 1u8 || prod.inst_index >= insts.length {
+    transition has_terminator_def_of_vreg(terminator_operands, value_vreg, 0u64) || has_successor_param_def_of_vreg(successor_bindings, value_vreg, 0u64) {
         true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
-            let prod_inst: ExtInstruction = insts[prod.inst_index];
-            let norm: ProducerNormalization = producer_normalization(
-                prod_inst.kind,
-                prod.defined_operand,
-                prod_inst.packed_width_bytes,
-                prod_inst.literal_pattern
-            );
-            transition !extension_is_identity(form, norm) {
+            let prod: UniqueProducerResult = find_unique_producer(insts, operands, value_vreg, 0u64, 0u8, 0u64, 0u16);
+            transition prod.count != 1u8 || prod.inst_index >= insts.length {
                 true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
                 _ -> {
-                    transition !ext_inst.has_integer_copy_row {
-                        true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
+                    let prod_inst: ExtInstruction = insts[prod.inst_index];
+                    let norm: ProducerNormalization = producer_normalization(
+                        prod_inst.kind,
+                        prod.defined_operand,
+                        prod_inst.packed_width_bytes,
+                        prod_inst.literal_pattern
+                    );
+                    transition !extension_is_identity(form, norm) {
+                        true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),
                         _ -> {
-                            transition base_scan_steps > 18446744073709551615u64 - insts.length {
-                                true -> ext_err(EXT_ERR_IDENTITY_OVERFLOW),
+                            transition !ext_inst.has_integer_copy_row {
+                                true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
                                 _ -> {
-                                    let total_steps: u64 = base_scan_steps + insts.length;
-                                    transition total_steps > budget_limit {
-                                        true -> ext_err(EXT_ERR_WORK_BUDGET_EXCEEDED),
-                                        _ ->
-                                            RedundantExtensionAdmission {
-                                                status: EXT_OK,
-                                                block_index: ext_inst.block_index,
-                                                extension_index: ext_idx,
-                                                extension_id: ext_inst.id,
-                                                value_vreg: value_vreg,
-                                                output_vreg: output_vreg,
-                                                measured_steps: total_steps
+                                    transition base_scan_steps > 18446744073709551615u64 - insts.length {
+                                        true -> ext_err(EXT_ERR_IDENTITY_OVERFLOW),
+                                        _ -> {
+                                            let total_steps: u64 = base_scan_steps + insts.length;
+                                            transition total_steps > budget_limit {
+                                                true -> ext_err(EXT_ERR_WORK_BUDGET_EXCEEDED),
+                                                _ ->
+                                                    RedundantExtensionAdmission {
+                                                        status: EXT_OK,
+                                                        block_index: ext_inst.block_index,
+                                                        extension_index: ext_idx,
+                                                        extension_id: ext_inst.id,
+                                                        value_vreg: value_vreg,
+                                                        output_vreg: output_vreg,
+                                                        measured_steps: total_steps
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
