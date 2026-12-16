@@ -207,6 +207,17 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     require_true(|side|::lookup_name_id(@names, "entry_start") == following);
     require_true(|side|::intern_name(@mutable names, "return_code") == parameter);
 
+    // The system Build exhausted 1,792 slots at the imported firmware
+    // table domain. Also cross the old byte ceiling with its leaf name.
+    names = |side|::NamePool { .. };
+    names.count = 1792;
+    names.byte_len = 31743;
+    let domain_name: @[u8] = "EfiBootServicesFirmwareTable";
+    let firmware: u32 = |side|::intern_name(@mutable names, domain_name);
+    require_true(firmware == 1793 && |side|::name_equals(@names, firmware, domain_name));
+    require_true(|side|::intern_name(@mutable names, domain_name) == firmware);
+    require_true(names.count == firmware && names.byte_len as u64 == 31743 + domain_name.length);
+
     names = |side|::NamePool { .. };
     names.byte_len = (|side|::MAX_NAME_BYTES - 2) as u32;
     require_true(|side|::intern_name(@mutable names, "ab") == 1);

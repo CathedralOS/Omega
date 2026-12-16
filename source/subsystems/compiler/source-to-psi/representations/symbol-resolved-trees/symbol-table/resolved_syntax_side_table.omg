@@ -15,12 +15,13 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 
-// A module interns the installed Build declarations, imports and authored
-// spellings together. Keep the 38 KiB budget for bytes and slot metadata.
-// Both offsets and lengths fit in u16 because they index only this pool.
-public const MAX_NAMES: u64 = 1792u64;
-public const MAX_NAME_BYTES: u64 = 38u64 * 1024u64 - 4u64 * MAX_NAMES;
 public const MAX_SYMBOLS: u64 = 4096u64;
+// The installed Build vocabulary and the imported modules share one pool.
+// Budget one distinct spelling per symbol. A name can also come from a
+// reference, so interning still checks both capacities independently.
+// Even a single spelling filling the byte pool must fit its u16 length.
+public const MAX_NAMES: u64 = MAX_SYMBOLS;
+public const MAX_NAME_BYTES: u64 = 65535u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
 public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
