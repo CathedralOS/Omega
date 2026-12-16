@@ -349,7 +349,6 @@ pub(crate) struct AuthoredCallDependency {
 */
 #[derive(Debug, Default)]
 pub struct ResolvedMachineBodyDemand {
-    #[allow(dead_code)]
     pub machines: Vec<SymbolHandle>,
     pub deferred_machines: Vec<SymbolHandle>,
     pub traits: Vec<SymbolHandle>,

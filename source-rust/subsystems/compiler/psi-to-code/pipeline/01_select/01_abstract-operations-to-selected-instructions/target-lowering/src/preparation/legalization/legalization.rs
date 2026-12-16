@@ -18,14 +18,10 @@ pub(in crate::preparation) mod source;
 pub use model::LegalizationError;
 pub(crate) use model::legalization_validator_identity;
 
-#[allow(unused_imports)]
-pub(crate) use abstract_operations::AbstractOperationPlan;
-#[allow(unused_imports)]
-pub(crate) use legalized_operations::LegalizedOperationPlan;
-#[allow(unused_imports)]
-pub(crate) use scalar_graph::call_origin::validate_boundary_origins;
-#[allow(unused_imports)]
-pub(crate) use target_operations::TargetOperationPlan;
+use abstract_operations::AbstractOperationPlan;
+use legalized_operations::LegalizedOperationPlan;
+use scalar_graph::call_origin::validate_boundary_origins;
+use target_operations::TargetOperationPlan;
 
 /// The facts of the optimized program that preparation joins to target rows.
 #[derive(Debug, Clone, Copy)]
