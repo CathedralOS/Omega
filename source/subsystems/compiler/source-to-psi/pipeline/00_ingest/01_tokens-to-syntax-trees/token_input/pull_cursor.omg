@@ -1,0 +1,155 @@
+// Stage 01 parser pull-stream lookahead ring bridge
+// (Mark 3 speed pillar: bounded 8-slot parser lookahead without a whole-file
+// `CompactTokenStream` allocation, paired with cold 8-byte `ColdByteSpan`).
+
+use {psi_tokens}/compact.omg as cm;
+use {syntax_trees_text}/storage/cold_spans.omg as cold;
+use {syntax_trees_text}/storage/owner.omg;
+use token_input.omg as ti;
+
+public const PARSER_PULL_RING_CAPACITY: u64 = 8u64;
+public const PARSER_PULL_RING_MASK: u64 = 7u64;
+
+public data PullRingSlot [copy] {
+    kind: u8;
+    span: |cold|::ColdByteSpan;
+}
+
+public data ParserPullRing [copy] {
+    source_owner: |owner|::RetainedSourceHandle;
+    source_id: u32;
+    depth: u16;
+    constant_position: bool;
+    slots: [PullRingSlot; PARSER_PULL_RING_CAPACITY];
+    head: u64;
+    buffered_count: u64;
+    end_byte: u32;
+    reached_eof: bool;
+}
+
+public machine pull_ring_init(
+    source_id: u32,
+    end_byte: u32
+) -> ParserPullRing {
+    let empty_slot: PullRingSlot = PullRingSlot {
+        kind: |cm|::TAG_INVALID,
+        span: |cold|::ColdByteSpan { start_byte: end_byte, byte_length: 0u32 }
+    };
+    ParserPullRing {
+        source_owner: |owner|::RetainedSourceHandle { .. },
+        source_id: source_id,
+        depth: 0u16,
+        constant_position: false,
+        slots: [
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot
+        ],
+        head: 0u64,
+        buffered_count: 0u64,
+        end_byte: end_byte,
+        reached_eof: false
+    }
+}
+
+public machine pull_ring_push(
+    ring: @mutable ParserPullRing,
+    kind: u8,
+    start_byte: u32,
+    byte_length: u32
+) -> bool {
+    transition ring.buffered_count < PARSER_PULL_RING_CAPACITY {
+        true -> {
+            let write_slot: u64 = (ring.head +% ring.buffered_count) & PARSER_PULL_RING_MASK;
+            ring.slots[write_slot] = PullRingSlot {
+                kind: kind,
+                span: |cold|::ColdByteSpan { start_byte: start_byte, byte_length: byte_length }
+            };
+            ring.buffered_count = ring.buffered_count + 1u64;
+            match kind == |cm|::TAG_INVALID {
+                true -> {
+                    ring.reached_eof = true;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> false
+    }
+}
+
+public machine pull_ring_peek(
+    ring: @ParserPullRing,
+    lookahead: u64
+) -> PullRingSlot {
+    match lookahead < ring.buffered_count && lookahead < PARSER_PULL_RING_CAPACITY {
+        true -> {
+            let read_slot: u64 = (ring.head +% lookahead) & PARSER_PULL_RING_MASK;
+            ring.slots[read_slot]
+        },
+        false -> PullRingSlot {
+                kind: |cm|::TAG_INVALID,
+                span: |cold|::ColdByteSpan { start_byte: ring.end_byte, byte_length: 0u32 }
+            }
+    }
+}
+
+public machine pull_ring_advance(
+    ring: @mutable ParserPullRing
+) -> PullRingSlot {
+    let current: PullRingSlot = pull_ring_peek(ring, 0u64);
+    transition ring.buffered_count > 0u64 {
+        true -> {
+            ring.head = (ring.head +% 1u64) & PARSER_PULL_RING_MASK;
+            ring.buffered_count = ring.buffered_count - 1u64;
+            current
+        },
+        false -> current
+    }
+}
+
+public machine pull_ring_is_eof(
+    ring: @ParserPullRing
+) -> bool {
+    let head_slot: PullRingSlot = pull_ring_peek(ring, 0u64);
+    head_slot.kind == |cm|::TAG_INVALID
+}
+
+public machine pull_ring_source_span(
+    ring: @ParserPullRing,
+    slot: PullRingSlot
+) -> |ti|::SourceSpan {
+    |ti|::SourceSpan {
+        source_id: ring.source_id,
+        start: slot.span.start_byte,
+        end: slot.span.start_byte +| slot.span.byte_length
+    }
+}
+
+public machine pull_ring_deepen(
+    ring: @mutable ParserPullRing
+) -> bool {
+    transition ring.depth < |ti|::PARSER_MAX_NESTING_DEPTH {
+        true -> {
+            ring.depth = ring.depth + 1u16;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine pull_ring_leave(
+    ring: @mutable ParserPullRing
+) {
+    match ring.depth > 0u16 {
+        true -> {
+            ring.depth = ring.depth - 1u16;
+        },
+        false -> {}
+    }
+}
