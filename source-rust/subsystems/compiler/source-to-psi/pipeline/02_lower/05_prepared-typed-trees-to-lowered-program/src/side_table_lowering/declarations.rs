@@ -23,14 +23,21 @@ pub(crate) fn lower_declarations_and_signatures(
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
 
-    // Pass 1: Index all root items (including nested machines, conformances, and domains)
-    // by Stage 02 SymbolId.
+    // Pass 1: Index all root items (including nested machines, conformances, boundaries,
+    // and domains) by Stage 02 SymbolId.
     let mut data_items: Vec<(u32, ItemHandle)> = Vec::new();
     let mut machine_sources: Vec<(u32, MachineSource)> = Vec::new();
+    let mut boundary_items: Vec<(u32, ItemHandle)> = Vec::new();
 
     let root_items: Vec<ItemHandle> = context.syntax.roots.items.clone();
     for item_handle in root_items {
-        index_item_tree(context, item_handle, &mut data_items, &mut machine_sources);
+        index_item_tree(
+            context,
+            item_handle,
+            &mut data_items,
+            &mut machine_sources,
+            &mut boundary_items,
+        );
     }
 
     // Pass 2: Reserve StructuralTypeId slots for all monomorphic Data declarations so
@@ -85,6 +92,31 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    // Pass 3b: Register bodyless / boundary machine declarations into `context.boundaries`.
+    for &(symbol_id, item_handle) in &boundary_items {
+        let Item::Machine(machine_decl) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        let states = context.syntax.items.state_handles(machine_decl.states);
+        let first_state = states
+            .first()
+            .map(|&state_handle| context.syntax.items.state(state_handle));
+        let mut signature = lower_machine_signature(
+            context,
+            bootstrap_machine,
+            None,
+            symbol_id,
+            machine_decl,
+            first_state,
+        )?;
+        // Boundaries require closed crash/reach/invoke ceilings for outcome computation.
+        if matches!(signature.crashes, CrashCeiling::Inferred) {
+            signature.crashes = CrashCeiling::DeclaredNone;
+        }
+        let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
+        context.register_boundary(symbol_id, None, boundary_name, signature);
+    }
+
     // Pass 4: Plan MachineIds for every state of every registered Stage 04 specialization
     // (or fall back to monomorphic machines if no specializations were pre-registered).
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
@@ -120,6 +152,7 @@ fn index_item_tree(
     item_handle: ItemHandle,
     data_items: &mut Vec<(u32, ItemHandle)>,
     machine_sources: &mut Vec<(u32, MachineSource)>,
+    boundary_items: &mut Vec<(u32, ItemHandle)>,
 ) {
     let symbol_id = context
         .resolved
@@ -143,12 +176,20 @@ fn index_item_tree(
             }
         }
         Item::Machine(machine_decl) => {
-            if symbol_id != 0 {
+            if machine_decl.bodyless || machine_decl.boundary {
+                boundary_items.push((symbol_id, item_handle));
+            } else if symbol_id != 0 {
                 machine_sources.push((symbol_id, MachineSource::Item(item_handle)));
             }
             let nested_handles: Vec<ItemHandle> = machine_decl.nested_machines.handles().collect();
             for nested_handle in nested_handles {
-                index_item_tree(context, nested_handle, data_items, machine_sources);
+                index_item_tree(
+                    context,
+                    nested_handle,
+                    data_items,
+                    machine_sources,
+                    boundary_items,
+                );
             }
         }
         Item::Conformance(conformance) => {
@@ -172,7 +213,6 @@ fn index_item_tree(
                     ConformanceMember::Selection { .. } => None,
                 };
                 if let Some(machine_decl) = member_machine {
-                    // Use the conformance item's symbol or find a bound symbol if present.
                     let member_source = MachineSource::ConformanceMember {
                         conformance_item: item_handle,
                         member_index,
@@ -183,7 +223,13 @@ fn index_item_tree(
                     let nested_handles: Vec<ItemHandle> =
                         machine_decl.nested_machines.handles().collect();
                     for nested_handle in nested_handles {
-                        index_item_tree(context, nested_handle, data_items, machine_sources);
+                        index_item_tree(
+                            context,
+                            nested_handle,
+                            data_items,
+                            machine_sources,
+                            boundary_items,
+                        );
                     }
                     machine_sources.push((0, member_source));
                 }
@@ -204,6 +250,9 @@ fn plan_machine_states(
     let Some(machine_decl) = context.machine_decl(source) else {
         return Ok(());
     };
+    if machine_decl.bodyless || machine_decl.boundary {
+        return Ok(());
+    }
     let states = context.syntax.items.state_handles(machine_decl.states);
     let state_count = states.len().max(1);
     let machine_name = machine_decl.name.as_str(context.syntax).to_owned();
@@ -231,6 +280,7 @@ fn plan_machine_states(
             if is_monomorphic && declaration_symbol_id != 0 {
                 context.bind_symbol_machine(declaration_symbol_id, machine_id);
             }
+            context.bind_machine_name(machine_name.clone(), machine_id);
             if matches!(source, MachineSource::ConformanceMember { .. }) {
                 context.bind_method_machine(machine_name.clone(), machine_id);
             }

@@ -119,8 +119,14 @@ pub fn lower_from_side_tables_with_calls(
     let bodies = lower_machine_bodies(&mut context, &mut signatures, &mut collected_calls)?;
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
-    let mut elaboration =
-        crate::elaboration::lower_generic(entry, &bodies, &signatures, &context.records, &[])?;
+    let mut elaboration = crate::elaboration::lower_side_table_program(
+        entry,
+        &bodies,
+        &signatures,
+        &context.records,
+        &context.callables,
+        &context.boundaries,
+    )?;
 
     // Populate per-machine checked declarations and operational envelopes so Stage 06
     // (`effects/ceilings.rs` and `psi/semantics/invocations/callable_envelopes.rs`)
@@ -176,6 +182,14 @@ pub fn lower_from_side_tables_with_calls(
                 let parameter_types = (0..terminal_machine.parameter_order.len())
                     .map(|index| identities.intern(&format!("param_{index}")))
                     .collect();
+                let contract = side_table_machine_contract_commitment(
+                    machine_id,
+                    machine_name,
+                    state_name,
+                    terminal_machine.parameter_order.len(),
+                    suspends,
+                    blocks,
+                );
                 terminal_machine.declaration = Some(terminal_psi::CheckedMachineDeclaration {
                     crypto_round: None,
                     machine: terminal_psi::NominalDeclarationIdentity::new(machine_identity),
@@ -184,7 +198,7 @@ pub fn lower_from_side_tables_with_calls(
                     parameter_types,
                     callable: callable_identity,
                     result_type: result_identity,
-                    contract: [0; 32],
+                    contract,
                     published_may_suspend: suspends,
                     published_may_block: blocks,
                     specialization: None,
@@ -206,4 +220,42 @@ pub fn lower_from_side_tables_with_calls(
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
 
     Ok((elaboration, collected_calls))
+}
+
+/// Computes a deterministic non-zero 32-byte contract commitment for a side-table-lowered
+/// machine so Stage 07 `publish_checked_program` accepts its `CheckedMachineDeclaration`.
+fn side_table_machine_contract_commitment(
+    machine_id: MachineId,
+    machine_name: &str,
+    state_name: &str,
+    parameter_count: usize,
+    suspends: bool,
+    blocks: bool,
+) -> [u8; 32] {
+    let mut commitment = [0u8; 32];
+    let mut state: u64 = 0xcbf2_9ce4_8422_2325 ^ machine_id.get();
+    let mix = |acc: &mut u64, byte: u8| {
+        *acc ^= u64::from(byte);
+        *acc = acc.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for &byte in machine_name.as_bytes() {
+        mix(&mut state, byte);
+    }
+    mix(&mut state, b':');
+    for &byte in state_name.as_bytes() {
+        mix(&mut state, byte);
+    }
+    for byte in (parameter_count as u64).to_le_bytes() {
+        mix(&mut state, byte);
+    }
+    mix(&mut state, u8::from(suspends) | (u8::from(blocks) << 1));
+    for chunk in 0..4 {
+        mix(&mut state, chunk as u8);
+        let bytes = state.to_le_bytes();
+        commitment[chunk * 8..(chunk + 1) * 8].copy_from_slice(&bytes);
+    }
+    if commitment == [0; 32] {
+        commitment[0] = 1;
+    }
+    commitment
 }

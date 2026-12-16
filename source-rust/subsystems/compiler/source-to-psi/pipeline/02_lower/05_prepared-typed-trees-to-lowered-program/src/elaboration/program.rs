@@ -88,6 +88,53 @@ pub fn lower_generic(
     .and_then(PreparedProgram::into_check_form)
 }
 
+/// Lowers side-table-produced bodies, signatures, records, callable contracts/descriptors,
+/// and boundary declarations into canonical Terminal Psi (`Elaboration`).
+pub(crate) fn lower_side_table_program(
+    entry: MachineId,
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &IdTable<MachineId, Signature>,
+    records: &IdTable<StructuralTypeId, RecordType>,
+    callables: &callables::CallableNamespace,
+    boundaries: &declare::boundaries::BoundaryNamespace,
+) -> Checked<Elaboration> {
+    let mut machine_signatures = signatures.clone();
+    let components = prepare_call_components(
+        bodies,
+        &mut machine_signatures,
+        &[],
+        std::iter::empty(),
+        terminal_codec::TerminalPublication::Portable,
+        Some(entry),
+        &|_| None,
+    )?;
+    let sigs = body::Signatures {
+        theorems: &[],
+        declarations: &IdTable::default(),
+        declaration_aliases: None,
+        binder_crash_relaxations: None,
+        machines: &machine_signatures,
+        boundaries,
+    };
+    lower_program(
+        Some(entry),
+        bodies,
+        &components,
+        sigs,
+        records,
+        &[],
+        callables,
+        boundaries,
+        &publication::reach::ServiceMap::default(),
+        &declare::external_providers::ExternalProviderNamespace::default(),
+        &callables::static_contracts::StaticContracts::default(),
+        terminal_codec::TerminalPublication::Portable,
+        None,
+        None,
+    )
+    .and_then(PreparedProgram::into_check_form)
+}
+
 fn lower_generic_for<'source>(
     entry: Option<MachineId>,
     bodies: &IdTable<MachineId, Body>,

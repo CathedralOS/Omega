@@ -226,8 +226,8 @@ impl BoundaryNamespace {
             let requires =
                 StructuralDomainRequirement::declared_roots(&header.structural_parameters)
                     .collect();
-            let reader = declarations.ok_or_else(|| foreign("boundary lost its source owner"))?;
-            let execution = match reader.typed.sealed_callable(source.source) {
+            let execution = if let Some(reader) = declarations {
+                match reader.typed.sealed_callable(source.source) {
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease) => {
                     CheckedBoundaryExecution::EmptyRunRelease
                 }
@@ -328,6 +328,11 @@ impl BoundaryNamespace {
                     }
                 }
                 _ => CheckedBoundaryExecution::Provider,
+                }
+            } else if !source.source.is_valid() {
+                CheckedBoundaryExecution::Provider
+            } else {
+                return Err(foreign("boundary lost its source owner"));
             };
             if has_result_reference_sources
                 && !matches!(
@@ -366,7 +371,7 @@ impl BoundaryNamespace {
                         }],
                         results: vec![Vec::new()],
                     }])
-                } else {
+                } else if let Some(reader) = declarations {
                     Some(
                         reader
                             .declared_result_lifetimes(
@@ -381,8 +386,10 @@ impl BoundaryNamespace {
                                 )
                             })?,
                     )
+                } else {
+                    Some(Vec::new())
                 };
-            let checked =
+            let checked = if let Some(reader) = declarations {
                 if execution.compiler_owned() {
                     let mut reach = Vec::new();
                     for service in &envelope.service_reach {
@@ -462,13 +469,26 @@ impl BoundaryNamespace {
                             .declaration
                             .method_arguments(&mut qualifications.identities),
                     }
-                };
+                }
+            } else {
+                let mut service_declaration = [0u8; 32];
+                service_declaration[0..8].copy_from_slice(&id.get().to_le_bytes());
+                service_declaration[8] = 1;
+                CheckedBoundaryCallable {
+                    service_declaration,
+                    source: declaration,
+                    execution,
+                    method_arguments: source
+                        .declaration
+                        .method_arguments(&mut qualifications.identities),
+                }
+            };
             let reference_outputs = if execution
                 == CheckedBoundaryExecution::OwnedActivation(
                     language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
                 ) {
                 Vec::new()
-            } else {
+            } else if let Some(reader) = declarations {
                 reader
                     .declared_reference_outputs(
                         context,
@@ -477,13 +497,17 @@ impl BoundaryNamespace {
                         &header.structural_parameters,
                     )
                     .map_err(refusal)?
+            } else {
+                Vec::new()
             };
-            let installation_bound = reader
-                .typed
-                .trait_machine_signature(source.source)
-                .is_some_and(|(owner, signature)| {
-                    owner.is_boundary && signature.service_reach_is_installation_bound
-                });
+            let installation_bound = declarations.is_some_and(|reader| {
+                reader
+                    .typed
+                    .trait_machine_signature(source.source)
+                    .is_some_and(|(owner, signature)| {
+                        owner.is_boundary && signature.service_reach_is_installation_bound
+                    })
+            });
             let content_guarantees =
                 terminal_psi::BoundaryContentGuarantee::from_contract(&header.proof)
                     .map_err(refusal)?;
@@ -498,7 +522,13 @@ impl BoundaryNamespace {
                 identity: checked.source.callable,
                 owner: checked.source.machine.clone(),
                 declaration: Some(checked),
-                numeric_intrinsic: if execution == CheckedBoundaryExecution::NumericPrimitive { reader.typed.numeric_intrinsic_execution(source.source) } else { None },
+                numeric_intrinsic: if execution == CheckedBoundaryExecution::NumericPrimitive {
+                    declarations.and_then(|reader| {
+                        reader.typed.numeric_intrinsic_execution(source.source)
+                    })
+                } else {
+                    None
+                },
                 role: BoundaryDeclarationRole::Callable,
                 kind: source.kind,
                 completion: source.completion,

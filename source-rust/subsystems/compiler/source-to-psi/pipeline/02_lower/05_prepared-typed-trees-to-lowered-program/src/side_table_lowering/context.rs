@@ -8,8 +8,9 @@ use prepared_source::side_table::{
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, SpecId,
 };
 use semantic_vocabulary::{
-    ByteSequencePredicateSet, IeeeFloatFormat, IntegerSign, IntegerType, MachineId, ScalarType,
-    StructuralCaseId, StructuralFieldId, StructuralTypeId,
+    BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, ByteSequencePredicateSet,
+    CallableContractId, IeeeFloatFormat, IntegerSign, IntegerType, MachineDescriptorId, MachineId,
+    ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::expression::ExpressionHandle;
@@ -24,10 +25,30 @@ use terminal_psi::{ArrayExtent, ByteSequenceCarrier, StructuralAccess, Structura
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
 use crate::body::{
-    CaseType, Policy, Qualification, RecordField, RecordType, Regions, StorageShape, ValueType,
-    source_multiplicity,
+    CaseType, Ceiling, CrashCeiling, OperationalCeilings, Policy, Qualification, RecordField,
+    RecordType, Regions, Signature, StorageShape, Termination, ValueType, source_multiplicity,
 };
+use crate::callables::{CallableContract, CallableNamespace, MachineSelection};
+use crate::declare::BoundaryDeclarationSource;
+use crate::declare::boundaries::{BoundaryNamespace, BoundarySource};
+use crate::publication::reach::SourceEnvelope;
 use crate::{Unserved, refuse};
+
+/// Call target resolved from Stage 02–04 side-tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResolvedSideTableCall {
+    Machine(MachineId),
+    Boundary(BoundaryMachineId),
+}
+
+/// Root capability binding recorded from `StatementNode::RootBinding`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SideTableRootBinding {
+    pub machine: MachineId,
+    pub slot_path: String,
+    pub implementation_path: String,
+    pub span: source_text::SourceSpan,
+}
 
 /// Metadata for a lowered record or sum declaration, keyed by `StructuralTypeId`.
 #[derive(Debug, Clone)]
@@ -71,6 +92,26 @@ pub(crate) struct SideTableContext<'a> {
     symbol_to_record: Vec<Option<StructuralTypeId>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to monomorphic `MachineId`.
     symbol_to_machine: Vec<Option<MachineId>>,
+    /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to `BoundaryMachineId`.
+    symbol_to_boundary: Vec<Option<BoundaryMachineId>>,
+    /// Flat lookup from `PreparedCallTarget::Boundary { application_id }` to `BoundaryMachineId`.
+    application_to_boundary: Vec<(u32, BoundaryMachineId)>,
+    /// Flat lookup from `PreparedCallTarget::Selection { request_id }` to resolved target.
+    selection_to_call: Vec<(u32, ResolvedSideTableCall)>,
+    /// Dense map from 1-based `TypeId` (`type_id - 1`) to `CallableContractId`.
+    type_to_callable_contract: Vec<Option<CallableContractId>>,
+    /// Flat lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
+    machine_to_descriptor: Vec<(MachineId, CallableContractId, MachineDescriptorId)>,
+    /// Flat lookup from `machine_name` to `MachineId` (used by `RequirementBinding` / callable values).
+    name_to_machine: Vec<(String, MachineId)>,
+    /// Flat lookup from `boundary_name` to `BoundaryMachineId`.
+    name_to_boundary: Vec<(String, BoundaryMachineId)>,
+    /// Recorded Build `StatementNode::RootBinding` entries.
+    pub root_bindings: Vec<SideTableRootBinding>,
+    /// Callable contracts and machine descriptors for dynamic `CallTarget::Selected`.
+    pub callables: CallableNamespace,
+    /// Boundary machine declarations for `CallTarget::Boundary`.
+    pub boundaries: BoundaryNamespace,
     /// Dense map from 1-based `SpecId` (`spec_id - 1`) to lowered `MachineId`.
     spec_to_machine: Vec<Option<MachineId>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to source `ItemHandle`.
@@ -118,6 +159,16 @@ impl<'a> SideTableContext<'a> {
             prepared,
             symbol_to_record: vec![None; initial_symbol_capacity],
             symbol_to_machine: vec![None; initial_symbol_capacity],
+            symbol_to_boundary: vec![None; initial_symbol_capacity],
+            application_to_boundary: Vec::new(),
+            selection_to_call: Vec::new(),
+            type_to_callable_contract: vec![None; initial_type_capacity],
+            machine_to_descriptor: Vec::new(),
+            name_to_machine: Vec::new(),
+            name_to_boundary: Vec::new(),
+            root_bindings: Vec::new(),
+            callables: CallableNamespace::default(),
+            boundaries: BoundaryNamespace::default(),
             spec_to_machine: vec![None; prepared.specialization_count()],
             symbol_to_item: vec![None; initial_symbol_capacity],
             symbol_to_conformance_member: vec![None; initial_symbol_capacity],
@@ -144,6 +195,7 @@ impl<'a> SideTableContext<'a> {
             let new_len = slot_index + 1;
             self.symbol_to_record.resize(new_len, None);
             self.symbol_to_machine.resize(new_len, None);
+            self.symbol_to_boundary.resize(new_len, None);
             self.symbol_to_item.resize(new_len, None);
             self.symbol_to_conformance_member.resize(new_len, None);
         }
@@ -248,6 +300,217 @@ impl<'a> SideTableContext<'a> {
         if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
             self.symbol_to_machine[slot_index] = Some(machine_id);
         }
+    }
+
+    pub(crate) fn bind_machine_name(&mut self, name: String, machine_id: MachineId) {
+        self.name_to_machine.push((name, machine_id));
+    }
+
+    pub(crate) fn machine_for_name(&self, name: &str) -> Option<MachineId> {
+        self.name_to_machine
+            .iter()
+            .find_map(|(entry_name, machine_id)| (entry_name == name).then_some(*machine_id))
+    }
+
+    pub(crate) fn register_boundary(
+        &mut self,
+        symbol_id: u32,
+        application_id: Option<u32>,
+        name: String,
+        signature: Signature,
+    ) -> BoundaryMachineId {
+        let suspends = signature.operational.suspension.unwrap_or(false);
+        let blocks = signature.operational.blocking.unwrap_or(false);
+        let envelope = SourceEnvelope {
+            service_reach: Vec::new(),
+            invocations: Vec::new(),
+            suspends,
+            blocks,
+            termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+        };
+        let mut declaration = BoundaryDeclarationSource::empty();
+        declaration.callable = name.clone();
+        let boundary_id = self.boundaries.rows.push(BoundarySource {
+            source: symbols::SymbolHandle::invalid(),
+            kind: BoundaryRequirementKind::Machine,
+            owner: symbols::SymbolHandle::invalid(),
+            signature,
+            envelope,
+            completion: BoundaryCompletion::NormalReturn,
+            owning_service: None,
+            declaration,
+            accessor: None,
+            names: crate::MachineNames::default(),
+        });
+        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
+            self.symbol_to_boundary[slot_index] = Some(boundary_id);
+        }
+        if let Some(app_id) = application_id {
+            self.application_to_boundary.push((app_id, boundary_id));
+        }
+        self.name_to_boundary.push((name, boundary_id));
+        boundary_id
+    }
+
+    #[inline]
+    pub(crate) fn boundary_for_symbol(&self, symbol_id: u32) -> Option<BoundaryMachineId> {
+        if symbol_id == 0 {
+            return None;
+        }
+        self.symbol_to_boundary
+            .get((symbol_id - 1) as usize)
+            .copied()
+            .flatten()
+    }
+
+    pub(crate) fn boundary_for_application(
+        &self,
+        application_id: u32,
+    ) -> Option<BoundaryMachineId> {
+        self.application_to_boundary
+            .iter()
+            .find_map(|&(app_id, boundary_id)| (app_id == application_id).then_some(boundary_id))
+            .or_else(|| {
+                let id = BoundaryMachineId::new(u64::from(application_id))?;
+                self.boundaries.row(id).map(|_| id)
+            })
+    }
+
+    pub(crate) fn boundary_for_name(&self, name: &str) -> Option<BoundaryMachineId> {
+        self.name_to_boundary
+            .iter()
+            .find_map(|(entry_name, boundary_id)| (entry_name == name).then_some(*boundary_id))
+    }
+
+    pub(crate) fn intern_machine_descriptor(
+        &mut self,
+        machine: MachineId,
+        contract: CallableContractId,
+        application: String,
+        requirement: Option<String>,
+    ) -> MachineDescriptorId {
+        if let Some(&(_, _, existing)) =
+            self.machine_to_descriptor
+                .iter()
+                .find(|&&(entry_machine, entry_contract, _)| {
+                    entry_machine == machine && entry_contract == contract
+                })
+        {
+            return existing;
+        }
+        let descriptor = self.callables.record_selection(MachineSelection {
+            contract,
+            machine,
+            application,
+            conformance: None,
+            requirement,
+        });
+        let _ = self.callables.bind_machine_envelope(
+            machine,
+            SourceEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+            },
+        );
+        self.machine_to_descriptor
+            .push((machine, contract, descriptor));
+        descriptor
+    }
+
+    fn bind_type_callable_contract(&mut self, type_id: TypeId, contract_id: CallableContractId) {
+        let slot_index = (type_id.raw() - 1) as usize;
+        if self.type_to_callable_contract.len() <= slot_index {
+            self.type_to_callable_contract.resize(slot_index + 1, None);
+        }
+        self.type_to_callable_contract[slot_index] = Some(contract_id);
+    }
+
+    fn callable_contract_for_type(&self, type_id: TypeId) -> Option<CallableContractId> {
+        self.type_to_callable_contract
+            .get((type_id.raw() - 1) as usize)
+            .copied()
+            .flatten()
+    }
+
+    pub(crate) fn resolve_call_target(
+        &self,
+        current_source: MachineSource,
+        active_spec: Option<SpecId>,
+        call_expression: ExpressionHandle,
+        callee_expression: ExpressionHandle,
+        target_name: &str,
+    ) -> Option<ResolvedSideTableCall> {
+        if let Some(call_slot) = self.dense_index.expression_slot(call_expression)
+            && let Some(spec_id) = active_spec
+            && let Some(local_index) = self.prepared.local_expression_index(spec_id, call_slot)
+            && let Some(closed_target) = self.prepared.closed_call_target(spec_id, local_index)
+        {
+            match closed_target {
+                PreparedCallTarget::Boundary { application_id } => {
+                    if let Some(boundary_id) = self.boundary_for_application(application_id) {
+                        return Some(ResolvedSideTableCall::Boundary(boundary_id));
+                    }
+                }
+                PreparedCallTarget::Selection { request_id } => {
+                    if let Some(&(_, resolved)) = self
+                        .selection_to_call
+                        .iter()
+                        .find(|&&(id, _)| id == request_id)
+                    {
+                        return Some(resolved);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(machine_id) = self.resolve_call_machine(
+            current_source,
+            active_spec,
+            call_expression,
+            callee_expression,
+            target_name,
+        ) {
+            return Some(ResolvedSideTableCall::Machine(machine_id));
+        }
+        if let Some(call_slot) = self.dense_index.expression_slot(call_expression)
+            && let Some(target_symbol) = self.typed.call_target_for_expression(call_slot)
+            && let Some(boundary_id) = self.boundary_for_symbol(target_symbol)
+        {
+            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+        }
+        if let Some(symbol) = self
+            .effective_expression_symbol(active_spec, call_expression)
+            .or_else(|| {
+                callee_expression
+                    .is_valid()
+                    .then(|| self.effective_expression_symbol(active_spec, callee_expression))
+                    .flatten()
+            })
+            && let Some(boundary_id) = self.boundary_for_symbol(symbol.raw())
+        {
+            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+        }
+        if !target_name.is_empty()
+            && let Some(boundary_id) = self.boundary_for_name(target_name)
+        {
+            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+        }
+        if callee_expression.is_valid()
+            && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                self.syntax.expressions.expression(callee_expression)
+            && let Some(last_ident) = self
+                .syntax
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+            && let Some(boundary_id) = self.boundary_for_name(last_ident.as_str(self.syntax))
+        {
+            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+        }
+        None
     }
 
     #[inline]
@@ -936,6 +1199,69 @@ impl<'a> SideTableContext<'a> {
                     );
                 }
                 self.lower_type(machine_id, inner_type_id, spec_type_args)
+            }
+            TypeKind::Machine => {
+                if let Some(contract_id) = self.callable_contract_for_type(type_id) {
+                    return Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))));
+                }
+                let raw_params: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_first, row.data_second)
+                    .to_vec();
+                let mut parameters = Vec::with_capacity(raw_params.len());
+                for raw_param_id in raw_params {
+                    if let Some(param_type_id) = TypeId::new(raw_param_id)
+                        && let Some(value_type) =
+                            self.lower_type(machine_id, param_type_id, spec_type_args)?
+                    {
+                        parameters.push(value_type);
+                    }
+                }
+                let result = if let Some(ret_type_id) = TypeId::new(row.data_third) {
+                    self.lower_type(machine_id, ret_type_id, spec_type_args)?
+                } else {
+                    None
+                };
+                let contract_sig = Signature {
+                    operational: OperationalCeilings {
+                        suspension: Some(false),
+                        blocking: Some(false),
+                        must_suspend: false,
+                        must_block: false,
+                        must_crash: false,
+                    },
+                    parameters,
+                    erased: Vec::new(),
+                    borrowed: Vec::new(),
+                    result,
+                    membership_requires: Vec::new(),
+                    membership_ensures: Vec::new(),
+                    termination_premises: Vec::new(),
+                    content_ensures: Vec::new(),
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    crashes: CrashCeiling::Authored(Vec::new()),
+                    reaches: Ceiling::Authored(Vec::new()),
+                    invokes: Ceiling::Authored(Vec::new()),
+                    termination: Termination::Silent,
+                    ranking: None,
+                };
+                let contract_id = self.callables.contracts.push(CallableContract {
+                    lifetimes: Vec::new(),
+                    identity: format!("callable#{}", type_id.raw()),
+                    requirement: None,
+                    signature: contract_sig,
+                    envelope: SourceEnvelope {
+                        service_reach: Vec::new(),
+                        invocations: Vec::new(),
+                        suspends: false,
+                        blocks: false,
+                        termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+                    },
+                });
+                self.bind_type_callable_contract(type_id, contract_id);
+                Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))))
             }
             _ => Err(refuse(
                 machine_id,
