@@ -84,33 +84,59 @@ public machine fragment_compatible_call_argument(
                 false ->
                     match locations.length == 0u64 {
                         true -> false,
-                        false -> check_locations(shape_byte_size, locations, 0u64)
+                        false -> check_locations(shape_byte_size, locations, 0u64, 0u64)
                     }
             }
+    }
+
+    machine byte_range_mask(
+        pos: u64,
+        end: u64,
+        acc: u64
+    ) -> u64
+        requires pos <= end && end <= 16u64
+        terminates by end - pos
+    {
+        transition (pos < end) {
+            false -> acc,
+            true -> byte_range_mask(pos + 1u64, end, acc | (1u64 << pos))
+        }
     }
 
     machine check_locations(
         total_size: u32,
         locations: @[FragmentLocation],
-        location_index: u64
+        location_index: u64,
+        covered_mask: u64
     ) -> bool
+        requires total_size > 0u32 && total_size <= 16u32
         requires location_index <= locations.length
         terminates by locations.length - location_index
     {
         transition (location_index < locations.length) {
-            false -> true,
+            false -> covered_mask == byte_range_mask(0u64, total_size as u64, 0u64),
             true -> {
                 let location: FragmentLocation = locations[location_index];
                 let kind_ok: bool = location.kind == FRAG_LOC_REGISTER || location.kind == FRAG_LOC_STACK;
-                let range_ok: bool = kind_ok && location.byte_size > 0u32 && location.value_byte_offset <= 4294967295u32 - location.byte_size;
-                match range_ok {
+                let off: u64 = location.value_byte_offset as u64;
+                let sz: u64 = location.byte_size as u64;
+                match kind_ok && off <= 16u64 && sz > 0u64 && sz <= 16u64 {
                     false -> false,
                     true -> {
-                        let end_offset: u32 = location.value_byte_offset + location.byte_size;
-                        let same_word: bool = end_offset <= total_size && (location.value_byte_offset / 8u32) == ((end_offset - 1u32) / 8u32);
-                        match same_word {
+                        let end_offset: u64 = off + sz;
+                        match end_offset > 0u64 && off <= end_offset && end_offset <= (total_size as u64) && end_offset <= 16u64 {
                             false -> false,
-                            true -> check_locations(total_size, locations, location_index + 1u64)
+                            true ->
+                                match (off / 8u64) == ((end_offset - 1u64) / 8u64) {
+                                    false -> false,
+                                    true -> {
+                                        let loc_mask: u64 = byte_range_mask(off, end_offset, 0u64);
+                                        match (covered_mask & loc_mask) != 0u64 {
+                                            true -> false,
+                                            false -> check_locations(total_size, locations, location_index + 1u64, covered_mask | loc_mask)
+                                        }
+                                    }
+                                }
                         }
                     }
                 }
@@ -246,8 +272,13 @@ public machine check_packed_result_local_vector_only(
     blocks.length <= 256u64
     requires chain_scratch.length >= 1u64
 {
-    let chain_len: u64 = build_ascending_straight_line_chain(blocks, def_block_idx, chain_scratch);
-    hop_loop(blocks, insts, @chain_scratch[..], chain_len, def_block_idx, def_inst_offset, result_place, 4u64)
+    match (def_block_idx as u64) < blocks.length {
+        false -> false,
+        true -> {
+            let chain_len: u64 = build_ascending_straight_line_chain(blocks, def_block_idx, chain_scratch);
+            hop_loop(blocks, insts, @chain_scratch[..], chain_len, def_block_idx, def_inst_offset, result_place, 4u64)
+        }
+    }
 
     machine chain_contains(
         chain: @[u32],
@@ -499,7 +530,15 @@ public machine check_packed_result_local_vector_only(
                 let b_idx: u32 = chain[chain_pos];
                 let b_slot: u64 = b_idx as u64;
                 match b_slot < blocks.length {
-                    false -> state,
+                    false ->
+                        ChainHopScanResult {
+                            failed: true,
+                            has_next_hop: false,
+                            hop_block: 0u32,
+                            hop_inst_offset: 0u32,
+                            hop_place: 0u32,
+                            packed_consumers: 0u64
+                        },
                     true -> {
                         let blk: LocalVectorBlock = blocks[b_slot];
                         let next_state: ChainHopScanResult = scan_block_in_chain(
