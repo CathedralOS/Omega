@@ -6401,3 +6401,122 @@ public machine test_fixed_array_structural_join(
     |lowered_ir|::set_block_terminator(@mutable program_j, j2, |lowered_ir|::TERM_JUMP, 0, 0, j_join, 0);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_j, @typed_j, @program_j, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
+
+public machine test_conditional_requires_and_ensures_contracts(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    // Positive 1: `requires a <= 50, b <= 50` + `ensures result <= 100` (`bounded_scalar_sums` shape).
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let param_a: u32 = |lowered_ir|::append_local(@mutable program, 100, |typed_table|::TYPE_U64, true, false);
+    let param_b: u32 = |lowered_ir|::append_local(@mutable program, 101, |typed_table|::TYPE_U64, true, false);
+    program.machines[0].local_count = 2;
+    program.machines[0].param_count = 2;
+    match param_a > 0 && (param_a as u64) <= program.locals.length && param_b > 0 && (param_b as u64) <= program.locals.length {
+        true -> {
+            program.locals[(param_a as u64) - 1].entry_range = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 50i128 };
+            program.locals[(param_b as u64) - 1].entry_range = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 50i128 };
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    let b0: u32 = program.machines[0].entry_block;
+    let load_a: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, param_a, 0, 0);
+    let load_b: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, param_b, 0, 0);
+    let sum: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_ADD, |typed_table|::TYPE_U64, load_a, load_b, 1u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, sum, 0, 0, 0);
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Other;
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 100i128 };
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = program.machine_count;
+    verdict.exact_arithmetic_proved[2] = true;
+    let sum_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(sum_ok.ok && sum_ok.written > 0);
+    require_ok(bufs.workspace.input.machines[0].contract_require_count == 2u32 && bufs.workspace.input.machines[0].contract_ensure_count == 1u32);
+
+    // Negative twin 1: tightening `ensures` to `result <= 99` when `a <= 50, b <= 50` must be refused.
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 99i128 };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Negative twin 2: `residual_ensures` or `ScalarGuarantee::Pending` must stay refused.
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 100i128 };
+    program.residual_ensures[0] = true;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.residual_ensures[0] = false;
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Pending;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Positive 2: signed two-sided `requires -10 <= x && x <= 10`, `ensures -5 <= result && result <= 15`.
+    mutable resolved_s: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_s: |typed_table|::TypedSyntaxSideTable;
+    mutable program_s: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved_s, @mutable typed_s, @mutable program_s);
+    program_s.machines[0].return_type = |typed_table|::TYPE_I64;
+    let param_x: u32 = |lowered_ir|::append_local(@mutable program_s, 100, |typed_table|::TYPE_I64, true, false);
+    program_s.machines[0].local_count = 1;
+    program_s.machines[0].param_count = 1;
+    match param_x > 0 && (param_x as u64) <= program_s.locals.length {
+        true -> {
+            program_s.locals[(param_x as u64) - 1].entry_range = |lowered_ir|::EntryRange::Bounded { minimum: -10i128, maximum: 10i128 };
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    let sb0: u32 = program_s.machines[0].entry_block;
+    let load_x: u32 = |lowered_ir|::append_inst(@mutable program_s, sb0, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_I64, param_x, 0, 0);
+    let five: u32 = |lowered_ir|::append_inst(@mutable program_s, sb0, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I64, 0, 0, 5u64);
+    let shifted: u32 = |lowered_ir|::append_inst(@mutable program_s, sb0, |lowered_ir|::OP_ADD, |typed_table|::TYPE_I64, load_x, five, 1u64);
+    |lowered_ir|::set_block_terminator(@mutable program_s, sb0, |lowered_ir|::TERM_RETURN, shifted, 0, 0, 0);
+    program_s.guarantees[0] = |lowered_ir|::ScalarGuarantee::Other;
+    program_s.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: -5i128, maximum: 15i128 };
+    let signed_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_s,
+        @typed_s,
+        @program_s,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(signed_ok.ok && signed_ok.written > 0);
+    require_ok(bufs.workspace.input.machines[0].contract_require_count == 2u32 && bufs.workspace.input.machines[0].contract_ensure_count == 2u32);
+
+    // Positive 3: parameter comparison `requires a <= b` with `ScalarGuarantee::Precondition`.
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Precondition;
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Unrestricted;
+    program.comparisons[0] = |lowered_ir|::ParameterComparison {
+        relation: |lowered_ir|::ParameterRelation::LessOrEqual,
+        owner: 0u64,
+        left: param_a,
+        right: param_b,
+        left_length: false,
+        right_length: false,
+        carrier: |typed_table|::TYPE_U64
+    };
+    program.comparison_count = 1u64;
+    let cmp_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(cmp_ok.ok && cmp_ok.written > 0);
+    require_ok(bufs.workspace.input.machines[0].contract_require_count == 3u32 && bufs.workspace.input.machines[0].contract_ensure_count == 0u32);
+}

@@ -12,6 +12,7 @@ use {psi_artifact_codec}/subslice_evidence.omg as suffix;
 use {psi_artifact_codec}/measured_index_evidence.omg as measured_index;
 use production/machine_results.omg;
 use production/returned_borrow.omg;
+use production/scalar_contracts.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -2657,11 +2658,27 @@ machine translate_program(
                                                             initial_state,
                                                             workspace
                                                         );
+                                                        let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == CANONICAL_PUB_OK {
+                                                            false -> |scalar_contracts|::EmittedContract { .. },
+                                                            true ->
+                                                                |scalar_contracts|::emit(
+                                                                    program,
+                                                                    verdict,
+                                                                    machine_slot,
+                                                                    param_start,
+                                                                    param_count,
+                                                                    @workspace.local_val[..],
+                                                                    @workspace.local_types[..],
+                                                                    declared_result_id,
+                                                                    return_scalar_type,
+                                                                    declared_mask,
+                                                                    @mutable workspace.input
+                                                                )
+                                                        };
                                                         transition {
                                                             final_state.error_code != CANONICAL_PUB_OK -> final_state.error_code,
-                                                            !consistent_guarantee(program.guarantees[machine_slot], program.result_ranges[machine_slot], return_scalar_type.width) ->
-                                                                CANONICAL_PUB_UNSUPPORTED_OP,
-                                                            program.guarantees[machine_slot] in |lowered_ir|::ScalarGuarantee::Relation && (verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0 || return_is_unit || return_scalar_type.signed || declared_mask != 0 || program.residual_ensures[machine_slot]) ->
+                                                            !emitted_contract.ok -> CANONICAL_PUB_UNSUPPORTED_OP,
+                                                            emitted_contract.use_legacy_guarantee && (!consistent_guarantee(program.guarantees[machine_slot], program.result_ranges[machine_slot], return_scalar_type.width) || verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0 || return_is_unit || return_scalar_type.signed || declared_mask != 0 || program.residual_ensures[machine_slot]) ->
                                                                 CANONICAL_PUB_UNSUPPORTED_OP,
 
                                                             first_extension > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS ->
@@ -2673,19 +2690,23 @@ machine translate_program(
                                                             (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
                                                                 CANONICAL_PUB_INVALID_CFG,
                                                             _ -> {
-                                                                match program.guarantees[machine_slot] {
-                                                                    |lowered_ir|::ScalarGuarantee::Relation { strict, upper, literal } -> {
-                                                                        |canonical_publish|::record_guarantee(
-                                                                            @mutable workspace.input,
-                                                                            destination,
-                                                                            declared_result_id,
-                                                                            return_scalar_type.width,
-                                                                            strict,
-                                                                            upper,
-                                                                            literal
-                                                                        );
-                                                                    },
-                                                                    _ -> {}
+                                                                match emitted_contract.use_legacy_guarantee {
+                                                                    true ->
+                                                                        match program.guarantees[machine_slot] {
+                                                                            |lowered_ir|::ScalarGuarantee::Relation { strict, upper, literal } -> {
+                                                                                |canonical_publish|::record_guarantee(
+                                                                                    @mutable workspace.input,
+                                                                                    destination,
+                                                                                    declared_result_id,
+                                                                                    return_scalar_type.width,
+                                                                                    strict,
+                                                                                    upper,
+                                                                                    literal
+                                                                                );
+                                                                            },
+                                                                            _ -> {}
+                                                                        },
+                                                                    false -> {}
                                                                 };
                                                                 workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                     package_key: custody.package_key,
@@ -2720,6 +2741,10 @@ machine translate_program(
                                                                         id: declared_result_id,
                                                                         scalar_type: return_scalar_type
                                                                     },
+                                                                    first_contract_require: emitted_contract.first_require,
+                                                                    contract_require_count: emitted_contract.require_count,
+                                                                    first_contract_ensure: emitted_contract.first_ensure,
+                                                                    contract_ensure_count: emitted_contract.ensure_count,
                                                                     ..
                                                                 };
                                                                 workspace.input.machine_count = machine_id;
