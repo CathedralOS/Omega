@@ -77,6 +77,40 @@ public machine test_aliases_and_cycles_share_one_page_per_captured_path()
     check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
 }
 
+public machine test_self_imports_and_back_edges_bind_the_captured_entry()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    check(!|local_sources|::begin("../main.omg", @mutable input));
+    check(|local_sources|::begin("main.omg", @mutable input));
+    check(!|local_sources|::begin("other.omg", @mutable input));
+    check(request("main", 0, 1, 1, @mutable input));
+    check(request("a", 0, 1, 2, @mutable input));
+    check(request("main", 1, 2, 0, @mutable input));
+    check(request("main", 1, 2, 3, @mutable input));
+    check(input.count == 4 && input.local_count == 1 && input.used == 13);
+    mutable files: [|custody|::SourceFile; 2];
+    files[0] = file(0, 8);
+    let captured: [|custody|::SourceFile; 1] = [file(8, 5)];
+    check(|prelude|::install_product_locals(@captured[..], @mutable files[..], 0));
+    mutable rows: |prelude|::PreparedSources;
+    mutable pool: [u8; 13];
+    |authored|::copy_path(@mutable pool[..], "main.omga.omg", 0);
+    check(|local_sources|::assemble(@input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(rows.file_count == 2 && rows.byte_count == 13 && rows.import_count == 4);
+    check(rows.imports[0].importer_source_id == 0 && rows.imports[0].import_ordinal == 1 && rows.imports[0].declaration_source_id == 0);
+    check(rows.imports[1].importer_source_id == 0 && rows.imports[1].declaration_source_id == 1);
+    check(rows.imports[2].importer_source_id == 1 && rows.imports[2].import_ordinal == 0 && rows.imports[2].declaration_source_id == 0);
+    check(rows.imports[3].importer_source_id == 1 && rows.imports[3].import_ordinal == 3 && rows.imports[3].declaration_source_id == 0);
+    mutable build: |authored|::Selection;
+    check(!|authored|::select(@input, @mutable build));
+    check(!|local_sources|::prepare(@input, @files[..], "else.omga.omg", @mutable rows));
+    check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
+    input.entry_length = 0;
+    check(!|local_sources|::prepare(@input, @files[..], "main.omga.omg", @mutable rows));
+}
+
 public machine test_only_current_product_pages_can_satisfy_an_import()
     satisfies LocalSourceTests::run
     crashes? Trap

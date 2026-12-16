@@ -16,6 +16,7 @@ public const IMPORT_CAPACITY: u64 = 128;
 public data Target [copy] {
     case Installed(slot: u64);
     case Local(slot: u64);
+    case Entry;
 }
 
 public data Importer [copy] {
@@ -36,6 +37,7 @@ public data EntryImports [copy] {
     count: u64;
     paths: [u8; 12288];
     used: u64;
+    entry_length: u64;
     local_paths: [|custody|::TextSpan; IMPORT_CAPACITY];
     local_count: u64;
 }
@@ -153,6 +155,23 @@ machine request_in_scope(
     }
 }
 
+machine copy_path(
+    out: @mutable [u8],
+    path: @[u8],
+    index: u64
+)
+    requires index <= path.length && path.length <= out.length
+    terminates by path.length - index
+{
+    transition index < path.length {
+        true -> {
+            out[index] = path[index];
+            copy_path(out, path, index + 1)
+        },
+        false -> {}
+    }
+}
+
 machine local_path(
     name: @[u8],
     source_id: u64,
@@ -173,9 +192,19 @@ machine local_path(
             copy_path(@mutable imports.paths[end..limit], ".omg", 0);
             let relative: @[u8] = @imports.paths[used..limit];
             let slot: u64 = find(@imports.paths[..used], @imports.local_paths[..count], relative, 0);
-            transition !|files|::is_normal_relative_omg(relative) || slot > count {
-                true -> false,
-                false -> {
+            let entry: u64 = imports.entry_length;
+            transition {
+                !|files|::is_normal_relative_omg(relative) || slot > count || entry > used -> false,
+                entry > 0 && entry <= imports.paths.length && |bytes|::bytes_equal(@imports.paths[..entry], relative) -> {
+                    imports.edges[at] = Occurrence {
+                        importer: Importer::Authored { source_id: source_id },
+                        ordinal: ordinal,
+                        target: Target::Entry
+                    };
+                    imports.count = at + 1;
+                    true
+                },
+                _ -> {
                     match slot == count {
                         true -> {
                             imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
@@ -193,23 +222,6 @@ machine local_path(
                     true
                 }
             }
-        }
-    }
-
-    machine copy_path(
-        out: @mutable [u8],
-        path: @[u8],
-        index: u64
-    )
-        requires index <= path.length && path.length <= out.length
-        terminates by path.length - index
-    {
-        transition index < path.length {
-            true -> {
-                out[index] = path[index];
-                copy_path(out, path, index + 1)
-            },
-            false -> {}
         }
     }
 
@@ -284,11 +296,8 @@ machine closure(
 ) -> bool {
     selection.product = product;
     mutable expanded: [bool; FILE_COUNT];
-    entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0) && (product || add_core(
-        selection,
-        FILE_COUNT,
-        0
-    ))
+    (product || entry.entry_length == 0) && entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0)
+        && (product || add_core(selection, FILE_COUNT, 0))
 
     machine add_entry(
         entry: @EntryImports,
@@ -303,6 +312,7 @@ machine closure(
             false -> {
                 let edge: Occurrence = entry.edges[i];
                 let valid: bool = match edge.target {
+                    Target::Entry -> selection.product && entry.entry_length > 0,
                     Target::Installed { slot } -> slot >= |installed|::UNIT_COUNT && slot < FILE_COUNT,
                     Target::Local { slot } -> slot < entry.local_count
                 };
@@ -331,7 +341,7 @@ machine closure(
             _ -> {
                 let slot: u64 = match selection.edges[index].target {
                     Target::Installed { slot } -> slot,
-                    Target::Local { .. } -> FILE_COUNT
+                    _ -> FILE_COUNT
                 };
                 transition {
                     slot == FILE_COUNT -> expand(selection, expanded, index + 1),
@@ -431,7 +441,7 @@ machine closure(
                             }
                         }
                     },
-                    Target::Local { .. } -> true
+                    _ -> true
                 }
             }
         }
