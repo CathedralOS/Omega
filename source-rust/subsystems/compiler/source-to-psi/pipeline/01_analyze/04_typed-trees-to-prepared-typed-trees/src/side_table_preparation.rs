@@ -28,9 +28,9 @@ use syntax_trees::item::{
     TypeParameter, TypeParameterKind,
 };
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
-use syntax_trees::types::TypeReferenceNode;
+use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
-use typed_trees::side_table::{TypeId, TypeKind, TypedSideTable};
+use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
 #[cfg(test)]
 mod tests;
@@ -1205,7 +1205,205 @@ fn validate_call_static_binder_contracts(
             return Some(PrepareRefusalKind::ConformanceMismatch);
         }
     }
+    if let Some(refusal) = validate_reflection_visitor_field_contracts(
+        syntax,
+        caller_machine,
+        callee_machine,
+        static_args,
+    ) {
+        return Some(refusal);
+    }
     None
+}
+
+/// Validates that a reflection field-visitation primitive's visitor callback accepts every
+/// visited field type of the subject record (`inspect_record_fields` visits all fields
+/// including erased; `visit_runtime_fields` / `visit_runtime_fields_mut` visit non-erased
+/// fields). Fails closed with `PrepareRefusalKind::BinderContract` if any visited field
+/// violates a type-equality `requires` clause on the visitor's first type parameter `Kind`.
+fn validate_reflection_visitor_field_contracts(
+    syntax: &SyntaxTrees,
+    caller_machine: &Machine,
+    callee_machine: &Machine,
+    static_args: &[StaticMachineArgument],
+) -> Option<PrepareRefusalKind> {
+    let include_erased = match callee_machine.name.as_str(syntax) {
+        "inspect_record_fields" => true,
+        "visit_runtime_fields" | "visit_runtime_fields_mut" => false,
+        _ => return None,
+    };
+    let subject_name = static_args
+        .first()
+        .and_then(|arg| single_static_arg_name(syntax, arg))?;
+    let visitor_name = static_args
+        .get(1)
+        .and_then(|arg| arg.path.last().map(|ident| ident.as_str(syntax)))?;
+    let subject_data = syntax.roots.items.iter().find_map(|&item_handle| {
+        let Item::Data(data) = syntax.items.item(item_handle) else {
+            return None;
+        };
+        (data.name.as_str(syntax) == subject_name).then_some(data)
+    })?;
+    let visitor_machine = find_machine_by_name(syntax, caller_machine, visitor_name)?;
+    let kind_name = syntax
+        .items
+        .type_parameters(visitor_machine.type_parameters)
+        .first()?
+        .name
+        .as_str(syntax);
+    let contracts = syntax.items.capability_contracts(visitor_machine.contracts);
+    if contracts.is_empty() {
+        return None;
+    }
+
+    for member in syntax.items.data_members(subject_data.members) {
+        let DataMember::Field(field) = member else {
+            continue;
+        };
+        if !include_erased && field.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        let Some(field_type_name) = written_type_head_name(syntax, field.type_reference) else {
+            continue;
+        };
+        for contract in contracts {
+            if contract.kind != syntax_trees::item::CapabilityContractKind::Requires {
+                continue;
+            }
+            for fact in syntax.items.proof_facts(contract.facts) {
+                let ProofFact::Expression(expr) = fact else {
+                    continue;
+                };
+                if eval_type_param_requires_expr(syntax, *expr, kind_name, field_type_name, 0)
+                    == Some(false)
+                {
+                    return Some(PrepareRefusalKind::BinderContract);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn written_type_head_name(
+    syntax: &SyntaxTrees,
+    type_reference: TypeReferenceHandle,
+) -> Option<&str> {
+    if !type_reference.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(type_reference) {
+        TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax)),
+        TypeReferenceNode::Generic { base_name, .. } => Some(base_name.as_str(syntax)),
+        TypeReferenceNode::StaticSelection(selection)
+        | TypeReferenceNode::ConstructorCarrier(selection) => {
+            selection.path.last().map(|ident| ident.as_str(syntax))
+        }
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            written_type_head_name(syntax, *base_type)
+        }
+        _ => None,
+    }
+}
+
+fn eval_type_param_requires_expr(
+    syntax: &SyntaxTrees,
+    expression: ExpressionHandle,
+    param_name: &str,
+    actual_type_name: &str,
+    depth: usize,
+) -> Option<bool> {
+    if depth > 32 || !expression.is_valid() {
+        return None;
+    }
+    match syntax.expressions.expression(expression) {
+        ExpressionNode::Binary(binary) => match binary.operator {
+            BinaryOperator::Or => {
+                let left = eval_type_param_requires_expr(
+                    syntax,
+                    binary.left,
+                    param_name,
+                    actual_type_name,
+                    depth + 1,
+                );
+                let right = eval_type_param_requires_expr(
+                    syntax,
+                    binary.right,
+                    param_name,
+                    actual_type_name,
+                    depth + 1,
+                );
+                match (left, right) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                }
+            }
+            BinaryOperator::And => {
+                let left = eval_type_param_requires_expr(
+                    syntax,
+                    binary.left,
+                    param_name,
+                    actual_type_name,
+                    depth + 1,
+                );
+                let right = eval_type_param_requires_expr(
+                    syntax,
+                    binary.right,
+                    param_name,
+                    actual_type_name,
+                    depth + 1,
+                );
+                match (left, right) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (Some(true), Some(true)) => Some(true),
+                    _ => None,
+                }
+            }
+            BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                let lhs = simple_expr_name(syntax, binary.left)?;
+                let rhs = simple_expr_name(syntax, binary.right)?;
+                let eq = if lhs == param_name {
+                    actual_type_name == rhs
+                } else if rhs == param_name {
+                    actual_type_name == lhs
+                } else {
+                    return None;
+                };
+                Some(if binary.operator == BinaryOperator::Equal {
+                    eq
+                } else {
+                    !eq
+                })
+            }
+            _ => None,
+        },
+        ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+            eval_type_param_requires_expr(
+                syntax,
+                unary.operand,
+                param_name,
+                actual_type_name,
+                depth + 1,
+            )
+            .map(|value| !value)
+        }
+        _ => None,
+    }
+}
+
+fn simple_expr_name(syntax: &SyntaxTrees, expression: ExpressionHandle) -> Option<&str> {
+    if !expression.is_valid() {
+        return None;
+    }
+    let ExpressionNode::Name { members, .. } = syntax.expressions.expression(expression) else {
+        return None;
+    };
+    syntax
+        .expressions
+        .identifier_path_members(*members)
+        .last()
+        .map(|ident| ident.as_str(syntax))
 }
 
 // =============================================================================
@@ -3118,9 +3316,22 @@ fn close_specializations(
                 // Collect explicit static type/const arguments from `call.machine_arguments`
                 // and (if present) from an applied `call.callee` name.
                 let caller_type_params = syntax.items.type_parameters(machine.type_parameters);
+                let explicit_static_args: &[StaticMachineArgument] =
+                    if !call.machine_arguments.is_empty() {
+                        &call.machine_arguments
+                    } else if call.callee.is_valid()
+                        && let ExpressionNode::Name {
+                            application: Some(application),
+                            ..
+                        } = syntax.expressions.expression(call.callee)
+                    {
+                        &application.arguments
+                    } else {
+                        &[]
+                    };
                 call_type_args.clear();
                 collect_static_call_args(
-                    &call.machine_arguments,
+                    explicit_static_args,
                     syntax,
                     dense_index,
                     typed,
@@ -3128,23 +3339,6 @@ fn close_specializations(
                     &active_spec_args,
                     &mut call_type_args,
                 );
-                if call_type_args.is_empty()
-                    && call.callee.is_valid()
-                    && let ExpressionNode::Name {
-                        application: Some(application),
-                        ..
-                    } = syntax.expressions.expression(call.callee)
-                {
-                    collect_static_call_args(
-                        &application.arguments,
-                        syntax,
-                        dense_index,
-                        typed,
-                        caller_type_params,
-                        &active_spec_args,
-                        &mut call_type_args,
-                    );
-                }
 
                 let receiver_specialized_type = call
                     .receiver
@@ -3165,36 +3359,24 @@ fn close_specializations(
                     });
 
                 if let Some(callee_template) = direct_or_conformance_template {
-                    if let Some(callee_machine) = index.machine_syntax(syntax, callee_template) {
-                        let static_args: &[StaticMachineArgument] =
-                            if !call.machine_arguments.is_empty() {
-                                &call.machine_arguments
-                            } else if call.callee.is_valid()
-                                && let ExpressionNode::Name {
-                                    application: Some(application),
-                                    ..
-                                } = syntax.expressions.expression(call.callee)
-                            {
-                                &application.arguments
-                            } else {
-                                &[]
-                            };
-                        if let Some(refusal_kind) = validate_call_static_binder_contracts(
+                    let callee_machine = index.machine_syntax(syntax, callee_template);
+                    if let Some(callee_machine) = callee_machine
+                        && let Some(refusal_kind) = validate_call_static_binder_contracts(
                             syntax,
                             machine,
                             caller_type_params,
                             callee_machine,
-                            static_args,
-                        ) {
-                            prepared.record_refusal(PrepareRefusal {
-                                kind: refusal_kind,
-                                span_start,
-                                span_end,
-                                related_symbol_id: callee_symbol_id,
-                                specialization: Some(caller_spec),
-                            });
-                            return;
-                        }
+                            explicit_static_args,
+                        )
+                    {
+                        prepared.record_refusal(PrepareRefusal {
+                            kind: refusal_kind,
+                            span_start,
+                            span_end,
+                            related_symbol_id: callee_symbol_id,
+                            specialization: Some(caller_spec),
+                        });
+                        return;
                     }
                     if matches!(
                         callee_template.body_source,
@@ -3214,26 +3396,43 @@ fn close_specializations(
                     } else if callee_template.generic_param_count != call_type_args.len() {
                         let arg_handles = syntax.expressions.expression_handles(call.arguments);
                         let can_infer_all =
-                            call.machine_arguments.is_empty() && call_type_args.is_empty();
+                            explicit_static_args.is_empty() && call_type_args.is_empty();
                         let can_infer_trailing = call_type_args.len()
                             < callee_template.generic_param_count
-                            && call_type_args.len() == call.machine_arguments.len()
+                            && call_type_args.len() == explicit_static_args.len()
                             && !arg_handles.is_empty();
                         if can_infer_all || can_infer_trailing {
                             // Generic call with inferred static arguments (all omitted, or trailing
                             // type parameters inferred from value operands such as
+                            // `inspect_record_fields::<Subject, describe>(once(@mutable counts))` or
                             // `visit_runtime_fields::<T, Visitor>(@value, @mutable ctx)`).
                             let start_param = call_type_args.len();
                             for param_index in start_param..callee_template.generic_param_count {
-                                let inferred = arg_handles
-                                    .get(param_index)
-                                    .or_else(|| arg_handles.last())
-                                    .and_then(|&arg_expr| dense_index.expression_slot(arg_expr))
-                                    .and_then(|slot| typed.expression_type(slot))
-                                    .map(|raw_ty| {
-                                        substitute_type_id(raw_ty, typed, &active_spec_args)
+                                let inferred = callee_machine
+                                    .and_then(|callee| {
+                                        infer_generic_argument_from_call(
+                                            syntax,
+                                            dense_index,
+                                            typed,
+                                            callee,
+                                            param_index,
+                                            arg_handles,
+                                            &active_spec_args,
+                                        )
                                     })
-                                    .filter(|&ty| ty != NONE_SENTINEL)
+                                    .or_else(|| {
+                                        arg_handles
+                                            .get(param_index)
+                                            .or_else(|| arg_handles.last())
+                                            .and_then(|&arg_expr| {
+                                                dense_index.expression_slot(arg_expr)
+                                            })
+                                            .and_then(|slot| typed.expression_type(slot))
+                                            .map(|raw_ty| {
+                                                substitute_type_id(raw_ty, typed, &active_spec_args)
+                                            })
+                                            .filter(|&ty| ty != NONE_SENTINEL)
+                                    })
                                     .unwrap_or(1);
                                 call_type_args.push(inferred);
                             }
@@ -3499,6 +3698,221 @@ fn substitute_type_id(type_id: TypeId, typed: &TypedSideTable, spec_args: &[u32]
             type_id.raw()
         }
         _ => type_id.raw(),
+    }
+}
+
+/// Structurally infers an omitted static type or const-extent argument for `param_index`
+/// by unifying the callee's formal parameter `TypeReference`s against the call's actual
+/// value operand `TypeId`s (peeling `@T`, `@mutable Context`, `@[T]`, `[T; N]`, and
+/// applied generic wrappers so e.g. `inspect_record_fields::<Subject, describe>(once(@mutable counts))`
+/// binds `Context = Counts` rather than `@mutable Counts`).
+fn infer_generic_argument_from_call(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    typed: &TypedSideTable,
+    callee_machine: &Machine,
+    param_index: usize,
+    arg_handles: &[ExpressionHandle],
+    active_spec_args: &[u32],
+) -> Option<u32> {
+    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
+    let target_param_name = callee_type_params.get(param_index)?.name.as_str(syntax);
+    let first_state_handle = *syntax.items.state_handles(callee_machine.states).first()?;
+    let first_state = syntax.items.state(first_state_handle);
+    let formal_params = syntax.items.state_parameters(first_state.parameters);
+
+    for (&formal_handle, &arg_expr) in formal_params.iter().zip(arg_handles.iter()) {
+        let formal = syntax.items.state_parameter(formal_handle);
+        let Some(arg_slot) = dense_index.expression_slot(arg_expr) else {
+            continue;
+        };
+        let Some(raw_arg_ty) = typed.expression_type(arg_slot) else {
+            continue;
+        };
+        let actual_type_id = substitute_type_id(raw_arg_ty, typed, active_spec_args);
+        if actual_type_id == NONE_SENTINEL {
+            continue;
+        }
+        if let Some(inferred) = unify_type_param_from_reference(
+            syntax,
+            typed,
+            target_param_name,
+            formal.type_reference,
+            actual_type_id,
+            0,
+        ) && inferred != NONE_SENTINEL
+        {
+            return Some(inferred);
+        }
+    }
+    None
+}
+
+fn unify_type_param_from_reference(
+    syntax: &SyntaxTrees,
+    typed: &TypedSideTable,
+    target_param_name: &str,
+    type_reference: TypeReferenceHandle,
+    actual_type_id: u32,
+    depth: usize,
+) -> Option<u32> {
+    if depth > 16 || !type_reference.is_valid() || actual_type_id == NONE_SENTINEL {
+        return None;
+    }
+    let actual_row = TypeId::new(actual_type_id).and_then(|id| typed.type_pool.row(id));
+    match syntax.type_references.type_reference(type_reference) {
+        TypeReferenceNode::Named(ident) => {
+            (ident.as_str(syntax) == target_param_name).then_some(actual_type_id)
+        }
+        TypeReferenceNode::Reference { referee, .. } => {
+            let row = actual_row?;
+            if row.kind == TypeKind::Reference {
+                return unify_type_param_from_reference(
+                    syntax,
+                    typed,
+                    target_param_name,
+                    *referee,
+                    row.data_first,
+                    depth + 1,
+                );
+            }
+            if row.kind == TypeKind::Slice
+                && let TypeReferenceNode::Slice { element_type } =
+                    syntax.type_references.type_reference(*referee)
+            {
+                return unify_type_param_from_reference(
+                    syntax,
+                    typed,
+                    target_param_name,
+                    *element_type,
+                    row.data_first,
+                    depth + 1,
+                );
+            }
+            None
+        }
+        TypeReferenceNode::Slice { element_type } => {
+            let row = actual_row?;
+            if row.kind == TypeKind::Slice {
+                return unify_type_param_from_reference(
+                    syntax,
+                    typed,
+                    target_param_name,
+                    *element_type,
+                    row.data_first,
+                    depth + 1,
+                );
+            }
+            if row.kind == TypeKind::Reference
+                && let Some(inner_row) =
+                    TypeId::new(row.data_first).and_then(|id| typed.type_pool.row(id))
+                && inner_row.kind == TypeKind::Slice
+            {
+                return unify_type_param_from_reference(
+                    syntax,
+                    typed,
+                    target_param_name,
+                    *element_type,
+                    inner_row.data_first,
+                    depth + 1,
+                );
+            }
+            None
+        }
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => {
+            let row = actual_row?;
+            if row.kind != TypeKind::Array {
+                return None;
+            }
+            if let Some(found) = unify_type_param_from_reference(
+                syntax,
+                typed,
+                target_param_name,
+                *element_type,
+                row.data_first,
+                depth + 1,
+            ) {
+                return Some(found);
+            }
+            if let FixedArrayLength::ConstParameter(ident) = length
+                && ident.as_str(syntax) == target_param_name
+                && let Some(FixedArrayExtent::Literal(extent)) =
+                    typed.type_pool.array_extents.get(row.data_second as usize)
+            {
+                return Some((*extent as u32).max(1));
+            }
+            None
+        }
+        TypeReferenceNode::Generic { arguments, .. } => {
+            let row = actual_row?;
+            if row.kind != TypeKind::GenericInstance {
+                return None;
+            }
+            let arg_refs = syntax.type_references.type_reference_handles(*arguments);
+            let actual_args = typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third);
+            for (&arg_ref, &actual_arg) in arg_refs.iter().zip(actual_args.iter()) {
+                if let Some(found) = unify_type_param_from_reference(
+                    syntax,
+                    typed,
+                    target_param_name,
+                    arg_ref,
+                    actual_arg,
+                    depth + 1,
+                ) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        TypeReferenceNode::StaticSelection(selection) => {
+            let application = selection.application.as_ref()?;
+            let row = actual_row?;
+            if row.kind != TypeKind::GenericInstance {
+                return None;
+            }
+            let actual_args = typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third);
+            for (static_arg, &actual_arg) in application.arguments.iter().zip(actual_args.iter()) {
+                if static_arg.type_reference.is_valid() {
+                    if let Some(found) = unify_type_param_from_reference(
+                        syntax,
+                        typed,
+                        target_param_name,
+                        static_arg.type_reference,
+                        actual_arg,
+                        depth + 1,
+                    ) {
+                        return Some(found);
+                    }
+                } else if static_arg.path.len() == 1
+                    && static_arg.path[0].as_str(syntax) == target_param_name
+                {
+                    return Some(actual_arg);
+                }
+            }
+            None
+        }
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            let unwrapped = match actual_row {
+                Some(row) if row.kind == TypeKind::PolicyInteger => row.data_first,
+                _ => actual_type_id,
+            };
+            unify_type_param_from_reference(
+                syntax,
+                typed,
+                target_param_name,
+                *base_type,
+                unwrapped,
+                depth + 1,
+            )
+        }
+        _ => None,
     }
 }
 

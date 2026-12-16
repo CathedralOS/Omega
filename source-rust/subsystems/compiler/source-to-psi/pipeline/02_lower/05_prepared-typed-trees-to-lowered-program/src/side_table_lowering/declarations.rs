@@ -893,8 +893,13 @@ fn lower_machine_signature(
                         Unserved::Parameter("parameter missing TypeId in TypedSideTable"),
                     )
                 })?;
-            let concrete_type_id =
-                substitute_generic_param_type(context, raw_type_id, &spec_type_args);
+            let concrete_type_id = resolve_machine_type_param_reference(
+                context,
+                machine_decl,
+                param.type_reference,
+                raw_type_id,
+                &spec_type_args,
+            );
             let Some(mut value_type) = context.lower_type_for_reference(
                 machine_id,
                 param.type_reference,
@@ -984,7 +989,13 @@ fn lower_machine_signature(
                             Unserved::Type("machine return type missing TypeId in TypedSideTable"),
                         )
                     })?;
-            let concrete = substitute_generic_param_type(context, raw_return_type, &spec_type_args);
+            let concrete = resolve_machine_type_param_reference(
+                context,
+                machine_decl,
+                state.return_type,
+                raw_return_type,
+                &spec_type_args,
+            );
             let mut return_type = context.lower_type_for_reference(
                 machine_id,
                 state.return_type,
@@ -1128,6 +1139,54 @@ pub(crate) fn policy_for_type_reference_qualified(
                 _ => None,
             }
         })
+}
+
+/// Resolves a machine parameter or return `TypeReferenceHandle` against the machine's
+/// own declared `type_parameters` and `spec_type_args`.
+///
+/// Stage 03 currently interns every `TypeKind::GenericParam` with `data_second = 0`
+/// (storing the symbol id in `data_first`), so positional indexing by `data_second`
+/// aliases every generic parameter (`Context`, `B`, ...) onto `spec_type_args[0]`.
+/// Matching the written parameter name against `machine_decl.type_parameters` recovers
+/// the exact ordinal for both direct (`Context`) and borrowed (`@Context` / `@mutable Context`)
+/// formal references before falling back to `substitute_generic_param_type`.
+fn resolve_machine_type_param_reference(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+    raw_type_id: TypeId,
+    spec_type_args: &[u32],
+) -> TypeId {
+    if !spec_type_args.is_empty() && type_reference.is_valid() {
+        let machine_tparams = context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        if !machine_tparams.is_empty() {
+            let target_ref = match context
+                .syntax
+                .type_references
+                .type_reference(type_reference)
+            {
+                syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => *referee,
+                _ => type_reference,
+            };
+            if let syntax_trees::types::TypeReferenceNode::Named(ident) =
+                context.syntax.type_references.type_reference(target_ref)
+            {
+                let name = ident.as_str(context.syntax);
+                if let Some(ordinal) = machine_tparams
+                    .iter()
+                    .position(|tp| tp.name.as_str(context.syntax) == name)
+                    && let Some(&raw_arg) = spec_type_args.get(ordinal)
+                    && let Some(arg_type) = TypeId::new(raw_arg)
+                {
+                    return arg_type;
+                }
+            }
+        }
+    }
+    substitute_generic_param_type(context, raw_type_id, spec_type_args)
 }
 
 /// Substitutes a `TypeKind::GenericParam` row using the specialization's concrete `type_args`
@@ -2110,6 +2169,208 @@ mod decl_tests {
             elaboration.module.machines.len(),
             1,
             "only runtime `helper` machine should be emitted (Nat lemma skipped)"
+        );
+    }
+
+    #[test]
+    fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
+        use prepared_source::side_table::PreparedSideTable;
+        use source_text::SourceId;
+        use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+        use syntax_trees::SyntaxTrees;
+        use syntax_trees::identifier::Identifier;
+        use syntax_trees::item::{
+            DataDefinition, DataField, DataMember, Item, Machine, State, StateParameterNode,
+            TypeParameter, TypeParameterKind,
+        };
+        use typed_trees::side_table::{TypeId, TypeKind, TypedSideTable, TypedSideTableCounts};
+
+        use super::super::context::SideTableContext;
+        use super::lower_declarations_and_signatures;
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        // data Subject { x: u64; }
+        let u64_ref_a = syntax
+            .type_references
+            .insert_named(Identifier::generated("u64"));
+        let subj_field = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: Identifier::generated("x"),
+                type_reference: u64_ref_a,
+                ..Default::default()
+            }));
+        let subject_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: Identifier::generated("Subject"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: arena::HandleSpan::from_parts(subj_field, 1),
+        }));
+
+        // data Counts { n: u32; }
+        let u32_ref_a = syntax
+            .type_references
+            .insert_named(Identifier::generated("u32"));
+        let counts_field = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: Identifier::generated("n"),
+                type_reference: u32_ref_a,
+                ..Default::default()
+            }));
+        let counts_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: Identifier::generated("Counts"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: arena::HandleSpan::from_parts(counts_field, 1),
+        }));
+
+        // machine visit<T, Visitor, Context>(value: @T, context: @mutable Context) {}
+        let tp_t = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("T"),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let _tp_v = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Visitor"),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let _tp_ctx = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Context"),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let t_named = syntax
+            .type_references
+            .insert_named(Identifier::generated("T"));
+        let t_ref = syntax
+            .type_references
+            .insert_reference(t_named, language_core::ReferenceAccess::Shared);
+        let ctx_named = syntax
+            .type_references
+            .insert_named(Identifier::generated("Context"));
+        let ctx_ref = syntax
+            .type_references
+            .insert_reference(ctx_named, language_core::ReferenceAccess::Mutable);
+        let p0 = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("value"),
+                type_reference: t_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p1 = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("context"),
+                type_reference: ctx_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p_start = syntax.items.append_state_parameter_handle(p0);
+        let _ = syntax.items.append_state_parameter_handle(p1);
+        let visit_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("visit"),
+            parameters: arena::HandleSpan::from_parts(p_start, 2),
+            ..Default::default()
+        });
+        let visit_state_h = syntax.items.append_state_handle(visit_state);
+        let visit_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("visit"),
+            type_parameters: arena::HandleSpan::from_parts(tp_t, 3),
+            states: arena::HandleSpan::from_parts(visit_state_h, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_subject = SymbolId::from_zero_based(1);
+        let sym_counts = SymbolId::from_zero_based(2);
+        let sym_visit = SymbolId::from_zero_based(3);
+        resolved.bind_item_symbol(&dense, subject_item, sym_subject);
+        resolved.bind_item_symbol(&dense, counts_item, sym_counts);
+        resolved.bind_item_symbol(&dense, visit_item, sym_visit);
+
+        let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: dense.items.len(),
+            expression_count: dense.expressions.len(),
+            statement_count: dense.statements.len(),
+            type_reference_count: dense.type_references.len(),
+            symbol_count: 8,
+        });
+        let subject_ty = typed
+            .type_pool
+            .intern(TypeKind::Data, sym_subject.raw(), 0, 0);
+        let counts_ty = typed
+            .type_pool
+            .intern(TypeKind::Data, sym_counts.raw(), 0, 0);
+        // Mirror Stage 03: both `T` and `Context` have `data_second = 0` with distinct symbol ids.
+        let gp_t = typed.type_pool.intern(TypeKind::GenericParam, 100, 0, 0);
+        let gp_ctx = typed.type_pool.intern(TypeKind::GenericParam, 102, 0, 0);
+        let ref_gp_t = typed
+            .type_pool
+            .intern(TypeKind::Reference, gp_t.raw(), 0, 0);
+        let ref_gp_ctx = typed
+            .type_pool
+            .intern(TypeKind::Reference, gp_ctx.raw(), 1, 0);
+        typed.bind_type_reference_type(dense.type_reference_slot(u64_ref_a).unwrap(), TypeId::U64);
+        typed.bind_type_reference_type(dense.type_reference_slot(u32_ref_a).unwrap(), TypeId::U32);
+        typed.bind_type_reference_type(dense.type_reference_slot(t_named).unwrap(), gp_t);
+        typed.bind_type_reference_type(dense.type_reference_slot(t_ref).unwrap(), ref_gp_t);
+        typed.bind_type_reference_type(dense.type_reference_slot(ctx_named).unwrap(), gp_ctx);
+        typed.bind_type_reference_type(dense.type_reference_slot(ctx_ref).unwrap(), ref_gp_ctx);
+
+        let mut prepared = PreparedSideTable::new();
+        let spec_id = prepared
+            .register_specialization(
+                sym_visit.raw(),
+                0,
+                false,
+                &[subject_ty.raw(), 0x4123_4567, counts_ty.raw()],
+                0,
+                0,
+            )
+            .expect("register specialization");
+
+        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[])
+            .expect("multi-param generic specialization must lower cleanly");
+
+        let (_, sig) = signatures.iter().next().expect("lowered visit machine");
+        assert_eq!(sig.parameters.len(), 2);
+        assert_ne!(
+            sig.parameters[0], sig.parameters[1],
+            "`value: @T` (Subject) and `context: @mutable Context` (Counts) must lower to distinct record types"
+        );
+        assert_eq!(sig.borrowed.len(), 2);
+        assert_eq!(
+            sig.borrowed[0].access,
+            language_core::ReferenceAccess::Shared
+        );
+        assert_eq!(
+            sig.borrowed[1].access,
+            language_core::ReferenceAccess::Mutable
         );
     }
 }
