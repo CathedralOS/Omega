@@ -8,7 +8,7 @@
 use super::*;
 
 impl Prover<'_> {
-    fn definition_rhs(&self, id: ValueId) -> Option<&ScalarTerm> {
+    pub(super) fn definition_rhs(&self, id: ValueId) -> Option<&ScalarTerm> {
         let equation_index = (*self.definitions.get(id)?)?;
         let fact_index = *self.equations.get(equation_index)?;
         let (left, right) = self.facts[fact_index].proposition().as_equal()?;
@@ -346,7 +346,7 @@ impl Prover<'_> {
             }
             if let ScalarTerm::Value { id, .. } = expr {
                 let target = self.unwrap_value_alias(*id);
-                if !self.has_computed_definition(target) {
+                if self.is_assignable_structural_read_target(target) {
                     if equal {
                         if let Some(lit) = scalar_from_raw(integer, raw) {
                             return hints.force_value(target, lit);
@@ -425,7 +425,7 @@ impl Prover<'_> {
         match term {
             ScalarTerm::Value { id, .. } => {
                 let target = self.unwrap_value_alias(*id);
-                if self.has_computed_definition(target) {
+                if !self.is_assignable_structural_read_target(target) {
                     return None;
                 }
                 Some((target, integer))
@@ -437,7 +437,7 @@ impl Prover<'_> {
             } if *target_type == integer => {
                 if let ScalarTerm::Value { id, .. } = operand.as_ref() {
                     let target = self.unwrap_value_alias(*id);
-                    if !self.has_computed_definition(target) {
+                    if self.is_assignable_structural_read_target(target) {
                         return Some((target, *source_type));
                     }
                 }
@@ -516,22 +516,40 @@ impl Prover<'_> {
                     right: sub_right,
                 } = expanded_right
                     && *scalar_type == integer
-                    && let Some((ty, c2)) = self.resolve_const_u128(sub_left, &hints.forced, depth)
-                    && ty == integer
                 {
-                    let Some(room) = c2.checked_sub(raw) else {
-                        return false;
-                    };
-                    if strict && room == 0 {
-                        return false;
-                    }
-                    if let Some((r_id, r_ty)) = self.unwrap_order_value_term(sub_right, integer)
-                        && let Some((bound, s)) =
-                            narrow_bound_raw(integer, r_ty, room, true, strict)
+                    if let Some((ty, c2)) = self.resolve_const_u128(sub_left, &hints.forced, depth)
+                        && ty == integer
                     {
-                        return hints.tighten_upper(r_id, r_ty, bound, s);
+                        let Some(room) = c2.checked_sub(raw) else {
+                            return false;
+                        };
+                        if strict && room == 0 {
+                            return false;
+                        }
+                        if let Some((r_id, r_ty)) = self.unwrap_order_value_term(sub_right, integer)
+                            && let Some((bound, s)) =
+                                narrow_bound_raw(integer, r_ty, room, true, strict)
+                        {
+                            return hints.tighten_upper(r_id, r_ty, bound, s);
+                        }
+                        return true;
                     }
-                    return true;
+                    // Unsigned `raw <(=) sub_left - sub_right` implies `sub_right + raw + strict <= sub_left`.
+                    if let (Some((l_id, l_ty)), Some((r_id, r_ty))) = (
+                        self.unwrap_order_value_term(sub_left, integer),
+                        self.unwrap_order_value_term(sub_right, integer),
+                    ) && l_ty == integer
+                        && r_ty == integer
+                    {
+                        let Some(gap) = raw.checked_add(u128::from(strict)) else {
+                            return false;
+                        };
+                        if l_id == r_id {
+                            return gap == 0;
+                        }
+                        hints.add_var_order_gap(r_id, l_id, integer, gap);
+                        return true;
+                    }
                 }
             }
             if raw == 0
@@ -605,6 +623,51 @@ impl Prover<'_> {
                     ok &= hints.tighten_lower(r_id, r_ty, bound, s);
                 }
                 return ok;
+            }
+        }
+        // Unsigned `a + c <(=) b` (including through a single SSA definition on `left`).
+        if !is_signed_integer(integer)
+            && let Some((b_id, b_ty)) = self.unwrap_order_value_term(right, integer)
+            && b_ty == integer
+        {
+            let expanded_left = match left {
+                ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(left),
+                other => other,
+            };
+            if let ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left: add_left,
+                right: add_right,
+            } = expanded_left
+                && *scalar_type == integer
+            {
+                let pair = if let Some((ty, c_raw)) =
+                    self.resolve_const_u128(add_right, &hints.forced, depth)
+                    && ty == integer
+                    && let Some((a_id, a_ty)) = self.unwrap_order_value_term(add_left, integer)
+                    && a_ty == integer
+                {
+                    Some((a_id, c_raw))
+                } else if let Some((ty, c_raw)) =
+                    self.resolve_const_u128(add_left, &hints.forced, depth)
+                    && ty == integer
+                    && let Some((a_id, a_ty)) = self.unwrap_order_value_term(add_right, integer)
+                    && a_ty == integer
+                {
+                    Some((a_id, c_raw))
+                } else {
+                    None
+                };
+                if let Some((a_id, c_raw)) = pair {
+                    let Some(gap) = c_raw.checked_add(u128::from(strict)) else {
+                        return false;
+                    };
+                    if a_id == b_id {
+                        return gap == 0;
+                    }
+                    hints.add_var_order_gap(a_id, b_id, integer, gap);
+                    return true;
+                }
             }
         }
         // Two-variable ordering `a < b` or `a <= b`.
@@ -956,7 +1019,13 @@ impl Prover<'_> {
         let mut read_values: Vec<(StructuralReadKey, ScalarTerm)> = Vec::new();
         let relaxed_intervals = (!hints.var_orders.is_empty()).then(|| {
             let mut work = hints.intervals.clone();
-            relax_var_orders(&mut work, &values, &prep.is_defined, &hints.var_orders);
+            relax_var_orders(
+                &mut work,
+                &values,
+                &prep.is_defined,
+                &hints.var_orders,
+                &hints.distinct_pairs,
+            );
             work
         });
         let effective_intervals = relaxed_intervals.as_ref().unwrap_or(&hints.intervals);
@@ -971,7 +1040,7 @@ impl Prover<'_> {
             hinted.dedup();
         }
         for id in hinted {
-            if self.has_computed_definition(id) {
+            if !self.is_assignable_structural_read_target(id) {
                 continue;
             }
             if let Some(Some(lit)) = hints.forced.get(id)
@@ -1015,7 +1084,9 @@ impl Prover<'_> {
         }
         // Apply two-variable boolean disequality hints (`a != b`).
         for &(a, b) in &hints.distinct_booleans {
-            if self.has_computed_definition(a) || self.has_computed_definition(b) {
+            if !self.is_assignable_structural_read_target(a)
+                || !self.is_assignable_structural_read_target(b)
+            {
                 continue;
             }
             let a_val = values.get(a).and_then(Option::as_ref).cloned();
@@ -1043,8 +1114,19 @@ impl Prover<'_> {
             }
         }
         // Apply two-variable disequality hints (`a != b`) by giving distinct values.
+        // Pairs already ordered in `var_orders` were upgraded to strict edges in
+        // `relax_var_orders`, so let `effective_intervals` place them in order.
         for &(a, b, integer) in &hints.distinct_pairs {
-            if self.has_computed_definition(a) || self.has_computed_definition(b) {
+            if !self.is_assignable_structural_read_target(a)
+                || !self.is_assignable_structural_read_target(b)
+            {
+                continue;
+            }
+            if hints
+                .var_orders
+                .iter()
+                .any(|&(l, r, _, _)| (l == a && r == b) || (l == b && r == a))
+            {
                 continue;
             }
             let a_val = values.get(a).and_then(Option::as_ref).cloned();
@@ -1126,7 +1208,9 @@ impl Prover<'_> {
         }
         let mut stagger_offset = 0u128;
         for id in effective_intervals.matching_ids(Option::is_some) {
-            if prep.is_defined.get(id) == Some(&true) {
+            if prep.is_defined.get(id) == Some(&true)
+                && !self.is_assignable_structural_read_target(id)
+            {
                 continue;
             }
             if values.get(id).and_then(Option::as_ref).is_some() {
@@ -1136,7 +1220,12 @@ impl Prover<'_> {
                 if hints.is_join_output(id) && !range.is_point() {
                     continue;
                 }
-                let picked = if stagger {
+                let ordered = !hints.var_orders.is_empty()
+                    && hints
+                        .var_orders
+                        .iter()
+                        .any(|&(l, r, _, _)| l == id || r == id);
+                let picked = if stagger && !ordered {
                     let offset = stagger_offset;
                     stagger_offset = stagger_offset.saturating_add(1);
                     range.pick_staggered(offset, upper)
@@ -1168,13 +1257,13 @@ impl Prover<'_> {
                     let av = values.get(a).and_then(Option::as_ref).cloned();
                     let bv = values.get(b).and_then(Option::as_ref).cloned();
                     match (av, bv) {
-                        (Some(v), None) if !self.has_computed_definition(b) => {
+                        (Some(v), None) if self.is_assignable_structural_read_target(b) => {
                             if let Some(slot) = values.get_mut(b) {
                                 *slot = Some(v);
                                 eq_changed = true;
                             }
                         }
-                        (None, Some(v)) if !self.has_computed_definition(a) => {
+                        (None, Some(v)) if self.is_assignable_structural_read_target(a) => {
                             if let Some(slot) = values.get_mut(a) {
                                 *slot = Some(v);
                                 eq_changed = true;
@@ -1914,8 +2003,12 @@ impl Prover<'_> {
                     let mut surviving: Option<GuidedHints> = None;
                     for &arm_idx in &live_indices[..live_count] {
                         let mut candidate = hints.clone();
-                        if !self.collect_proposition_hints(&arms[arm_idx], &mut candidate, false, 6)
-                        {
+                        if !self.collect_proposition_hints(
+                            &arms[arm_idx],
+                            &mut candidate,
+                            false,
+                            12,
+                        ) {
                             continue;
                         }
                         if surviving.is_some() {
@@ -2058,7 +2151,7 @@ impl Prover<'_> {
                     mark_arm_join_outputs(arm, &mut base_hints.join_outputs, 4);
                 }
             } else {
-                let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 8);
+                let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 16);
             }
         }
         let record_model =
@@ -2127,7 +2220,7 @@ impl Prover<'_> {
         let relevant_disj = self.find_disjunction_for_values(&[id], &[]);
         for (upper, target_prop) in targets {
             let mut target_hints = base_hints.clone();
-            if !self.collect_proposition_hints(&target_prop, &mut target_hints, false, 8) {
+            if !self.collect_proposition_hints(&target_prop, &mut target_hints, false, 16) {
                 continue;
             }
             let fail = match try_with_hints(&target_hints, upper, models) {
@@ -2180,7 +2273,7 @@ impl Prover<'_> {
                     continue;
                 }
                 let mut hints = target_hints.clone();
-                if !self.collect_proposition_hints(arm, &mut hints, true, 8) {
+                if !self.collect_proposition_hints(arm, &mut hints, true, 16) {
                     continue;
                 }
                 tried += 1;
@@ -2229,7 +2322,38 @@ impl Prover<'_> {
                 }
             });
             if !matches!(assumption, Proposition::Disjunction(_)) {
-                let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 8);
+                let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 16);
+            }
+        }
+        // Soft-bound byte reads guarded by uninterpreted byte-sequence predicates
+        // (`NoNul` -> `1u8 <= b`, `AsciiOnly` -> `b <= 127u8`) after hard hints so
+        // explicit `b == 0u8` / `b >= 128u8` branch guards still take precedence.
+        for axiom in self.axioms {
+            if let Proposition::Implication {
+                premise,
+                conclusion,
+            } = axiom
+                && matches!(
+                    premise.as_ref(),
+                    Proposition::Equal(
+                        ScalarTerm::ByteSequencePredicate { .. },
+                        ScalarTerm::Boolean(true),
+                    ) | Proposition::Equal(
+                        ScalarTerm::Boolean(true),
+                        ScalarTerm::ByteSequencePredicate { .. },
+                    )
+                )
+                && let Proposition::LessOrEqual(left, right) = conclusion.as_ref()
+                && let Some(integer) = left.scalar_type().as_integer()
+            {
+                let _ = self.collect_integer_order_hint(
+                    integer,
+                    left,
+                    right,
+                    false,
+                    &mut base_hints,
+                    4,
+                );
             }
         }
         if !is_falsehood && !self.collect_negated_goal_hints(goal, &mut base_hints) {
@@ -2339,7 +2463,7 @@ impl Prover<'_> {
                 continue;
             }
             let mut hints = base_hints.clone();
-            if !self.collect_proposition_hints(arm, &mut hints, true, 8) {
+            if !self.collect_proposition_hints(arm, &mut hints, true, 16) {
                 continue;
             }
             tried_arms += 1;
@@ -2422,7 +2546,7 @@ impl Prover<'_> {
                                 continue;
                             }
                             let mut candidate = hints.clone();
-                            if self.collect_proposition_hints(next_arm, &mut candidate, true, 8) {
+                            if self.collect_proposition_hints(next_arm, &mut candidate, true, 16) {
                                 tried_repair_arms.push((next_idx, arm_idx));
                                 if !committed_disjs.contains(&next_idx) {
                                     committed_disjs.push(next_idx);
@@ -3375,15 +3499,14 @@ impl TightRange {
     }
 
     fn tighten_upper(&mut self, raw: u128, strict: bool) -> bool {
+        self.tighten_upper_gap(raw, u128::from(strict))
+    }
+
+    fn tighten_upper_gap(&mut self, raw: u128, gap: u128) -> bool {
         match self {
             Self::Unsigned(_, lo, hi) => {
-                let bound = if strict {
-                    let Some(stepped) = raw.checked_sub(1) else {
-                        return false;
-                    };
-                    stepped
-                } else {
-                    raw
+                let Some(bound) = raw.checked_sub(gap) else {
+                    return false;
                 };
                 if bound < *lo {
                     return false;
@@ -3396,13 +3519,11 @@ impl TightRange {
                     return false;
                 };
                 let signed = sign_extend(raw, width);
-                let bound = if strict {
-                    let Some(stepped) = signed.checked_sub(1) else {
-                        return false;
-                    };
-                    stepped
-                } else {
-                    signed
+                let Ok(step) = i128::try_from(gap) else {
+                    return false;
+                };
+                let Some(bound) = signed.checked_sub(step) else {
+                    return false;
                 };
                 if bound < *lo {
                     return false;
@@ -3414,21 +3535,20 @@ impl TightRange {
     }
 
     fn tighten_lower(&mut self, raw: u128, strict: bool) -> bool {
+        self.tighten_lower_gap(raw, u128::from(strict))
+    }
+
+    fn tighten_lower_gap(&mut self, raw: u128, gap: u128) -> bool {
         match self {
             Self::Unsigned(integer, lo, hi) => {
                 let Some(width) = integer.bits().map(u32::from) else {
                     return false;
                 };
                 let max = width_mask_u128(width);
-                let bound = if strict {
-                    if raw >= max {
-                        return false;
-                    }
-                    raw + 1
-                } else {
-                    raw
+                let Some(bound) = raw.checked_add(gap) else {
+                    return false;
                 };
-                if bound > *hi {
+                if bound > max || bound > *hi {
                     return false;
                 }
                 *lo = (*lo).max(bound);
@@ -3439,13 +3559,11 @@ impl TightRange {
                     return false;
                 };
                 let signed = sign_extend(raw, width);
-                let bound = if strict {
-                    let Some(stepped) = signed.checked_add(1) else {
-                        return false;
-                    };
-                    stepped
-                } else {
-                    signed
+                let Ok(step) = i128::try_from(gap) else {
+                    return false;
+                };
+                let Some(bound) = signed.checked_add(step) else {
+                    return false;
                 };
                 if bound > *hi {
                     return false;
@@ -3631,7 +3749,7 @@ struct GuidedHints {
     equal_pairs: Vec<(ValueId, ValueId)>,
     distinct_pairs: Vec<(ValueId, ValueId, IntegerType)>,
     distinct_booleans: Vec<(ValueId, ValueId)>,
-    var_orders: Vec<(ValueId, ValueId, IntegerType, bool)>,
+    var_orders: Vec<(ValueId, ValueId, IntegerType, u128)>,
 }
 
 impl GuidedHints {
@@ -3657,7 +3775,7 @@ impl GuidedHints {
             || self
                 .var_orders
                 .iter()
-                .any(|&(l, r, _, strict)| strict && ((l == a && r == b) || (l == b && r == a)))
+                .any(|&(l, r, _, gap)| gap > 0 && ((l == a && r == b) || (l == b && r == a)))
         {
             return false;
         }
@@ -3734,13 +3852,28 @@ impl GuidedHints {
     }
 
     fn add_var_order(&mut self, left: ValueId, right: ValueId, integer: IntegerType, strict: bool) {
-        if self.var_orders.len() >= 64 {
+        self.add_var_order_gap(left, right, integer, u128::from(strict));
+    }
+
+    fn add_var_order_gap(
+        &mut self,
+        left: ValueId,
+        right: ValueId,
+        integer: IntegerType,
+        min_gap: u128,
+    ) {
+        if let Some(existing) = self
+            .var_orders
+            .iter_mut()
+            .find(|(l, r, ty, _)| *l == left && *r == right && *ty == integer)
+        {
+            existing.3 = existing.3.max(min_gap);
             return;
         }
-        let edge = (left, right, integer, strict);
-        if !self.var_orders.contains(&edge) {
-            self.var_orders.push(edge);
+        if self.var_orders.len() >= 256 {
+            return;
         }
+        self.var_orders.push((left, right, integer, min_gap));
     }
 
     fn is_join_output(&self, id: ValueId) -> bool {
@@ -3911,11 +4044,22 @@ fn relax_var_orders(
     intervals: &mut ValueRows<Option<TightRange>>,
     values: &ValueRows<Option<ScalarTerm>>,
     is_defined: &ValueRows<bool>,
-    var_orders: &[(ValueId, ValueId, IntegerType, bool)],
+    var_orders: &[(ValueId, ValueId, IntegerType, u128)],
+    distinct_pairs: &[(ValueId, ValueId, IntegerType)],
 ) {
-    for _ in 0..6 {
+    let passes = var_orders.len().clamp(6, 32);
+    for _ in 0..passes {
         let mut changed = false;
-        for &(left, right, integer, strict) in var_orders {
+        for &(left, right, integer, min_gap) in var_orders {
+            let gap = if min_gap == 0
+                && distinct_pairs
+                    .iter()
+                    .any(|&(a, b, _)| (a == left && b == right) || (a == right && b == left))
+            {
+                1
+            } else {
+                min_gap
+            };
             let Some(carrier) = TightRange::carrier(integer) else {
                 continue;
             };
@@ -3941,26 +4085,26 @@ fn relax_var_orders(
                         .map(TightRange::hi_raw)
                 })
                 .unwrap_or_else(|| carrier.hi_raw());
-            // Forward: `left <(=) right` raises `right`'s lower bound.
+            // Forward: `left + gap <= right` raises `right`'s lower bound.
             if is_defined.get(right) != Some(&true)
                 && values.get(right).and_then(Option::as_ref).is_none()
                 && let Some(slot) = intervals.get_mut(right)
             {
                 let before = slot.as_ref().map(TightRange::lo_raw);
                 let mut next = slot.clone().unwrap_or_else(|| carrier.clone());
-                if next.tighten_lower(left_lo, strict) && before != Some(next.lo_raw()) {
+                if next.tighten_lower_gap(left_lo, gap) && before != Some(next.lo_raw()) {
                     *slot = Some(next);
                     changed = true;
                 }
             }
-            // Backward: `left <(=) right` lowers `left`'s upper bound.
+            // Backward: `left + gap <= right` lowers `left`'s upper bound.
             if is_defined.get(left) != Some(&true)
                 && values.get(left).and_then(Option::as_ref).is_none()
                 && let Some(slot) = intervals.get_mut(left)
             {
                 let before = slot.as_ref().map(TightRange::hi_raw);
                 let mut next = slot.clone().unwrap_or_else(|| carrier.clone());
-                if next.tighten_upper(right_hi, strict) && before != Some(next.hi_raw()) {
+                if next.tighten_upper_gap(right_hi, gap) && before != Some(next.hi_raw()) {
                     *slot = Some(next);
                     changed = true;
                 }
@@ -4782,6 +4926,122 @@ mod tests {
             join_read,
             later_mention,
         ];
+        let mut activity = ProofSearchActivity::default();
+        let prover = Prover::new(&context, &unsat, &axioms, &values, &mut activity);
+        assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
+    }
+
+    #[test]
+    fn guided_counterexample_solves_difference_gaps_byte_predicates_and_post_call_storage_loads() {
+        use arena::NumericId as _;
+
+        let int = u64_ty();
+        let u64s = ScalarType::Integer(int);
+        let u8t = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8).unwrap();
+        let u8s = ScalarType::Integer(u8t);
+        let u8_lit = |v: u128| {
+            ScalarTerm::integer(u8t, semantic_vocabulary::IntegerValue::Unsigned(v)).unwrap()
+        };
+        let post_call_row = |place: u64| ValueRow {
+            scalar_type: u64s,
+            origin: ValueOrigin::StorageContent {
+                place: terminal_check_tables::ExactPlaceId::new(place).unwrap(),
+                after: Some(semantic_vocabulary::OperationId::new(1).unwrap()),
+            },
+            rigid: None,
+        };
+        let rows: Vec<(ValueId, ValueRow)> = vec![
+            (ValueId::new(1).unwrap(), val_row(u64s, 0)),
+            (ValueId::new(2).unwrap(), val_row(u64s, 1)),
+            (ValueId::new(3).unwrap(), val_row(u64s, 2)),
+            (ValueId::new(4).unwrap(), val_row(u8s, 3)),
+            (ValueId::new(5).unwrap(), val_row(u64s, 4)),
+            (ValueId::new(6).unwrap(), post_call_row(1)),
+            (ValueId::new(7).unwrap(), post_call_row(2)),
+        ];
+        let ctx_pairs: Vec<(ValueId, ScalarType)> = rows
+            .iter()
+            .map(|(id, row)| (*id, row.scalar_type))
+            .collect();
+        let values = IdTable::from_rows(rows).unwrap();
+        let context = PropositionContext::from_value_types(ctx_pairs).unwrap();
+
+        let pos = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
+        let mid = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
+        let len = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
+        let byte_val = ScalarTerm::value(ValueId::new(4).unwrap(), u8s);
+        let loaded_start = ScalarTerm::value(ValueId::new(5).unwrap(), u64s);
+        let post_start = ScalarTerm::value(ValueId::new(6).unwrap(), u64s);
+        let post_end = ScalarTerm::value(ValueId::new(7).unwrap(), u64s);
+
+        let text_place = semantic_vocabulary::PlaceId::new(1).unwrap();
+        let read_byte = ScalarTerm::StructuralRead {
+            root: text_place,
+            path: vec![semantic_vocabulary::ScalarReadProjection::Index(Box::new(
+                pos.clone(),
+            ))],
+            scalar_type: u8s,
+        };
+        let no_nul = ScalarTerm::ByteSequencePredicate {
+            predicate: semantic_vocabulary::ByteSequencePredicate::NoNul,
+            root: text_place,
+            path: Vec::new(),
+        };
+        let ascii_only = ScalarTerm::ByteSequencePredicate {
+            predicate: semantic_vocabulary::ByteSequencePredicate::AsciiOnly,
+            root: text_place,
+            path: Vec::new(),
+        };
+        let axioms = [
+            Proposition::Equal(byte_val.clone(), read_byte),
+            Proposition::Equal(loaded_start.clone(), post_start.clone()),
+            Proposition::Implication {
+                premise: Box::new(Proposition::Equal(no_nul, ScalarTerm::Boolean(true))),
+                conclusion: Box::new(Proposition::LessOrEqual(u8_lit(1), byte_val.clone())),
+            },
+            Proposition::Implication {
+                premise: Box::new(Proposition::Equal(ascii_only, ScalarTerm::Boolean(true))),
+                conclusion: Box::new(Proposition::LessOrEqual(byte_val.clone(), u8_lit(127))),
+            },
+        ];
+        // Satisfiable system combining:
+        // - difference constraints `2 <= len - pos`, `pos + 1 <= mid <= len`, `mid != len`,
+        // - byte-read soft bounds `1 <= byte_val <= 127`,
+        // - post-call storage slots `post_start <= post_end <= len` loaded by `loaded_start`.
+        let sat = [
+            Proposition::LessOrEqual(
+                u64_lit(2),
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type: int,
+                    left: Box::new(len.clone()),
+                    right: Box::new(pos.clone()),
+                },
+            ),
+            Proposition::LessOrEqual(
+                ScalarTerm::ExactIntegerAdd {
+                    scalar_type: int,
+                    left: Box::new(pos.clone()),
+                    right: Box::new(u64_lit(1)),
+                },
+                mid.clone(),
+            ),
+            Proposition::LessOrEqual(mid.clone(), len.clone()),
+            Proposition::Disjunction(vec![
+                Proposition::LessThan(mid.clone(), len.clone()),
+                Proposition::LessThan(len.clone(), mid.clone()),
+            ]),
+            Proposition::LessOrEqual(post_start.clone(), post_end.clone()),
+            Proposition::LessOrEqual(post_end.clone(), len.clone()),
+            Proposition::LessOrEqual(loaded_start.clone(), post_end.clone()),
+            Proposition::LessThan(u8_lit(10), byte_val.clone()),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let prover = Prover::new(&context, &sat, &axioms, &values, &mut activity);
+        assert!(prover.has_scalar_counterexample(&Proposition::Falsehood));
+
+        // Negative twin: bounding `len <= 1` contradicts `2 <= len - pos` on unsigned u64.
+        let mut unsat = sat.to_vec();
+        unsat.push(Proposition::LessOrEqual(len, u64_lit(1)));
         let mut activity = ProofSearchActivity::default();
         let prover = Prover::new(&context, &unsat, &axioms, &values, &mut activity);
         assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
