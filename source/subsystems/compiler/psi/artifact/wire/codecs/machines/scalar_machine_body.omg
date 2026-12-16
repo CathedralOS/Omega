@@ -1117,8 +1117,9 @@ machine read_operands(
                         locals,
                         row.place_start,
                         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_CASE,
-                        @mutable arguments[base..base + row.count],
-                        0
+                        @mutable arguments[..base + row.count],
+                        base,
+                        row.count
                     )
                 }
             }
@@ -1175,21 +1176,31 @@ machine read_operands(
                 op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY -> {
                     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
                     op.argument_count = home.extent;
-                    home.element.tag != 0 && count.ok && (count.value as u64) == home.extent && op.argument_start <= arguments.length && home.extent <= arguments.length - op.argument_start
-                        && read_arguments(bytes, pos, arguments, op.argument_start, home.extent)
+                    transition {
+                        op.left == 0 || op.left > locals.slots.length || home.element.tag == 0 -> false,
+                        !count.ok || (count.value as u64) != home.extent || op.argument_start > arguments.length || home.extent > arguments.length - op.argument_start ->
+                            false,
+                        !read_arguments(bytes, pos, arguments, op.argument_start, home.extent) -> false,
+                        _ -> {
+                            locals.slots[op.left - 1].explicit_elements = true;
+                            locals.slots[op.left - 1].argument_start = op.argument_start;
+                            true
+                        }
+                    }
                 },
                 home.count == 0 || op.argument_start > arguments.length || home.count > arguments.length - op.argument_start -> false,
                 _ -> {
                     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
                     op.argument_count = home.count;
-                    count.ok && (count.value as u64) == home.count && read_initializers(
+                    count.ok && (count.value as u64) <= home.count && read_initializers(
                         bytes,
                         pos,
                         locals,
                         home.first,
                         true,
-                        @mutable arguments[op.argument_start..op.argument_start + home.count],
-                        0
+                        @mutable arguments[..op.argument_start + home.count],
+                        op.argument_start,
+                        count.value as u64
                     )
                 }
             }
@@ -1216,6 +1227,14 @@ machine read_operands(
                         op.result.scalar_type,
                         local_field_type(layout, op.left, index)
                     )
+                },
+                path.len == 2 && path.segments[0].tag == |places|::SEG_FIELD && path.segments[1].tag == |places|::SEG_FIXED_INDEX -> {
+                    let index: u64 = |local_records|::array_field_position(locals, source.value, path.segments[0].field_index as u64, path.segments[1].u64_a);
+                    pos.offset = reader.offset;
+                    op.left = source.value;
+                    op.constant = index;
+                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    index < locals.ids.length && same_type(op.result.scalar_type, local_field_type(layout, op.left, index))
                 },
                 path.len != 1 || path.segments[0].tag != |places|::SEG_FIXED_INDEX -> false,
                 _ -> {
@@ -1260,9 +1279,9 @@ machine read_operands(
     }
 }
 
-// Both publishers emit the declaration roster in order, including filled
-// defaults. Store only scalar values, using the same bounded operand space
-// as calls. The field ID is validated separately from its physical position.
+// Both publishers emit the declaration roster in order. The destination
+// is a suffix of the argument table, so a structural initializer can only
+// copy already checked elements from an earlier array in the same body.
 machine read_initializers(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1270,27 +1289,88 @@ machine read_initializers(
     first: u64,
     tagged: bool,
     values: @mutable [u64],
-    index: u64
+    index: u64,
+    remaining: u64
 ) -> bool
-    requires index <= values.length
-    terminates by values.length - index
+    terminates by remaining
 {
-    transition index == values.length {
-        true -> true,
-        false -> {
+    transition {
+        remaining == 0 -> index == values.length,
+        index >= values.length || first >= locals.ids.length -> false,
+        _ -> {
             let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let width: u64 = locals.array_widths[first];
             transition {
-                !field.ok || first >= locals.ids.length || index >= locals.ids.length - first -> false,
-                locals.ids[first + index] != field.value -> false,
+                !field.ok || field.value == 0 || locals.ids[first] != field.value -> false,
+                width != 0 -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+                    mutable source: |operands|::StructuralArgument;
+                    transition {
+                        !tagged || width > values.length - index || width > locals.ids.length - first -> false,
+                        !byte_is(bytes, pos, |structural|::RECORD_FIELD_STRUCTURAL) -> false,
+                        _ -> {
+                            reader.offset = pos.offset;
+                            let status: u8 = |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source);
+                            pos.offset = reader.offset;
+                            transition status == |err|::CODEC_OK && source.access == |tags|::ACCESS_OWNED && source.path.len == 0 && copy_elements(
+                                    locals,
+                                    source.place,
+                                    first,
+                                    values,
+                                    index,
+                                    width
+                                ) {
+                                true -> read_initializers(bytes, pos, locals, first + width, tagged, values, index + width, remaining - 1),
+                                false -> false
+                            }
+                        }
+                    }
+                },
                 tagged && !byte_is(bytes, pos, |structural|::RECORD_FIELD_SCALAR) -> false,
                 _ -> {
                     let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                     values[index] = value.value;
                     transition value.ok && value.value != 0 && byte_is(bytes, pos, 0) {
-                        false -> false,
-                        true -> read_initializers(bytes, pos, locals, first, tagged, values, index + 1)
+                        true -> read_initializers(bytes, pos, locals, first + 1, tagged, values, index + 1, remaining - 1),
+                        false -> false
                     }
                 }
+            }
+        }
+    }
+
+    machine copy_elements(
+        locals: @|local_records|::Locals,
+        place: u64,
+        field: u64,
+        values: @mutable [u64],
+        dest: u64,
+        width: u64
+    ) -> bool {
+        transition {
+            place == 0 || place > locals.slots.length || field >= locals.array_types.length -> false,
+            _ -> {
+                let array: |local_records|::Place = locals.slots[place - 1];
+                array.live && array.explicit_elements && array.element.tag != 0 && array.storage == locals.array_types[field] && array.extent == width
+                    && array.argument_start <= dest && width <= dest - array.argument_start && copy(values, array.argument_start, dest, width)
+            }
+        }
+    }
+
+    machine copy(
+        values: @mutable [u64],
+        source: u64,
+        dest: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            source >= dest || dest >= values.length -> false,
+            _ -> {
+                values[dest] = values[source];
+                copy(values, source + 1, dest + 1, remaining - 1)
             }
         }
     }
