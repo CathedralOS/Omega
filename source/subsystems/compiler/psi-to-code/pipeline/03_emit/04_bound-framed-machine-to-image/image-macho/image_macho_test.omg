@@ -305,6 +305,7 @@ public machine test_code_signature_sha256_and_identifier_roundtrip(
     // Embed sig_blob into a minimal Mach-O header + LC_CODE_SIGNATURE (0x1d) and round-trip parse identifier!
     write_le_u32(@mutable bufs.macho_img[..], 0u64, 0xfeedfacfu32);
     write_le_u32(@mutable bufs.macho_img[..], 16u64, 1u32);
+    write_le_u32(@mutable bufs.macho_img[..], 20u64, 16u32);
     write_le_u32(@mutable bufs.macho_img[..], 32u64, 0x1du32);
     write_le_u32(@mutable bufs.macho_img[..], 36u64, 16u32);
     write_le_u32(@mutable bufs.macho_img[..], 40u64, 64u32);
@@ -315,6 +316,32 @@ public machine test_code_signature_sha256_and_identifier_roundtrip(
     assert_true(parsed.found && parsed.len == ident.length && parsed.start <= bufs.macho_img.length - parsed.len);
     let end: u64 = parsed.start + parsed.len;
     assert_true(bytes_eq(@bufs.macho_img[parsed.start..end], ident));
+
+    // Negative twins: sizeofcmds mismatch, unaligned cmd_size, oversize SuperBlob, and truncated CodeDirectory length.
+    write_le_u32(@mutable bufs.macho_img[..], 20u64, 24u32);
+    assert_true(!|cs|::parse_code_signature_identifier(@bufs.macho_img[..]).found);
+    write_le_u32(@mutable bufs.macho_img[..], 20u64, 20u32);
+    write_le_u32(@mutable bufs.macho_img[..], 36u64, 20u32);
+    assert_true(!|cs|::parse_code_signature_identifier(@bufs.macho_img[..]).found);
+    write_le_u32(@mutable bufs.macho_img[..], 20u64, 16u32);
+    write_le_u32(@mutable bufs.macho_img[..], 36u64, 16u32);
+    assert_true(|cs|::parse_code_signature_identifier(@bufs.macho_img[..]).found);
+
+    // Truncating CodeDirectory.length before the identifier's NUL must fail instead of reading past cd_end.
+    let saved_cd_len_0: u8 = bufs.macho_img[64u64 + 36u64 + 4u64];
+    let saved_cd_len_1: u8 = bufs.macho_img[64u64 + 36u64 + 5u64];
+    let saved_cd_len_2: u8 = bufs.macho_img[64u64 + 36u64 + 6u64];
+    let saved_cd_len_3: u8 = bufs.macho_img[64u64 + 36u64 + 7u64];
+    bufs.macho_img[64u64 + 36u64 + 4u64] = 0u8;
+    bufs.macho_img[64u64 + 36u64 + 5u64] = 0u8;
+    bufs.macho_img[64u64 + 36u64 + 6u64] = 0u8;
+    bufs.macho_img[64u64 + 36u64 + 7u64] = 48u8;
+    assert_true(!|cs|::parse_code_signature_identifier(@bufs.macho_img[..]).found);
+    bufs.macho_img[64u64 + 36u64 + 4u64] = saved_cd_len_0;
+    bufs.macho_img[64u64 + 36u64 + 5u64] = saved_cd_len_1;
+    bufs.macho_img[64u64 + 36u64 + 6u64] = saved_cd_len_2;
+    bufs.macho_img[64u64 + 36u64 + 7u64] = saved_cd_len_3;
+    assert_true(|cs|::parse_code_signature_identifier(@bufs.macho_img[..]).found);
 }
 
 public machine test_macho_rebase_encoding_and_pointer_validation(

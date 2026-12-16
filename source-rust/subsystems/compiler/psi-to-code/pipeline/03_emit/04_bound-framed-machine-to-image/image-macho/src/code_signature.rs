@@ -226,13 +226,18 @@ pub fn code_signature_identifier(bytes: &[u8]) -> Option<String> {
         return None;
     }
     let command_count = little(bytes, 16)? as usize;
+    let sizeofcmds = little(bytes, 20)? as usize;
+    let commands_end = 32usize.checked_add(sizeofcmds)?;
+    if commands_end > bytes.len() {
+        return None;
+    }
     let mut cursor = 32usize;
     let mut signature = None;
     for _ in 0..command_count {
         let command = little(bytes, cursor)?;
         let command_size = little(bytes, cursor.checked_add(4)?)? as usize;
         let end = cursor.checked_add(command_size)?;
-        if command_size < 8 || end > bytes.len() {
+        if command_size < 8 || !command_size.is_multiple_of(8) || end > commands_end {
             return None;
         }
         if command == 0x1d {
@@ -251,15 +256,28 @@ pub fn code_signature_identifier(bytes: &[u8]) -> Option<String> {
         }
         cursor = end;
     }
+    if cursor != commands_end {
+        return None;
+    }
     let (offset, size) = signature?;
     let blob = bytes.get(offset..offset.checked_add(size)?)?;
     if big(blob, 0)? != 0xfade_0cc0 || big(blob, 8)? < 1 || big(blob, 12)? != 0 {
         return None;
     }
+    let superblob_len = big(blob, 4)? as usize;
+    if superblob_len < 20 || superblob_len > blob.len() {
+        return None;
+    }
+    let blob = &blob[..superblob_len];
     let directory = blob.get(big(blob, 16)? as usize..)?;
     if big(directory, 0)? != 0xfade_0c02 {
         return None;
     }
+    let directory_len = big(directory, 4)? as usize;
+    if directory_len < 24 || directory_len > directory.len() {
+        return None;
+    }
+    let directory = &directory[..directory_len];
     let identifier = directory.get(big(directory, 20)? as usize..)?;
     let end = identifier.iter().position(|byte| *byte == 0)?;
     std::str::from_utf8(&identifier[..end])

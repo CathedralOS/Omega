@@ -517,3 +517,29 @@ fn loader_mapping_rejects_out_of_bounds_dyld_info_and_code_signature() {
         );
     }
 }
+
+#[test]
+fn emit_macho_rejects_nul_code_signature_identifier_and_invalid_bss_alignment() {
+    let ok = super::emit_macho_executable_signed(storage_image(13, 24, 16), "com.omega.ok")
+        .expect("valid identifier and power-of-two BSS alignment succeed");
+    assert_eq!(code_signature_identifier(&ok.bytes), "com.omega.ok");
+
+    let nul_err =
+        super::emit_macho_executable_signed(storage_image(13, 24, 16), "com.omega.ok\0trailing")
+            .expect_err("interior NUL byte in code signature identifier must be refused");
+    assert!(
+        nul_err.message.contains("NUL"),
+        "unexpected diagnostic: {}",
+        nul_err.message
+    );
+
+    for bad_alignment in [0usize, 3] {
+        let bss_err = super::emit_macho_executable(storage_image(13, 24, bad_alignment))
+            .expect_err("non-power-of-two Mach-O BSS alignment must be refused");
+        assert!(
+            bss_err.message.contains("power of two"),
+            "unexpected diagnostic for alignment {bad_alignment}: {}",
+            bss_err.message
+        );
+    }
+}
