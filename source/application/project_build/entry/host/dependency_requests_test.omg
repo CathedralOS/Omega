@@ -1,3 +1,5 @@
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_host_requests}/dependency_options.omg as sets;
 use host/bundled_requests.omg as bundled;
 use {pm_bundled_build_store}/catalog.omg;
 use {pm_bundled_build_store}/member.omg;
@@ -124,6 +126,75 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
     check(second.identity != 0 && second.identity != first.identity);
     check(host.registrations.count == 2 && host.dependencies[1].alias.offset == 6 && host.dependencies[1].locator.offset == 9);
     check(host.used == 10 && host.text[6] == 112 && host.text[9] == 46 && host.text[0] == 115);
+}
+
+public machine test_registration_retains_issued_service_closure(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 41, .. };
+    |tickets|::begin(@mutable host.roots, owner, |tickets|::Receiver { root: 7, record_type: 7 });
+    host.roots.catalog.count = 2;
+    host.roots.catalog.services[0] = |sets|::ServiceNode { identity_index: 3, .. };
+    host.roots.catalog.services[1] = |sets|::ServiceNode { identity_index: 5, parent_count: 1, .. };
+    host.roots.catalog.parent_count = 1;
+    host.roots.catalog.parents[0] = 0;
+    let service: |sets|::OptionIssueResult = |sets|::issue_reflected_service(@mutable host.roots.services[..], @mutable host.roots.service_count, 5, 11);
+    let deferred: [|sets|::DeferredServiceRow; 0] = [];
+    let issued: |sets|::OptionIssueResult = |sets|::extend_service_option(
+        @host.roots.catalog.services[..],
+        2,
+        @host.roots.services[..],
+        host.roots.service_count,
+        @deferred[..],
+        0,
+        @mutable host.roots.options[..],
+        @mutable host.roots.option_count,
+        0,
+        8,
+        service.opaque_identity,
+        11,
+        8
+    );
+    check(issued.status == |sets|::OPT_OK);
+    buffers.vm.frame_depth = 1;
+    buffers.vm.frames[0].place_base = 0;
+    buffers.vm.frames[0].place_count = 0;
+    buffers.vm.cell_count = 0;
+    buffers.vm.waiting.summary.identity.program_fingerprint = owner.fingerprint;
+    check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 8, issued.opaque_identity));
+    let options: |storage|::PlaceBinding = |storage|::frame_get_place(@buffers.vm, 12).binding;
+    buffers.vm.tmp_places[3] = options;
+    buffers.vm.tmp_places[3].type_id = 11;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_places[3] = options;
+    host.registrations.owner.activation_id = 42;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    host.registrations.owner.activation_id = 41;
+    buffers.vm.waiting.summary.identity.program_fingerprint[0] = 1;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 0 && host.used == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.waiting.summary.identity.program_fingerprint = owner.fingerprint;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[0].service_start == 0 && host.dependencies[0].service_count == 2);
+    check(host.service_ids[0] == 5 && host.service_ids[1] == 3);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_places[3] = home(8, |tags|::ACCESS_OWNED);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[1].service_start == 2 && host.dependencies[1].service_count == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_places[3] = options;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[2].service_start == 2 && host.dependencies[2].service_count == 2);
+    check(host.registrations.count == 3 && host.service_ids[2] == 5 && host.service_ids[3] == 3);
 }
 
 public machine test_git_selection_and_revoked_arguments(

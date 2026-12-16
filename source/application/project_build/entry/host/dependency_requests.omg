@@ -1,7 +1,11 @@
 // Build's adapter for the source-selected synchronous calls in
 // build/evaluation/host/requests/requests.rs. The embedding supplies sites
 // from the checked entry, never by reading names from a saved artifact.
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_requests}/registrations.omg;
+use {build_host_requests}/dependency_options.omg as sets;
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -33,12 +37,16 @@ public data Dependency [copy] {
     locator: |views|::FieldSpan;
     revision: |views|::FieldSpan;
     package_name: |views|::FieldSpan;
+    // Resolved identities in Host.service_ids, including inherited services.
+    service_start: u64;
+    service_count: u64;
 }
 
 // Requests and their bytes outlive the VM argument scratch. Only rows below
 // registrations.count and bytes below used are committed. The same site
 // can execute repeatedly, with a distinct marker for each execution.
 public data Host {
+    roots: |tickets|::Activation;
     receiver_type: u64;
     last_serial: u64;
     site_count: u64;
@@ -46,6 +54,7 @@ public data Host {
     registrations: |registrations|::Registrations;
     issued: [|registrations|::Registration; |publish|::CANONICAL_MAX_STRUCT_OPS];
     dependencies: [Dependency; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    service_ids: [u32; |publish|::CANONICAL_MAX_STRUCT_ARGS];
     used: u64;
     text: [u8; |storage|::MAX_BYTE_ARENA];
 }
@@ -156,6 +165,67 @@ machine retain(
     }
 }
 
+// IssuedDependencyOptions::get. Resolve before minting the registration.
+// The last committed row owns the end of the pool. A refused request or
+// reset of registrations.count therefore cannot publish scratch writes.
+machine retain_reach(
+    host: @mutable Host,
+    vm: @|storage|::InterpreterState,
+    value: |storage|::PlaceBinding,
+    row: @mutable Dependency
+) -> bool {
+    let count: u64 = host.registrations.count;
+    let marker: u64 = |storage|::opaque_identity(vm, value);
+    let parents: u64 = host.roots.catalog.parent_count;
+    transition {
+        count >= host.dependencies.length || value.access != |tags|::ACCESS_OWNED -> false,
+        _ -> {
+            let start: u64 = match count == 0 {
+                true -> 0,
+                false -> host.dependencies[count - 1].service_start +| host.dependencies[count - 1].service_count
+            };
+            row.service_start = start;
+            transition {
+                start > host.service_ids.length -> false,
+                marker == 0 -> empty_record(vm, value, |tags|::ACCESS_OWNED),
+                !host.roots.active || host.roots.owner.invocation != host.registrations.owner.activation_id -> false,
+                host.roots.original.root != vm.waiting.call.receiver_root || host.roots.original.record_type != host.receiver_type -> false,
+                !|closed|::digest32_eq(@host.roots.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
+                parents > host.roots.catalog.parents.length || host.roots.catalog.count > host.roots.catalog.services.length -> false,
+                host.roots.option_count > host.roots.options.length -> false,
+                _ -> {
+                    mutable visited: [u8; 128];
+                    mutable work: [u64; 128];
+                    // The registration only has custody of declared services.
+                    // Refuse any option that needs a path or network grant.
+                    mutable deferred: [|paths|::PathSpan; 0];
+                    mutable programs: [|paths|::PathSpan; 0];
+                    mutable remaps: [|sets|::DirectoryRemapSpan; 0];
+                    let resolved: |sets|::ResolvedOptionsSummary = |sets|::resolve_registration_options(
+                        "",
+                        @host.roots.catalog.services[..],
+                        host.roots.catalog.count,
+                        @host.roots.catalog.parents[..parents],
+                        @host.roots.options[..],
+                        host.roots.option_count,
+                        marker,
+                        value.type_id,
+                        @mutable visited[..],
+                        @mutable work[..],
+                        @mutable host.service_ids[start..],
+                        @mutable deferred[..],
+                        @mutable programs[..],
+                        @mutable remaps[..]
+                    );
+                    row.service_count = resolved.service_count;
+                    resolved.status == |sets|::OPT_OK && !resolved.inherit_network && resolved.deferred_count == 0 && resolved.program_count == 0
+                        && resolved.remap_count == 0 && resolved.service_count != 0
+                }
+            }
+        }
+    }
+}
+
 machine issue(
     host: @mutable Host,
     call: |requests|::Pending,
@@ -185,8 +255,7 @@ machine issue(
                 source in Source::Unknown || !boolean(vm.tmp_scalars[0]) -> 0,
                 git && (call.scalar_count != 2 || call.structural_count != 7 || !boolean(vm.tmp_scalars[1])) -> 0,
                 !git && (call.scalar_count != 1 || call.structural_count != 5) -> 0,
-                !empty_record(vm, vm.tmp_places[options], |tags|::ACCESS_OWNED) || !empty_record(vm, vm.tmp_places[options + 1], |tags|::ACCESS_SHARED_BORROW) ->
-                    0,
+                !empty_record(vm, vm.tmp_places[options + 1], |tags|::ACCESS_SHARED_BORROW) -> 0,
                 vm.tmp_scalars[0].lo == 0 && alias.len != 0 -> 0,
                 !retain(semantic, vm, alias, @mutable host.text[..], start, vm.tmp_scalars[0].lo == 1) -> 0,
                 _ -> {
@@ -201,7 +270,12 @@ machine issue(
                                 ..
                             };
                             mutable end: u64 = next +| locator.len;
-                            transition git && !retain_git(semantic, vm, @mutable host.text[..], @mutable row, @mutable end) {
+                            transition (git && !retain_git(semantic, vm, @mutable host.text[..], @mutable row, @mutable end)) || !retain_reach(
+                                    host,
+                                    vm,
+                                    vm.tmp_places[options],
+                                    @mutable row
+                                ) {
                                 true -> 0,
                                 false -> {
                                     let marker: |handles|::MintedMarker = |registrations|::issue(
