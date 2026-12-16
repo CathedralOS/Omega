@@ -549,29 +549,99 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn rebind_boundary_overload(
-        &self,
+        &mut self,
         current: BoundaryMachineId,
         target_result: ValueType,
     ) -> Option<BoundaryMachineId> {
-        let current_row = self.boundaries.row(current)?;
+        let (current_params, current_sig, current_terminates) = {
+            let row = self.boundaries.row(current)?;
+            (
+                row.signature.parameters.clone(),
+                row.signature.clone(),
+                matches!(
+                    row.envelope.termination,
+                    terminal_psi::TerminalCallableTermination::Terminates { .. }
+                ),
+            )
+        };
         let current_name = self
             .name_to_boundary
             .iter()
-            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.as_str()))?;
-        self.name_to_boundary
-            .iter()
-            .find_map(|(entry_name, boundary_id)| {
-                if entry_name != current_name {
-                    return None;
-                }
-                self.boundaries
-                    .row(*boundary_id)
-                    .is_some_and(|row| {
-                        row.signature.parameters == current_row.signature.parameters
-                            && row.signature.result == Some(target_result)
-                    })
-                    .then_some(*boundary_id)
-            })
+            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.clone()))?;
+        if let Some(existing) =
+            self.name_to_boundary
+                .iter()
+                .find_map(|(entry_name, boundary_id)| {
+                    if entry_name != &current_name {
+                        return None;
+                    }
+                    self.boundaries
+                        .row(*boundary_id)
+                        .is_some_and(|row| {
+                            row.signature.parameters == current_params
+                                && row.signature.result == Some(target_result)
+                        })
+                        .then_some(*boundary_id)
+                })
+        {
+            return Some(existing);
+        }
+        // On-demand registration for overloaded imported boundary machines (e.g.
+        // `I32::from_f64(value: f64) -> i32 in |numeric_policy|::Saturating` / `Trapping`)
+        // whose sibling overload was pruned by single-symbol reachability.
+        let target_policy = target_result.qualification().policy;
+        let matching_decl = self.syntax.roots.items.iter().find_map(|&item_handle| {
+            let syntax_trees::declarations::Item::Machine(decl) =
+                self.syntax.items.item(item_handle)
+            else {
+                return None;
+            };
+            if !decl.boundary
+                || !decl.type_parameters.is_empty()
+                || decl.name.as_str(self.syntax) != current_name
+            {
+                return None;
+            }
+            let states = self.syntax.items.state_handles(decl.states);
+            let first_state = states
+                .first()
+                .map(|&state_handle| self.syntax.items.state(state_handle))?;
+            if self
+                .syntax
+                .items
+                .state_parameters(first_state.parameters)
+                .len()
+                != current_params.len()
+                || !first_state.return_type.is_valid()
+            {
+                return None;
+            }
+            (self.policy_for_type_reference(first_state.return_type) == target_policy)
+                .then_some(decl.terminates_guarantee)
+        });
+        let terminates_guarantee = matching_decl?;
+        let mut sig = current_sig;
+        sig.result = Some(target_result);
+        sig.requires.clear();
+        sig.ensures.clear();
+        sig.crashes = match target_policy {
+            Some(crate::body::Policy::Trapping) => {
+                crate::body::CrashCeiling::Authored(vec![terminal_psi::CrashRouteBucket {
+                    cause: semantic_vocabulary::CrashCause::Trap,
+                    alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
+                }])
+            }
+            _ => crate::body::CrashCeiling::DeclaredNone,
+        };
+        let boundary_id = self.register_boundary(0, None, current_name, sig);
+        if (terminates_guarantee || current_terminates)
+            && let Some(boundary) = self.boundaries.rows.get_mut(boundary_id)
+        {
+            boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            };
+        }
+        Some(boundary_id)
     }
 
     pub(crate) fn boundary_for_name_and_arg_types(

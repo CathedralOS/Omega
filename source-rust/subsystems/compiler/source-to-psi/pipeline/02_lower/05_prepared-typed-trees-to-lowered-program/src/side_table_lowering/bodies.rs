@@ -514,7 +514,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     pub(super) fn coerce_literal_expression(
-        &self,
+        &mut self,
         handle: ExpressionHandle,
         expr: &mut Expression,
         target_ty: ValueType,
@@ -622,6 +622,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let value_handle = cast.value;
                 match &mut expr.kind {
                     ExpressionKind::Requalify(inner) => {
+                        let existing_qualified = matches!(
+                            expr.result,
+                            Some(ValueType::Scalar(_, qual)) if !qual.is_none()
+                        );
+                        let target_qualified = matches!(
+                            target_ty,
+                            ValueType::Scalar(_, qual) if !qual.is_none()
+                        );
                         let inner_target = match target_ty {
                             ValueType::Scalar(scalar, _) => ValueType::plain(scalar),
                             other => other,
@@ -629,7 +637,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if inner.result != Some(inner_target) {
                             self.coerce_literal_expression(value_handle, inner, inner_target);
                         }
-                        if inner.result.and_then(ValueType::scalar) == target_ty.scalar() {
+                        if inner.result.and_then(ValueType::scalar) == target_ty.scalar()
+                            && (target_qualified || !existing_qualified)
+                        {
                             expr.result = Some(target_ty);
                         }
                     }
@@ -719,7 +729,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn adapt_call_argument(
-        &self,
+        &mut self,
         arg_handle: ExpressionHandle,
         mut arg_expr: Expression,
         position: usize,
@@ -1541,7 +1551,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if !expr_handle.is_valid() {
                     return Ok(Target::Unit);
                 }
-                let expr = self.lower_expression(expr_handle)?;
+                let mut expr = self.lower_expression(expr_handle)?;
+                if let Some(expected_ret) = self
+                    .signatures
+                    .get(self.machine_id)
+                    .and_then(|sig| sig.result)
+                    && expr.result != Some(expected_ret)
+                {
+                    self.coerce_literal_expression(expr_handle, &mut expr, expected_ret);
+                }
                 if expr.result.is_none()
                     && matches!(
                         &expr.kind,
@@ -1840,14 +1858,41 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(target_ty) = expected_scalar_type
                         && elem.result != Some(target_ty)
                     {
-                        self.coerce_literal_expression(element_handle, &mut elem, target_ty);
+                        let preserve_elem_qual = matches!(
+                            (elem.result, target_ty),
+                            (
+                                Some(ValueType::Scalar(_, elem_qual)),
+                                ValueType::Scalar(_, target_qual),
+                            ) if !elem_qual.is_none() && target_qual.is_none()
+                        );
+                        if !preserve_elem_qual {
+                            self.coerce_literal_expression(element_handle, &mut elem, target_ty);
+                        }
                     }
                     elements.push(elem);
                 }
+                let effective_array_result = if let Some(ValueType::Scalar(scalar_type, qual)) =
+                    elements.first().and_then(|elem| elem.result)
+                    && !qual.is_none()
+                    && elements
+                        .iter()
+                        .all(|elem| elem.result == Some(ValueType::Scalar(scalar_type, qual)))
+                {
+                    let elem_rec = self.context.intern_scalar_element_record(scalar_type, qual);
+                    let arr_rec = self.context.intern_fixed_array_record(
+                        elem_rec,
+                        crate::body::Qualification::NONE,
+                        elements.len() as u64,
+                        terminal_psi::StructuralMultiplicity::Unrestricted,
+                    );
+                    Some(ValueType::record(arr_rec))
+                } else {
+                    result_type
+                };
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Array { elements },
-                    result: result_type,
+                    result: effective_array_result,
                     source,
                 })
             }
@@ -2643,7 +2688,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let effective_result = if strict_op.is_comparison() {
                             Some(ValueType::plain(ScalarType::Boolean))
                         } else {
-                            let base = result_type.or(left.result);
+                            let base =
+                                if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
+                                    left.result.or(result_type)
+                                } else {
+                                    result_type.or(left.result)
+                                };
                             if let (Some(base_ty), Some(pol)) = (base, operand_policy) {
                                 base_ty.qualified(crate::body::Qualification::of_policy(pol))
                             } else {
@@ -2686,7 +2736,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Cast(cast) => {
-                let operand = self.lower_expression(cast.value)?;
+                let mut operand = self.lower_expression(cast.value)?;
                 let target_type = match result_type {
                     Some(ty) => Some(ty),
                     None => {
@@ -2711,6 +2761,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let qualified_result = target_type
                         .or(operand.result)
                         .and_then(|ty| ty.qualified(crate::body::Qualification::of_policy(policy)));
+                    if let Some(ValueType::Scalar(target_scalar, _)) = qualified_result
+                        && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
+                    {
+                        self.coerce_literal_expression(
+                            cast.value,
+                            &mut operand,
+                            ValueType::plain(target_scalar),
+                        );
+                    }
                     (
                         ExpressionKind::Requalify(Box::new(operand)),
                         qualified_result,
@@ -2831,6 +2890,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let qualified = target_type
                                 .or(operand.result)
                                 .and_then(|ty| ty.qualified(new_qual));
+                            if let Some(ValueType::Scalar(target_scalar, _)) = qualified
+                                && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
+                            {
+                                self.coerce_literal_expression(
+                                    cast.value,
+                                    &mut operand,
+                                    ValueType::plain(target_scalar),
+                                );
+                            }
                             return Ok(Expression {
                                 call_context: None,
                                 kind: ExpressionKind::Requalify(Box::new(operand)),
