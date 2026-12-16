@@ -263,7 +263,7 @@ machine select_trapping_integer(
     let operand: |arithmetic|::OptSaturatingCarrier = integer_carrier(form.operand_type);
     let pos: u64 = out_selected.instruction_count;
     transition {
-        target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 ->
+        target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         !|abstract_ir|::valid_trapping_integer(operation.psi_operation, form, ty, operation.right_value_id) || !value.some || !operand.some || form.primitive == 0 || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
@@ -285,7 +285,7 @@ machine select_trapping_integer(
                     source_left_vreg: operation.left_value_id,
                     source_right_vreg: operation.right_value_id,
                     destination_vreg: operation.result_value_id,
-                    writes_flags: true,
+                    writes_flags: target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
                     trapping: |selected_ir|::TrappingInteger {
                         psi_operation: operation.psi_operation,
                         form: |arithmetic|::TrappingForm { operation: opcode, carrier: value.carrier },
@@ -654,7 +654,7 @@ machine select_integer_arithmetic(
     let use_imm: bool = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
     let pos: u64 = out_selected.instruction_count;
     let alpha: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
-    let alpha_form: bool = add_sub || (op == |integer|::OP_MULTIPLY && |arithmetic|::saturating_carrier_is_narrow(carrier.carrier));
+    let alpha_form: bool = add_sub || op == |integer|::OP_MULTIPLY;
     transition {
         !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (!carrier.some || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || (alpha && !alpha_form))) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
