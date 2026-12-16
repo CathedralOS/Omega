@@ -1,0 +1,135 @@
+// A borrowed view has a measured extent. The goal must mention the
+// length instruction's result even when its lower bound is a literal.
+use canonical_publish.omg as publish;
+use integer_evidence.omg as integer;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_semantics_structural_projections}/primitive_place.omg as place;
+use {wire}/codec_bytes.omg as bytes;
+
+// Both operands are u64 values in the measured-index goal. The facts
+// belong to those values at this projection, before any later effects.
+public machine push(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    goal: |place|::MeasuredIndexGoal,
+    selector: |integer|::OperandFact,
+    extent: |integer|::OperandFact
+) -> bool {
+    transition goal {
+        |place|::MeasuredIndexGoal::LessThan { obligation, index, length } -> {
+            let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0, 18446744073709551615i128);
+            let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+            transition {
+                machine_id == 0 || obligation == 0 || index == 0 || length == 0 || index == length -> false,
+                input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
+                !upper.known || !lower.known || lower.constant || upper.endpoint >= lower.endpoint -> false,
+                _ -> {
+                    mutable payload: |integer|::Payload;
+                    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+                    payload.carrier = |scalar|::unsigned_type(64);
+                    payload.left = index;
+                    payload.right = length;
+                    encode(@mutable payload, input.evidence_seal_count + 1, upper, lower.endpoint);
+                    let used: u64 = payload.cursor.next_pos;
+                    transition payload.cursor.ok && used <= payload.bytes.length {
+                        true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
+                        false -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine relation(
+    payload: @mutable |integer|::Payload,
+    strict: bool,
+    left: u64,
+    left_literal: i128,
+    right: u64,
+    right_literal: i128
+) {
+    |integer|::count(payload, 1);
+    |integer|::tag(
+        payload,
+        match strict {
+            true -> 5,
+            false -> 6
+        }
+    );
+    |integer|::term(payload, left, left_literal);
+    |integer|::term(payload, right, right_literal);
+}
+
+// Use a semantic definition only for a literal selector. A measured
+// length always takes its bound from the checked context.
+machine encode(
+    payload: @mutable |integer|::Payload,
+    identity: u64,
+    upper: |integer|::Witness,
+    minimum: i128
+) {
+    let index: u64 = payload.left;
+    let length: u64 = payload.right;
+    relation(payload, true, index, 0, length, 0);
+    match upper.constant {
+        true -> {
+            |integer|::count(payload, 1);
+            relation(payload, false, 0, minimum, length, 0);
+            |integer|::count(payload, 1);
+            |integer|::definition(payload, index, upper.endpoint);
+        },
+        false -> {
+            |integer|::count(payload, 2);
+            relation(payload, false, index, 0, 0, upper.endpoint);
+            relation(payload, false, 0, minimum, length, 0);
+            |integer|::count(payload, 0);
+        }
+    };
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 5);
+
+    // Prove index < minimum by equality transport for a definition,
+    // or by strict transitivity from index <= upper and upper < minimum.
+    match !upper.constant {
+        true -> {
+            |integer|::tag(payload, 4);
+            |integer|::word(payload, 0);
+            relation(payload, false, index, 0, 0, upper.endpoint);
+        },
+        false -> {}
+    };
+    |integer|::tag(payload, 2);
+    |integer|::tag(payload, 2);
+    relation(payload, true, 0, upper.endpoint, 0, minimum);
+    match upper.constant {
+        true -> {
+            |integer|::tag(payload, 3);
+            |integer|::word(payload, 0);
+            |integer|::definition(payload, index, upper.endpoint);
+            |integer|::tag(payload, 0);
+            |integer|::count(payload, 1);
+        },
+        false -> |integer|::tag(payload, 21)
+    };
+    relation(payload, true, index, 0, 0, minimum);
+    |integer|::count(payload, 0);
+    |integer|::count(payload, 1);
+
+    // The second strict transitivity step restores the live extent.
+    |integer|::tag(payload, 4);
+    |integer|::word(
+        payload,
+        match upper.constant {
+            true -> 0,
+            false -> 1
+        }
+    );
+    relation(payload, false, 0, minimum, length, 0);
+    |integer|::tag(payload, 21);
+    relation(payload, true, index, 0, length, 0);
+    |integer|::count(payload, 2);
+    |integer|::count(payload, 3);
+}
