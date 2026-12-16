@@ -1520,7 +1520,7 @@ fn spec(
             };
             let s = resolve_ymm(physical, src_id)?;
             let d = resolve_ymm(physical, dst_id)?;
-            let mut insns = Vec::with_capacity(if s != 0 { 12 } else { 11 });
+            let mut insns = Vec::with_capacity(if s != 0 { 7 } else { 6 });
             if s != 0 {
                 insns.push(Insn::VmovapsYmmReg {
                     destination_ymm: 0,
@@ -1543,42 +1543,18 @@ fn spec(
                     left_ymm: 1,
                     right_ymm: 2,
                 },
-                // 0x4f00_0000 (2^31 as f32) = 0x7f00_0000 - 0x3000_0000.
-                Insn::VpcmpeqdYmm {
+                // After NaNs are cleared, a negative result from a nonnegative input
+                // can only be the INT_MIN sentinel for positive overflow. Invert those
+                // lanes to INT_MAX, leaving negative overflow and exact INT_MIN alone.
+                Insn::VpandnYmm {
                     destination_ymm: 2,
-                    left_ymm: 2,
-                    right_ymm: 2,
+                    left_ymm: 0,
+                    right_ymm: 1,
                 },
-                Insn::VpsrldImmYmm {
-                    destination_ymm: 3,
-                    source_ymm: 2,
-                    count: 30,
-                },
-                Insn::VpslldImmYmm {
-                    destination_ymm: 3,
-                    source_ymm: 3,
-                    count: 28,
-                },
-                Insn::VpsrldImmYmm {
+                Insn::VpsradImmYmm {
                     destination_ymm: 2,
                     source_ymm: 2,
-                    count: 25,
-                },
-                Insn::VpslldImmYmm {
-                    destination_ymm: 2,
-                    source_ymm: 2,
-                    count: 24,
-                },
-                Insn::VpsubdYmm {
-                    destination_ymm: 2,
-                    left_ymm: 2,
-                    right_ymm: 3,
-                },
-                Insn::VcmppsYmm {
-                    destination_ymm: 2,
-                    left_ymm: 2,
-                    right_ymm: 0,
-                    predicate: 2,
+                    count: 31,
                 },
                 Insn::VpxorYmm {
                     destination_ymm: d,

@@ -1701,7 +1701,7 @@ pub(super) fn spec(
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(if s != 0 { 12 } else { 11 });
+            let mut insns = Vec::with_capacity(if s != 0 { 7 } else { 6 });
             if s != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,

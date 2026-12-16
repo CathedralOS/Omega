@@ -1183,7 +1183,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedConvertI32x4ToF32x4Reg => crate::encoder_resolved(4, Some(5)),
         Semantic::PackedConvertF16x4ToF32x4Reg => Size::ExactBytes(5),
         Semantic::PackedConvertF32x4ToF16x4Reg => Size::ExactBytes(6),
-        Semantic::PackedConvertF32x4ToI32x4SaturatingReg => crate::encoder_resolved(50, Some(56)),
+        Semantic::PackedConvertF32x4ToI32x4SaturatingReg => crate::encoder_resolved(26, Some(32)),
         Semantic::PackedMinF32x4Reg
         | Semantic::PackedMaxF32x4Reg
         | Semantic::PackedMinF64x2Reg
@@ -1306,7 +1306,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedWidenI16x8ToI32x8Reg
         | Semantic::PackedWidenU8x8ToI32x8Reg => Size::ExactBytes(5),
         Semantic::PackedConvertI32x8ToF32x8Reg => crate::encoder_resolved(4, Some(5)),
-        Semantic::PackedConvertF32x8ToI32x8SaturatingReg => crate::encoder_resolved(50, Some(58)),
+        Semantic::PackedConvertF32x8ToI32x8SaturatingReg => crate::encoder_resolved(26, Some(34)),
         Semantic::PackedMinF32x8Reg | Semantic::PackedMaxF32x8Reg => {
             crate::encoder_resolved(34, Some(52))
         }

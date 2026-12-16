@@ -18,42 +18,18 @@ pub(super) fn saturating_f32x4_to_i32x4_insns(dst_xmm: u8) -> Vec<Insn> {
             left_xmm: 1,
             right_xmm: 2,
         },
-        // 0x4f00_0000 (2^31 as f32) = 0x7f00_0000 - 0x3000_0000.
-        Insn::Vpcmpeqd {
+        // After NaNs are cleared, a negative result from a nonnegative input
+        // can only be the INT_MIN sentinel for positive overflow. Invert those
+        // lanes to INT_MAX, leaving negative overflow and exact INT_MIN alone.
+        Insn::Vpandn {
             destination_xmm: 2,
-            left_xmm: 2,
-            right_xmm: 2,
+            left_xmm: 0,
+            right_xmm: 1,
         },
-        Insn::VpsrldImm {
-            destination_xmm: 3,
-            source_xmm: 2,
-            count: 30,
-        },
-        Insn::VpslldImm {
-            destination_xmm: 3,
-            source_xmm: 3,
-            count: 28,
-        },
-        Insn::VpsrldImm {
+        Insn::VpsradImm {
             destination_xmm: 2,
             source_xmm: 2,
-            count: 25,
-        },
-        Insn::VpslldImm {
-            destination_xmm: 2,
-            source_xmm: 2,
-            count: 24,
-        },
-        Insn::Vpsubd {
-            destination_xmm: 2,
-            left_xmm: 2,
-            right_xmm: 3,
-        },
-        Insn::Vcmpps {
-            destination_xmm: 2,
-            left_xmm: 2,
-            right_xmm: 0,
-            predicate: 2,
+            count: 31,
         },
         Insn::Vpxor {
             destination_xmm: dst_xmm,

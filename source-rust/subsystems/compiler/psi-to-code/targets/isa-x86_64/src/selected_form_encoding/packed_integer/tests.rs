@@ -2014,6 +2014,40 @@ fn packed_to_gpr64_and_high_to_gpr64_encode_vex_and_reject_bad_operands() {
 }
 
 #[test]
+fn packed_saturating_float_conversion_uses_sign_mismatch_for_positive_overflow() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name: &str| physical.model().view_named(name).unwrap().id;
+    // GNU as reference bytes. Exercise aliasing the input and the output.
+    for (kind, family, ops, expected) in [
+        (
+            Kind::PackedConvertF32x4ToI32x4SaturatingReg,
+            Family::PackedConvertF32x4ToI32x4SaturatingReg,
+            [v("xmm0"), v("xmm0")],
+            [
+                0xc5, 0xfa, 0x5b, 0xc8, 0xc5, 0xf8, 0xc2, 0xd0, 0x00, 0xc5, 0xf1, 0xdb, 0xca, 0xc5,
+                0xf9, 0xdf, 0xd1, 0xc5, 0xe9, 0x72, 0xe2, 0x1f, 0xc5, 0xf1, 0xef, 0xc2,
+            ],
+        ),
+        (
+            Kind::PackedConvertF32x8ToI32x8SaturatingReg,
+            Family::PackedConvertF32x8ToI32x8SaturatingReg,
+            [v("ymm0"), v("ymm0")],
+            [
+                0xc5, 0xfe, 0x5b, 0xc8, 0xc5, 0xfc, 0xc2, 0xd0, 0x00, 0xc5, 0xf5, 0xdb, 0xca, 0xc5,
+                0xfd, 0xdf, 0xd1, 0xc5, 0xed, 0x72, 0xe2, 0x1f, 0xc5, 0xf5, 0xef, 0xc2,
+            ],
+        ),
+    ] {
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected, "{kind:?}");
+        assert_every_bit_flip_rejected(encoded.bytes(), |bytes| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, bytes).is_err()
+        });
+    }
+}
+
+#[test]
 fn packed_float_min_max_golden_masks() {
     let physical = crate::validated_x86_64_physical_register_model();
     let v = |name: &str| physical.model().view_named(name).unwrap().id;
