@@ -25,7 +25,7 @@ use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
 use field_restoration.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
@@ -1957,9 +1957,9 @@ machine literal_qualification(
     slot: u64
 ) -> bool {
     let source: u64 = inst.arg_a as u64;
-    let domain: u64 = inst.arg_b as u64;
+    let domain: u64 = inst.imm_u64;
     transition {
-        source == 0 || source > slot || source > program.insts.length || inst.imm_u64 != 0 -> false,
+        source == 0 || source > slot || source > program.insts.length || inst.arg_b != 0 -> false,
         domain == 0 || domain > typed.domain_predicates.length -> false,
         |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_REFERENCE -> false,
         _ -> {
@@ -1967,26 +1967,13 @@ machine literal_qualification(
             let start: u64 = literal.arg_a as u64;
             let end: u64 = start + (literal.arg_b as u64);
             let mask: u8 = typed.domain_predicates[domain - 1].byte_mask;
+            let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
             transition {
                 literal.op != |lpir|::OP_CONST_BYTES || literal.type_id != inst.type_id || !valid_literal(program, typed, literal) -> false,
                 start > end || end > program.literal_bytes.length -> false,
-                _ -> observed(mask, @program.literal_bytes[start..end], 0)
+                mask == 0 || !required.some -> false,
+                _ -> |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end])
             }
-        }
-    }
-
-    machine observed(
-        mask: u8,
-        bytes: @[u8],
-        predicate: u64
-    ) -> bool
-        requires predicate <= |predicates|::PRED_COUNT
-        terminates by |predicates|::PRED_COUNT - predicate
-    {
-        transition {
-            predicate >= |predicates|::PRED_COUNT -> false,
-            mask == |predicates|::pred_mask_bit(predicate as u8) -> |predicates|::pred_holds_for(predicate as u8, bytes),
-            _ -> observed(mask, bytes, predicate + 1)
         }
     }
 }
@@ -2710,9 +2697,9 @@ machine check_instruction(
             match op == |lpir|::OP_CAST && |cverdict|::is_ok(verdict) {
                 true -> {
                     match {
-                        inst.arg_b == 0 -> widen_integer_facts(program, typed, inst.arg_a, inst.type_id, inst_id, workspace, verdict),
+                        inst.imm_u64 == 0 -> widen_integer_facts(program, typed, inst.arg_a, inst.type_id, inst_id, workspace, verdict),
                         literal_qualification(program, typed, inst, inst_slot) -> {
-                            verdict.literal_domain[inst_slot] = inst.arg_b;
+                            verdict.literal_domain[inst_slot] = inst.imm_u64 as u32;
                             let source: u64 = inst.arg_a as u64;
                             match source > 0 && source <= workspace.collection_lengths.length {
                                 true -> {
@@ -2721,7 +2708,15 @@ machine check_instruction(
                                 false -> {}
                             }
                         },
-                        _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.arg_b)
+                        _ ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                inst.imm_u64 as u32
+                            )
                     }
                 },
                 false -> {}

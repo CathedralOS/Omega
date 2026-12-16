@@ -25,7 +25,7 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
     |lpir|::init_lowered_program(@mutable program);
     let block: u32 = |lpir|::append_block(@mutable program);
     let source: u32 = |lpir|::append_bytes(@mutable program, block, shared, "A");
-    let result: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, shared, source, 3, 0);
+    let result: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, shared, source, 0, 3);
     require_ok(source == 1 && result == 2);
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0, 0, 0);
     program.machines[0] = |lpir|::LoweredMachine {

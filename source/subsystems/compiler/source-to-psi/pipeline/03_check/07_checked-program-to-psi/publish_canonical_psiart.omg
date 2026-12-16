@@ -1373,6 +1373,7 @@ machine emit_place(
         },
         inst.op == |lowered_ir|::OP_CAST -> {
             transition {
+                inst.imm_u64 == 0 || (verdict.literal_domain[slot] as u64) != inst.imm_u64 -> invalid,
                 a == 0 || a > slot || !|views|::qualified_literal(resolved, typed, program, slot) -> invalid,
                 |projection|::whole(workspace.value_places[a - 1]) == 0 || workspace.value_places[a - 1].access != |declaration|::ACCESS_SHARED_BORROW ->
                     invalid,
