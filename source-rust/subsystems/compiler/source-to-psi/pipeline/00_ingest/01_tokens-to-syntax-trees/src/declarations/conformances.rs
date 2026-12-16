@@ -62,7 +62,7 @@ fn parse_conformance_members<'tokens, 'source>(
         } else {
             input
         };
-        let head = if head.at_contextual("boundary") {
+        let head = if head.at_contextual("boundary") || head.at_contextual("asm") {
             head.restarted_after_first()
         } else {
             head

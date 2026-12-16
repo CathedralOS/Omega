@@ -212,3 +212,20 @@ public machine test_assembly_register_refusals_rewind_the_file()
     check(|syntax|::parse_text("asm machine f() registers eax = 0 {ret}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.assembly.graphs[0].registers.start.arena_index == 1);
 }
+
+public machine test_assembly_helpers_have_lexical_scope_and_private_blocks()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("Barrier satisfies Ordering { asm machine fence() { lfence; ret; } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.assembly.graphs[0].is_machine_body);
+    let source: @[u8] = "machine outer() -> u32 { 42 asm /* gap */ machine fence() { transition -> end; asm machine end { ret; } } machine sibling() {} }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 1 && file.roots.tables.nested_machines.used == 2);
+    check(file.roots.tables.nested_machines.items[0].nested_machines.count == 0);
+    check(file.roots.tables.statements.assembly.graphs[0].is_machine_body);
+    check(file.roots.tables.statements.assembly.graphs[0].blocks.count == 2);
+    check(|syntax|::parse_text("machine outer() { fence(); asm machine fence() { lfence; ret; } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine outer() { public asm machine fence() { ret; } }", @mutable file) in |syntax|::ParseResult::Parse);
+}

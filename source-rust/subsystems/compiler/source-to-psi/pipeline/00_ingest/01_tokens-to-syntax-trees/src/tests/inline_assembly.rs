@@ -163,3 +163,46 @@ fn a_nested_assembly_machine_ranks_its_loop_by_a_register() {
     ));
     assert_eq!(looped.requires.len(), 1);
 }
+
+#[test]
+fn assembly_helpers_are_lexical_children_with_private_control_flow() {
+    for source in [
+        "machine outer() { fence(); asm machine fence() { lfence; ret; } machine sibling() {} }",
+        "machine outer() -> u32 { 42 asm /* gap */ machine fence() { transition -> end; asm machine end { ret; } } machine sibling() {} }",
+    ] {
+        let tree = parse_source(source);
+        let outer = root_machine_unwrap(&tree);
+        assert_eq!(outer.nested_machines.len(), 2);
+        let first = outer.nested_machines.handles().next().unwrap();
+        let syntax_trees::item::Item::Machine(helper) = tree.items.item(first) else {
+            panic!("expected assembly helper");
+        };
+        assert_eq!(helper.name.as_str(&tree), "fence");
+        assert!(helper.nested_machines.is_empty());
+        let [statement] = tree.items.statements(entry_state(&tree, helper).statements) else {
+            panic!("one assembly graph");
+        };
+        let StatementNode::AuthoredAssembly(body) = tree.statements.statement(*statement) else {
+            panic!("expected assembly");
+        };
+        assert!(tree.statements.authored_assembly(*body).is_machine_body);
+    }
+    assert!(
+        parse_error("machine outer() { public asm machine fence() { ret; } }")
+            .message
+            .contains("cannot be package-exported")
+    );
+}
+
+#[test]
+fn assembly_machine_can_implement_a_named_requirement() {
+    let tree = parse_source("Barrier satisfies Ordering { asm machine fence() { lfence; ret; } }");
+    let implementation = crate::tests::root_conformance(&tree, "named implementation");
+    let [syntax_trees::item::ConformanceMember::Machine(member)] =
+        tree.items.conformance_members(implementation.members)
+    else {
+        panic!("expected a single machine member");
+    };
+    assert_eq!(member.name.as_str(&tree), "fence");
+    assert_eq!(entry_state(&tree, member).statements.len(), 1);
+}

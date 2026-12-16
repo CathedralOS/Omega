@@ -83,6 +83,15 @@ machine test_machine_body_member_dispatch()
     check_member(body, @stream, 14u64, 17u64, |bodies|::BODY_MEMBER_REFUSE_RETIRED_ENTRY);
     check_member(body, @stream, 17u64, 17u64, |bodies|::BODY_MEMBER_STATEMENT);
 
+    let helper: @[u8] = "asm/*gap*/machine";
+    |tokens|::stream_init(@mutable stream, 17u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
+    push(@mutable stream, |tokens|::KIND_COMMENT_BLOCK, 3u32);
+    push(@mutable stream, |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE, 10u32);
+    |tokens|::stream_finish(@mutable stream);
+    check_member(helper, @stream, 0u64, 3u64, |bodies|::BODY_MEMBER_NESTED_MACHINE);
+    check_member(helper, @stream, 0u64, 2u64, |bodies|::BODY_MEMBER_STATEMENT);
+
     let retired: @[u8] = "state data state() invariant x { invariant() entry data";
     |tokens|::stream_init(@mutable stream, 55u32);
     push(@mutable stream, |tokens|::KEYWORD_BASE + |keywords|::KW_STATE, 0u32);

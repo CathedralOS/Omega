@@ -31,7 +31,16 @@ machine at_contextual(
     }
 }
 
-// A boundary prefix only starts a member if the modifiers lead to machine.
+public machine assembly_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    kinds: @[u8],
+    index: u64
+) -> bool {
+    at_contextual(source, stream, kinds, index, "asm") && |tokens|::code_at(kinds, |tokens|::following(kinds, index)) == MACHINE
+}
+
+// A prefix only starts a member if the modifiers lead to machine.
 public machine starts_machine_declaration(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -46,7 +55,7 @@ public machine starts_machine_declaration(
         true -> {
             let kind: u8 = kinds[index];
             transition {
-                kind == MACHINE -> true,
+                kind == MACHINE || assembly_prefix(source, stream, kinds, index) -> true,
                 kind == PUBLIC || |tokens|::compact_is_trivia(kind) || at_contextual(source, stream, kinds, index, "boundary") ->
                     starts_machine_declaration(source, stream, kinds, index + 1u64),
                 _ -> false
@@ -143,7 +152,7 @@ public machine classify_machine_body_member_start(
     }
 
     // Keep ordinary statement heads on the single-spelling path. Only
-    // the three contextual words need to inspect the following token.
+    // contextual words need to inspect the following token.
     machine contextual_member(
         source: @[u8],
         stream: @|tokens|::CompactTokenStream,
@@ -154,6 +163,7 @@ public machine classify_machine_body_member_start(
         transition {
             |keywords|::lexeme_equals(word, "entry") && starts_retired_entry_member(source, stream, kinds, |tokens|::following(kinds, first)) ->
                 BODY_MEMBER_REFUSE_RETIRED_ENTRY,
+            |keywords|::lexeme_equals(word, "asm") && |tokens|::code_at(kinds, |tokens|::following(kinds, first)) == MACHINE -> BODY_MEMBER_NESTED_MACHINE,
             |keywords|::lexeme_equals(word, "boundary") && starts_machine_declaration(source, stream, kinds, |tokens|::following(kinds, first)) ->
                 BODY_MEMBER_NESTED_MACHINE,
             |keywords|::lexeme_equals(word, "invariant") -> {

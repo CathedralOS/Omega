@@ -111,6 +111,7 @@ pub(crate) fn starts_machine_declaration(mut input: Input<'_, '_>) -> bool {
         input = input.restarted_after_first();
     }
     input.at_keyword(KeywordKind::Machine)
+        || (input.at_contextual("asm") && input.at_identifier_then_contextual("machine"))
 }
 
 pub(crate) fn parse_item<'tokens, 'source>(
