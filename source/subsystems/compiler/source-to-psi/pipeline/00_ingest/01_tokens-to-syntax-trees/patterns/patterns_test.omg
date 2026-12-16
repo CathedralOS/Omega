@@ -409,7 +409,7 @@ public machine test_positional_rows_keep_long_source_offsets(
     |cm|::stream_init(@mutable bufs.stream, 556u32);
     push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 520u32);
-    fill(@mutable bufs.stream, @mutable source, 521u64);
+    fill(@mutable bufs.stream, @mutable source[..], 521u64);
     push(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 553u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_PAREN, 555u32);
     |cm|::stream_finish(@mutable bufs.stream);
@@ -452,9 +452,10 @@ public machine test_positional_rows_keep_long_source_offsets(
 
     machine fill(
         stream: @mutable |cm|::CompactTokenStream,
-        source: @mutable [u8; 556],
+        source: @mutable [u8],
         offset: u64
     )
+        requires 555u64 <= source.length
         requires offset <= 554u64
         terminates by 554u64 - offset
         crashes? Trap
