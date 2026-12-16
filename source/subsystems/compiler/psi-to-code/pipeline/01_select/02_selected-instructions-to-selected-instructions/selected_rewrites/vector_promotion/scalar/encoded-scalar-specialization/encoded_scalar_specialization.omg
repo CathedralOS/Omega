@@ -2875,3 +2875,236 @@ public machine propagate_direct_call_const_worklist(
         }
     }
 }
+
+// =========================================================================
+// #19099 Vreg def-count accounting (entry/fixed-view/block-param, insts,
+// terminators, edge parameters) and #19232 boundary-settlement block guard.
+// Mirrors `encoded_scalar_specialization.rs::{analyze_function,
+// specialize_encoded_scalar_codecs}`.
+// =========================================================================
+
+public data EncodedScalarVregOriginMeta [copy] {
+    vreg_id: u32;
+    is_entry_defined: bool;
+    has_entry_fixed_view: bool;
+    is_block_parameter: bool;
+}
+
+public data EncodedScalarEdgeRegRecord [copy] {
+    role: u8;
+    vreg_id: u32;
+}
+
+// Counts every definition site for each virtual register into `def_counts`:
+// - entry-defined origins (`EntryParameter`, `StructuralParameter`, `ActivationOwner`),
+//   `entry_fixed_view`, and `BlockParameter` origins;
+// - instruction `Def`/`UseDef` operands (`inst_def_vregs`);
+// - terminator `Def`/`UseDef` operands (`terminator_def_vregs`);
+// - successor `EDGE_REG_PARAMETER` and `EDGE_REG_CASE_PARAMETER` bindings.
+// Mirrors `encoded_scalar_specialization.rs::analyze_function` (#19099).
+public machine count_vreg_defs_for_encoded_scalar(
+    vregs: @[EncodedScalarVregOriginMeta],
+    inst_def_vregs: @[u32],
+    terminator_def_vregs: @[u32],
+    edge_regs: @[EncodedScalarEdgeRegRecord],
+    def_counts: @mutable [u32]
+) {
+    zero_u32_slice(def_counts, 0u64);
+    seed_origins(vregs, def_counts, 0u64);
+    bump_vreg_list(inst_def_vregs, def_counts, 0u64);
+    bump_vreg_list(terminator_def_vregs, def_counts, 0u64);
+    bump_edge_params(edge_regs, def_counts, 0u64);
+
+    machine zero_u32_slice(
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= buf.length
+        terminates by buf.length - index
+    {
+        transition index < buf.length {
+            false -> {},
+            true -> {
+                buf[index] = 0u32;
+                zero_u32_slice(buf, index + 1u64)
+            }
+        }
+    }
+
+    machine increment_vreg_count(
+        buf: @mutable [u32],
+        vreg_id: u32
+    ) {
+        let slot: u64 = vreg_id as u64;
+        match slot < buf.length {
+            true -> {
+                buf[slot] = saturating_add_u32(buf[slot], 1u32);
+            },
+            false -> {}
+        };
+    }
+
+    machine seed_origins(
+        rows: @[EncodedScalarVregOriginMeta],
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> {},
+            true -> {
+                let row: EncodedScalarVregOriginMeta = rows[index];
+                match row.is_entry_defined || row.has_entry_fixed_view || row.is_block_parameter {
+                    true -> increment_vreg_count(buf, row.vreg_id),
+                    false -> {}
+                };
+                seed_origins(rows, buf, index + 1u64)
+            }
+        }
+    }
+
+    machine bump_vreg_list(
+        vreg_ids: @[u32],
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= vreg_ids.length
+        terminates by vreg_ids.length - index
+    {
+        transition index < vreg_ids.length {
+            false -> {},
+            true -> {
+                increment_vreg_count(buf, vreg_ids[index]);
+                bump_vreg_list(vreg_ids, buf, index + 1u64)
+            }
+        }
+    }
+
+    machine bump_edge_params(
+        edges: @[EncodedScalarEdgeRegRecord],
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition index < edges.length {
+            false -> {},
+            true -> {
+                let rec: EncodedScalarEdgeRegRecord = edges[index];
+                match rec.role == EDGE_REG_PARAMETER || rec.role == EDGE_REG_CASE_PARAMETER {
+                    true -> increment_vreg_count(buf, rec.vreg_id),
+                    false -> {}
+                };
+                bump_edge_params(edges, buf, index + 1u64)
+            }
+        }
+    }
+}
+
+// Fail-closed SSA check mirroring `analyze_function`'s `is_ssa`: returns `true`
+// only when `vreg_id` is in range of `def_counts` and has at most 1 definition.
+public machine is_ssa_vreg_def_count(
+    def_counts: @[u32],
+    vreg_id: u32
+) -> bool {
+    let slot: u64 = vreg_id as u64;
+    match slot < def_counts.length {
+        true -> def_counts[slot] <= 1u32,
+        false -> false
+    }
+}
+
+// Mirrors `specialize_encoded_scalar_codecs` + `cleanup::collect_settled_blocks` (#19232):
+// returns `false` when `settlement_blocks` is empty; otherwise marks every settled block ID
+// in `settled_flags` and fails closed (marks all blocks settled) if any ID overflows
+// `settled_flags.length`.
+public machine collect_settled_blocks_for_encoded_scalar(
+    settlement_blocks: @[u32],
+    settled_flags: @mutable [bool]
+) -> bool {
+    fill_bool_flags(settled_flags, 0u64, false);
+    match settlement_blocks.length == 0u64 {
+        true -> false,
+        false -> {
+            let overflowed: bool = mark_settled_loop(settlement_blocks, settled_flags, 0u64, false);
+            match overflowed {
+                true -> {
+                    fill_bool_flags(settled_flags, 0u64, true);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+
+    machine fill_bool_flags(
+        flags: @mutable [bool],
+        index: u64,
+        value: bool
+    )
+        requires index <= flags.length
+        terminates by flags.length - index
+    {
+        transition index < flags.length {
+            false -> {},
+            true -> {
+                flags[index] = value;
+                fill_bool_flags(flags, index + 1u64, value)
+            }
+        }
+    }
+
+    machine mark_settled_loop(
+        blocks: @[u32],
+        flags: @mutable [bool],
+        index: u64,
+        overflowed: bool
+    ) -> bool
+        requires index <=
+        blocks.length
+        terminates by
+        blocks.length - index
+    {
+        transition index < blocks.length {
+            false -> overflowed,
+            true -> {
+                let block_id: u64 = blocks[index] as u64;
+                match block_id < flags.length {
+                    true -> {
+                        flags[block_id] = true;
+                        mark_settled_loop(blocks, flags, index + 1u64, overflowed)
+                    },
+                    false -> mark_settled_loop(blocks, flags, index + 1u64, true)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the settled-block rewrite guard in `specialize_encoded_scalar_codecs` (#19232):
+// settled blocks cannot receive inserted `MaterializeI64` instructions because
+// `boundary_settlements` stores raw instruction indices.
+public machine can_specialize_encoded_scalar_block(
+    has_settlements: bool,
+    settled_flags: @[bool],
+    block_id: u32,
+    block_has_encoded_scalar: bool
+) -> bool {
+    match !block_has_encoded_scalar {
+        true -> false,
+        false ->
+            match !has_settlements {
+                true -> true,
+                false -> {
+                    let slot: u64 = block_id as u64;
+                    match slot < settled_flags.length {
+                        true -> !settled_flags[slot],
+                        false -> false
+                    }
+                }
+            }
+    }
+}

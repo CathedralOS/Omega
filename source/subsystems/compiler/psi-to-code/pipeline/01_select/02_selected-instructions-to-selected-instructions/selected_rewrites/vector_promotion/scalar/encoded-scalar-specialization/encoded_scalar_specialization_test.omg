@@ -1266,3 +1266,106 @@ public machine test_edge_terminator_and_structural_binding_escapes()
     require_true(after_edges.escaped_local_mask == 7486u64);
     require_true(after_edges.param_mutated.entry_view == 4u64);
 }
+
+// Mirrors Rust #19099 (`analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs`)
+// and #19232 (`specialize_encoded_scalar_codecs` settled-block rewrite guard).
+public machine test_def_accounting_and_settled_block_guard()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    // v0: single-def instruction result -> SSA (def_count == 1).
+    // v1: ActivationOwner (is_entry_defined) + 1 instruction Def -> NOT SSA (def_count == 2).
+    // v2: instruction Def + terminator Def -> NOT SSA (def_count == 2).
+    // v3: instruction Def + jump EDGE_REG_PARAMETER -> NOT SSA (def_count == 2).
+    // v4: instruction Def + structural EDGE_REG_CASE_PARAMETER -> NOT SSA (def_count == 2).
+    // v5: entry_fixed_view + 1 instruction Def -> NOT SSA (def_count == 2).
+    // v6: single instruction Def + non-def edge uses (Argument/Case/Structural) -> SSA (def_count == 1).
+    let vregs: [|ess|::EncodedScalarVregOriginMeta; 7] = [
+        |ess|::EncodedScalarVregOriginMeta {
+            vreg_id: 0u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        },
+        |ess|::EncodedScalarVregOriginMeta {
+            vreg_id: 1u32,
+            is_entry_defined: true,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        },
+        |ess|::EncodedScalarVregOriginMeta {
+            vreg_id: 2u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        },
+        |ess|::EncodedScalarVregOriginMeta {
+            vreg_id: 3u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        },
+        |ess|::EncodedScalarVregOriginMeta {
+            vreg_id: 4u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        },
+        |ess|::EncodedScalarVregOriginMeta {
+            vreg_id: 5u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: true,
+            is_block_parameter: false
+        },
+        |ess|::EncodedScalarVregOriginMeta {
+            vreg_id: 6u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        }
+    ];
+    let inst_defs: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    let term_defs: [u32; 1] = [2u32];
+    let edge_regs: [|ess|::EncodedScalarEdgeRegRecord; 5] = [
+        |ess|::EncodedScalarEdgeRegRecord { role: |ess|::EDGE_REG_PARAMETER, vreg_id: 3u32 },
+        |ess|::EncodedScalarEdgeRegRecord { role: |ess|::EDGE_REG_CASE_PARAMETER, vreg_id: 4u32 },
+        |ess|::EncodedScalarEdgeRegRecord { role: |ess|::EDGE_REG_ARGUMENT, vreg_id: 6u32 },
+        |ess|::EncodedScalarEdgeRegRecord { role: |ess|::EDGE_REG_CASE, vreg_id: 6u32 },
+        |ess|::EncodedScalarEdgeRegRecord { role: |ess|::EDGE_REG_STRUCTURAL, vreg_id: 6u32 }
+    ];
+    mutable def_counts: [u32; 7] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    |ess|::count_vreg_defs_for_encoded_scalar(@vregs[..], @inst_defs[..], @term_defs[..], @edge_regs[..], @mutable def_counts[..]);
+
+    require_true(def_counts[0u64] == 1u32 && |ess|::is_ssa_vreg_def_count(@def_counts[..], 0u32));
+    require_true(def_counts[1u64] == 2u32 && !|ess|::is_ssa_vreg_def_count(@def_counts[..], 1u32));
+    require_true(def_counts[2u64] == 2u32 && !|ess|::is_ssa_vreg_def_count(@def_counts[..], 2u32));
+    require_true(def_counts[3u64] == 2u32 && !|ess|::is_ssa_vreg_def_count(@def_counts[..], 3u32));
+    require_true(def_counts[4u64] == 2u32 && !|ess|::is_ssa_vreg_def_count(@def_counts[..], 4u32));
+    require_true(def_counts[5u64] == 2u32 && !|ess|::is_ssa_vreg_def_count(@def_counts[..], 5u32));
+    require_true(def_counts[6u64] == 1u32 && |ess|::is_ssa_vreg_def_count(@def_counts[..], 6u32));
+    // Out-of-bounds vreg fails closed.
+    require_true(!|ess|::is_ssa_vreg_def_count(@def_counts[..], 7u32));
+
+    // Settled-block rewrite guard: empty settlements permit specialization.
+    let no_settlements: [u32; 0] = [];
+    mutable settled: [bool; 4] = [true, true, true, true];
+    let has_none: bool = |ess|::collect_settled_blocks_for_encoded_scalar(@no_settlements[..], @mutable settled[..]);
+    require_true(!has_none);
+    require_true(|ess|::can_specialize_encoded_scalar_block(has_none, @settled[..], 1u32, true));
+    require_true(!|ess|::can_specialize_encoded_scalar_block(has_none, @settled[..], 1u32, false));
+
+    // Settled block 1 is skipped; unsettled block 2 remains specializable.
+    let block1_settled: [u32; 1] = [1u32];
+    let has_some: bool = |ess|::collect_settled_blocks_for_encoded_scalar(@block1_settled[..], @mutable settled[..]);
+    require_true(has_some);
+    require_true(!|ess|::can_specialize_encoded_scalar_block(has_some, @settled[..], 1u32, true));
+    require_true(|ess|::can_specialize_encoded_scalar_block(has_some, @settled[..], 2u32, true));
+    require_true(!|ess|::can_specialize_encoded_scalar_block(has_some, @settled[..], 9u32, true));
+
+    // Out-of-bounds settlement block ID fails closed across every block.
+    let oob_settled: [u32; 1] = [9u32];
+    let has_oob: bool = |ess|::collect_settled_blocks_for_encoded_scalar(@oob_settled[..], @mutable settled[..]);
+    require_true(has_oob);
+    require_true(!|ess|::can_specialize_encoded_scalar_block(has_oob, @settled[..], 0u32, true));
+    require_true(!|ess|::can_specialize_encoded_scalar_block(has_oob, @settled[..], 2u32, true));
+}

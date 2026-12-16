@@ -772,3 +772,14 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
         }
     }
 }
+
+// Mirrors Rust #19232 (`scalar_float_promotion.rs::promote_scalar_floats`):
+// positive/negative twins for empty versus non-empty `boundary_settlements`.
+public machine test_boundary_settlements_gate_for_scalar_float_promotion()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    require_true(|bp|::can_promote_scalar_floats_in_function(0u64, true));
+    require_true(!|bp|::can_promote_scalar_floats_in_function(1u64, true));
+    require_true(!|bp|::can_promote_scalar_floats_in_function(0u64, false));
+}
