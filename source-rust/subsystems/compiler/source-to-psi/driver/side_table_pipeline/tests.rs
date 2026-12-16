@@ -643,7 +643,11 @@ fn representative_samples_publish_parity_audit() {
         "bounded_products",
         "records_domains",
         "sums",
+        "loops_slices",
+        "arrays",
+        "array_default_domain",
         "generics",
+        "traits_conformances",
         "domains",
         "blocking_ceiling",
         "callee_saved",
@@ -1096,6 +1100,15 @@ fn classify_side_table_failure(diagnostics: &[diagnostics::Diagnostic]) -> Strin
         return format!("Stage 05 lower: {reason}");
     }
     if let Some(kind) = first.refusal_kind {
+        if matches!(
+            kind,
+            diagnostics::RefusalKind::Publication(
+                diagnostics::PublicationRefusalKind::AcceptedPublicationFailed
+            )
+        ) {
+            let detail: String = msg.chars().take(120).collect();
+            return format!("Stage 07 publish: {detail}");
+        }
         return format!("Stage 06/01 ({kind:?})");
     }
     let summary: String = msg.chars().take(72).collect();
@@ -1229,6 +1242,8 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
         "samples/spec/language/bounded_scalar_sums/invalid_local/main.omg",
         "samples/spec/language/closed_integer_bound/invalid_local/main.omg",
         "samples/spec/language/domain_carrier_identity/invalid_local/main.omg",
+        "samples/spec/language/scoped_scalar_initializer/invalid_local/main.omg",
+        "samples/spec/language/selected_scalar_initializer/invalid_local/main.omg",
     ];
     for rel_path in required_refused {
         let result =
@@ -1250,26 +1265,6 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
         "valid runtime-trap sample `float_comparison_route/invalid_local/main.omg` must compile",
     );
     assert_sealed_psi_artifact(&trap_psi);
-
-    // Tracked Stage 05 `as +Domain` entry-obligation soundness gaps surfaced by the negative sweep.
-    // Move each entry into `required_refused` as soon as its Stage 05 fix lands.
-    let tracked_soundness_gaps = [
-        "samples/spec/language/scoped_scalar_initializer/invalid_local/main.omg",
-        "samples/spec/language/selected_scalar_initializer/invalid_local/main.omg",
-    ];
-    let mut still_accepted = Vec::new();
-    for rel_path in tracked_soundness_gaps {
-        if publish_sample_files_via_side_tables(&root, &[rel_path.to_owned()], &product_inputs)
-            .is_ok()
-        {
-            still_accepted.push(rel_path);
-        }
-    }
-    eprintln!(
-        "TRACKED_SOUNDNESS_GAPS_STILL_ACCEPTED ({}/{}): {still_accepted:?}",
-        still_accepted.len(),
-        tracked_soundness_gaps.len()
-    );
 }
 
 #[test]
