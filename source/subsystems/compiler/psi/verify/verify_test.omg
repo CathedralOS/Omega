@@ -22,6 +22,7 @@ use {psi_semantics_access_lifecycles}/access_lifecycles.omg;
 use {access_referent}/access_referent.omg as referent_semantics;
 use {psi_proof_evidence}/proof_evidence.omg;
 use {psi_proofs_evidence}/declarations.omg as proof_declarations;
+use {control_graph}/control_graph.omg;
 use refusals.omg;
 use aspects.omg;
 use verify.omg;
@@ -1446,4 +1447,76 @@ public machine test_machine_access_semantics_and_proof_twins(
         @empty_children[0u64..0u64],
         3u64
     )) == |refusals|::REFUSAL_PROOF_NODE);
+}
+
+// The last jump targets a block outside a single u64 reachability mask.
+// Use a real publication so the verifier receives the wire reader's rows.
+public machine test_wide_machine_graph_uses_the_complete_block_table(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    let original: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19, 23, true);
+    require_true(original.ok);
+    buffers.publish_input.blocks.rows[64] = buffers.publish_input.blocks.rows[0];
+    buffers.publish_input.blocks.rows[64].id = 65;
+    buffers.publish_input.blocks.rows[64].exit = |scalar_body|::ScalarExit::Return { edge: 65, value: 3 };
+    chain(@mutable buffers.publish_input.blocks.rows[..], 0);
+    buffers.publish_input.blocks.count = 65;
+    buffers.publish_input.machines[0].block_count = 65;
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.artifact_bytes[..]
+    );
+    let len: u64 = published.written;
+    require_true(published.ok && len > 0 && len <= buffers.artifact_bytes.length);
+    let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    let verified: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(@buffers.artifact_bytes[..len], @policy, @mutable buffers.workspace);
+    require_true(
+        match verified {
+            |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+                summary.machine_count == 1 && summary.verified_block_count == 65 && summary.verified_operation_count == 3,
+            _ -> false
+        }
+    );
+
+    mutable body: |scalar_body|::ScalarBodyResult = buffers.workspace.inspection.summary.machines[0].body;
+    body.entry_block = 66;
+    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_MISSING_ENTRY);
+    body.entry_block = 1;
+    buffers.publish_input.blocks.rows[64].id = 64;
+    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_DUPLICATE_BLOCK);
+    buffers.publish_input.blocks.rows[64].id = 65;
+    buffers.publish_input.blocks.rows[63].exit = jump(64, 66);
+    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_UNKNOWN_TARGET);
+    buffers.publish_input.blocks.rows[63].exit = jump(64, 1);
+    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_UNREACHABLE_BLOCK);
+
+    machine jump(
+        edge: u64,
+        target: u64
+    ) -> |scalar_body|::ScalarExit {
+        |scalar_body|::ScalarExit::Jump {
+            successor: |scalar_body|::ScalarSuccessor { edge: edge, target: target, .. }
+        }
+    }
+
+    machine chain(
+        blocks: @mutable [|scalar_body|::ScalarBlock],
+        i: u64
+    )
+        requires i <= 64 &&
+        blocks.length >= 65
+        terminates by 64 - i
+    {
+        transition i < 64 {
+            false -> {},
+            true -> {
+                blocks[i] = |scalar_body|::ScalarBlock { id: i + 1, exit: jump(i + 1, i + 2), .. };
+                chain(blocks, i + 1)
+            }
+        }
+    }
 }
