@@ -61,12 +61,18 @@ impl<'request> SideTableAuthoredRequests<'request> {
         let mut row_keys = Vec::with_capacity(requests.len());
         let mut rows = Vec::with_capacity(requests.len());
         for (request_key, request) in requests {
+            let rejoined_span = sources
+                .get(request.source_span.source_id)
+                .and_then(|original| sources.rejoined_source_id(original))
+                .map_or(request.source_span, |source| {
+                    source_text::SourceSpan::new(source, request.source_span.span)
+                });
             let author = resolve_build_author_in_syntax(
                 syntax,
                 dense_index,
                 resolved,
                 sources,
-                request.source_span,
+                rejoined_span,
             )
             .ok_or_else(|| {
                 refusal(

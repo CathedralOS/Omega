@@ -491,9 +491,12 @@ impl<'a> ProductStage<'a> {
                 .unsafe_services
                 .iter()
                 .all(|(_, atom)| atom.is_none());
-        (!requires_entry || module.entry.is_some())
-            && provider_work_ready
-            && cross_package_unsafe_clear
+        let entry_contracts_ready = !requires_entry
+            || (module.entry.is_some()
+                && targets
+                    .iter()
+                    .all(|target| module.program_entry_contract(target).is_ok()));
+        entry_contracts_ready && provider_work_ready && cross_package_unsafe_clear
     }
 
     pub(super) fn published_side_table_program(

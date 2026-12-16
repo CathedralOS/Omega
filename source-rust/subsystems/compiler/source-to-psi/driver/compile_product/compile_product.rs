@@ -500,6 +500,31 @@ pub fn compile_product_via_side_tables(
         );
     }
 
+    let entry_specialization = entry_specialization.or_else(|| {
+        let entry_symbol = prepared_product
+            .root_bindings
+            .first()
+            .map(|binding| binding.implementation_symbol)?;
+        let entry_slot = typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                if typed.resolved.item_symbol(&typed.dense_index, handle) == Some(entry_symbol) {
+                    typed.dense_index.item_slot(handle)
+                } else {
+                    None
+                }
+            })?;
+        prepared_side_table
+            .specs
+            .iter()
+            .enumerate()
+            .find(|(_, spec)| !spec.is_nested && spec.declaration_index == entry_slot)
+            .map(|(slot_index, _)| prepared_source::side_table::SpecId::from_zero_based(slot_index))
+    });
+
     let elaboration = timings.record_result(stages::LOWER, || {
         prepared_typed_trees_to_lowered_program::lower_from_side_tables(
             prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -513,8 +538,8 @@ pub fn compile_product_via_side_tables(
         )
         .map_err(|refusal| {
             vec![Diagnostic::error(format!(
-                "side-table lowering refused ({:?})",
-                refusal.reason
+                "side-table lowering refused ({:?} at {:?}: {})",
+                refusal.reason, refusal.site, refusal.detail
             ))]
         })
     })?;
