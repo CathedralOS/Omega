@@ -74,8 +74,15 @@ public data ExpectedPredicateSpec [copy] {
 }
 
 public data ExpectedRangeSpec [copy] {
+    machine_id: u64;
+    obligation_id: u64;
     owner_id: u64;
     range_hash: u64;
+}
+
+public data SealedOperationCoord [copy] {
+    machine_id: u64;
+    obligation_id: u64;
 }
 
 public data BoundaryCallOpSpec [copy] {
@@ -303,8 +310,95 @@ public machine validate_subjects_and_observations(
     }
 }
 
+machine sealed_coord_eq(
+    a: SealedOperationCoord,
+    b: SealedOperationCoord
+) -> bool {
+    a.machine_id == b.machine_id && a.obligation_id == b.obligation_id
+}
+
+machine sealed_coord_lt(
+    a: SealedOperationCoord,
+    b: SealedOperationCoord
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.obligation_id < b.obligation_id)
+}
+
+machine contains_sealed_coord_sorted(
+    sorted: @[SealedOperationCoord],
+    len: u64,
+    needle: SealedOperationCoord
+) -> bool
+    requires len <= sorted.length
+{
+    match len == 0u64 || needle.machine_id == 0u64 || needle.obligation_id == 0u64 {
+        true -> false,
+        false -> {
+            let first: SealedOperationCoord = sorted[0u64];
+            match sealed_coord_lt(needle, first) {
+                true -> false,
+                false ->
+                    match sealed_coord_eq(needle, first) {
+                        true -> true,
+                        false -> {
+                            let last_idx: u64 = len - 1u64;
+                            let last: SealedOperationCoord = sorted[last_idx];
+                            match sealed_coord_lt(last, needle) {
+                                true -> false,
+                                false ->
+                                    match sealed_coord_eq(needle, last) {
+                                        true -> true,
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> false,
+                                                false -> bsearch(sorted, len, needle, 1u64, last_idx)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine bsearch(
+        sorted: @[SealedOperationCoord],
+        len: u64,
+        needle: SealedOperationCoord,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires len <= sorted.length
+        requires lo <= hi
+        terminates by hi - lo
+    {
+        match lo >= hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < sorted.length {
+                    false -> false,
+                    true -> {
+                        let cur: SealedOperationCoord = sorted[mid];
+                        match sealed_coord_eq(cur, needle) {
+                            true -> true,
+                            false ->
+                                match sealed_coord_lt(cur, needle) {
+                                    true -> bsearch(sorted, len, needle, mid + 1u64, hi),
+                                    false -> bsearch(sorted, len, needle, lo, mid)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 with `scalar_applications::validate` pending-owner sorting/deduping & binary-search
 // verification for layout call conditions, array-extent literal conditions, and target scalar ranges.
+// Standalone semantic modules have no companion operation evidence seals (`#19807`), so every
+// expected target scalar range must still appear in `pending_raw` and `range_hashes`.
 public machine validate_pending_conditions_and_ranges(
     pending_raw: @[u64],
     scratch_pending: @mutable [u64],
@@ -314,7 +408,38 @@ public machine validate_pending_conditions_and_ranges(
     array_extents: @[ExpectedPredicateSpec],
     target_ranges: @[ExpectedRangeSpec]
 ) -> u32 {
-    match pending_raw.length > scratch_pending.length {
+    let no_seals: [SealedOperationCoord; 0] = [];
+    mutable no_seal_scratch: [SealedOperationCoord; 0];
+    validate_pending_conditions_and_ranges_with_seals(
+        pending_raw,
+        scratch_pending,
+        predicate_hashes,
+        range_hashes,
+        layout_calls,
+        array_extents,
+        target_ranges,
+        @no_seals[..],
+        @mutable no_seal_scratch[..]
+    )
+}
+
+// 1:1 with `scalar_applications::validate(analyses, sealed)` (`#19807`):
+// Stage 06 omits the coarse target range when an ordinary operation-safety proof
+// already discharged `(machine_id, obligation_id)` via a validated publication seal.
+// Non-zero `(machine_id, obligation_id)` matches in `sealed_coords` satisfy that
+// target-range check; unsealed or mismatched coordinates still fail closed.
+public machine validate_pending_conditions_and_ranges_with_seals(
+    pending_raw: @[u64],
+    scratch_pending: @mutable [u64],
+    predicate_hashes: @[u64],
+    range_hashes: @[u64],
+    layout_calls: @[ExpectedPredicateSpec],
+    array_extents: @[ExpectedPredicateSpec],
+    target_ranges: @[ExpectedRangeSpec],
+    sealed_coords: @[SealedOperationCoord],
+    scratch_sealed: @mutable [SealedOperationCoord]
+) -> u32 {
+    match pending_raw.length > scratch_pending.length || sealed_coords.length > scratch_sealed.length {
         true -> ERR_CAPACITY,
         false -> {
             let p_len: u64 = match pending_raw.length == 0u64 {
@@ -325,6 +450,14 @@ public machine validate_pending_conditions_and_ranges(
                     dedup_u64s(scratch_pending, pending_raw.length, 1u64, 1u64)
                 }
             };
+            let s_len: u64 = match sealed_coords.length == 0u64 {
+                true -> 0u64,
+                false -> {
+                    copy_sealed(sealed_coords, scratch_sealed, 0u64);
+                    sort_sealed(scratch_sealed, sealed_coords.length);
+                    dedup_sealed(scratch_sealed, sealed_coords.length, 1u64, 1u64)
+                }
+            };
             let lc_err: u32 = check_layout_calls(scratch_pending, p_len, predicate_hashes, layout_calls, 0u64);
             match lc_err != ERR_OK {
                 true -> lc_err,
@@ -332,7 +465,7 @@ public machine validate_pending_conditions_and_ranges(
                     let ae_err: u32 = check_array_extents(scratch_pending, p_len, predicate_hashes, array_extents, 0u64);
                     match ae_err != ERR_OK {
                         true -> ae_err,
-                        false -> check_target_ranges(scratch_pending, p_len, range_hashes, target_ranges, 0u64)
+                        false -> check_target_ranges(scratch_pending, p_len, range_hashes, target_ranges, scratch_sealed, s_len, 0u64)
                     }
                 }
             }
@@ -444,6 +577,111 @@ public machine validate_pending_conditions_and_ranges(
         }
     }
 
+    machine copy_sealed(
+        src: @[SealedOperationCoord],
+        dst: @mutable [SealedOperationCoord],
+        idx: u64
+    )
+        requires src.length <= dst.length
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {},
+            false -> {
+                dst[idx] = src[idx];
+                copy_sealed(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_sealed(
+        buf: @mutable [SealedOperationCoord],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {},
+            false -> outer_sealed(buf, len, 1u64)
+        }
+
+        machine outer_sealed(
+            buf: @mutable [SealedOperationCoord],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length
+            requires i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {},
+                false -> {
+                    let key: SealedOperationCoord = buf[i];
+                    shift_down_sealed(buf, key, i);
+                    outer_sealed(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_down_sealed(
+            buf: @mutable [SealedOperationCoord],
+            key: SealedOperationCoord,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: SealedOperationCoord = buf[j - 1u64];
+                    match sealed_coord_lt(key, prev) {
+                        true -> {
+                            buf[j] = prev;
+                            shift_down_sealed(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine dedup_sealed(
+        buf: @mutable [SealedOperationCoord],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length
+        requires len >= 1u64
+        requires read_idx <= len
+        requires write_idx >= 1u64
+        requires write_idx <= read_idx
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        match read_idx >= len {
+            true -> write_idx,
+            false -> {
+                let cur: SealedOperationCoord = buf[read_idx];
+                match sealed_coord_eq(cur, buf[write_idx - 1u64]) {
+                    true -> dedup_sealed(buf, len, read_idx + 1u64, write_idx),
+                    false -> {
+                        buf[write_idx] = cur;
+                        dedup_sealed(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
     // Early-exit match counter (stops immediately if >1 match is seen).
     machine has_unique_hash(
         hashes: @[u64],
@@ -537,9 +775,12 @@ public machine validate_pending_conditions_and_ranges(
         p_len: u64,
         ranges: @[u64],
         expected: @[ExpectedRangeSpec],
+        sealed: @[SealedOperationCoord],
+        s_len: u64,
         idx: u64
     ) -> u32
         requires p_len <= pending.length
+        requires s_len <= sealed.length
         requires idx <= expected.length
         terminates by expected.length - idx
     {
@@ -547,9 +788,14 @@ public machine validate_pending_conditions_and_ranges(
             true -> ERR_OK,
             false -> {
                 let r: ExpectedRangeSpec = expected[idx];
-                match !contains_u64_sorted(pending, p_len, r.owner_id) || !contains_hash(ranges, r.range_hash, 0u64) {
-                    true -> ERR_PENDING_TARGET_RANGE,
-                    false -> check_target_ranges(pending, p_len, ranges, expected, idx + 1u64)
+                let coord: SealedOperationCoord = SealedOperationCoord { machine_id: r.machine_id, obligation_id: r.obligation_id };
+                match contains_sealed_coord_sorted(sealed, s_len, coord) {
+                    true -> check_target_ranges(pending, p_len, ranges, expected, sealed, s_len, idx + 1u64),
+                    false ->
+                        match !contains_u64_sorted(pending, p_len, r.owner_id) || !contains_hash(ranges, r.range_hash, 0u64) {
+                            true -> ERR_PENDING_TARGET_RANGE,
+                            false -> check_target_ranges(pending, p_len, ranges, expected, sealed, s_len, idx + 1u64)
+                        }
                 }
             }
         }

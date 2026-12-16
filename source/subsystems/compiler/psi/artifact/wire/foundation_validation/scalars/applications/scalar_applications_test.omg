@@ -103,9 +103,9 @@ public machine test_pending_conditions_ranges_and_operator_demands()
     let ranges: [u64; 1] = [300u64];
     let lc: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 5u64, predicate_hash: 100u64 }];
     let ae: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 12u64, predicate_hash: 200u64 }];
-    let tr_ok: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 20u64, range_hash: 300u64 }];
-    let tr_missing_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 99u64, range_hash: 300u64 }];
-    let tr_below_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 1u64, range_hash: 300u64 }];
+    let tr_ok: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 20u64, range_hash: 300u64 }];
+    let tr_missing_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 99u64, range_hash: 300u64 }];
+    let tr_below_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 1u64, range_hash: 300u64 }];
     require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_OK);
     // Duplicate predicate fails layout call uniqueness check (count == 2 != 1).
     require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds_dup[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_PENDING_LAYOUT_CALL);
@@ -143,4 +143,157 @@ public machine test_pending_conditions_ranges_and_operator_demands()
     require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @no_demands[..]) == |sa|::ERR_OK);
     require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @demands_ok[..]) == |sa|::ERR_OK);
     require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @demands_bad[..]) == |sa|::ERR_OPERATOR_DEMAND);
+}
+
+public machine test_sealed_operation_proofs_for_target_ranges()
+    satisfies ScalarApplicationsTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `#19807` (`scalar_applications.rs::tests`): an omitted target
+    // scalar range is refused on a standalone semantic module, accepted when the
+    // exact `(machine_id, obligation_id)` pair is sealed, and refused for wrong
+    // machine, wrong obligation, zero coordinates, insufficient scratch, or an
+    // unsealed companion obligation.
+    let empty_u64: [u64; 0] = [];
+    mutable scratch_u64: [u64; 2];
+    let empty_preds: [|sa|::ExpectedPredicateSpec; 0] = [];
+    let caller_id: u64 = 2u64;
+    let evaluator_id: u64 = 1u64;
+    let omitted_range: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: caller_id, obligation_id: 1u64, owner_id: 77u64, range_hash: 901u64 }];
+    let no_seals: [|sa|::SealedOperationCoord; 0] = [];
+    mutable scratch_seals: [|sa|::SealedOperationCoord; 4];
+
+    // 1. Standalone unsealed semantic module still requires the pending target range.
+    require_true(|sa|::validate_pending_conditions_and_ranges(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @omitted_range[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @omitted_range[..],
+        @no_seals[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+
+    // 2. Unsorted + duplicate seals containing `(caller_id, 1)` discharge the omitted range.
+    let matching_seals: [|sa|::SealedOperationCoord; 4] = [
+        |sa|::SealedOperationCoord { machine_id: 5u64, obligation_id: 3u64 },
+        |sa|::SealedOperationCoord { machine_id: caller_id, obligation_id: 1u64 },
+        |sa|::SealedOperationCoord { machine_id: evaluator_id, obligation_id: 4u64 },
+        |sa|::SealedOperationCoord { machine_id: caller_id, obligation_id: 1u64 }
+    ];
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @omitted_range[..],
+        @matching_seals[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_OK);
+
+    // 3. Wrong machine (`evaluator_id`, 1) and wrong obligation (`caller_id`, 2) fail closed.
+    let wrong_machine: [|sa|::SealedOperationCoord; 1] = [|sa|::SealedOperationCoord { machine_id: evaluator_id, obligation_id: 1u64 }];
+    let wrong_obligation: [|sa|::SealedOperationCoord; 1] = [|sa|::SealedOperationCoord { machine_id: caller_id, obligation_id: 2u64 }];
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @omitted_range[..],
+        @wrong_machine[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @omitted_range[..],
+        @wrong_obligation[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+
+    // 4. Zero coordinates never match even if a malformed zero seal is supplied.
+    let zero_range: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 0u64, obligation_id: 1u64, owner_id: 77u64, range_hash: 901u64 }];
+    let zero_seal: [|sa|::SealedOperationCoord; 1] = [|sa|::SealedOperationCoord { machine_id: 0u64, obligation_id: 1u64 }];
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @zero_range[..],
+        @zero_seal[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+
+    // 5. Mixed sealed + unsealed ranges still require the unsealed range, and tiny scratch returns ERR_CAPACITY.
+    let two_ranges: [|sa|::ExpectedRangeSpec; 2] = [
+        |sa|::ExpectedRangeSpec {
+            machine_id: caller_id,
+            obligation_id: 1u64,
+            owner_id: 77u64,
+            range_hash: 901u64
+        },
+        |sa|::ExpectedRangeSpec {
+            machine_id: caller_id,
+            obligation_id: 2u64,
+            owner_id: 88u64,
+            range_hash: 902u64
+        }
+    ];
+    let pending_second: [u64; 1] = [88u64];
+    let ranges_second: [u64; 1] = [902u64];
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @two_ranges[..],
+        @matching_seals[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @pending_second[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @ranges_second[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @two_ranges[..],
+        @matching_seals[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_OK);
+    mutable tiny_seal_scratch: [|sa|::SealedOperationCoord; 1];
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @empty_u64[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @omitted_range[..],
+        @matching_seals[..],
+        @mutable tiny_seal_scratch[..]
+    ) == |sa|::ERR_CAPACITY);
 }
