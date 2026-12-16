@@ -73,8 +73,8 @@ public machine add_calling(
 }
 
 // The two saved targets share ProgramStorageEntry. Retain both sets of
-// signature references and publish the shared ABI once. Only this fixture
-// Only the shared storage record and policy body still come from this fixture.
+// signature references and publish the shared ABI once. The policy body
+// still comes from this fixture.
 public machine add_installed_calling(
     input: @mutable |canon|::CanonicalPublishInput
 ) -> bool {
@@ -86,8 +86,6 @@ public machine add_installed_calling(
         !same(@input.name_pool[..], left.first.requirement, right.first.requirement) || !same(@input.name_pool[..], left.first.application, right.first.application) ->
             false,
         _ -> {
-            input.interfaces.calling.abi_count = 1;
-            input.interfaces.calling.abis[0] = abi(left.first);
             let ordered: bool = left.second.id < right.second.id;
             let earlier: |keys|::Signature = match ordered {
                 true -> left.second,
@@ -97,7 +95,8 @@ public machine add_installed_calling(
                 true -> right.second,
                 false -> left.second
             };
-            transition !|canon|::append_physical_abi(input, earlier) || !|canon|::append_physical_abi(input, later) {
+            transition !right.first.checked_extent || !|canon|::append_entry_abi(input, left.first) || !|canon|::append_entry_abi(input, earlier)
+                    || !|canon|::append_entry_abi(input, later) {
                 true -> false,
                 false -> {
                     input.interfaces.calling.signature_count = 4;
@@ -120,17 +119,6 @@ machine same(
     right: |ssw|::ByteSpan
 ) -> bool {
     left.len != 0 && left.len == right.len && |ssw|::spans_equal_loop(pool, left.start, right.start, left.len)
-}
-
-machine abi(
-    key: |keys|::Signature
-) -> |policies|::Abi {
-    |policies|::Abi {
-        id: key.id,
-        requirement: key.requirement,
-        application: key.application,
-        ..
-    }
 }
 
 machine bind_policy(

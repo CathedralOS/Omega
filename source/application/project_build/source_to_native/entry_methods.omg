@@ -37,6 +37,7 @@ public data Method {
 }
 
 public data Entries {
+    checked_extent: bool;
     items: [Method; 2];
     count: u64;
 }
@@ -55,6 +56,7 @@ public machine collect(
     entries: @mutable Entries
 ) {
     entries.count = 0;
+    entries.checked_extent = false;
     let end: u64 = |text|::module_end(path, path.length);
     transition end > 0 && end < path.length && generation != 0 {
         false -> {},
@@ -81,6 +83,7 @@ public machine collect(
             match complete {
                 true -> {
                     entries.count = 2;
+                    entries.checked_extent = storage.generation == generation && surface.requirement_count == 1 && storage.surface.requirement_count == 1;
                 },
                 false -> {}
             }

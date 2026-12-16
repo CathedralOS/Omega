@@ -3,6 +3,8 @@
 // Imported parents stay explicit. These signatures alone never authorize an entry.
 use driver/source_batch/entry/entry_candidates.omg as candidates;
 use driver/source_batch/entry/entry_calling.omg as calling;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/declarations.omg as decl;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
@@ -470,10 +472,58 @@ machine type_record(
                 false -> false,
                 true -> {
                     |typing|::type_data_definition(@roots.tables, table, definition, owner, types);
-                    |typed|::is_ok(types)
+                    |typed|::is_ok(types) && arrival_layout(roots, definition, owner, table, types)
                 }
             }
         },
         _ -> false
+    }
+}
+
+// Both storage parameters consume this linear record by value. Check its
+// ordered runtime fields against the symbols typed on the selected page.
+machine arrival_layout(
+    roots: @|parser|::ParsedRootItems,
+    definition: |decl|::DataDefinition,
+    owner: u32,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    types: @|typed|::TypedSyntaxSideTable
+) -> bool {
+    let first: u64 = definition.members.start.arena_index as u64;
+    transition {
+        !definition.is_public || definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR -> false,
+        definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
+        definition.members.count != 2 || first == 0 || first >= roots.tables.data_member_count || first >= roots.tables.data_members.length -> false,
+        _ ->
+            field(table, types, owner, roots.tables.data_members[first - 1], first - 1, "base", |typed|::TYPE_ADDRESS) && field(
+                table,
+                types,
+                owner,
+                roots.tables.data_members[first],
+                first,
+                "length",
+                |typed|::TYPE_U64
+            )
+    }
+
+    machine field(
+        table: @|symbols|::ResolvedSyntaxSideTable,
+        types: @|typed|::TypedSyntaxSideTable,
+        owner: u32,
+        member: |decl|::DataMember,
+        index: u64,
+        name: @[u8],
+        expected: u32
+    ) -> bool {
+        let symbol: u64 = |symbols|::find_child_by_name_and_kind(table, owner, |symbols|::lookup_name_id(@table.names, name), |symbols|::KIND_FIELD) as u64;
+        transition {
+            symbol == 0 || symbol > types.sym_types.length || symbol > table.symbol_decl_index.length -> false,
+            table.symbol_decl_index[symbol - 1] as u64 != index || types.sym_types[symbol - 1] != expected -> false,
+            _ ->
+                match member {
+                    |decl|::DataMember::Field { value } -> !value.is_erased,
+                    _ -> false
+                }
+        }
     }
 }

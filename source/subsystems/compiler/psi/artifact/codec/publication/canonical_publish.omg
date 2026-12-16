@@ -217,7 +217,7 @@ public data PublishedStructuralField [copy] {
     name_start: u64;
     name_len: u64;
     relevance: u8;
-    // Zero means absent. Shared byte fields name the earlier byte view type.
+    // Zero means absent. Inline fields link to an earlier matching carrier.
     inline_carrier: u64;
     field_type: |sfield|::FieldType;
 }
@@ -2716,9 +2716,7 @@ machine intern_storage_type(
                 start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 bytes_equal(@input.name_pool[start..start + size], description, 0) -> {
                     let kind: bool = match element == 0 {
-                        true ->
-                            row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && row.primitive_scalar.tag == scalar.tag && row.primitive_scalar.sub_tag == scalar.sub_tag
-                                && row.primitive_scalar.width_bits == scalar.width_bits && row.primitive_scalar.contract_id == scalar.contract_id,
+                        true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && same_scalar_wire(row.primitive_scalar, scalar),
                         false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
                     };
                     transition kind && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
@@ -2775,26 +2773,131 @@ machine entry_scalar(
     }
 }
 
+// The storage parent checked these exact fields in its declaration page.
+// Reuse the same primitive carriers as the hosted physical entry.
+machine extent_record(
+    input: @mutable CanonicalPublishInput
+) -> u64 {
+    let first: u64 = input.structural_field_count;
+    let base: PublishedScalarSpec = PublishedScalarSpec { kind: SCALAR_KIND_ADDRESS, width: 64 };
+    let length: PublishedScalarSpec = PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 64 };
+    let address_id: u64 = intern_storage_type(input, "named(name(address))", scalar_spec_to_wire(base), 0, 0, 0);
+    let length_id: u64 = intern_storage_type(input, "named(name(u64))", scalar_spec_to_wire(length), 0, 0, 0);
+    let slot: u64 = input.structural_type_count;
+    transition {
+        address_id == 0 || length_id == 0 || slot >= input.structural_types.length -> 0,
+        first > input.structural_fields.length - 2 -> 0,
+        _ -> {
+            let record: @[u8] = "toolchain::Extent";
+            let base_name: @[u8] = "toolchain::Extent::base";
+            let length_name: @[u8] = "toolchain::Extent::length";
+            let owner: u64 = push_name_bytes(input, record);
+            let base_start: u64 = push_name_bytes(input, base_name);
+            let length_start: u64 = push_name_bytes(input, length_name);
+            transition owner < CANONICAL_MAX_NAMES && base_start < CANONICAL_MAX_NAMES && length_start < CANONICAL_MAX_NAMES {
+                false -> 0,
+                true -> {
+                    input.structural_fields[first] = PublishedStructuralField {
+                        id: first + 1,
+                        name_start: base_start,
+                        name_len: base_name.length,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        inline_carrier: address_id,
+                        field_type: field_type_scalar(base)
+                    };
+                    input.structural_fields[first + 1] = PublishedStructuralField {
+                        id: first + 2,
+                        name_start: length_start,
+                        name_len: length_name.length,
+                        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                        inline_carrier: length_id,
+                        field_type: field_type_scalar(length)
+                    };
+                    input.structural_types[slot] = PublishedStructuralTypeSpec {
+                        id: slot + 1,
+                        name_start: owner,
+                        name_len: record.length,
+                        multiplicity: |decl_tags|::MULTIPLICITY_LINEAR,
+                        owns_linear_claim: true,
+                        shape_tag: |stype|::TAG_RECORD_PACKED,
+                        first_field: first,
+                        field_count: 2,
+                        ..
+                    };
+                    input.structural_field_count = first + 2;
+                    input.structural_type_count = slot + 1;
+                    slot + 1
+                }
+            }
+        }
+    }
+}
+
+machine valid_scalar_carrier(
+    input: @CanonicalPublishInput,
+    owner: u64,
+    carrier: u64,
+    value: |places|::ScalarTypeWire
+) -> bool
+    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+{
+    transition {
+        carrier == 0 -> true,
+        carrier >= owner -> false,
+        _ -> {
+            let slot: u64 = find_structural_type_slot_top(input, carrier, 0);
+            transition slot < input.structural_type_count && slot < input.structural_types.length {
+                false -> false,
+                true -> {
+                    let row: PublishedStructuralTypeSpec = input.structural_types[slot];
+                    row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED && same_scalar_wire(
+                        row.primitive_scalar,
+                        value
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine same_scalar_wire(
+    left: |places|::ScalarTypeWire,
+    right: |places|::ScalarTypeWire
+) -> bool {
+    left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
+}
+
 // The calling catalog is ordered by signature ID. Publish a row only
 // after all its storage has been declared, including the result.
-public machine append_physical_abi(
+public machine append_entry_abi(
     input: @mutable CanonicalPublishInput,
     key: |entry_signatures|::Signature
 ) -> bool {
     let slot: u64 = input.interfaces.calling.abi_count;
     let first: u64 = input.interfaces.calling.parameter_count;
     let names: u64 = input.name_len;
+    let fields: u64 = input.structural_field_count;
     let types: u64 = input.structural_type_count;
     transition {
-        !key.physical || key.id == 0 || key.parameter_count > key.parameters.length || key.result_type.len == 0 -> false,
+        key.id == 0 || key.physical == key.checked_extent || key.parameter_count > key.parameters.length -> false,
+        key.physical != (key.result_type.len != 0) -> false,
+        key.checked_extent && (key.parameter_count != 2 || key.parameters[0].identity == key.parameters[1].identity) -> false,
         slot >= input.interfaces.calling.abis.length || first > input.interfaces.calling.parameters.length || key.parameter_count > input.interfaces.calling.parameters.length - first ->
             false,
         slot > 0 && input.interfaces.calling.abis[slot - 1].id >= key.id -> false,
         _ -> {
-            let result_type: u64 = entry_scalar(input, key.result_type);
-            transition result_type != 0 && arguments(input, key, first, 0) {
+            let result_type: u64 = match key.physical {
+                true -> entry_scalar(input, key.result_type),
+                false -> 0
+            };
+            let record: u64 = match key.checked_extent {
+                true -> extent_record(input),
+                false -> 0
+            };
+            transition (result_type != 0 || record != 0) && arguments(input, key, record, first, 0) {
                 false -> {
                     input.structural_type_count = types;
+                    input.structural_field_count = fields;
                     input.name_len = names;
                     false
                 },
@@ -2819,6 +2922,7 @@ public machine append_physical_abi(
     machine arguments(
         input: @mutable CanonicalPublishInput,
         key: |entry_signatures|::Signature,
+        record: u64,
         position: u64,
         ordinal: u64
     ) -> bool
@@ -2830,7 +2934,10 @@ public machine append_physical_abi(
             ordinal >= 4 || position >= input.interfaces.calling.parameters.length -> false,
             _ -> {
                 let parameter: |entry_signatures|::Parameter = key.parameters[ordinal];
-                let storage: u64 = entry_scalar(input, parameter.type_name);
+                let storage: u64 = match key.physical {
+                    true -> entry_scalar(input, parameter.type_name),
+                    false -> record
+                };
                 transition storage == 0 || parameter.identity == 0 {
                     true -> false,
                     false -> {
@@ -2839,7 +2946,7 @@ public machine append_physical_abi(
                             access: |decl_tags|::ACCESS_OWNED,
                             structural_type: storage
                         };
-                        arguments(input, key, position + 1, ordinal + 1)
+                        arguments(input, key, record, position + 1, ordinal + 1)
                     }
                 }
             }
@@ -3996,7 +4103,8 @@ machine build_identities(
                     false -> false,
                     _ -> {
                         let type_ok: bool = match f.field_type {
-                            |sfield|::FieldType::Scalar { value } -> f.inline_carrier == 0u64 && validate_boundary_scalar_type(value),
+                            |sfield|::FieldType::Scalar { value } ->
+                                valid_scalar_carrier(input, owner, f.inline_carrier, value) && validate_boundary_scalar_type(value),
                             |sfield|::FieldType::Structural { type_id } -> f.inline_carrier == 0u64 && valid_field_link(input, type_id, false, 0u64),
                             |sfield|::FieldType::ByteSequence { carrier } ->
                                 carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW && carrier.capacity == 0u64

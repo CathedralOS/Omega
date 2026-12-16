@@ -11,6 +11,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use publication/closed_module.omg as closed;
 
 public data Formals [copy] {
+    checked_extent: bool;
     count: u64;
     identities: [u64; 4];
     declared: [u8; 32];
@@ -22,6 +23,7 @@ public data Parameter [copy] {
 }
 
 public data Signature [copy] {
+    checked_extent: bool;
     physical: bool;
     parameter_count: u64;
     parameters: [Parameter; 4];
@@ -218,6 +220,7 @@ machine bind(
         |wire|::load_identity_values(surface, row.header.parameter_types.start, @mutable types[..formals.count], 0) != |wire|::OK -> false,
         _ -> {
             output.physical = physical;
+            output.checked_extent = !physical && formals.checked_extent;
             output.parameter_count = formals.count;
             match result_id > 0 && result_id <= names.length {
                 true -> {

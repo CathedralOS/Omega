@@ -280,7 +280,7 @@ machine find_block_text_offset(
         !workspace.dense_prefix -> scan(workspace, 0u64, block_count, target_block_id),
         target_block_id <= base -> MAX_TEXT_BYTES + 1u64,
         _ -> {
-            let slot: u64 = target_block_id - base - 1;
+            let slot: u64 = (target_block_id - 1) - base;
             transition slot < block_count && slot < workspace.block_offsets.length {
                 true -> workspace.block_offsets[slot],
                 false -> MAX_TEXT_BYTES + 1u64

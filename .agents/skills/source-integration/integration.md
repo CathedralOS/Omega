@@ -194,3 +194,81 @@ For a one-based local ID guarded by `id > start`, alpha.5 could prove
 `(id - 1) - start` but lost the lower bound in `id - start - 1`. Convert
 to the zero-based table index before subtracting the owner offset. Verify
 that removing the guard still refuses and keep exact arithmetic.
+
+For record parameters, check the field carriers as well as the record ID.
+Rust emits separate address and u64 declarations for the linear Extent.
+The image and initial storage parameters share the record and have distinct
+identities. An inline carrier must match the field's wire kind and width.
+
+When a cached rules check names a missing directory after a rebase,
+compare the directory list in `tools/xtask/src/rules/bootstrap_subset.rs`
+with the reported path. The constructor moved and was later retired,
+leaving two different obsolete paths in older binaries. Run
+`mbx xtask check-rules` from the updated worker to refresh the checker
+before investigating source files or restoring retired paths.
+
+## Avoid duplicate interpreter runs
+
+Read the test plan before starting another process. On alpha.5,
+`build --tests` schedules both Psi and native when available. Running
+`run --tests` on the same cases concurrently duplicated interpreter work
+on a four-core host. Prefer one `build --compare-tests` batch for the
+changed groups. If only one case exhausts its Psi work budget, keep the
+other results and rerun only that case with `run --tests --psi-work-budget`
+in a focused copy. Preserve the original test body and inputs, including
+both target emissions from the same retained artifact. Record the budget
+and each engine's outcome separately. An incomplete comparison stays
+incomplete until both observations can be compared.
+
+## Check focused builds after package moves
+
+Create focused copies from the revision being tested. Reapply only the
+test selection. After a directory rename, copying old manifests into the
+new tree can leave hundreds of invalid dependencies even when the files
+themselves landed in the right place. Before compiling, resolve each
+literal Source::Path location relative to its declaring build.omg and
+check that the destination exists. Restore affected manifests from the
+tested revision as a batch, then repeat the path check. This only checks
+paths. The compiler still checks package names and imports.
+
+Also compare each focused manifest's dependency declarations against
+the tested revision. A path check cannot see a missing declaration.
+For example, a copied syntax resolver omitted the new service-reaches
+dependency even though every remaining location existed. Keep all current
+dependencies when narrowing registrations, including dependencies of
+transitive packages. Remove any test-only tags along with their groups.
+
+If that current graph exceeds host memory, narrow a disposable copy by
+following the selected test imports through each package. Keep the exact
+test bodies, their helpers and every dependency used by those imports.
+Compare the remaining manifest edges with the resulting package list.
+Include named DependencyRegistration values and discard only unused ones.
+Two named dependencies (Psi and bignum) survived a filter that considered
+only discarded registration results. A narrower entry point alone still
+reached 14.9 GB. Preserve bundled services and grants, check the focused
+copy with the compiler, and report the reduced scope. After a compiler
+is killed, verify its recorded PID is gone before moving a stale
+.omega-occupant out of the disposable build directory.
+
+An explicit import list is only a starting point. Keep all declared
+edges between selected packages, even if a file never names the package.
+A field read can require direct authority for its defining package.
+Removing pattern_bindings from statements_and_transitions prevented
+transition_blocks.collect from reading BoundFieldDescriptor.binding.
+Compare the selected manifests with the current originals when a
+selection reports missing direct dependency authority. Restore the
+existing authority in the copy before diagnosing the compiler.
+
+## Check shared sizes and block offsets before an image build
+
+Use the installed contract count for supplier tables. When the thirteenth
+contract landed, three fixtures still allocated twelve slots. Check all
+callers of seed_entry_contracts as a batch.
+
+Check both dense block lookups (allocator and emitter) when a one-based
+ID fails exact subtraction. Use a small input with the same branch shape
+for each lookup, including the fallback arm after rejecting IDs at or
+below the base. Run `omega source analyze FILE --summary` on the original,
+the reordered subtraction, and a twin allowing equality. Alpha.5 rejected
+the original and the unsafe twin for both lookups. Both reordered versions
+passed. Preserve the strict guard and the sparse lookup path.
