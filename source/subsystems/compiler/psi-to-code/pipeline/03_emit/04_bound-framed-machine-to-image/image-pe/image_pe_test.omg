@@ -860,3 +860,132 @@ public machine test_image_pe_fail_closed_unwind_and_exports()
     require_true(|ur|::decode_arm64_codes(@ok_save_reg[..], 0u64).ok);
     require_true(!|ur|::decode_arm64_codes(@bad_save_reg[..], 0u64).ok);
 }
+
+public machine test_x64_chained_and_split_alloc_saved_register_offsets()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    // 1. Single-row split allocation: push RBX(3), alloc 32, save RSI(6) at [RSP+16], save XMM6(6) at [RSP+32], alloc 64.
+    //    After post-prologue RSP is lowered by 64, RtlVirtualUnwind sees:
+    //    - XMM6 saved at 64 + 32 = 96
+    //    - RSI saved at 64 + 16 = 80
+    //    - RBX pushed at 64 + 32 = 96 (wait: alloc 32 adds 32 -> frame=96 -> RBX at 96, total frame=104).
+    let split_steps: [|unw|::FrameProtocolStep; 5] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 1u32,
+            effect_kind: |unw|::EFFECT_PUSH_POP_REGISTER,
+            bytes_or_offset: 0u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 3u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 5u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 32u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 10u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 16u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 6u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 16u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 32u32,
+            reg_class: |unw|::REG_X86_XMM,
+            reg_num: 6u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 20u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 64u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    mutable xdata: [u8; 64];
+    let emitted: |unw|::UnwindEmitResult = |unw|::x64_append_unwind_info(@split_steps[..], 0u32, 20u32, false, 0u32, 0u32, 0u32, @mutable xdata[..], 0u64);
+    require_true(emitted.ok);
+
+    mutable saved: [|ur|::X64SavedRegister; 8];
+    let dec: |ur|::X64DecodeResult = |ur|::decode_x64_unwind_info_into(@xdata[..], 0u64, @mutable saved[..]);
+    require_true(dec.ok && dec.frame_bytes == 104u64 && dec.saved_count == 3u64);
+    // Reversed unwind order: XMM6 (offset 64+32=96), RSI (offset 64+16=80), RBX (offset 64+32=96).
+    require_true(saved[0u64].is_xmm && saved[0u64].reg_num == 6u8 && saved[0u64].offset == 96u64);
+    require_true(!saved[1u64].is_xmm && saved[1u64].reg_num == 6u8 && saved[1u64].offset == 80u64);
+    require_true(!saved[2u64].is_xmm && saved[2u64].reg_num == 3u8 && saved[2u64].offset == 96u64);
+
+    // 2. Chained rows (#19272): parent row pushes RBX (offset 0, frame 8); child row allocates 48 and saves RDI(7) at +16.
+    let parent_steps: [|unw|::FrameProtocolStep; 1] = [split_steps[0u64]];
+    let child_steps: [|unw|::FrameProtocolStep; 2] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 260u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 48u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 266u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 16u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 7u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    mutable parent_xdata: [u8; 32];
+    mutable child_xdata: [u8; 64];
+    require_true(|unw|::x64_append_unwind_info(@parent_steps[..], 0u32, 1u32, false, 0u32, 0u32, 0u32, @mutable parent_xdata[..], 0u64).ok);
+    require_true(|unw|::x64_append_unwind_info(@child_steps[..], 256u32, 266u32, true, 4096u32, 4352u32, 8192u32, @mutable child_xdata[..], 0u64).ok);
+
+    mutable merged_saved: [|ur|::X64SavedRegister; 8];
+    mutable child_saved: [|ur|::X64SavedRegister; 4];
+    let p_dec: |ur|::X64DecodeResult = |ur|::decode_x64_unwind_info_into(@parent_xdata[..], 0u64, @mutable merged_saved[..]);
+    let c_dec: |ur|::X64DecodeResult = |ur|::decode_x64_unwind_info_into(@child_xdata[..], 0u64, @mutable child_saved[..]);
+    require_true(p_dec.ok && p_dec.frame_bytes == 8u64 && p_dec.saved_count == 1u64 && merged_saved[0u64].offset == 0u64);
+    require_true(c_dec.ok && c_dec.has_parent && c_dec.frame_bytes == 48u64 && c_dec.saved_count == 1u64 && child_saved[0u64].offset == 16u64);
+
+    let merged: |ur|::X64ChainMergeResult = |ur|::merge_x64_chained_row(
+        p_dec.frame_bytes,
+        @mutable merged_saved[..],
+        p_dec.saved_count,
+        c_dec.frame_bytes,
+        @child_saved[..],
+        c_dec.saved_count
+    );
+    require_true(merged.ok && merged.frame_bytes == 56u64 && merged.saved_count == 2u64);
+    // Parent RBX offset shifted by child's 48 bytes -> 48; child RDI stays at 16!
+    require_true(!merged_saved[0u64].is_xmm && merged_saved[0u64].reg_num == 3u8 && merged_saved[0u64].offset == 48u64);
+    require_true(!merged_saved[1u64].is_xmm && merged_saved[1u64].reg_num == 7u8 && merged_saved[1u64].offset == 16u64);
+
+    // 3. Fail-closed on frame overflow or undersized saved_out buffer.
+    let ovf_merge: |ur|::X64ChainMergeResult = |ur|::merge_x64_chained_row(
+        18446744073709551610u64,
+        @mutable merged_saved[..],
+        1u64,
+        16u64,
+        @child_saved[..],
+        1u64
+    );
+    require_true(!ovf_merge.ok);
+    mutable tiny_saved: [|ur|::X64SavedRegister; 1];
+    require_true(!|ur|::decode_x64_unwind_info_into(@xdata[..], 0u64, @mutable tiny_saved[..]).ok);
+}
