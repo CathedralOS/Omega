@@ -3664,3 +3664,33 @@ public machine test_invokes_resolves_the_formal_before_a_same_named_service()
     require_ok(|envelope|::parse_and_resolve_text(shadowed, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
     require_ok(|envelope|::parse_and_resolve_text("machine f() invokes Missing {}", @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
 }
+
+public machine test_boundary_parent_symbols_are_direct_and_distinct()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "boundary trait Leaf: Middle + Ordinary + Middle {} boundary trait Middle: Base {} trait Ordinary {} boundary trait Base {} machine visit() reaches Leaf invokes Leaf {}";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let leaf: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Leaf", |envelope|::STAGE02_NS_TYPE);
+    let middle: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Middle", |envelope|::STAGE02_NS_TYPE);
+    let base: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Base", |envelope|::STAGE02_NS_TYPE);
+    require_ok(leaf != 0 && middle != 0 && base != 0 && workspace.resolved.boundary_parent_count == 2);
+    require_ok(workspace.resolved.boundary_parents[0].child == leaf && workspace.resolved.boundary_parents[0].parent == middle);
+    require_ok(workspace.resolved.boundary_parents[1].child == middle && workspace.resolved.boundary_parents[1].parent == base);
+
+    let ordinary: @[u8] = "trait Ordinary<T> {} boundary trait Device: Ordinary<u64> {}";
+    require_ok(|envelope|::parse_and_resolve_text(ordinary, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(workspace.resolved.boundary_parent_count == 0);
+    let missing: @[u8] = "boundary trait Device: Missing {}";
+    require_ok(|envelope|::parse_and_resolve_text(missing, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+    let applied: @[u8] = "boundary trait Generic<T> {} boundary trait Device: Generic<u64> {}";
+    require_ok(|envelope|::parse_and_resolve_text(applied, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let device: u64 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Device", |envelope|::STAGE02_NS_TYPE) as u64;
+    require_ok(workspace.resolved.boundary_parent_count == 0 && device > 0 && device <= workspace.resolved.has_applied_boundary_parent.length
+        && workspace.resolved.has_applied_boundary_parent[device - 1]);
+    let plain: @[u8] = "boundary trait Base {} boundary trait Device: Base {}";
+    require_ok(|envelope|::parse_and_resolve_text(plain, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(workspace.resolved.boundary_parent_count == 1 && device > 0 && device <= workspace.resolved.has_applied_boundary_parent.length
+        && !workspace.resolved.has_applied_boundary_parent[device - 1]);
+}

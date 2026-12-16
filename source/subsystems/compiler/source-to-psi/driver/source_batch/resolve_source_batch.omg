@@ -225,7 +225,14 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_mathematical_definition(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Constant { declaration } ->
                     |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
-                |parser|::Root::Trait { declaration } -> resolve_requirements(source, roots, members, declaration, sym, 0, resolved),
+                |parser|::Root::Trait { declaration } -> {
+                    match declaration.is_boundary && declaration.parents.count > 0 {
+                        true ->
+                            |stage02_resolve|::resolve_boundary_parents(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
+                        false -> {}
+                    };
+                    resolve_requirements(source, roots, members, declaration, sym, 0, resolved)
+                },
                 |parser|::Root::Conformance { declaration } ->
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
