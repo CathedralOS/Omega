@@ -2,23 +2,33 @@
 
 machine main() reaches MachineControl crashes? Trap {
     mutable saved: u64 = 0;
-    asm clobbers rax, rflags, r10, r15 {
-        mov eax, 1;
-        sub eax, 1;
-        pushfq saved;
-    }
-    asm clobbers r10, r15 {
-        popfq 0;
-        transition -> observed;
-
-        asm machine observed requires (saved & 64u64) == 64u64 {
-            nop
-        }
-    }
+    save_flags(@mutable saved);
+    restore_flags(saved);
     transition (saved & 64u64) == 64u64 {
         true -> done(),
         false -> bad()
     }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
+}
+
+asm machine save_flags(saved: @mutable u64)
+    ensures ($saved & 64u64) == 64u64
+{
+    mov eax, 1;
+    sub eax, 1;
+    pushfq $saved;
+    ret;
+}
+
+asm machine restore_flags(saved: u64)
+    requires (saved & 64u64) == 64u64
+    reaches MachineControl
+{
+    popfq 0;
+    transition -> observed;
+
+    asm machine observed requires (saved & 64u64) == 64u64 {
+        ret;
+    }
 }

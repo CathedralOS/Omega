@@ -8,9 +8,7 @@ X86Main satisfies SelectedMain {
     machine run() crashes? Trap {
         let source: u32 = 37;
         mutable loaded: u32 = 0;
-        asm {
-            mov loaded, source
-        }
+        x86_load(@write loaded, source);
         transition loaded == 37 {
             true -> done(),
             false -> bad()
@@ -24,9 +22,7 @@ ArmMain satisfies SelectedMain {
     machine run() crashes? Trap {
         let source: u32 = 37;
         mutable loaded: u32 = 0;
-        asm {
-            ldr loaded, source
-        }
+        arm_load(@write loaded, source);
         transition loaded == 37 {
             true -> done(),
             false -> bad()
@@ -39,3 +35,14 @@ machine main() crashes? Trap {
     SelectedMain::run();
 }
 
+asm machine x86_load(loaded: @write u32, source: u32)
+{
+    mov $loaded, source;
+    ret;
+}
+
+asm machine arm_load(loaded: @write u32, source: u32)
+{
+    ldr $loaded, source;
+    ret;
+}

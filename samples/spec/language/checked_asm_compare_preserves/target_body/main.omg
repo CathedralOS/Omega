@@ -30,24 +30,7 @@ X86Compare satisfies SelectedCompare {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(17u64);
-        mutable output: u32 = 0;
-        asm clobbers rax, rflags {
-            mov eax, seed;
-            cmp eax, eax;
-            jz equal;
-            transition -> different;
-            asm machine different requires false {
-                mov output, 1;
-                jmp done;
-            }
-            asm machine equal requires eax == 37 {
-                mov output, eax;
-                transition -> done;
-            }
-            asm machine done requires output == 37 ensures output == 37 {
-                nop
-            }
-        }
+        let output: u32 = x86_compare(seed);
         output
     }
 }
@@ -57,24 +40,7 @@ ArmCompare satisfies SelectedCompare {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(29u64);
-        mutable output: u32 = 0;
-        asm clobbers x0, nzcv {
-            mov w0, seed;
-            cmp w0, w0;
-            b.eq equal;
-            transition -> different;
-            asm machine different requires false {
-                mov output, 1;
-                b done;
-            }
-            asm machine equal requires w0 == 37 {
-                mov output, w0;
-                transition -> done;
-            }
-            asm machine done requires output == 37 ensures output == 37 {
-                nop
-            }
-        }
+        let output: u32 = arm_compare(seed);
         output
     }
 }
@@ -93,4 +59,44 @@ machine x86_entry() crashes? Trap {
 machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
+}
+
+asm machine x86_compare(seed: u32) -> u32
+    requires seed == 37
+    ensures result == 37
+{
+    mov eax, seed;
+    cmp eax, eax;
+    jz equal;
+    transition -> different;
+    asm machine different requires false {
+        mov eax, 1;
+        jmp done;
+    }
+    asm machine equal requires eax == 37 {
+        transition -> done;
+    }
+    asm machine done requires eax == 37 ensures eax == 37 {
+        ret;
+    }
+}
+
+asm machine arm_compare(seed: u32) -> u32
+    requires seed == 37
+    ensures result == 37
+{
+    mov w0, seed;
+    cmp w0, w0;
+    b.eq equal;
+    transition -> different;
+    asm machine different requires false {
+        mov w0, 1;
+        b done;
+    }
+    asm machine equal requires w0 == 37 {
+        transition -> done;
+    }
+    asm machine done requires w0 == 37 ensures w0 == 37 {
+        ret;
+    }
 }

@@ -31,11 +31,7 @@ X86Ordered satisfies SelectedOrdered {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires input == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(17u64);
-        asm requires input == 37 ensures input == 37 clobbers none {
-            lfence;
-            sfence;
-            mfence
-        }
+        x86_fence(input);
         input
     }
 }
@@ -45,11 +41,7 @@ ArmOrdered satisfies SelectedOrdered {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires input == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(29u64);
-        asm requires input == 37 ensures input == 37 clobbers none {
-            dmb ld;
-            dmb st;
-            dmb sy
-        }
+        arm_fence(input);
         input
     }
 }
@@ -70,4 +62,24 @@ machine x86_entry() crashes? Trap {
 machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
+}
+
+asm machine x86_fence(input: u32)
+    requires input == 37
+    ensures input == 37
+{
+    lfence;
+    sfence;
+    mfence;
+    ret;
+}
+
+asm machine arm_fence(input: u32)
+    requires input == 37
+    ensures input == 37
+{
+    dmb ld;
+    dmb st;
+    dmb sy;
+    ret;
 }

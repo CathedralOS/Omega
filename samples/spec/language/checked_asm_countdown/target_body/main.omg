@@ -6,39 +6,14 @@ boundary trait Countdown {
 
 X86Countdown satisfies Countdown {
     machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
-        mutable output: u32 = 99;
-        asm clobbers rax, rflags {
-            mov eax, seed;
-            jmp loop;
-            asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
-                sub eax, 1;
-                jnz loop;
-                transition -> done;
-            }
-            asm machine done requires eax == 0 ensures output == 0 {
-                mov output, eax
-            }
-        }
+        let output: u32 = x86_count_down(seed);
         output
     }
 }
 
 ArmCountdown satisfies Countdown {
     machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
-        mutable output: u32 = 99;
-        asm clobbers x0, x1, nzcv {
-            mov w0, seed;
-            b loop;
-            asm machine loop requires w0 > 0 terminates by w0 -> |nat|::Nat::Descending {
-                subs w1, w0, 1;
-                mov w0, w1;
-                b.ne loop;
-                transition -> done;
-            }
-            asm machine done requires w0 == 0 ensures output == 0 {
-                mov output, w0
-            }
-        }
+        let output: u32 = arm_count_down(seed);
         output
     }
 }
@@ -75,3 +50,36 @@ machine journey(expected_tag: u32) crashes? Trap {
 
 machine x86_entry() crashes? Trap { journey(17); }
 machine arm_entry() crashes? Trap { journey(29); }
+
+asm machine x86_count_down(seed: u32) -> u32
+    requires seed == 2
+    ensures result == 0
+{
+    mov eax, seed;
+    jmp loop;
+    asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
+        sub eax, 1;
+        jnz loop;
+        transition -> done;
+    }
+    asm machine done requires eax == 0 ensures eax == 0 {
+        ret;
+    }
+}
+
+asm machine arm_count_down(seed: u32) -> u32
+    requires seed == 2
+    ensures result == 0
+{
+    mov w0, seed;
+    b loop;
+    asm machine loop requires w0 > 0 terminates by w0 -> |nat|::Nat::Descending {
+        subs w1, w0, 1;
+        mov w0, w1;
+        b.ne loop;
+        transition -> done;
+    }
+    asm machine done requires w0 == 0 ensures w0 == 0 {
+        ret;
+    }
+}

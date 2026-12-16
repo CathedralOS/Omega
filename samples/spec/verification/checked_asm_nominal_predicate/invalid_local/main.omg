@@ -12,12 +12,16 @@ machine main() crashes? Trap {
     let selected: Counted = snapshot(cursor, 9);
     let ignored: u64 = reset(@mutable cursor);
     mutable output: u64 = 99;
-    asm clobbers none {
-        mov output, selected.length;
-        transition -> done;
-        asm machine done requires output == 9 ensures output == selected.length && output == 7 {
-            nop
-        }
-    }
+    read_length(@mutable output, selected);
     transition output == 7 && cursor == 0 { true -> finished(), false -> failed() }
+}
+
+asm machine read_length(output: @mutable u64, selected: Counted)
+    ensures $output == 7
+{
+    mov $output, selected.length;
+    transition -> done;
+    asm machine done requires $output == 9 ensures $output == selected.length && $output == 7 {
+        ret;
+    }
 }

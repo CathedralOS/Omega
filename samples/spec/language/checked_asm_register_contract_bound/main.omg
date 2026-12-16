@@ -1,4 +1,4 @@
-// A checked asm block (or target-scoped checked assembly helper) with explicit register operand bindings and contract (result <= 96u64) establishes the post-assembly bound, discharging exact subtraction 96u64 - result.
+// A checked assembly machine with a result contract (result <= 96u64) establishes the post-assembly bound, discharging exact subtraction 96u64 - result.
 // Expected exit: 0.
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
@@ -30,14 +30,7 @@ X86ReadAsm satisfies SelectedReadAsm {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result <= 96u64
     {
         SelectedBodyCheck::require_tag(17u64);
-        mutable val: u32 = 0;
-        asm {
-            mov eax, 36;
-            jmp done;
-            asm machine done requires eax <= 96 {
-                mov val, eax
-            }
-        }
+        let val: u32 = bounded_value();
         val as u64
     }
 }
@@ -69,4 +62,14 @@ machine x86_entry() crashes? Trap {
 machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
+}
+
+asm machine bounded_value() -> u32
+    ensures result <= 96
+{
+    mov eax, 36;
+        jmp done;
+    asm machine done requires eax <= 96 {
+        ret;
+    }
 }

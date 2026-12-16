@@ -38,13 +38,7 @@ X86MoveSelected satisfies SelectedMoveSelected {
     {
         SelectedBodyCheck::require_tag(17u64);
         mutable output: u64 = 99;
-        asm clobbers none {
-            mov output, selected.length;
-            transition -> done;
-            asm machine done requires output == 9 ensures output == selected.length && output == 7 {
-                nop
-            }
-        }
+        read_length(@mutable output, selected);
         output
     }
 }
@@ -55,13 +49,7 @@ ArmMoveSelected satisfies SelectedMoveSelected {
     {
         SelectedBodyCheck::require_tag(29u64);
         mutable output: u64 = 99;
-        asm clobbers none {
-            mov output, selected.length;
-            transition -> done;
-            asm machine done requires output == 9 ensures output == selected.length && output == 7 {
-                nop
-            }
-        }
+        read_length(@mutable output, selected);
         output
     }
 }
@@ -79,4 +67,14 @@ machine x86_entry() crashes? Trap {
 machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
+}
+
+asm machine read_length(output: @mutable u64, selected: Counted)
+    ensures $output == 7
+{
+    mov $output, selected.length;
+    transition -> done;
+    asm machine done requires $output == 9 ensures $output == selected.length && $output == 7 {
+        ret;
+    }
 }

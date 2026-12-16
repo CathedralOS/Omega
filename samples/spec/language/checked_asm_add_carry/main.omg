@@ -2,16 +2,20 @@
 // Adding one to the all-ones u32 establishes addition flags 85 under mask 2261; a structured snapshot carries that image to a label.
 machine main() crashes? Trap {
  mutable snapshot: u64 = 0;
- asm clobbers rax, rflags, r10, r15 {
-     mov eax, 4294967295;
-     add eax, 1;
-     pushfq snapshot;
-     jmp observed;
-     asm machine observed requires (snapshot & 2261u64) == 85u64 {
-         nop
-     }
- }
+ take_snapshot(@mutable snapshot);
  transition (snapshot & 2261u64) == 85u64 { true -> done(), false -> bad() }
  machine done() {}
  machine bad() crashes Trap { crash Trap; }
+}
+
+asm machine take_snapshot(snapshot: @mutable u64)
+    ensures ($snapshot & 2261u64) == 85u64
+{
+    mov eax, 4294967295;
+    add eax, 1;
+    pushfq $snapshot;
+    jmp observed;
+    asm machine observed requires ($snapshot & 2261u64) == 85u64 {
+        ret;
+    }
 }
