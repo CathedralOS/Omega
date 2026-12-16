@@ -44,6 +44,8 @@ public const INTEGER_BITWISE_NOT: u8 = 19;
 public const INTEGER_WIDEN: u8 = 20;
 public const SCALAR_CALL: u8 = 33;
 public const UNIT_CALL: u8 = 34;
+public const SELECT_MACHINE: u8 = 138;
+public const CALL_MACHINE: u8 = 139;
 const UNIT_RESULT: u8 = 255;
 
 public machine case_constructor(
@@ -135,6 +137,7 @@ public data ScalarType [copy] {
     tag: u8;
     width: u16;
     signed: bool;
+    contract_id: u64;
 }
 
 public data ScalarValue [copy] {
@@ -144,29 +147,38 @@ public data ScalarValue [copy] {
 
 public machine boolean_type(
 ) -> ScalarType {
-    ScalarType { tag: |places|::SCALAR_BOOLEAN, width: 0, signed: false }
+    ScalarType { tag: |places|::SCALAR_BOOLEAN, .. }
 }
 
 public machine unsigned_type(
     width: u16
 ) -> ScalarType {
-    ScalarType { tag: |places|::SCALAR_INTEGER, width: width, signed: false }
+    ScalarType { tag: |places|::SCALAR_INTEGER, width: width, .. }
 }
 
 public machine signed_type(
     width: u16
 ) -> ScalarType {
-    ScalarType { tag: |places|::SCALAR_INTEGER, width: width, signed: true }
+    ScalarType { tag: |places|::SCALAR_INTEGER, width: width, signed: true, .. }
 }
 
 public machine unknown_type(
 ) -> ScalarType {
-    ScalarType { tag: 0, width: 0, signed: false }
+    ScalarType { .. }
 }
 
 public machine unit_result_type(
 ) -> ScalarType {
-    ScalarType { tag: UNIT_RESULT, width: 0, signed: false }
+    ScalarType { tag: UNIT_RESULT, .. }
+}
+
+public machine callable_type(
+    contract: u64
+) -> ScalarType {
+    match contract == 0 {
+        true -> unknown_type(),
+        false -> ScalarType { tag: |places|::SCALAR_CALLABLE, contract_id: contract, .. }
+    }
 }
 
 public machine is_boolean(
@@ -187,7 +199,7 @@ public machine same_type(
     a: ScalarType,
     b: ScalarType
 ) -> bool {
-    a.tag != 0 && a.tag == b.tag && a.width == b.width && a.signed == b.signed
+    a.tag != 0 && a.tag == b.tag && a.width == b.width && a.signed == b.signed && a.contract_id == b.contract_id && (a.tag == |places|::SCALAR_CALLABLE) == (a.contract_id != 0)
 }
 
 machine admitted_type(
@@ -214,6 +226,8 @@ public data ScalarOperation [copy] {
     // Native inspection binds the verified receipt to its exact operation.
     // This digest is not encoded as part of the operation itself.
     proof_bundle_words: [u64; 4];
+    // SelectMachine names a descriptor here. CallMachine names the
+    // contract here and reads the callable SSA value from left.
     callee: u64;
     argument_count: u64;
     argument_start: u64;
@@ -457,8 +471,13 @@ public machine reset_blocks(
 public machine scalar_type_to_wire(
     scalar_type: ScalarType
 ) -> |places|::ScalarTypeWire {
-    transition is_boolean(scalar_type) {
-        true -> |places|::ScalarTypeWire {
+    transition {
+        scalar_type.tag == |places|::SCALAR_CALLABLE -> |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_CALLABLE,
+                contract_id: scalar_type.contract_id,
+                ..
+            },
+        is_boolean(scalar_type) -> |places|::ScalarTypeWire {
                 tag: |places|::SCALAR_BOOLEAN,
                 sub_tag: 0u8,
                 width_bits: 0u16,
@@ -579,49 +598,57 @@ machine write_operations(
     transition op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let op: ScalarOperation = rows[first_op + op_offset];
-            let prefix: |blocks|::WireCursor = |blocks|::encode_operation_prefix(
-                out,
-                offset,
-                |blocks|::OperationPrefix {
-                    operation_id: op.id,
-                    has_static_reach_binding: false,
-                    static_reach_binding: 0,
-                    has_required_contract: false,
-                    required_contract: 0,
-                    result_tag: match op.kind == UNIT_CALL {
-                        true -> |blocks|::TAG_OP_RESULT_UNIT,
-                        _ -> |blocks|::TAG_OP_RESULT_SCALAR
-                    }
-                }
-            );
-            let w2: |codec_bytes|::WriteResult = match {
-                prefix.code != |blocks|::OK || op.obligation != 0 || (op.kind != INTEGER_CONSTANT && op.constant_high != 0) ->
-                    |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                op.kind == UNIT_CALL ->
-                    |codec_bytes|::WriteResult {
-                        ok: op.result.id == 0 && same_type(op.result.scalar_type, unit_result_type()),
-                        next_pos: prefix.offset
-                    },
-                _ -> write_value_decl(out, prefix.offset, op.result)
-            };
-            let w3: |codec_bytes|::WriteResult = match w2.ok {
-                true -> |codec_bytes|::write_byte(out, w2.next_pos, op.kind),
-                _ -> w2
-            };
-            let w4: |codec_bytes|::WriteResult = match w3.ok {
-                true -> write_op_operands(arguments, out, w3.next_pos, op),
-                _ -> w3
-            };
-            let w5: |codec_bytes|::WriteResult = match w4.ok {
-                true -> |codec_bytes|::write_byte(out, w4.next_pos, 0u8),
-                _ -> w4
-            };
-            transition w5.ok {
-                true -> write_operations(rows, arguments, out, w5.next_pos, first_op, count, op_offset + 1u64),
-                _ -> w5
+            let written: |codec_bytes|::WriteResult = write_operation(arguments, out, offset, rows[first_op + op_offset]);
+            transition written.ok {
+                true -> write_operations(rows, arguments, out, written.next_pos, first_op, count, op_offset + 1u64),
+                _ -> written
             }
         }
+    }
+}
+
+public machine write_operation(
+    arguments: @[u64],
+    out: @mutable [u8],
+    offset: u64,
+    op: ScalarOperation
+) -> |codec_bytes|::WriteResult {
+    let unit: bool = op.kind == UNIT_CALL || (op.kind == CALL_MACHINE && op.result.id == 0);
+    let prefix: |blocks|::WireCursor = |blocks|::encode_operation_prefix(
+        out,
+        offset,
+        |blocks|::OperationPrefix {
+            operation_id: op.id,
+            has_static_reach_binding: false,
+            static_reach_binding: 0,
+            has_required_contract: false,
+            required_contract: 0,
+            result_tag: match unit {
+                true -> |blocks|::TAG_OP_RESULT_UNIT,
+                _ -> |blocks|::TAG_OP_RESULT_SCALAR
+            }
+        }
+    );
+    let w2: |codec_bytes|::WriteResult = match {
+        prefix.code != |blocks|::OK || op.obligation != 0 || (op.kind != INTEGER_CONSTANT && op.constant_high != 0) ->
+            |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        unit -> |codec_bytes|::WriteResult {
+                ok: op.result.id == 0 && same_type(op.result.scalar_type, unit_result_type()),
+                next_pos: prefix.offset
+            },
+        _ -> write_value_decl(out, prefix.offset, op.result)
+    };
+    let w3: |codec_bytes|::WriteResult = match w2.ok {
+        true -> |codec_bytes|::write_byte(out, w2.next_pos, op.kind),
+        _ -> w2
+    };
+    let w4: |codec_bytes|::WriteResult = match w3.ok {
+        true -> write_op_operands(arguments, out, w3.next_pos, op),
+        _ -> w3
+    };
+    match w4.ok {
+        true -> |codec_bytes|::write_byte(out, w4.next_pos, 0u8),
+        _ -> w4
     }
 }
 
@@ -690,6 +717,43 @@ public machine write_integer_constant(
     }
 }
 
+// Runtime scalar calls carry neither structural arguments nor proof
+// evidence. Their six lists differ from a direct call's continuation.
+machine write_callable_operands(
+    arguments: @[u64],
+    out: @mutable [u8],
+    offset: u64,
+    op: ScalarOperation
+) -> |codec_bytes|::WriteResult {
+    let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
+    let ty: ScalarType = op.result.scalar_type;
+    transition {
+        op.callee == 0 || op.constant != 0 || op.right != 0 -> fail,
+        op.kind == SELECT_MACHINE -> {
+            match op.left == 0 && op.argument_count == 0 && op.result.id != 0 && same_type(ty, callable_type(ty.contract_id)) {
+                true -> |codec_bytes|::write_u64(out, offset, op.callee),
+                false -> fail
+            }
+        },
+        op.kind != CALL_MACHINE || op.left == 0 -> fail,
+        op.result.id != 0 && !is_boolean(ty) && !fixed_integer(ty) -> fail,
+        _ -> {
+            let callee: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.left);
+            let actuals: |codec_bytes|::WriteResult = match callee.ok {
+                true -> write_target(out, callee.next_pos, arguments, op.callee, op.argument_start, op.argument_count),
+                false -> callee
+            };
+            // Erased scalars, erased proofs, structural arguments, claim
+            // transfers, obligation IDs and crash routes, in wire order.
+            mutable empty: [u8; 24];
+            transition actuals.ok {
+                true -> |codec_bytes|::write_bytes(out, actuals.next_pos, @empty[..]),
+                false -> actuals
+            }
+        }
+    }
+}
+
 machine write_op_operands(
     arguments: @[u64],
     out: @mutable [u8],
@@ -697,6 +761,7 @@ machine write_op_operands(
     op: ScalarOperation
 ) -> |codec_bytes|::WriteResult {
     transition {
+        op.kind == SELECT_MACHINE || op.kind == CALL_MACHINE -> write_callable_operands(arguments, out, offset, op),
         op.kind == INTEGER_CONSTANT -> write_integer_constant(out, offset, op),
         op.kind == BOOLEAN_CONSTANT && op.constant <= 1 && is_boolean(op.result.scalar_type) -> |codec_bytes|::write_byte(out, offset, op.constant as u8),
         leaf_arity(op.kind) == 1 && op.left != 0 -> |codec_bytes|::write_u64(out, offset, op.left),
@@ -808,7 +873,11 @@ machine write_arguments(
     transition arg_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, arguments[arg_start + arg_offset]);
+            let id: u64 = arguments[arg_start + arg_offset];
+            let w0: |codec_bytes|::WriteResult = match id != 0 {
+                true -> |codec_bytes|::write_u64(out, offset, id),
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            };
             transition w0.ok {
                 true -> write_arguments(arguments, out, w0.next_pos, arg_start, count, arg_offset + 1u64),
                 _ -> w0
