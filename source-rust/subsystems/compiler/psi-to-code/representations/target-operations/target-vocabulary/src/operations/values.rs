@@ -260,15 +260,6 @@ impl ReferenceRoot {
             Self::Alternatives(origins) => origins.clone(),
         }
     }
-
-    pub fn contains_place(&self, place: PlaceId) -> bool {
-        match self {
-            Self::Place(root) | Self::Ingress(root, _) => *root == place,
-            Self::Alternatives(origins) => origins
-                .iter()
-                .any(|origin| origin.base.root_place() == Some(place)),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -306,23 +306,6 @@ fn function_writes_units(
         .any(|unit| units.contains(unit))
 }
 
-pub fn body_writes_link_register(
-    environment: &ValidatedTargetRegisterEnvironment,
-    function: &post_allocation_machine::PostAllocationMachineFunction,
-) -> Result<bool, TargetFrameLayoutError> {
-    let policy = frame_unwind_policy(environment.target())
-        .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
-    let FrameContinuationCustody::LinkRegister { view, .. } = policy.continuation else {
-        return Ok(false);
-    };
-    let link = environment
-        .physical()
-        .model()
-        .view_named(view)
-        .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?;
-    Ok(function_writes_units(function, &link.units))
-}
-
 pub fn contains_call(function: &post_allocation_machine::PostAllocationMachineFunction) -> bool {
     function.instructions().any(|instruction| {
         matches!(

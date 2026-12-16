@@ -1120,15 +1120,6 @@ impl ProvedValueRanges {
     }
 }
 
-/// Extracts Stage-03-proved SSA `ValueRange` facts for one `TerminalMachine`.
-///
-/// Only immutable SSA entry parameters (from `requires` / `source_checked_requires`)
-/// and the scalar return value (from `ensures`) are populated. Mutable places and
-/// branch-local guards are never included.
-pub fn extract_machine_value_ranges(machine: &TerminalMachine) -> MachineValueRanges {
-    extract_machine_facts(machine, &mut Vec::new())
-}
-
 fn extract_machine_facts(
     machine: &TerminalMachine,
     orders: &mut Vec<ParameterOrder>,

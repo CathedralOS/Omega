@@ -94,15 +94,6 @@ impl CanonicalFloatRealization {
         }
     }
 
-    pub const fn control_obligation(self) -> Option<FloatControlObligation> {
-        match self {
-            Self::CatalogIntrinsic { controls, .. } | Self::CheckedMachine { controls, .. } => {
-                Some(controls)
-            }
-            Self::Unsupported { .. } => None,
-        }
-    }
-
     /// Human-readable summary naming the implementation kind, ISA requirement,
     /// and floating-point control state.
     pub fn report_summary(self) -> String {

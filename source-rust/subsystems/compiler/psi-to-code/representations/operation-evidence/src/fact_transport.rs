@@ -668,18 +668,6 @@ impl NativeFactTransportTable {
         &tail[..count]
     }
 
-    pub fn machine_entry_range_provenance(
-        &self,
-        machine: MachineId,
-    ) -> &[EntryContractRangeProvenance] {
-        let start = self
-            .entry_range_provenance
-            .partition_point(|row| row.machine < machine);
-        let tail = &self.entry_range_provenance[start..];
-        let count = tail.partition_point(|row| row.machine == machine);
-        &tail[..count]
-    }
-
     pub fn all_entry_range_provenance(&self) -> &[EntryContractRangeProvenance] {
         &self.entry_range_provenance
     }
@@ -754,15 +742,6 @@ impl NativeFactTransportTable {
             .binary_search_by_key(&(machine, carrier), |entry| (entry.machine, entry.carrier))
             .ok()?;
         self.carrier_origins_for_entry(&self.carrier_entries[entry_index])
-    }
-
-    pub fn machine_carrier_entries(&self, machine: MachineId) -> &[PhysicalCarrierEntry] {
-        let start = self
-            .carrier_entries
-            .partition_point(|entry| entry.machine < machine);
-        let tail = &self.carrier_entries[start..];
-        let count = tail.partition_point(|entry| entry.machine == machine);
-        &tail[..count]
     }
 
     pub fn all_carrier_entries(&self) -> &[PhysicalCarrierEntry] {
