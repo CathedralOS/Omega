@@ -154,6 +154,42 @@ public machine projection(
     }
 }
 
+public machine result_projection(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    machine_sym: u32,
+    bound: @mutable |ir|::FieldBound
+) -> bool
+    terminates by slot
+{
+    transition {
+        slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.result_owner.length || slot >= typed.member_fields.length ->
+            false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+            transition node {
+                |exprs|::ExpressionNode::Name { .. } -> machine_sym != 0 && resolved.result_owner[slot] == machine_sym && bound.depth > 0,
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let receiver: u64 = value.receiver.arena_index as u64;
+                    transition receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
+                            resolved,
+                            prepared,
+                            typed.member_fields[slot],
+                            bound
+                        ) {
+                        true -> result_projection(tables, resolved, typed, prepared, receiver - 1, machine_sym, bound),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 machine append(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,

@@ -1,6 +1,7 @@
 use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use lower/lower_syntax.omg as lowerer;
+use read/proofs/parameter_bounds.omg as pbounds;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {stage05_typing_types}/literals.omg;
@@ -1696,4 +1697,152 @@ public machine test_numeric_policy_propagation_and_removal_cast()
             }
         }
     }
+}
+
+public machine test_boolean_and_domain_membership_parameter_bounds()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let m_name: u32 = |rside|::intern_name(@mutable resolved.names, "check_fn");
+    let flag_name: u32 = |rside|::intern_name(@mutable resolved.names, "flag");
+    let x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let small_name: u32 = |rside|::intern_name(@mutable resolved.names, "Small");
+    let partial_name: u32 = |rside|::intern_name(@mutable resolved.names, "Partial");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, m_name, true, 0u32, 0u64, 1u64);
+    let flag_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, flag_name, false, 0u32, 0u64, 1u64);
+    let x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, x_name, false, 1u32, 0u64, 1u64);
+    let small_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, small_name, true, 0u32, 0u64, 1u64);
+    let partial_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, partial_name, true, 1u32, 0u64, 1u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    set_sym_type(@mutable typed, flag_sym, |tside|::TYPE_BOOL);
+    set_sym_type(@mutable typed, x_sym, |tside|::TYPE_U16);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    // Expr 0: flag (Name)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[0] = flag_sym;
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+
+    // Expr 1: false (const bool)
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: false };
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    prepared.expr_const[1] = |pside|::ConstValue { kind: |pside|::CONST_BOOL, bool_val: false, .. };
+
+    // Expr 2: flag == false
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(0u64),
+            right: make_handle(1u64),
+            ..
+        }
+    };
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+
+    // Expr 3: x (Name)
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[3] = x_sym;
+    typed.expr_types[3] = |tside|::TYPE_U16;
+
+    // Expr 4: x in Small
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Membership {
+        expression: |exprs|::TableMembershipExpression { value: make_handle(3u64), .. }
+    };
+    typed.expr_types[4] = |tside|::TYPE_BOOL;
+    typed.membership_domains[4] = small_sym;
+
+    // Expr 5: x in Partial (incomplete domain -> must stay residual!)
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Membership {
+        expression: |exprs|::TableMembershipExpression { value: make_handle(3u64), .. }
+    };
+    typed.expr_types[5] = |tside|::TYPE_BOOL;
+    typed.membership_domains[5] = partial_sym;
+    tables.expressions.count = 6u64;
+
+    mutable clauses: |machines|::ClausePage;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(2u64) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(4u64) };
+    clauses.facts[2] = |machines|::ProofFact::Expression { value: make_handle(5u64) };
+    clauses.fact_count = 3u32;
+    typed.fact_values[0] = make_handle(2u64);
+    typed.fact_values[1] = make_handle(4u64);
+    typed.fact_values[2] = make_handle(5u64);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    let flag_local: u32 = |lpir|::append_local(@mutable program, flag_sym, |tside|::TYPE_BOOL, true, false);
+    let x_local: u32 = |lpir|::append_local(@mutable program, x_sym, |tside|::TYPE_U16, true, false);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_BOOL,
+        ..
+    };
+    program.machine_count = 1u32;
+    require_ok(small_sym > 0u32 && (small_sym as u64) <= program.domain_bounds.length);
+    require_ok(partial_sym > 0u32 && (partial_sym as u64) <= program.domain_bounds.length);
+    program.domain_bounds[(small_sym - 1u32) as u64] = |lpir|::DomainBounds {
+        carrier: |tside|::TYPE_U16,
+        complete: true,
+        interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
+    };
+    program.domain_bounds[(partial_sym - 1u32) as u64] = |lpir|::DomainBounds {
+        carrier: |tside|::TYPE_U16,
+        complete: false,
+        interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
+    };
+
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0u64, 2u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(!program.residual_requires[0]);
+    require_ok(flag_local == 1u32 && x_local == 2u32);
+    let flag_ok: bool = match program.locals[0].entry_range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
+        _ -> false
+    };
+    let x_ok: bool = match program.locals[1].entry_range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 10i128,
+        _ -> false
+    };
+    require_ok(flag_ok && x_ok);
+
+    // Incomplete domain must fail closed by marking residual_requires.
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(2u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(program.residual_requires[0]);
 }
