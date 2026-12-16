@@ -13,6 +13,7 @@ test-support = ["symbol-resolved-trees/test-support"]
 [dependencies]
 source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
+syntax-trees = { path = "../../../representations/syntax-trees" }
 symbol-resolved-trees = { path = "../../../representations/symbol-resolved-trees" }
 typed-trees = { path = "../../../representations/typed-trees" }
 application-identity = { path = "../../../../psi/identities/applications" }
@@ -29,7 +30,6 @@ semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 symbols = { path = "../../../../foundation/declaration-identity" }
 
 [dev-dependencies]
-syntax-trees = { path = "../../../representations/syntax-trees" }
 source-parser = { path = "../../00_ingest/01_tokens-to-syntax-trees" }
 source-lexer = { path = "../../00_ingest/00_source-files-to-tokens" }
 tokens = { path = "../../../representations/tokens" }

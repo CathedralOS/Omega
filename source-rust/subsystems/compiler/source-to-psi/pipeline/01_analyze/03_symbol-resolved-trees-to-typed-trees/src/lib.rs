@@ -99,6 +99,8 @@ mod types {
 #[path = "lowerer/lowerer.rs"]
 mod lowerer;
 
+pub mod side_table;
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -176,3 +178,4 @@ pub use lowerer::lower_symbol_resolved_trees_owned;
 pub use lowerer::seeded_continuation::{
     ProjectedTypingBase, SeededTypingBase, lower_symbol_resolved_trees_to_seeded_base,
 };
+pub use side_table::{TypedSyntaxProgram, type_resolved_syntax, type_resolved_syntax_program};
