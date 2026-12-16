@@ -802,3 +802,264 @@ machine test_shifts_execute_all_directions_and_counts()
         }
     }
 }
+
+machine test_trapping_integer_executes_all_operations_and_traps()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let i64_max: u64 = 9223372036854775807u64;
+    let i64_min: u64 = 9223372036854775808u64;
+    let neg_1: u64 = u64_max;
+    let neg_2: u64 = 0u64 -% 2u64;
+    let neg_3: u64 = 0u64 -% 3u64;
+    let neg_128: u64 = 0u64 -% 128u64;
+    let neg_129: u64 = 0u64 -% 129u64;
+
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable op: |bound|::BoundInstructionEntry;
+    op.opcode = |selected|::SEL_OP_TRAPPING_INTEGER;
+    op.source_left_preg = 16;
+    op.source_right_preg = 17;
+    op.destination_preg = 17;
+
+    mutable code: [u8; 1024];
+
+    // 1. Add & Subtract (`i8`, `u8`, `i64`, `u64`).
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8);
+    let len_add_i8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_add_i8, 100u64, 27u64, 127u64);
+    check_traps(@code[..], len_add_i8, 127u64, 1u64);
+    check_traps(@code[..], len_add_i8, neg_128, neg_1);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_U8, |arithmetic|::SAT_U8);
+    let len_sub_u8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_sub_u8, 255u64, 255u64, 0u64);
+    check_traps(@code[..], len_sub_u8, 0u64, 1u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64);
+    let len_add_i64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_add_i64, i64_max, 0u64, i64_max);
+    check_traps(@code[..], len_add_i64, i64_max, 1u64);
+    check_traps(@code[..], len_add_i64, i64_min, neg_1);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64);
+    let len_sub_i64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_sub_i64, neg_1, i64_min, i64_max);
+    check_traps(@code[..], len_sub_i64, 0u64, i64_min);
+    check_traps(@code[..], len_sub_i64, i64_min, 1u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64);
+    let len_add_u64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_add_u64, u64_max - 1u64, 1u64, u64_max);
+    check_traps(@code[..], len_add_u64, u64_max, 1u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64);
+    let len_sub_u64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_sub_u64, 10u64, 3u64, 7u64);
+    check_traps(@code[..], len_sub_u64, 0u64, 1u64);
+
+    // 2. Multiply (`u32` high-bit-set product, `i64`, `u64`).
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_U32, |arithmetic|::SAT_U32);
+    let len_mul_u32: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_mul_u32, 65535u64, 65535u64, 4294836225u64);
+    check_traps(@code[..], len_mul_u32, 4294967295u64, 4294967295u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64);
+    let len_mul_i64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_mul_i64, i64_min, 1u64, i64_min);
+    check_ok(@code[..], len_mul_i64, i64_min, 0u64, 0u64);
+    check_traps(@code[..], len_mul_i64, i64_min, neg_1);
+    check_traps(@code[..], len_mul_i64, i64_max, 2u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64);
+    let len_mul_u64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_mul_u64, 4294967295u64, 4294967296u64, 18446744069414584320u64);
+    check_traps(@code[..], len_mul_u64, 4294967296u64, 4294967296u64);
+
+    // 3. Divide & Remainder (`i8` MIN/-1 traps for both div and rem, `u64` big dividend).
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8);
+    let len_div_i8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_div_i8, neg_128, 2u64, 0u64 -% 64u64);
+    check_traps(@code[..], len_div_i8, neg_128, neg_1);
+    check_traps(@code[..], len_div_i8, 5u64, 0u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_REMAINDER, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8);
+    let len_rem_i8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_rem_i8, 0u64 -% 7u64, 2u64, neg_1);
+    check_traps(@code[..], len_rem_i8, neg_128, neg_1);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64);
+    let len_div_u64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_div_u64, u64_max, 2u64, i64_max);
+    check_traps(@code[..], len_div_u64, u64_max, 0u64);
+
+    // 4. Shifts (`SHL` checks both count and overflow; `SHR` checks count and preserves sign).
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8);
+    let len_shl_i8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shl_i8, 1u64, 6u64, 64u64);
+    check_ok(@code[..], len_shl_i8, neg_1, 7u64, neg_128);
+    check_traps(@code[..], len_shl_i8, 1u64, 7u64);
+    check_traps(@code[..], len_shl_i8, 1u64, neg_1);
+    check_traps(@code[..], len_shl_i8, 0u64, 8u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_I64, |arithmetic|::SAT_U64);
+    let len_shl_i64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shl_i64, neg_1, 63u64, i64_min);
+    check_ok(@code[..], len_shl_i64, 1u64, 62u64, 4611686018427387904u64);
+    check_traps(@code[..], len_shl_i64, 1u64, 63u64);
+    check_traps(@code[..], len_shl_i64, neg_2, 63u64);
+    check_traps(@code[..], len_shl_i64, 0u64, 64u64);
+    check_traps(@code[..], len_shl_i64, 0u64, i64_min);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U8);
+    let len_shl_u64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shl_u64, 1u64, 63u64, i64_min);
+    check_traps(@code[..], len_shl_u64, 2u64, 63u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SHIFT_RIGHT, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8);
+    let len_shr_i8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shr_i8, neg_3, 1u64, neg_2);
+    check_traps(@code[..], len_shr_i8, neg_3, neg_1);
+    check_traps(@code[..], len_shr_i8, neg_3, 8u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_SHIFT_RIGHT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64);
+    let len_shr_u64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shr_u64, u64_max, 63u64, 1u64);
+    check_traps(@code[..], len_shr_u64, u64_max, 64u64);
+
+    // 5. Unary conversions across all 4 sign quadrants (`u64->i64`, `i64->u64`, `u64->u8/i8`, `i64->u8/i8`).
+    op.source_right_preg = |bound|::PHYS_REG_NONE;
+    op.source_right_spill_slot = |bound|::SPILL_SLOT_NONE;
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_UNSIGNED, |arithmetic|::SAT_I64, |arithmetic|::SAT_U64);
+    let len_u64_i64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_u64_i64, i64_max, 0u64, i64_max);
+    check_traps(@code[..], len_u64_i64, i64_min, 0u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_U64, |arithmetic|::SAT_I64);
+    let len_i64_u64: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_i64_u64, i64_max, 0u64, i64_max);
+    check_traps(@code[..], len_i64_u64, neg_1, 0u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_UNSIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_U64);
+    let len_u64_i8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_u64_i8, 127u64, 0u64, 127u64);
+    check_traps(@code[..], len_u64_i8, 128u64, 0u64);
+    check_traps(@code[..], len_u64_i8, u64_max, 0u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_UNSIGNED, |arithmetic|::SAT_U8, |arithmetic|::SAT_U64);
+    let len_u64_u8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_u64_u8, 255u64, 0u64, 255u64);
+    check_traps(@code[..], len_u64_u8, 256u64, 0u64);
+    check_traps(@code[..], len_u64_u8, u64_max, 0u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_I64);
+    let len_i64_i8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_i64_i8, neg_128, 0u64, neg_128);
+    check_ok(@code[..], len_i64_i8, 127u64, 0u64, 127u64);
+    check_traps(@code[..], len_i64_i8, neg_129, 0u64);
+    check_traps(@code[..], len_i64_i8, 128u64, 0u64);
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_U8, |arithmetic|::SAT_I64);
+    let len_i64_u8: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_i64_u8, 0u64, 0u64, 0u64);
+    check_ok(@code[..], len_i64_u8, 255u64, 0u64, 255u64);
+    check_traps(@code[..], len_i64_u8, neg_1, 0u64);
+    check_traps(@code[..], len_i64_u8, 256u64, 0u64);
+
+    // 6. Fail-closed validation checks.
+    mutable t_bad: |tape|::Tape;
+    op.trapping = |bound|::TrappingInteger {
+        psi_operation: 0u64,
+        form: |arithmetic|::TrappingForm {
+            operation: |arithmetic|::TRAP_OP_CONVERT_SIGNED,
+            carrier: |arithmetic|::SAT_I8
+        },
+        operand_carrier: |arithmetic|::SAT_I64
+    };
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_U64);
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    op.source_right_preg = 17;
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_I64);
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    op.trapping = make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I8, |arithmetic|::SAT_I16);
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    machine make_trap(
+        operation: u8,
+        carrier: u8,
+        operand_carrier: u8
+    ) -> |bound|::TrappingInteger {
+        |bound|::TrappingInteger {
+            psi_operation: 1u64,
+            form: |arithmetic|::TrappingForm { operation: operation, carrier: carrier },
+            operand_carrier: operand_carrier
+        }
+    }
+
+    machine emit_with_halt(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        inst: @|bound|::BoundInstructionEntry,
+        out_buf: @mutable [u8]
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        let total: u64 = t.length;
+        require_true(total <= out_buf.length);
+        t.length = 0;
+        t.writing = true;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        require_true(t.length == total);
+        total
+    }
+
+    machine check_ok(
+        buf: @[u8],
+        len: u64,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, a, b, 17);
+                require_true(r.ok && r.value == expected);
+            }
+        }
+    }
+
+    machine check_traps(
+        buf: @[u8],
+        len: u64,
+        a: u64,
+        b: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, a, b, 17);
+                require_true(!r.ok);
+            }
+        }
+    }
+}

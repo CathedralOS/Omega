@@ -13,7 +13,7 @@ Each value already has a register or spill slot.
 | [Tape layout](encoding.omg) | Start at `encode`. Resolve machine entries and local jumps in a sizing pass, then emit the program. |
 | [Calling convention](../target/alpha_abi.omg) | R0 carries results. R16 through R23 carry arguments. R24 through R31 survive calls. |
 | [Frames and calls](frame.omg) | Address spills, preserve live registers and stage simultaneous arguments. |
-| [Instruction forms](operations.omg) | Emit wrapping and saturating arithmetic, width conversions and flag-free comparisons. |
+| [Instruction forms](operations.omg) | Emit wrapping, saturating and trapping integer arithmetic, shifts, width conversions and flag-free comparisons. |
 | [Tape writer](tape.omg) | Encode little-endian operands and absolute offsets for the [Alpha VM](../../../../../../bootstrap/alpha/SEMANTICS.md). |
 
 ## Try it
@@ -57,11 +57,12 @@ The hosted source path handles standalone files with a zero-argument unit
 `main`. This backend accepts verified scalar blocks and direct calls. It
 supports same-signedness comparisons, wrapping arithmetic (including negation,
 signed/wrapping/unsigned 64-bit division and remainder, and 64-bit left,
-logical-right and arithmetic-right shifts) and saturating addition,
-subtraction and multiplication on standard integer widths up to 64 bits.
-Narrow saturating products use the same minimum and maximum instructions as
-narrow sums, while 64-bit saturating products detect overflow via 32-bit
-half-word splitting. Records, service calls and Abort exits fail emission.
+logical-right and arithmetic-right shifts), saturating addition, subtraction
+and multiplication, and trapping integer arithmetic, shifts and conversions on
+standard integer widths up to 64 bits. Narrow saturating products use the same
+minimum and maximum instructions as narrow sums, while 64-bit saturating and
+trapping products detect overflow via 32-bit half-word splitting. Records,
+service calls and Abort exits fail emission.
 
 The encoder uses the bound program limits of 128 functions, 2,048 blocks
 and 8,192 instructions. Each function can receive eight register arguments.
