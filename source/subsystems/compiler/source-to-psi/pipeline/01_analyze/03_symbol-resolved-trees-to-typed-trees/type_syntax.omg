@@ -1155,9 +1155,18 @@ machine select_direct_call(
             mutable candidates: [|call_select|::OverloadCandidateRow; |rside|::MAX_SYMBOLS];
             mutable formals: [|call_select|::FormalParamRow; |tside|::MAX_TYPE_ARGS];
             mutable actuals: [|call_select|::CallArgumentRow; |tside|::MAX_TYPE_ARGS];
-            let members: u64 = collect(resolved, typed, group, resolved.call_routes[slot].kind == |rside|::CALL_PUBLIC_ONLY, @mutable candidates, 0, 0, symbols);
-            fill_formals(@typed.pool, @mutable formals, 0, used);
-            arguments(tables, typed, base, @mutable actuals, 0, count);
+            let members: u64 = collect(
+                resolved,
+                typed,
+                group,
+                resolved.call_routes[slot].kind == |rside|::CALL_PUBLIC_ONLY,
+                @mutable candidates[..],
+                0,
+                0,
+                symbols
+            );
+            fill_formals(@typed.pool, @mutable formals[..], 0, used);
+            arguments(tables, typed, base, @mutable actuals[..], 0, count);
             let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(
                 @candidates[..members],
                 @formals[..used],
@@ -1188,17 +1197,17 @@ machine select_direct_call(
         typed: @|tside|::TypedSyntaxSideTable,
         group: u32,
         public_only: bool,
-        out: @mutable [|call_select|::OverloadCandidateRow; |rside|::MAX_SYMBOLS],
+        out: @mutable [|call_select|::OverloadCandidateRow],
         index: u64,
         n: u64,
         limit: u64
     ) -> u64
-        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS
+        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= out.length
         ensures result <= |rside|::MAX_SYMBOLS
         terminates by limit - index
     {
         transition {
-            index >= limit || n >= |rside|::MAX_SYMBOLS -> n,
+            index >= limit || n >= out.length -> n,
             !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
                 collect(resolved, typed, group, public_only, out, index + 1, n, limit),
             _ -> {
@@ -1230,11 +1239,11 @@ machine select_direct_call(
 
     machine fill_formals(
         pool: @|tside|::TypePool,
-        out: @mutable [|call_select|::FormalParamRow; |tside|::MAX_TYPE_ARGS],
+        out: @mutable [|call_select|::FormalParamRow],
         i: u64,
         limit: u64
     )
-        requires i <= limit && limit <= |tside|::MAX_TYPE_ARGS
+        requires i <= limit && limit <= |tside|::MAX_TYPE_ARGS && limit <= out.length
         terminates by limit - i
     {
         transition i < limit {
@@ -1255,12 +1264,12 @@ machine select_direct_call(
         tables: @|trees|::SyntaxTreeTables,
         typed: @|tside|::TypedSyntaxSideTable,
         base: u64,
-        out: @mutable [|call_select|::CallArgumentRow; |tside|::MAX_TYPE_ARGS],
+        out: @mutable [|call_select|::CallArgumentRow],
         i: u64,
         count: u64
     )
         requires i <= count
-            && count <= |tside|::MAX_TYPE_ARGS
+            && count <= out.length
             && base <= tables.expressions.expression_handles.length
             && count <= tables.expressions.expression_handles.length - base
         terminates by count - i
@@ -1466,19 +1475,19 @@ public machine complete_stored_fields(
         _ -> {
             mutable heads: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
             mutable next: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
-            index_fields(resolved, typed, @mutable heads, @mutable next, count);
-            apply(resolved, typed, @heads, @next, 0, limit)
+            index_fields(resolved, typed, @mutable heads[..], @mutable next[..], count);
+            apply(resolved, typed, @heads[..], @next[..], 0, limit)
         }
     }
 
     machine index_fields(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
-        heads: @mutable [u32; |rside|::MAX_SYMBOLS],
-        next: @mutable [u32; |rside|::MAX_SYMBOLS],
+        heads: @mutable [u32],
+        next: @mutable [u32],
         remaining: u64
     )
-        requires remaining <= |rside|::MAX_SYMBOLS
+        requires remaining <= |rside|::MAX_SYMBOLS && remaining <= next.length && heads.length <= |rside|::MAX_SYMBOLS
         terminates by remaining
     {
         transition remaining > 0 {
@@ -1511,8 +1520,8 @@ public machine complete_stored_fields(
     machine apply(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        heads: @[u32; |rside|::MAX_SYMBOLS],
-        next: @[u32; |rside|::MAX_SYMBOLS],
+        heads: @[u32],
+        next: @[u32],
         slot: u64,
         limit: u64
     )
@@ -1556,7 +1565,7 @@ public machine complete_stored_fields(
     machine fields(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        next: @[u32; |rside|::MAX_SYMBOLS],
+        next: @[u32],
         receiver: u32,
         field: u32,
         remaining: u64
@@ -1607,7 +1616,7 @@ machine field_type(
 machine check_field_coverage(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
-    seen: @[bool; |rside|::MAX_SYMBOLS],
+    seen: @[bool],
     zero_omitted: bool,
     start: u64,
     end: u64,
@@ -1615,7 +1624,7 @@ machine check_field_coverage(
     limit: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+    requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= seen.length
     terminates by limit - slot
 {
     transition slot < limit {
@@ -1656,19 +1665,19 @@ machine check_struct_literal_fields(
     let count: u64 = fields_span.count as u64;
     let valid: bool = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
     match valid {
-        true -> collect(source, tables, resolved, owner, base, 0, count, @mutable seen[..], @mutable fields, @mutable arguments, typed),
+        true -> collect(source, tables, resolved, owner, base, 0, count, @mutable seen[..], @mutable fields[..], @mutable arguments, typed),
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
     };
     let applied: u32 = |constructors|::finish(resolved, typed, @mutable arguments, receiver, start, end);
     match base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-        true -> check_fields(source, tables, resolved, applied, base, 0, count, @fields, typed),
+        true -> check_fields(source, tables, resolved, applied, base, 0, count, @fields[..], typed),
         false -> {}
     };
     let limit: u64 = resolved.symbol_count as u64;
     match {
         !|tside|::is_ok(typed) || |tside|::is_variant(typed, owner) -> {},
         limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
-        _ -> check_field_coverage(resolved, owner, @seen, zero_omitted, start, end, 0, limit, typed)
+        _ -> check_field_coverage(resolved, owner, @seen[..], zero_omitted, start, end, 0, limit, typed)
     };
     applied
 
@@ -1681,7 +1690,7 @@ machine check_struct_literal_fields(
         offset: u64,
         count: u64,
         seen: @mutable [bool],
-        fields: @mutable [u32; |exprs|::STRUCT_FIELD_CAPACITY],
+        fields: @mutable [u32],
         arguments: @mutable |constructors|::Arguments,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -1725,7 +1734,7 @@ machine check_struct_literal_fields(
         base: u64,
         offset: u64,
         count: u64,
-        fields: @[u32; |exprs|::STRUCT_FIELD_CAPACITY],
+        fields: @[u32],
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
@@ -1951,7 +1960,7 @@ machine check_destructure(
         _ -> {
             mutable seen: [bool; |rside|::MAX_SYMBOLS] = zero_value::<[bool; |rside|::MAX_SYMBOLS]>();
             select(source, @tables.expressions, resolved, pattern.fields, owner, 0, @mutable seen[..], typed);
-            check_field_coverage(resolved, owner, @seen, pattern.has_rest, span.start, span.end, 0, limit, typed)
+            check_field_coverage(resolved, owner, @seen[..], pattern.has_rest, span.start, span.end, 0, limit, typed)
         }
     }
 
