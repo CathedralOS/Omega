@@ -1,0 +1,141 @@
+// High-water-mark `dirty_end` byte-buffer reset helper (Mark 3 emission win).
+//
+// Tracks the highest byte offset touched in a caller-owned reusable byte buffer
+// so repeated emission cycles zero only `[0..dirty_end]` in O(dirty_end) rather
+// than clearing the full buffer capacity. Zero hard caps: works with any
+// caller-supplied `@mutable [u8]` slice.
+
+public data DirtyRangeState [copy] {
+    len: u64;
+    dirty_end: u64;
+}
+
+public machine dirty_range_init(
+) -> DirtyRangeState
+    reaches none
+{
+    DirtyRangeState { len: 0u64, dirty_end: 0u64 }
+}
+
+public machine dirty_range_mark(
+    state: @mutable DirtyRangeState,
+    end_offset: u64
+)
+    reaches none
+{
+    match end_offset > state.dirty_end {
+        true -> {
+            state.dirty_end = end_offset;
+        },
+        false -> {}
+    };
+    match end_offset > state.len {
+        true -> {
+            state.len = end_offset;
+        },
+        false -> {}
+    };
+}
+
+// Bounds-checked copy into `buffer[offset..offset + source.length]` that
+// automatically advances `state.dirty_end` and `state.len`.
+public machine dirty_range_write_bytes(
+    state: @mutable DirtyRangeState,
+    buffer: @mutable [u8],
+    offset: u64,
+    source: @[u8]
+) -> bool
+    reaches none
+{
+    match source.length <= buffer.length && offset <= buffer.length - source.length {
+        false -> false,
+        true -> {
+            copy_loop(source, buffer, offset, 0u64);
+            dirty_range_mark(state, offset + source.length);
+            true
+        }
+    }
+
+    machine copy_loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        source_index: u64
+    )
+        requires source_index <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - source_index
+    {
+        transition source_index < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[source_index];
+                copy_loop(src, dst, dst_pos + 1u64, source_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Zeroes only `[0..min(state.dirty_end, buffer.length)]` using an 8-byte
+// unrolled loop, resets `state.len` and `state.dirty_end` to 0, and returns
+// the exact number of bytes cleared.
+public machine dirty_range_reset(
+    state: @mutable DirtyRangeState,
+    buffer: @mutable [u8]
+) -> u64
+    ensures result <= buffer.length
+    reaches none
+{
+    let limit: u64 = match
+    state.dirty_end <= buffer.length {
+        true -> state.dirty_end, false -> buffer.length
+    }
+    ;
+    state.len = 0u64;
+    state.dirty_end = 0u64;
+    zero_chunks(buffer, 0u64, limit);
+    limit
+
+    machine zero_chunks(
+        dst: @mutable [u8],
+        offset: u64,
+        end_offset: u64
+    )
+        requires offset <= end_offset && end_offset <= dst.length
+        reaches none
+        terminates by end_offset - offset
+    {
+        transition end_offset >= 8u64 && offset <= end_offset - 8u64 {
+            true -> {
+                dst[offset] = 0u8;
+                dst[offset + 1u64] = 0u8;
+                dst[offset + 2u64] = 0u8;
+                dst[offset + 3u64] = 0u8;
+                dst[offset + 4u64] = 0u8;
+                dst[offset + 5u64] = 0u8;
+                dst[offset + 6u64] = 0u8;
+                dst[offset + 7u64] = 0u8;
+                zero_chunks(dst, offset + 8u64, end_offset)
+            },
+            false -> zero_tail(dst, offset, end_offset)
+        }
+    }
+
+    machine zero_tail(
+        dst: @mutable [u8],
+        offset: u64,
+        end_offset: u64
+    )
+        requires offset <= end_offset && end_offset <= dst.length
+        reaches none
+        terminates by end_offset - offset
+    {
+        transition offset < end_offset {
+            true -> {
+                dst[offset] = 0u8;
+                zero_tail(dst, offset + 1u64, end_offset)
+            },
+            false -> {}
+        }
+    }
+}

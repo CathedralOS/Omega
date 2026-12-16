@@ -827,25 +827,14 @@ machine plan_single_function_after_slots(
                                 planned_count: fn_idx,
                                 total_slots_written: slots_cursor
                             },
-                        false -> {
-                            write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
-                            let slot_err: u8 = validate_x86_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
-                            match slot_err != PROTO_OK {
-                                true -> FrameProtocolPlanResult {
-                                        status: slot_err,
-                                        codec: codec,
-                                        planned_count: fn_idx,
-                                        total_slots_written: slots_cursor
-                                    },
-                                false ->
-                                    finish_function_protocol(
+                        false ->
+                            match committed == 0u64 && r_count == 0u64 && f.probe_touches == 0u32 {
+                                true ->
+                                    emit_frameless_leaf_protocol(
                                         fn_idx,
                                         fn_count,
                                         codec,
                                         slots_cursor,
-                                        committed,
-                                        0u64,
-                                        SCRATCH_NONE,
                                         f,
                                         functions,
                                         all_restores,
@@ -853,9 +842,38 @@ machine plan_single_function_after_slots(
                                         view_count,
                                         out_functions,
                                         out_slots
-                                    )
+                                    ),
+                                false -> {
+                                    write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
+                                    let slot_err: u8 = validate_x86_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
+                                    match slot_err != PROTO_OK {
+                                        true ->
+                                            FrameProtocolPlanResult {
+                                                status: slot_err,
+                                                codec: codec,
+                                                planned_count: fn_idx,
+                                                total_slots_written: slots_cursor
+                                            },
+                                        false ->
+                                            finish_function_protocol(
+                                                fn_idx,
+                                                fn_count,
+                                                codec,
+                                                slots_cursor,
+                                                committed,
+                                                0u64,
+                                                SCRATCH_NONE,
+                                                f,
+                                                functions,
+                                                all_restores,
+                                                views,
+                                                view_count,
+                                                out_functions,
+                                                out_slots
+                                            )
+                                    }
+                                }
                             }
-                        }
                     }
             }
         },
@@ -886,53 +904,132 @@ machine plan_single_function_after_slots(
                                         planned_count: fn_idx,
                                         total_slots_written: slots_cursor
                                     },
-                                false -> {
-                                    write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
-                                    let slot_err: u8 = validate_aarch64_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
-                                    match slot_err != PROTO_OK {
+                                false ->
+                                    match committed == 0u64 && r_count == 0u64 && f.probe_touches == 0u32 {
                                         true ->
-                                            FrameProtocolPlanResult {
-                                                status: slot_err,
-                                                codec: codec,
-                                                planned_count: fn_idx,
-                                                total_slots_written: slots_cursor
-                                            },
+                                            emit_frameless_leaf_protocol(
+                                                fn_idx,
+                                                fn_count,
+                                                codec,
+                                                slots_cursor,
+                                                f,
+                                                functions,
+                                                all_restores,
+                                                views,
+                                                view_count,
+                                                out_functions,
+                                                out_slots
+                                            ),
                                         false -> {
-                                            let lower: u64 = compute_aarch64_split_lower_bytes(slots_cursor, r_count, out_slots);
-                                            let scratch: ScratchResult = select_aarch64_scratch(slots_cursor, r_count, lower, out_slots, views, view_count);
-                                            match scratch.status != PROTO_OK {
+                                            write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
+                                            let slot_err: u8 = validate_aarch64_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
+                                            match slot_err != PROTO_OK {
                                                 true ->
                                                     FrameProtocolPlanResult {
-                                                        status: scratch.status,
+                                                        status: slot_err,
                                                         codec: codec,
                                                         planned_count: fn_idx,
                                                         total_slots_written: slots_cursor
                                                     },
-                                                false ->
-                                                    finish_function_protocol(
-                                                        fn_idx,
-                                                        fn_count,
-                                                        codec,
+                                                false -> {
+                                                    let lower: u64 = compute_aarch64_split_lower_bytes(slots_cursor, r_count, out_slots);
+                                                    let scratch: ScratchResult = select_aarch64_scratch(
                                                         slots_cursor,
-                                                        committed,
+                                                        r_count,
                                                         lower,
-                                                        scratch.reg,
-                                                        f,
-                                                        functions,
-                                                        all_restores,
+                                                        out_slots,
                                                         views,
-                                                        view_count,
-                                                        out_functions,
-                                                        out_slots
-                                                    )
+                                                        view_count
+                                                    );
+                                                    match scratch.status != PROTO_OK {
+                                                        true ->
+                                                            FrameProtocolPlanResult {
+                                                                status: scratch.status,
+                                                                codec: codec,
+                                                                planned_count: fn_idx,
+                                                                total_slots_written: slots_cursor
+                                                            },
+                                                        false ->
+                                                            finish_function_protocol(
+                                                                fn_idx,
+                                                                fn_count,
+                                                                codec,
+                                                                slots_cursor,
+                                                                committed,
+                                                                lower,
+                                                                scratch.reg,
+                                                                f,
+                                                                functions,
+                                                                all_restores,
+                                                                views,
+                                                                view_count,
+                                                                out_functions,
+                                                                out_slots
+                                                            )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                }
                             }
                     }
             }
     }
+}
+
+// O(1) frameless-leaf fast path: 0 committed bytes, 0 saved slots, 0 probes,
+// 0 memory accesses, and no address scratch register (preserving
+// FixedFrameCorrespondence identically to the general path).
+machine emit_frameless_leaf_protocol(
+    fn_idx: u64,
+    fn_count: u64,
+    codec: u8,
+    slots_cursor: u64,
+    f: FunctionLayoutIn,
+    functions: @[FunctionLayoutIn],
+    all_restores: @[UnwindRestoreRow],
+    views: @[RegisterViewInfo],
+    view_count: u64,
+    out_functions: @mutable [PlannedFrameFunction],
+    out_slots: @mutable [PlannedFrameSlot]
+) -> FrameProtocolPlanResult
+    requires fn_idx < fn_count
+    requires fn_count <= functions.length
+    requires fn_count <= out_functions.length
+    requires slots_cursor <= out_slots.length
+    requires view_count <= views.length
+    terminates by fn_count - fn_idx
+{
+    out_functions[fn_idx] = PlannedFrameFunction {
+        machine_id: f.machine_id,
+        codec: codec,
+        committed_bytes: 0u64,
+        probe_interval_bytes: f.probe_interval_bytes,
+        probe_touches: 0u32,
+        slots_start: slots_cursor,
+        slots_count: 0u64,
+        split_lower_bytes: 0u64,
+        address_scratch_reg: SCRATCH_NONE,
+        effects: FrameProtocolEffects {
+            committed_bytes: 0u32,
+            probe_touches: 0u32,
+            saved_gpr_mask: 0u64,
+            saved_fp_mask: 0u64,
+            memory_access_count: 0u32,
+            uses_address_scratch: false,
+            address_scratch_reg: SCRATCH_NONE
+        }
+    };
+    plan_functions_loop(fn_idx + 1u64, fn_count, codec, slots_cursor, functions, all_restores, views, view_count, out_functions, out_slots)
+}
+
+// Returns true when a planned target frame protocol is a zero-prologue
+// frameless leaf (0 committed bytes, 0 saved slots, 0 probes, 0 memory traffic).
+public machine is_frameless_leaf_protocol(
+    planned: PlannedFrameFunction
+) -> bool {
+    planned.committed_bytes == 0u64 && planned.slots_count == 0u64 && planned.probe_touches == 0u32 && planned.effects.memory_access_count == 0u32
+        && !planned.effects.uses_address_scratch
 }
 
 machine finish_function_protocol(

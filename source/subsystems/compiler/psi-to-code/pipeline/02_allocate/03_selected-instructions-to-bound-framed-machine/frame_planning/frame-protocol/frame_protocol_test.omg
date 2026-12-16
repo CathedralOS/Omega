@@ -980,3 +980,75 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
     );
     expect(r_unsorted_reached.status == |sd|::STACK_ERR_LOST_REACHED_CALLABLE);
 }
+
+public machine test_frameless_leaf_protocol_fast_path_and_probe_rejection()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    let x86_hdr: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
+        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |fp|::ABI_SYSV_AMD64,
+        env_abi: |fp|::ABI_SYSV_AMD64,
+        frame_env_id: 1u64,
+        env_id: 1u64,
+        frame_model_id: 7u64,
+        env_model_id: 7u64,
+        canonical_model_id: 7u64
+    };
+    let a64_hdr: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
+        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |fp|::ABI_DARWIN_AAPCS64,
+        env_abi: |fp|::ABI_DARWIN_AAPCS64,
+        frame_env_id: 2u64,
+        env_id: 2u64,
+        frame_model_id: 8u64,
+        env_model_id: 8u64,
+        canonical_model_id: 8u64
+    };
+    let views: [|fp|::RegisterViewInfo; 1] = [|fp|::RegisterViewInfo { view_id: 1u32, reg_kind: |fp|::REG_KIND_X86_GPR, reg_number: 3u8 }];
+    let restores: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 1u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }];
+    let leaf_x86: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 42u32, frame_size_bytes: 16u64, red_zone_resident_bytes: 16u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: |fp|::X86_64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    let leaf_a64: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 43u32, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: 16384u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    mutable out_fns: [|fp|::PlannedFrameFunction; 1];
+    mutable out_slots: [|fp|::PlannedFrameSlot; 1];
+
+    let r_x86: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        x86_hdr,
+        1u64,
+        @leaf_x86[..],
+        @restores[..],
+        @views[..],
+        1u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    );
+    expect(r_x86.status == |fp|::PROTO_OK && r_x86.planned_count == 1u64 && r_x86.total_slots_written == 0u64);
+    expect(|fp|::is_frameless_leaf_protocol(out_fns[0u64]));
+
+    let r_a64: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        a64_hdr,
+        1u64,
+        @leaf_a64[..],
+        @restores[..],
+        @views[..],
+        1u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    );
+    expect(r_a64.status == |fp|::PROTO_OK && r_a64.planned_count == 1u64 && r_a64.total_slots_written == 0u64);
+    expect(|fp|::is_frameless_leaf_protocol(out_fns[0u64]));
+
+    // Negative twin: non-canonical probe interval is still refused even for a 0-committed frameless leaf.
+    let bad_probe: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 44u32, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 1024u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    let r_bad: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        x86_hdr,
+        1u64,
+        @bad_probe[..],
+        @restores[..],
+        @views[..],
+        1u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    );
+    expect(r_bad.status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
+}
