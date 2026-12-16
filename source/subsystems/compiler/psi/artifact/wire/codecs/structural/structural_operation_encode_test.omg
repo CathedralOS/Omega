@@ -996,7 +996,7 @@ public machine test_collection_lengths_retain_the_structural_argument()
     require_ok(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @source, 201, 203, 307));
     require_delta_and_tag(@buf[..], read_start, writer.offset, 52, 151u8);
     let end_read: u64 = writer.offset;
-    transition end_read >= 24 {
+    match end_read >= 24 {
         true -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: end_read - 24 };
             require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 201);
@@ -1006,7 +1006,7 @@ public machine test_collection_lengths_retain_the_structural_argument()
         false -> {
             crash Trap;
         }
-    }
+    };
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
     let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 103);
     verify_decoded_machine_body(@buf[..], end, 14, 1, 4);
