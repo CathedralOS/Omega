@@ -47,80 +47,160 @@ public machine m128i_to_i16x8(
     vector: @M128i
 ) -> [i16; 8] {
     mutable output: [i16; 8];
-    asm { vload_le_i16x8 output, vector.bytes }
+    vload_le_i16x8(@write output, vector);
     output
+}
+
+asm machine vload_le_i16x8(
+    destination: @write [i16; 8],
+    source: @M128i
+) {
+    vload_le_i16x8 $destination, source.bytes;
+    ret;
 }
 
 public machine i16x8_to_m128i(
     lanes: @[i16; 8]
 ) -> M128i {
     mutable bytes: [u8; 16];
-    asm { vstore_le_i16x8 bytes, lanes }
+    vstore_le_i16x8(@write bytes, lanes);
     M128i { bytes: bytes }
+}
+
+asm machine vstore_le_i16x8(
+    destination: @write [u8; 16],
+    source: @[i16; 8]
+) {
+    vstore_le_i16x8 $destination, source;
+    ret;
 }
 
 public machine m128i_to_u16x8(
     vector: @M128i
 ) -> [u16; 8] {
     mutable output: [u16; 8];
-    asm { vload_le_u16x8 output, vector.bytes }
+    vload_le_u16x8(@write output, vector);
     output
+}
+
+asm machine vload_le_u16x8(
+    destination: @write [u16; 8],
+    source: @M128i
+) {
+    vload_le_u16x8 $destination, source.bytes;
+    ret;
 }
 
 public machine u16x8_to_m128i(
     lanes: @[u16; 8]
 ) -> M128i {
     mutable bytes: [u8; 16];
-    asm { vstore_le_u16x8 bytes, lanes }
+    vstore_le_u16x8(@write bytes, lanes);
     M128i { bytes: bytes }
+}
+
+asm machine vstore_le_u16x8(
+    destination: @write [u8; 16],
+    source: @[u16; 8]
+) {
+    vstore_le_u16x8 $destination, source;
+    ret;
 }
 
 public machine m128i_to_u32x4(
     vector: @M128i
 ) -> [u32; 4] {
     mutable output: [u32; 4];
-    asm { vload_le_u32x4 output, vector.bytes }
+    vload_le_u32x4(@write output, vector);
     output
+}
+
+asm machine vload_le_u32x4(
+    destination: @write [u32; 4],
+    source: @M128i
+) {
+    vload_le_u32x4 $destination, source.bytes;
+    ret;
 }
 
 public machine u32x4_to_m128i(
     lanes: @[u32; 4]
 ) -> M128i {
     mutable bytes: [u8; 16];
-    asm { vstore_le_u32x4 bytes, lanes }
+    vstore_le_u32x4(@write bytes, lanes);
     M128i { bytes: bytes }
+}
+
+asm machine vstore_le_u32x4(
+    destination: @write [u8; 16],
+    source: @[u32; 4]
+) {
+    vstore_le_u32x4 $destination, source;
+    ret;
 }
 
 public machine m128i_to_i32x4(
     vector: @M128i
 ) -> [i32; 4] {
     mutable output: [i32; 4];
-    asm { vload_le_i32x4 output, vector.bytes }
+    vload_le_i32x4(@write output, vector);
     output
+}
+
+asm machine vload_le_i32x4(
+    destination: @write [i32; 4],
+    source: @M128i
+) {
+    vload_le_i32x4 $destination, source.bytes;
+    ret;
 }
 
 public machine i32x4_to_m128i(
     lanes: @[i32; 4]
 ) -> M128i {
     mutable bytes: [u8; 16];
-    asm { vstore_le_i32x4 bytes, lanes }
+    vstore_le_i32x4(@write bytes, lanes);
     M128i { bytes: bytes }
+}
+
+asm machine vstore_le_i32x4(
+    destination: @write [u8; 16],
+    source: @[i32; 4]
+) {
+    vstore_le_i32x4 $destination, source;
+    ret;
 }
 
 public machine m128i_to_u64x2(
     vector: @M128i
 ) -> [u64; 2] {
     mutable output: [u64; 2];
-    asm { vcast_u8x16_to_u64x2 output, vector.bytes }
+    vcast_u8x16_to_u64x2(@write output, vector);
     output
+}
+
+asm machine vcast_u8x16_to_u64x2(
+    destination: @write [u64; 2],
+    source: @M128i
+) {
+    vcast_u8x16_to_u64x2 $destination, source.bytes;
+    ret;
 }
 
 public machine u64x2_to_m128i(
     lanes: @[u64; 2]
 ) -> M128i {
     mutable bytes: [u8; 16];
-    asm { vcast_u64x2_to_u8x16 bytes, lanes }
+    vcast_u64x2_to_u8x16(@write bytes, lanes);
     M128i { bytes: bytes }
+}
+
+asm machine vcast_u64x2_to_u8x16(
+    destination: @write [u8; 16],
+    source: @[u64; 2]
+) {
+    vcast_u64x2_to_u8x16 $destination, source;
+    ret;
 }
 
 public machine m128i_to_i8x16(
@@ -243,8 +323,8 @@ public machine m256i_to_i16x16(
     let high_bytes: [u8; 16] = m256i_high_bytes(vector);
     mutable low_lanes: [i16; 8];
     mutable high_lanes: [i16; 8];
-    asm { vload_le_i16x8 low_lanes, low_bytes }
-    asm { vload_le_i16x8 high_lanes, high_bytes }
+    m256i_to_i16x16_vload_le_i16x8(@write low_lanes, @low_bytes);
+    m256i_to_i16x16_vload_le_i16x8(@write high_lanes, @high_bytes);
     [
         low_lanes[0],
         low_lanes[1],
@@ -263,6 +343,14 @@ public machine m256i_to_i16x16(
         high_lanes[6],
         high_lanes[7]
     ]
+}
+
+asm machine m256i_to_i16x16_vload_le_i16x8(
+    destination: @write [i16; 8],
+    source: @[u8; 16]
+) {
+    vload_le_i16x8 $destination, source;
+    ret;
 }
 
 public machine i16x16_to_m256i(
@@ -300,8 +388,8 @@ public machine m256i_to_i32x8(
     let high_bytes: [u8; 16] = m256i_high_bytes(vector);
     mutable low_lanes: [i32; 4];
     mutable high_lanes: [i32; 4];
-    asm { vload_le_i32x4 low_lanes, low_bytes }
-    asm { vload_le_i32x4 high_lanes, high_bytes }
+    m256i_to_i32x8_vload_le_i32x4(@write low_lanes, @low_bytes);
+    m256i_to_i32x8_vload_le_i32x4(@write high_lanes, @high_bytes);
     [
         low_lanes[0],
         low_lanes[1],
@@ -312,6 +400,14 @@ public machine m256i_to_i32x8(
         high_lanes[2],
         high_lanes[3]
     ]
+}
+
+asm machine m256i_to_i32x8_vload_le_i32x4(
+    destination: @write [i32; 4],
+    source: @[u8; 16]
+) {
+    vload_le_i32x4 $destination, source;
+    ret;
 }
 
 public machine i32x8_to_m256i(
@@ -448,10 +544,10 @@ public machine m512i_to_i32x16(
     mutable q1: [i32; 4];
     mutable q2: [i32; 4];
     mutable q3: [i32; 4];
-    asm { vload_le_i32x4 q0, q0_bytes }
-    asm { vload_le_i32x4 q1, q1_bytes }
-    asm { vload_le_i32x4 q2, q2_bytes }
-    asm { vload_le_i32x4 q3, q3_bytes }
+    m256i_to_i32x8_vload_le_i32x4(@write q0, @q0_bytes);
+    m256i_to_i32x8_vload_le_i32x4(@write q1, @q1_bytes);
+    m256i_to_i32x8_vload_le_i32x4(@write q2, @q2_bytes);
+    m256i_to_i32x8_vload_le_i32x4(@write q3, @q3_bytes);
     [
         q0[0],
         q0[1],
@@ -1000,32 +1096,64 @@ public machine mm_castps_si128(
     vector: @M128
 ) -> M128i {
     mutable bytes: [u8; 16];
-    asm { vstore_le_f32x4 bytes, vector.lanes }
+    vstore_le_f32x4(@write bytes, vector);
     M128i { bytes: bytes }
+}
+
+asm machine vstore_le_f32x4(
+    destination: @write [u8; 16],
+    source: @M128
+) {
+    vstore_le_f32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine mm_castsi128_ps(
     vector: @M128i
 ) -> M128 {
     mutable lanes: [f32; 4];
-    asm { vload_le_f32x4 lanes, vector.bytes }
+    vload_le_f32x4(@write lanes, vector);
     M128 { lanes: lanes }
+}
+
+asm machine vload_le_f32x4(
+    destination: @write [f32; 4],
+    source: @M128i
+) {
+    vload_le_f32x4 $destination, source.bytes;
+    ret;
 }
 
 public machine mm_castpd_si128(
     vector: @M128d
 ) -> M128i {
     mutable bytes: [u8; 16];
-    asm { vstore_le_f64x2 bytes, vector.lanes }
+    vstore_le_f64x2(@write bytes, vector);
     M128i { bytes: bytes }
+}
+
+asm machine vstore_le_f64x2(
+    destination: @write [u8; 16],
+    source: @M128d
+) {
+    vstore_le_f64x2 $destination, source.lanes;
+    ret;
 }
 
 public machine mm_castsi128_pd(
     vector: @M128i
 ) -> M128d {
     mutable lanes: [f64; 2];
-    asm { vload_le_f64x2 lanes, vector.bytes }
+    vload_le_f64x2(@write lanes, vector);
     M128d { lanes: lanes }
+}
+
+asm machine vload_le_f64x2(
+    destination: @write [f64; 2],
+    source: @M128i
+) {
+    vload_le_f64x2 $destination, source.bytes;
+    ret;
 }
 
 public machine mm_castps_pd(

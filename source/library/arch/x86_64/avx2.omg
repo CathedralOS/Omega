@@ -14,8 +14,19 @@ public machine mm256_add_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpaddb_u8x32 output, left.bytes, right.bytes }
+    vpaddb_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpaddb_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpaddb_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_sub_epi8(
@@ -25,8 +36,19 @@ public machine mm256_sub_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpsubb_u8x32 output, left.bytes, right.bytes }
+    vpsubb_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpsubb_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpsubb_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_and_si256(
@@ -36,8 +58,19 @@ public machine mm256_and_si256(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpand_u8x32 output, left.bytes, right.bytes }
+    vpand_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpand_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpand_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_or_si256(
@@ -47,8 +80,19 @@ public machine mm256_or_si256(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpor_u8x32 output, left.bytes, right.bytes }
+    vpor_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpor_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpor_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_xor_si256(
@@ -58,8 +102,19 @@ public machine mm256_xor_si256(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpxor_u8x32 output, left.bytes, right.bytes }
+    vpxor_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpxor_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpxor_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_andnot_si256(
@@ -71,10 +126,31 @@ public machine mm256_andnot_si256(
     let mask_lanes: [i16; 16] = |reg|::m256i_to_i16x16(mask);
     let value_lanes: [i16; 16] = |reg|::m256i_to_i16x16(value);
     mutable output_lanes: [i16; 16];
-    asm { vpandn_i16x16 output_lanes, mask_lanes, value_lanes }
+    vpandn_i16x16(@write output_lanes, @mask_lanes, @value_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpandn_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpandn_i16x16 $destination, left, right;
+    ret;
+}
+
+asm machine bitcast_i16x16_to_u8x32(
+    destination: @write [u8; 32],
+    source: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    bitcast_i16x16_to_u8x32 $destination, source;
+    ret;
 }
 
 public machine mm256_min_epu8(
@@ -84,8 +160,19 @@ public machine mm256_min_epu8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpminub_u8x32 output, left.bytes, right.bytes }
+    vpminub_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpminub_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpminub_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_max_epu8(
@@ -95,8 +182,19 @@ public machine mm256_max_epu8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpmaxub_u8x32 output, left.bytes, right.bytes }
+    vpmaxub_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpmaxub_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmaxub_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_shuffle_epi8(
@@ -106,8 +204,19 @@ public machine mm256_shuffle_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpshufb_u8x32 output, table.bytes, indices.bytes }
+    vpshufb_u8x32(@write output, table, indices);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpshufb_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpshufb_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_cmpeq_epi8(
@@ -117,8 +226,19 @@ public machine mm256_cmpeq_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpcmpeqb_u8x32 output, left.bytes, right.bytes }
+    vpcmpeqb_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpcmpeqb_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpcmpeqb_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_alignr_epi8<const Count: u64>(
@@ -128,8 +248,19 @@ public machine mm256_alignr_epi8<const Count: u64>(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 16u64
 {
     mutable output: [u8; 32];
-    asm { vpalignr_u8x32 output, high.bytes, low.bytes, Count }
+    vpalignr_u8x32::<Count>(@write output, high, low);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpalignr_u8x32<const Count: u64>(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 16u64
+{
+    vpalignr_u8x32 $destination, left.bytes, right.bytes, Count;
+    ret;
 }
 
 public machine mm256_maddubs_epi16(
@@ -140,10 +271,21 @@ public machine mm256_maddubs_epi16(
 {
     let signed_lanes: [i8; 32] = |reg|::m256i_to_i8x32(signed_bytes);
     mutable output_lanes: [i16; 16];
-    asm { vpmaddubsw_i16x16 output_lanes, unsigned_bytes.bytes, signed_lanes }
+    vpmaddubsw_i16x16(@write output_lanes, unsigned_bytes, @signed_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmaddubsw_i16x16(
+    destination: @write [i16; 16],
+    left: @|reg|::M256i,
+    right: @[i8; 32]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmaddubsw_i16x16 $destination, left.bytes, right;
+    ret;
 }
 
 public machine mm256_unpacklo_epi8(
@@ -153,8 +295,19 @@ public machine mm256_unpacklo_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpunpcklbw_u8x32 output, left.bytes, right.bytes }
+    vpunpcklbw_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpunpcklbw_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpunpcklbw_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_unpackhi_epi8(
@@ -164,8 +317,19 @@ public machine mm256_unpackhi_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpunpckhbw_u8x32 output, left.bytes, right.bytes }
+    vpunpckhbw_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpunpckhbw_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpunpckhbw_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 // --- 256-bit 16-bit integer (`i16x16`) operations ---
@@ -179,10 +343,21 @@ public machine mm256_add_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpaddw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpaddw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpaddw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpaddw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_sub_epi16(
@@ -194,10 +369,21 @@ public machine mm256_sub_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpsubw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpsubw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpsubw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpsubw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_mullo_epi16(
@@ -209,10 +395,21 @@ public machine mm256_mullo_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpmullw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpmullw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmullw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmullw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_mulhi_epi16(
@@ -224,10 +421,21 @@ public machine mm256_mulhi_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpmulhw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpmulhw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmulhw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmulhw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_mulhrs_epi16(
@@ -239,10 +447,21 @@ public machine mm256_mulhrs_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpmulhrsw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpmulhrsw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmulhrsw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmulhrsw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_madd_epi16(
@@ -254,10 +473,31 @@ public machine mm256_madd_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i32; 8];
-    asm { vpmaddwd_i16x16 output_lanes, left_lanes, right_lanes }
+    vpmaddwd_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmaddwd_i16x16(
+    destination: @write [i32; 8],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmaddwd_i16x16 $destination, left, right;
+    ret;
+}
+
+asm machine bitcast_i32x8_to_u8x32(
+    destination: @write [u8; 32],
+    source: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    bitcast_i32x8_to_u8x32 $destination, source;
+    ret;
 }
 
 public machine mm256_min_epi16(
@@ -269,10 +509,21 @@ public machine mm256_min_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpminsw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpminsw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpminsw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpminsw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_max_epi16(
@@ -284,10 +535,21 @@ public machine mm256_max_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpmaxsw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpmaxsw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmaxsw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmaxsw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_cmpgt_epi16(
@@ -299,10 +561,21 @@ public machine mm256_cmpgt_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vpcmpgtw_i16x16 output_lanes, left_lanes, right_lanes }
+    vpcmpgtw_i16x16(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpcmpgtw_i16x16(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpcmpgtw_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_cmplt_epi16(
@@ -321,10 +594,30 @@ public machine mm256_slli_epi16<const Count: u64>(
 {
     let lanes: [i16; 16] = |reg|::m256i_to_i16x16(source);
     mutable output_lanes: [i16; 16];
-    asm { vpsllw_i16x16 output_lanes, lanes, Count }
+    vpsllw_i16x16::<Count>(@write output_lanes, @lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    mm256_slli_epi16_bitcast_i16x16_to_u8x32::<Count>(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpsllw_i16x16<const Count: u64>(
+    destination: @write [i16; 16],
+    left: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 16u64
+{
+    vpsllw_i16x16 $destination, left, Count;
+    ret;
+}
+
+asm machine mm256_slli_epi16_bitcast_i16x16_to_u8x32<const Count: u64>(
+    destination: @write [u8; 32],
+    source: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 16u64
+{
+    bitcast_i16x16_to_u8x32 $destination, source;
+    ret;
 }
 
 public machine mm256_srai_epi16<const Count: u64>(
@@ -334,10 +627,20 @@ public machine mm256_srai_epi16<const Count: u64>(
 {
     let lanes: [i16; 16] = |reg|::m256i_to_i16x16(source);
     mutable output_lanes: [i16; 16];
-    asm { vpsraw_i16x16 output_lanes, lanes, Count }
+    vpsraw_i16x16::<Count>(@write output_lanes, @lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    mm256_slli_epi16_bitcast_i16x16_to_u8x32::<Count>(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpsraw_i16x16<const Count: u64>(
+    destination: @write [i16; 16],
+    left: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 16u64
+{
+    vpsraw_i16x16 $destination, left, Count;
+    ret;
 }
 
 public machine mm256_unpacklo_epi16(
@@ -347,8 +650,19 @@ public machine mm256_unpacklo_epi16(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpunpcklwd_u8x32 output, left.bytes, right.bytes }
+    vpunpcklwd_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpunpcklwd_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpunpcklwd_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_unpackhi_epi16(
@@ -358,8 +672,19 @@ public machine mm256_unpackhi_epi16(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vpunpckhwd_u8x32 output, left.bytes, right.bytes }
+    vpunpckhwd_u8x32(@write output, left, right);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpunpckhwd_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M256i,
+    right: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpunpckhwd_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_packus_epi16(
@@ -371,8 +696,19 @@ public machine mm256_packus_epi16(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output: [u8; 32];
-    asm { vpackuswb_in_lanes_i16x16 output, left_lanes, right_lanes }
+    vpackuswb_in_lanes_i16x16(@write output, @left_lanes, @right_lanes);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vpackuswb_in_lanes_i16x16(
+    destination: @write [u8; 32],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpackuswb_in_lanes_i16x16 $destination, left, right;
+    ret;
 }
 
 public machine mm256_cvtepu8_epi16(
@@ -381,10 +717,20 @@ public machine mm256_cvtepu8_epi16(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output_lanes: [i16; 16];
-    asm { vpmovzxbw_u8x16 output_lanes, source.bytes }
+    vpmovzxbw_u8x16(@write output_lanes, source);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmovzxbw_u8x16(
+    destination: @write [i16; 16],
+    source: @|reg|::M128i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmovzxbw_u8x16 $destination, source.bytes;
+    ret;
 }
 
 // --- 256-bit 32-bit integer (`i32x8`) operations ---
@@ -398,10 +744,21 @@ public machine mm256_add_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i32; 8];
-    asm { vpaddd_i32x8 output_lanes, left_lanes, right_lanes }
+    vpaddd_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpaddd_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpaddd_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_sub_epi32(
@@ -413,10 +770,21 @@ public machine mm256_sub_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i32; 8];
-    asm { vpsubd_i32x8 output_lanes, left_lanes, right_lanes }
+    vpsubd_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpsubd_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpsubd_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_mullo_epi32(
@@ -428,10 +796,21 @@ public machine mm256_mullo_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i32; 8];
-    asm { vpmulld_i32x8 output_lanes, left_lanes, right_lanes }
+    vpmulld_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmulld_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmulld_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_min_epi32(
@@ -443,10 +822,21 @@ public machine mm256_min_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i32; 8];
-    asm { vpminsd_i32x8 output_lanes, left_lanes, right_lanes }
+    vpminsd_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpminsd_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpminsd_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_max_epi32(
@@ -458,10 +848,21 @@ public machine mm256_max_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i32; 8];
-    asm { vpmaxsd_i32x8 output_lanes, left_lanes, right_lanes }
+    vpmaxsd_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmaxsd_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmaxsd_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_srli_epi32<const Count: u64>(
@@ -471,10 +872,30 @@ public machine mm256_srli_epi32<const Count: u64>(
 {
     let lanes: [i32; 8] = |reg|::m256i_to_i32x8(source);
     mutable output_lanes: [i32; 8];
-    asm { vpsrld_i32x8 output_lanes, lanes, Count }
+    vpsrld_i32x8::<Count>(@write output_lanes, @lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    mm256_srli_epi32_bitcast_i32x8_to_u8x32::<Count>(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpsrld_i32x8<const Count: u64>(
+    destination: @write [i32; 8],
+    left: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 32u64
+{
+    vpsrld_i32x8 $destination, left, Count;
+    ret;
+}
+
+asm machine mm256_srli_epi32_bitcast_i32x8_to_u8x32<const Count: u64>(
+    destination: @write [u8; 32],
+    source: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 32u64
+{
+    bitcast_i32x8_to_u8x32 $destination, source;
+    ret;
 }
 
 public machine mm256_srai_epi32<const Count: u64>(
@@ -484,10 +905,20 @@ public machine mm256_srai_epi32<const Count: u64>(
 {
     let lanes: [i32; 8] = |reg|::m256i_to_i32x8(source);
     mutable output_lanes: [i32; 8];
-    asm { vpsrad_i32x8 output_lanes, lanes, Count }
+    vpsrad_i32x8::<Count>(@write output_lanes, @lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    mm256_srli_epi32_bitcast_i32x8_to_u8x32::<Count>(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpsrad_i32x8<const Count: u64>(
+    destination: @write [i32; 8],
+    left: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 32u64
+{
+    vpsrad_i32x8 $destination, left, Count;
+    ret;
 }
 
 public machine mm256_unpacklo_epi32(
@@ -499,10 +930,21 @@ public machine mm256_unpacklo_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i32; 8];
-    asm { vpunpckldq_i32x8 output_lanes, left_lanes, right_lanes }
+    vpunpckldq_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpunpckldq_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpunpckldq_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_unpackhi_epi32(
@@ -514,10 +956,21 @@ public machine mm256_unpackhi_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i32; 8];
-    asm { vpunpckhdq_i32x8 output_lanes, left_lanes, right_lanes }
+    vpunpckhdq_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpunpckhdq_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpunpckhdq_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_packs_epi32(
@@ -529,10 +982,21 @@ public machine mm256_packs_epi32(
     let left_lanes: [i32; 8] = |reg|::m256i_to_i32x8(left);
     let right_lanes: [i32; 8] = |reg|::m256i_to_i32x8(right);
     mutable output_lanes: [i16; 16];
-    asm { vpackssdw_in_lanes_i32x8 output_lanes, left_lanes, right_lanes }
+    vpackssdw_in_lanes_i32x8(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    bitcast_i16x16_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpackssdw_in_lanes_i32x8(
+    destination: @write [i16; 16],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpackssdw_in_lanes_i32x8 $destination, left, right;
+    ret;
 }
 
 public machine mm256_cvtepi16_epi32(
@@ -542,10 +1006,20 @@ public machine mm256_cvtepi16_epi32(
 {
     let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
     mutable output_lanes: [i32; 8];
-    asm { vpmovsxwd_i16x8 output_lanes, lanes }
+    vpmovsxwd_i16x8(@write output_lanes, @lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmovsxwd_i16x8(
+    destination: @write [i32; 8],
+    source: @[i16; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmovsxwd_i16x8 $destination, source;
+    ret;
 }
 
 public machine mm256_cvtepu8_epi32(
@@ -564,10 +1038,20 @@ public machine mm256_cvtepu8_epi32(
         source.bytes[7]
     ];
     mutable output_lanes: [i32; 8];
-    asm { vpmovzxbd_u8x8 output_lanes, low_bytes }
+    vpmovzxbd_u8x8(@write output_lanes, @low_bytes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpmovzxbd_u8x8(
+    destination: @write [i32; 8],
+    source: @[u8; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpmovzxbd_u8x8 $destination, source;
+    ret;
 }
 
 public machine mm256_permutevar8x32_epi32(
@@ -579,10 +1063,21 @@ public machine mm256_permutevar8x32_epi32(
     let value_lanes: [i32; 8] = |reg|::m256i_to_i32x8(values);
     let index_lanes: [i32; 8] = |reg|::m256i_to_i32x8(indices);
     mutable output_lanes: [i32; 8];
-    asm { vpermd_i32x8 output_lanes, value_lanes, index_lanes }
+    vpermd_i32x8(@write output_lanes, @value_lanes, @index_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vpermd_i32x8(
+    destination: @write [i32; 8],
+    left: @[i32; 8],
+    right: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vpermd_i32x8 $destination, left, right;
+    ret;
 }
 
 // --- 128-bit lane insert, extract, and permute ---
@@ -594,8 +1089,19 @@ public machine mm256_set_m128i(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 32];
-    asm { vinserti128_u8x32 output, low.bytes, high.bytes }
+    vinserti128_u8x32(@write output, low, high);
     |reg|::M256i { bytes: output }
+}
+
+asm machine vinserti128_u8x32(
+    destination: @write [u8; 32],
+    left: @|reg|::M128i,
+    right: @|reg|::M128i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vinserti128_u8x32 $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm256_extracti128_low_si256(
@@ -604,8 +1110,18 @@ public machine mm256_extracti128_low_si256(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 16];
-    asm { vextracti128_low_u8x32 output, source.bytes }
+    vextracti128_low_u8x32(@write output, source);
     |reg|::M128i { bytes: output }
+}
+
+asm machine vextracti128_low_u8x32(
+    destination: @write [u8; 16],
+    source: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vextracti128_low_u8x32 $destination, source.bytes;
+    ret;
 }
 
 public machine mm256_extracti128_high_si256(
@@ -614,8 +1130,18 @@ public machine mm256_extracti128_high_si256(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [u8; 16];
-    asm { vextracti128_high_u8x32 output, source.bytes }
+    vextracti128_high_u8x32(@write output, source);
     |reg|::M128i { bytes: output }
+}
+
+asm machine vextracti128_high_u8x32(
+    destination: @write [u8; 16],
+    source: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vextracti128_high_u8x32 $destination, source.bytes;
+    ret;
 }
 
 public machine mm256_permute2x128_si256<const Imm: u64>(
@@ -627,10 +1153,31 @@ public machine mm256_permute2x128_si256<const Imm: u64>(
     let left_lanes: [i16; 16] = |reg|::m256i_to_i16x16(left);
     let right_lanes: [i16; 16] = |reg|::m256i_to_i16x16(right);
     mutable output_lanes: [i16; 16];
-    asm { vperm2i128_i16x16 output_lanes, left_lanes, right_lanes, Imm }
+    vperm2i128_i16x16::<Imm>(@write output_lanes, @left_lanes, @right_lanes);
     mutable bytes: [u8; 32];
-    asm { bitcast_i16x16_to_u8x32 bytes, output_lanes }
+    mm256_permute2x128_si256_bitcast_i16x16_to_u8x32::<Imm>(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vperm2i128_i16x16<const Imm: u64>(
+    destination: @write [i16; 16],
+    left: @[i16; 16],
+    right: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Imm < 256u64
+{
+    vperm2i128_i16x16 $destination, left, right, Imm;
+    ret;
+}
+
+asm machine mm256_permute2x128_si256_bitcast_i16x16_to_u8x32<const Imm: u64>(
+    destination: @write [u8; 32],
+    source: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Imm < 256u64
+{
+    bitcast_i16x16_to_u8x32 $destination, source;
+    ret;
 }
 
 // --- 256-bit float min/max and int<->float conversions ---
@@ -642,8 +1189,19 @@ public machine mm256_min_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [f32; 8];
-    asm { min_f32x8 output, left.lanes, right.lanes }
+    min_f32x8(@write output, left, right);
     |reg|::M256 { lanes: output }
+}
+
+asm machine min_f32x8(
+    destination: @write [f32; 8],
+    left: @|reg|::M256,
+    right: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    min_f32x8 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine mm256_max_ps(
@@ -653,8 +1211,19 @@ public machine mm256_max_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output: [f32; 8];
-    asm { max_f32x8 output, left.lanes, right.lanes }
+    max_f32x8(@write output, left, right);
     |reg|::M256 { lanes: output }
+}
+
+asm machine max_f32x8(
+    destination: @write [f32; 8],
+    left: @|reg|::M256,
+    right: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    max_f32x8 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine mm256_cvtepi32_ps(
@@ -664,8 +1233,18 @@ public machine mm256_cvtepi32_ps(
 {
     let lanes: [i32; 8] = |reg|::m256i_to_i32x8(source);
     mutable output: [f32; 8];
-    asm { vcvtdq2ps_i32x8 output, lanes }
+    vcvtdq2ps_i32x8(@write output, @lanes);
     |reg|::M256 { lanes: output }
+}
+
+asm machine vcvtdq2ps_i32x8(
+    destination: @write [f32; 8],
+    source: @[i32; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vcvtdq2ps_i32x8 $destination, source;
+    ret;
 }
 
 public machine mm256_cvttps_epi32(
@@ -674,8 +1253,18 @@ public machine mm256_cvttps_epi32(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     mutable output_lanes: [i32; 8];
-    asm { vcvttps2dq_f32x8 output_lanes, source.lanes }
+    vcvttps2dq_f32x8(@write output_lanes, source);
     mutable bytes: [u8; 32];
-    asm { bitcast_i32x8_to_u8x32 bytes, output_lanes }
+    bitcast_i32x8_to_u8x32(@write bytes, @output_lanes);
     |reg|::M256i { bytes: bytes }
+}
+
+asm machine vcvttps2dq_f32x8(
+    destination: @write [i32; 8],
+    source: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    vcvttps2dq_f32x8 $destination, source.lanes;
+    ret;
 }

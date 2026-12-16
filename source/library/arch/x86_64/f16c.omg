@@ -10,8 +10,18 @@ public machine mm_cvtph_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
 {
     mutable output: [f32; 4];
-    asm { vcvtph2ps output, source }
+    vcvtph2ps(@write output, source);
     |reg|::M128 { lanes: output }
+}
+
+asm machine vcvtph2ps(
+    destination: @write [f32; 4],
+    source: @[u16; 4]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    vcvtph2ps $destination, source;
+    ret;
 }
 
 public machine mm_cvtps_ph(
@@ -20,8 +30,18 @@ public machine mm_cvtps_ph(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
 {
     mutable output: [u16; 4];
-    asm { vcvtps2ph output, source.lanes }
+    vcvtps2ph(@write output, source);
     output
+}
+
+asm machine vcvtps2ph(
+    destination: @write [u16; 4],
+    source: @|reg|::M128
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    vcvtps2ph $destination, source.lanes;
+    ret;
 }
 
 public machine mm256_cvtph_ps(
@@ -30,8 +50,18 @@ public machine mm256_cvtph_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
 {
     mutable output: [f32; 8];
-    asm { vcvtph2ps_f16x8 output, source }
+    vcvtph2ps_f16x8(@write output, source);
     |reg|::M256 { lanes: output }
+}
+
+asm machine vcvtph2ps_f16x8(
+    destination: @write [f32; 8],
+    source: @[u16; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    vcvtph2ps_f16x8 $destination, source;
+    ret;
 }
 
 public machine mm256_cvtps_ph(
@@ -40,6 +70,16 @@ public machine mm256_cvtps_ph(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
 {
     mutable output: [u16; 8];
-    asm { vcvtps2ph_f32x8 output, source.lanes }
+    vcvtps2ph_f32x8(@write output, source);
     output
+}
+
+asm machine vcvtps2ph_f32x8(
+    destination: @write [u16; 8],
+    source: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    vcvtps2ph_f32x8 $destination, source.lanes;
+    ret;
 }

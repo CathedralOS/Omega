@@ -237,8 +237,19 @@ public machine cmp_eq(
     let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
     let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
     mutable out: [u64; 2];
-    asm { vpcmpeqq out, l.values, r.values }
+    vpcmpeqq(@write out, @l, @r);
     |mask|::Mask { lanes: out }
+}
+
+asm machine vpcmpeqq(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpcmpeqq $destination, left.values, right.values;
+    ret;
 }
 
 public machine cmp_ne(
@@ -260,8 +271,19 @@ public machine cmp_gt(
     let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
     let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
     mutable out: [u64; 2];
-    asm { vpcmpgtq out, l.values, r.values }
+    vpcmpgtq(@write out, @l, @r);
     |mask|::Mask { lanes: out }
+}
+
+asm machine vpcmpgtq(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
+    vpcmpgtq $destination, left.values, right.values;
+    ret;
 }
 
 public machine cmp_lt(

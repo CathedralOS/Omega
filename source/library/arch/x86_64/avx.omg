@@ -11,8 +11,18 @@ public machine mm256_set1_ps(
 {
     let scalar: [f32; 1] = [value];
     mutable output: [f32; 8];
-    asm { splat_f32x8 output, scalar }
+    splat_f32x8(@write output, @scalar);
     |reg|::M256 { lanes: output }
+}
+
+asm machine splat_f32x8(
+    destination: @write [f32; 8],
+    source: @[f32; 1]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    splat_f32x8 $destination, source;
+    ret;
 }
 
 public machine mm256_add_ps(
@@ -22,8 +32,19 @@ public machine mm256_add_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
 {
     mutable output: [f32; 8];
-    asm { add_f32x8 output, left.lanes, right.lanes }
+    add_f32x8(@write output, left, right);
     |reg|::M256 { lanes: output }
+}
+
+asm machine add_f32x8(
+    destination: @write [f32; 8],
+    left: @|reg|::M256,
+    right: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    add_f32x8 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine mm256_sub_ps(
@@ -33,8 +54,19 @@ public machine mm256_sub_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
 {
     mutable output: [f32; 8];
-    asm { sub_f32x8 output, left.lanes, right.lanes }
+    sub_f32x8(@write output, left, right);
     |reg|::M256 { lanes: output }
+}
+
+asm machine sub_f32x8(
+    destination: @write [f32; 8],
+    left: @|reg|::M256,
+    right: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    sub_f32x8 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine mm256_mul_ps(
@@ -44,8 +76,19 @@ public machine mm256_mul_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
 {
     mutable output: [f32; 8];
-    asm { mul_f32x8 output, left.lanes, right.lanes }
+    mul_f32x8(@write output, left, right);
     |reg|::M256 { lanes: output }
+}
+
+asm machine mul_f32x8(
+    destination: @write [f32; 8],
+    left: @|reg|::M256,
+    right: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    mul_f32x8 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine mm256_hsum_ps(
@@ -54,6 +97,16 @@ public machine mm256_hsum_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
 {
     mutable output: [f32; 1];
-    asm { hsum_f32x8 output, source.lanes }
+    hsum_f32x8(@write output, source);
     output[0]
+}
+
+asm machine hsum_f32x8(
+    destination: @write [f32; 1],
+    source: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx)
+{
+    hsum_f32x8 $destination, source.lanes;
+    ret;
 }

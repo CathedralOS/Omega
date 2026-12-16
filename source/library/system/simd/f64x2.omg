@@ -27,8 +27,16 @@ machine load_le_bytes_array(
     raw: @[u8; 16]
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vload_le_f64x2 values, raw }
+    vload_le_f64x2(@write values, raw);
     |simd|::Lanes { values: values }
+}
+
+asm machine vload_le_f64x2(
+    destination: @write [f64; 2],
+    source: @[u8; 16]
+) {
+    vload_le_f64x2 $destination, source;
+    ret;
 }
 
 public machine from_le_bytes(
@@ -50,15 +58,23 @@ public machine store_le_bytes(
 {
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     mutable encoded: [u8; 16];
-    asm { vstore_le_f64x2 encoded, value.values }
+    vstore_le_f64x2(@write encoded, value);
     $raw = encoded;
+}
+
+asm machine vstore_le_f64x2(
+    destination: @write [u8; 16],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    vstore_le_f64x2 $destination, source.values;
+    ret;
 }
 
 public machine to_le_bytes(
     input: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
-    asm { vstore_le_f64x2 values, input.values }
+    vstore_le_f64x2(@write values, input);
     |simd|::Lanes { values: values }
 }
 
@@ -67,8 +83,17 @@ public machine add(
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vaddpd values, left.values, right.values }
+    vaddpd(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vaddpd(
+    destination: @write [f64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vaddpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine sub(
@@ -76,8 +101,17 @@ public machine sub(
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vsubpd values, left.values, right.values }
+    vsubpd(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vsubpd(
+    destination: @write [f64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vsubpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine mul(
@@ -85,8 +119,17 @@ public machine mul(
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vmulpd values, left.values, right.values }
+    vmulpd(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vmulpd(
+    destination: @write [f64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vmulpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine div(
@@ -94,16 +137,33 @@ public machine div(
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vdivpd values, left.values, right.values }
+    vdivpd(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vdivpd(
+    destination: @write [f64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vdivpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine sqrt(
     input: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vsqrtpd values, input.values }
+    vsqrtpd(@write values, input);
     |simd|::Lanes { values: values }
+}
+
+asm machine vsqrtpd(
+    destination: @write [f64; 2],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    vsqrtpd $destination, source.values;
+    ret;
 }
 
 public machine fma(
@@ -114,24 +174,52 @@ public machine fma(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable values: [f64; 2];
-    asm { vfmaddpd values, a.values, b.values, c.values }
+    vfmaddpd(@write values, a, b, c);
     |simd|::Lanes { values: values }
+}
+
+asm machine vfmaddpd(
+    destination: @write [f64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>,
+    third: @|simd|::Lanes<f64, 2>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
+    vfmaddpd $destination, left.values, right.values, third.values;
+    ret;
 }
 
 public machine neg(
     input: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vnegpd values, input.values }
+    vnegpd(@write values, input);
     |simd|::Lanes { values: values }
+}
+
+asm machine vnegpd(
+    destination: @write [f64; 2],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    vnegpd $destination, source.values;
+    ret;
 }
 
 public machine abs(
     input: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vabspd values, input.values }
+    vabspd(@write values, input);
     |simd|::Lanes { values: values }
+}
+
+asm machine vabspd(
+    destination: @write [f64; 2],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    vabspd $destination, source.values;
+    ret;
 }
 
 public machine min(
@@ -139,8 +227,17 @@ public machine min(
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vminpd values, left.values, right.values }
+    vminpd(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vminpd(
+    destination: @write [f64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vminpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine max(
@@ -148,8 +245,17 @@ public machine max(
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
-    asm { vmaxpd values, left.values, right.values }
+    vmaxpd(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vmaxpd(
+    destination: @write [f64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vmaxpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine clamp(
@@ -166,8 +272,17 @@ public machine cmp_eq(
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
     mutable lanes: [u64; 2];
-    asm { vcmpeqpd lanes, left.values, right.values }
+    vcmpeqpd(@write lanes, left, right);
     |mask|::Mask { lanes: lanes }
+}
+
+asm machine vcmpeqpd(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vcmpeqpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine cmp_ne(
@@ -190,8 +305,17 @@ public machine cmp_lt(
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
     mutable lanes: [u64; 2];
-    asm { vcmpltpd lanes, left.values, right.values }
+    vcmpltpd(@write lanes, left, right);
     |mask|::Mask { lanes: lanes }
+}
+
+asm machine vcmpltpd(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vcmpltpd $destination, left.values, right.values;
+    ret;
 }
 
 public machine cmp_ge(
@@ -206,8 +330,17 @@ public machine cmp_le(
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
     mutable lanes: [u64; 2];
-    asm { vcmplepd lanes, left.values, right.values }
+    vcmplepd(@write lanes, left, right);
     |mask|::Mask { lanes: lanes }
+}
+
+asm machine vcmplepd(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>
+) {
+    vcmplepd $destination, left.values, right.values;
+    ret;
 }
 
 public machine select(
@@ -279,22 +412,46 @@ public machine reduce_sum(
     input: @|simd|::Lanes<f64, 2>
 ) -> f64 {
     mutable out: [f64; 1];
-    asm { hsum_f64x2 out, input.values }
+    hsum_f64x2(@write out, input);
     out[0]
+}
+
+asm machine hsum_f64x2(
+    destination: @write [f64; 1],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    hsum_f64x2 $destination, source.values;
+    ret;
 }
 
 public machine reduce_min(
     input: @|simd|::Lanes<f64, 2>
 ) -> f64 {
     mutable out: [f64; 1];
-    asm { hmin_f64x2 out, input.values }
+    hmin_f64x2(@write out, input);
     out[0]
+}
+
+asm machine hmin_f64x2(
+    destination: @write [f64; 1],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    hmin_f64x2 $destination, source.values;
+    ret;
 }
 
 public machine reduce_max(
     input: @|simd|::Lanes<f64, 2>
 ) -> f64 {
     mutable out: [f64; 1];
-    asm { hmax_f64x2 out, input.values }
+    hmax_f64x2(@write out, input);
     out[0]
+}
+
+asm machine hmax_f64x2(
+    destination: @write [f64; 1],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    hmax_f64x2 $destination, source.values;
+    ret;
 }

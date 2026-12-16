@@ -144,9 +144,18 @@ public machine saturating_add(
     let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
     let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
     mutable out: [u8; 16];
-    asm { vpaddsb out, l.values, r.values }
+    vpaddsb(@write out, @l, @r);
     let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
     from_u8x16(@packed)
+}
+
+asm machine vpaddsb(
+    destination: @write [u8; 16],
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) {
+    vpaddsb $destination, left.values, right.values;
+    ret;
 }
 
 public machine saturating_sub(
@@ -156,9 +165,18 @@ public machine saturating_sub(
     let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
     let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
     mutable out: [u8; 16];
-    asm { vpsubsb out, l.values, r.values }
+    vpsubsb(@write out, @l, @r);
     let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
     from_u8x16(@packed)
+}
+
+asm machine vpsubsb(
+    destination: @write [u8; 16],
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) {
+    vpsubsb $destination, left.values, right.values;
+    ret;
 }
 
 public machine wrapping_neg(
@@ -175,9 +193,19 @@ public machine wrapping_abs(
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     mutable out: [u8; 16];
-    asm { vpabsb out, raw.values }
+    vpabsb(@write out, @raw);
     let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
     from_u8x16(@packed)
+}
+
+asm machine vpabsb(
+    destination: @write [u8; 16],
+    source: @|simd|::Lanes<u8, 16>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpabsb $destination, source.values;
+    ret;
 }
 
 public machine bit_and(
@@ -185,8 +213,17 @@ public machine bit_and(
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
     mutable values: [i8; 16];
-    asm { vpand_i8x16 values, left.values, right.values }
+    vpand_i8x16(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpand_i8x16(
+    destination: @write [i8; 16],
+    left: @|simd|::Lanes<i8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) {
+    vpand_i8x16 $destination, left.values, right.values;
+    ret;
 }
 
 public machine bit_and_not(
@@ -194,8 +231,17 @@ public machine bit_and_not(
     value: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
     mutable values: [i8; 16];
-    asm { vpandn_i8x16 values, mask_lanes.values, value.values }
+    vpandn_i8x16(@write values, mask_lanes, value);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpandn_i8x16(
+    destination: @write [i8; 16],
+    left: @|simd|::Lanes<i8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) {
+    vpandn_i8x16 $destination, left.values, right.values;
+    ret;
 }
 
 public machine bit_or(
@@ -203,8 +249,17 @@ public machine bit_or(
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
     mutable values: [i8; 16];
-    asm { vpor_i8x16 values, left.values, right.values }
+    vpor_i8x16(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpor_i8x16(
+    destination: @write [i8; 16],
+    left: @|simd|::Lanes<i8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) {
+    vpor_i8x16 $destination, left.values, right.values;
+    ret;
 }
 
 public machine bit_xor(
@@ -212,8 +267,17 @@ public machine bit_xor(
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
     mutable values: [i8; 16];
-    asm { vpxor_i8x16 values, left.values, right.values }
+    vpxor_i8x16(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpxor_i8x16(
+    destination: @write [i8; 16],
+    left: @|simd|::Lanes<i8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) {
+    vpxor_i8x16 $destination, left.values, right.values;
+    ret;
 }
 
 public machine bit_not(
@@ -238,8 +302,17 @@ public machine bit_not(
         -1i8
     ];
     mutable values: [i8; 16];
-    asm { vpxor_i8x16 values, input.values, ones }
+    bit_not_vpxor_i8x16(@write values, input, @ones);
     |simd|::Lanes { values: values }
+}
+
+asm machine bit_not_vpxor_i8x16(
+    destination: @write [i8; 16],
+    left: @|simd|::Lanes<i8, 16>,
+    right: @[i8; 16]
+) {
+    vpxor_i8x16 $destination, left.values, right;
+    ret;
 }
 
 public machine cmp_eq(
@@ -266,8 +339,17 @@ public machine cmp_gt(
     let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
     let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
     mutable out: [u8; 16];
-    asm { vpcmpgtb out, l.values, r.values }
+    vpcmpgtb(@write out, @l, @r);
     |mask|::Mask { lanes: out }
+}
+
+asm machine vpcmpgtb(
+    destination: @write [u8; 16],
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) {
+    vpcmpgtb $destination, left.values, right.values;
+    ret;
 }
 
 public machine cmp_lt(
@@ -313,9 +395,20 @@ public machine min(
     let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
     let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
     mutable out: [u8; 16];
-    asm { vpminsb out, l.values, r.values }
+    vpminsb(@write out, @l, @r);
     let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
     from_u8x16(@packed)
+}
+
+asm machine vpminsb(
+    destination: @write [u8; 16],
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpminsb $destination, left.values, right.values;
+    ret;
 }
 
 public machine max(
@@ -327,9 +420,20 @@ public machine max(
     let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
     let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
     mutable out: [u8; 16];
-    asm { vpmaxsb out, l.values, r.values }
+    vpmaxsb(@write out, @l, @r);
     let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
     from_u8x16(@packed)
+}
+
+asm machine vpmaxsb(
+    destination: @write [u8; 16],
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpmaxsb $destination, left.values, right.values;
+    ret;
 }
 
 public machine clamp(

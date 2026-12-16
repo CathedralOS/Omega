@@ -167,112 +167,224 @@ public machine vreinterpretq_s16_u8(
     vector: @Uint8x16
 ) -> Int16x8 {
     mutable output: [i16; 8];
-    asm { vload_le_i16x8 output, vector.lanes }
+    vload_le_i16x8(@write output, vector);
     Int16x8 { lanes: output }
+}
+
+asm machine vload_le_i16x8(
+    destination: @write [i16; 8],
+    source: @Uint8x16
+) {
+    vload_le_i16x8 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_s16(
     vector: @Int16x8
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vstore_le_i16x8 output, vector.lanes }
+    vstore_le_i16x8(@write output, vector);
     Uint8x16 { lanes: output }
+}
+
+asm machine vstore_le_i16x8(
+    destination: @write [u8; 16],
+    source: @Int16x8
+) {
+    vstore_le_i16x8 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u16_u8(
     vector: @Uint8x16
 ) -> Uint16x8 {
     mutable output: [u16; 8];
-    asm { vload_le_u16x8 output, vector.lanes }
+    vload_le_u16x8(@write output, vector);
     Uint16x8 { lanes: output }
+}
+
+asm machine vload_le_u16x8(
+    destination: @write [u16; 8],
+    source: @Uint8x16
+) {
+    vload_le_u16x8 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_u16(
     vector: @Uint16x8
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vstore_le_u16x8 output, vector.lanes }
+    vstore_le_u16x8(@write output, vector);
     Uint8x16 { lanes: output }
+}
+
+asm machine vstore_le_u16x8(
+    destination: @write [u8; 16],
+    source: @Uint16x8
+) {
+    vstore_le_u16x8 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_s16_u16(
     vector: @Uint16x8
 ) -> Int16x8 {
     mutable output: [i16; 8];
-    asm { vcast_u16x8_to_i16x8 output, vector.lanes }
+    vcast_u16x8_to_i16x8(@write output, vector);
     Int16x8 { lanes: output }
+}
+
+asm machine vcast_u16x8_to_i16x8(
+    destination: @write [i16; 8],
+    source: @Uint16x8
+) {
+    vcast_u16x8_to_i16x8 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u16_s16(
     vector: @Int16x8
 ) -> Uint16x8 {
     mutable output: [u16; 8];
-    asm { vcast_i16x8_to_u16x8 output, vector.lanes }
+    vcast_i16x8_to_u16x8(@write output, vector);
     Uint16x8 { lanes: output }
+}
+
+asm machine vcast_i16x8_to_u16x8(
+    destination: @write [u16; 8],
+    source: @Int16x8
+) {
+    vcast_i16x8_to_u16x8 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_s32_u8(
     vector: @Uint8x16
 ) -> Int32x4 {
     mutable output: [i32; 4];
-    asm { vload_le_i32x4 output, vector.lanes }
+    vload_le_i32x4(@write output, vector);
     Int32x4 { lanes: output }
+}
+
+asm machine vload_le_i32x4(
+    destination: @write [i32; 4],
+    source: @Uint8x16
+) {
+    vload_le_i32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_s32(
     vector: @Int32x4
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vstore_le_i32x4 output, vector.lanes }
+    vstore_le_i32x4(@write output, vector);
     Uint8x16 { lanes: output }
+}
+
+asm machine vstore_le_i32x4(
+    destination: @write [u8; 16],
+    source: @Int32x4
+) {
+    vstore_le_i32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u32_u8(
     vector: @Uint8x16
 ) -> Uint32x4 {
     mutable output: [u32; 4];
-    asm { vload_le_u32x4 output, vector.lanes }
+    vload_le_u32x4(@write output, vector);
     Uint32x4 { lanes: output }
+}
+
+asm machine vload_le_u32x4(
+    destination: @write [u32; 4],
+    source: @Uint8x16
+) {
+    vload_le_u32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_u32(
     vector: @Uint32x4
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vstore_le_u32x4 output, vector.lanes }
+    vstore_le_u32x4(@write output, vector);
     Uint8x16 { lanes: output }
+}
+
+asm machine vstore_le_u32x4(
+    destination: @write [u8; 16],
+    source: @Uint32x4
+) {
+    vstore_le_u32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_s32_u32(
     vector: @Uint32x4
 ) -> Int32x4 {
     mutable output: [i32; 4];
-    asm { vcast_u32x4_to_i32x4 output, vector.lanes }
+    vcast_u32x4_to_i32x4(@write output, vector);
     Int32x4 { lanes: output }
+}
+
+asm machine vcast_u32x4_to_i32x4(
+    destination: @write [i32; 4],
+    source: @Uint32x4
+) {
+    vcast_u32x4_to_i32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u32_s32(
     vector: @Int32x4
 ) -> Uint32x4 {
     mutable output: [u32; 4];
-    asm { vcast_i32x4_to_u32x4 output, vector.lanes }
+    vcast_i32x4_to_u32x4(@write output, vector);
     Uint32x4 { lanes: output }
+}
+
+asm machine vcast_i32x4_to_u32x4(
+    destination: @write [u32; 4],
+    source: @Int32x4
+) {
+    vcast_i32x4_to_u32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u64_u8(
     vector: @Uint8x16
 ) -> Uint64x2 {
     mutable output: [u64; 2];
-    asm { vcast_u8x16_to_u64x2 output, vector.lanes }
+    vcast_u8x16_to_u64x2(@write output, vector);
     Uint64x2 { lanes: output }
+}
+
+asm machine vcast_u8x16_to_u64x2(
+    destination: @write [u64; 2],
+    source: @Uint8x16
+) {
+    vcast_u8x16_to_u64x2 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_u64(
     vector: @Uint64x2
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vcast_u64x2_to_u8x16 output, vector.lanes }
+    vcast_u64x2_to_u8x16(@write output, vector);
     Uint8x16 { lanes: output }
+}
+
+asm machine vcast_u64x2_to_u8x16(
+    destination: @write [u8; 16],
+    source: @Uint64x2
+) {
+    vcast_u64x2_to_u8x16 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_s64_u64(
@@ -301,16 +413,32 @@ public machine vreinterpretq_f32_u8(
     vector: @Uint8x16
 ) -> Float32x4 {
     mutable output: [f32; 4];
-    asm { vload_le_f32x4 output, vector.lanes }
+    vload_le_f32x4(@write output, vector);
     Float32x4 { lanes: output }
+}
+
+asm machine vload_le_f32x4(
+    destination: @write [f32; 4],
+    source: @Uint8x16
+) {
+    vload_le_f32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_f32(
     vector: @Float32x4
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vstore_le_f32x4 output, vector.lanes }
+    vstore_le_f32x4(@write output, vector);
     Uint8x16 { lanes: output }
+}
+
+asm machine vstore_le_f32x4(
+    destination: @write [u8; 16],
+    source: @Float32x4
+) {
+    vstore_le_f32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_f32_u32(
@@ -331,16 +459,32 @@ public machine vreinterpretq_f64_u8(
     vector: @Uint8x16
 ) -> Float64x2 {
     mutable output: [f64; 2];
-    asm { vload_le_f64x2 output, vector.lanes }
+    vload_le_f64x2(@write output, vector);
     Float64x2 { lanes: output }
+}
+
+asm machine vload_le_f64x2(
+    destination: @write [f64; 2],
+    source: @Uint8x16
+) {
+    vload_le_f64x2 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_f64(
     vector: @Float64x2
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vstore_le_f64x2 output, vector.lanes }
+    vstore_le_f64x2(@write output, vector);
     Uint8x16 { lanes: output }
+}
+
+asm machine vstore_le_f64x2(
+    destination: @write [u8; 16],
+    source: @Float64x2
+) {
+    vstore_le_f64x2 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_f64_u64(
@@ -398,8 +542,17 @@ public machine vcombine_u8(
     high: @Uint8x8
 ) -> Uint8x16 {
     mutable output: [u8; 16];
-    asm { vconcat_u8x8 output, low.lanes, high.lanes }
+    vconcat_u8x8(@write output, low, high);
     Uint8x16 { lanes: output }
+}
+
+asm machine vconcat_u8x8(
+    destination: @write [u8; 16],
+    left: @Uint8x8,
+    right: @Uint8x8
+) {
+    vconcat_u8x8 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vget_low_s8(
@@ -1147,7 +1300,7 @@ public machine vld3q_u8(
     let slice_array: @[u8; 48] = @source[offset..(offset + 48u64)] as @[u8; 48];
     let packed: [u8; 48] = $slice_array;
     mutable planes: [u8; 48];
-    asm { vdeinterleave3_u8x16 planes, packed }
+    vdeinterleave3_u8x16(@write planes, @packed);
     let plane0_slice: @[u8; 16] = @planes[0u64..16u64] as @[u8; 16];
     let plane1_slice: @[u8; 16] = @planes[16u64..32u64] as @[u8; 16];
     let plane2_slice: @[u8; 16] = @planes[32u64..48u64] as @[u8; 16];
@@ -1156,6 +1309,14 @@ public machine vld3q_u8(
         plane1: Uint8x16 { lanes: $plane1_slice },
         plane2: Uint8x16 { lanes: $plane2_slice }
     }
+}
+
+asm machine vdeinterleave3_u8x16(
+    destination: @write [u8; 48],
+    source: @[u8; 48]
+) {
+    vdeinterleave3_u8x16 $destination, source;
+    ret;
 }
 
 public machine vst3q_u8(
@@ -1222,9 +1383,17 @@ public machine vst3q_u8(
     let plane2_slice: @mutable [u8; 16] = @mutable planes[32u64..48u64] as @mutable [u8; 16];
     $plane2_slice = value.plane2.lanes;
     mutable interleaved: [u8; 48];
-    asm { vinterleave3_u8x16 interleaved, planes }
+    vinterleave3_u8x16(@write interleaved, @planes);
     let target_slice: @mutable [u8; 48] = @mutable destination[offset..(offset + 48u64)] as @mutable [u8; 48];
     $target_slice = interleaved;
+}
+
+asm machine vinterleave3_u8x16(
+    destination: @write [u8; 48],
+    source: @[u8; 48]
+) {
+    vinterleave3_u8x16 $destination, source;
+    ret;
 }
 
 public machine vld4q_u8(
@@ -1236,7 +1405,7 @@ public machine vld4q_u8(
     let slice_array: @[u8; 64] = @source[offset..(offset + 64u64)] as @[u8; 64];
     let packed: [u8; 64] = $slice_array;
     mutable planes: [u8; 64];
-    asm { vdeinterleave4_u8x16 planes, packed }
+    vdeinterleave4_u8x16(@write planes, @packed);
     let plane0_slice: @[u8; 16] = @planes[0u64..16u64] as @[u8; 16];
     let plane1_slice: @[u8; 16] = @planes[16u64..32u64] as @[u8; 16];
     let plane2_slice: @[u8; 16] = @planes[32u64..48u64] as @[u8; 16];
@@ -1247,6 +1416,14 @@ public machine vld4q_u8(
         plane2: Uint8x16 { lanes: $plane2_slice },
         plane3: Uint8x16 { lanes: $plane3_slice }
     }
+}
+
+asm machine vdeinterleave4_u8x16(
+    destination: @write [u8; 64],
+    source: @[u8; 64]
+) {
+    vdeinterleave4_u8x16 $destination, source;
+    ret;
 }
 
 public machine vst4q_u8(
@@ -1331,9 +1508,17 @@ public machine vst4q_u8(
     let plane3_slice: @mutable [u8; 16] = @mutable planes[48u64..64u64] as @mutable [u8; 16];
     $plane3_slice = value.plane3.lanes;
     mutable interleaved: [u8; 64];
-    asm { vinterleave4_u8x16 interleaved, planes }
+    vinterleave4_u8x16(@write interleaved, @planes);
     let target_slice: @mutable [u8; 64] = @mutable destination[offset..(offset + 64u64)] as @mutable [u8; 64];
     $target_slice = interleaved;
+}
+
+asm machine vinterleave4_u8x16(
+    destination: @write [u8; 64],
+    source: @[u8; 64]
+) {
+    vinterleave4_u8x16 $destination, source;
+    ret;
 }
 
 public machine vst4_u8(
@@ -1386,7 +1571,15 @@ public machine vst4_u8(
     let plane3_slice: @mutable [u8; 8] = @mutable planes[24u64..32u64] as @mutable [u8; 8];
     $plane3_slice = value.plane3.lanes;
     mutable interleaved: [u8; 32];
-    asm { vinterleave4_u8x8 interleaved, planes }
+    vinterleave4_u8x8(@write interleaved, @planes);
     let target_slice: @mutable [u8; 32] = @mutable destination[offset..(offset + 32u64)] as @mutable [u8; 32];
     $target_slice = interleaved;
+}
+
+asm machine vinterleave4_u8x8(
+    destination: @write [u8; 32],
+    source: @[u8; 32]
+) {
+    vinterleave4_u8x8 $destination, source;
+    ret;
 }

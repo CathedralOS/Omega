@@ -140,8 +140,17 @@ public machine wrapping_add(
     right: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
     mutable values: [u64; 2];
-    asm { vpaddq values, left.values, right.values }
+    vpaddq(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpaddq(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) {
+    vpaddq $destination, left.values, right.values;
+    ret;
 }
 
 public machine wrapping_sub(
@@ -149,8 +158,17 @@ public machine wrapping_sub(
     right: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
     mutable values: [u64; 2];
-    asm { vpsubq values, left.values, right.values }
+    vpsubq(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpsubq(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) {
+    vpsubq $destination, left.values, right.values;
+    ret;
 }
 
 public machine shift_left<const Count: u64>(
@@ -159,8 +177,18 @@ public machine shift_left<const Count: u64>(
     requires Count < 64u64
 {
     mutable values: [u64; 2];
-    asm { vpsllq values, source.values, Count }
+    vpsllq::<Count>(@write values, source);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpsllq<const Count: u64>(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<u64, 2>
+)
+    requires Count < 64u64
+{
+    vpsllq $destination, left.values, Count;
+    ret;
 }
 
 public machine shift_right<const Count: u64>(
@@ -169,8 +197,18 @@ public machine shift_right<const Count: u64>(
     requires Count < 64u64
 {
     mutable values: [u64; 2];
-    asm { vpsrlq values, source.values, Count }
+    vpsrlq::<Count>(@write values, source);
     |simd|::Lanes { values: values }
+}
+
+asm machine vpsrlq<const Count: u64>(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<u64, 2>
+)
+    requires Count < 64u64
+{
+    vpsrlq $destination, left.values, Count;
+    ret;
 }
 
 public machine wrapping_mul(
@@ -239,8 +277,19 @@ public machine cmp_eq(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u64; 2];
-    asm { vpcmpeqq out, left.values, right.values }
+    vpcmpeqq(@write out, left, right);
     |mask|::Mask { lanes: out }
+}
+
+asm machine vpcmpeqq(
+    destination: @write [u64; 2],
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpcmpeqq $destination, left.values, right.values;
+    ret;
 }
 
 public machine cmp_ne(
@@ -435,6 +484,17 @@ public machine clmul(
     let left_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(@left_lanes);
     let right_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(@right_lanes);
     mutable product: [u8; 16];
-    asm { vclmul_step product, left_bytes.values, right_bytes.values }
+    vclmul_step(@write product, @left_bytes, @right_bytes);
     from_le_bytes(@product[..], 0u64)
+}
+
+asm machine vclmul_step(
+    destination: @write [u8; 16],
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
+{
+    vclmul_step $destination, left.values, right.values;
+    ret;
 }
