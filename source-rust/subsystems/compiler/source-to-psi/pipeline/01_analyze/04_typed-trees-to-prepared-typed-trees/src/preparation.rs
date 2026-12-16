@@ -123,6 +123,13 @@ pub fn prepare_typed_trees<'a>(
         demanded,
     } = values.into();
     let mut values = std::borrow::Cow::Borrowed(materialized);
+    let first_stage04_domain_application = program.applied_domain_applications.iter().len();
+    let first_preparation_type = program.type_reference_table.type_reference_count();
+    let first_preparation_expression = program.expression_table.expression_count();
+    let first_preparation_static_apps = program
+        .expression_table
+        .static_machine_applications()
+        .count();
     passes::integer_families::prepare(&mut program).map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -131,12 +138,13 @@ pub fn prepare_typed_trees<'a>(
     })?;
     // The evaluated argument now has a different application identity from
     // the expression typing saw. Calls and conformance rows share this view.
-    if values.iter().any(|input| {
+    let had_initial_static_argument = values.iter().any(|input| {
         matches!(
             input.value,
             prepared_source::PreparedValue::StaticArgument { .. }
         )
-    }) {
+    });
+    if had_initial_static_argument {
         let signatures = program.applied_callable_signature_requests(program.applied_trait_roots());
         signatures.apply(&mut program).map_err(|reason| {
             vec![
@@ -145,12 +153,15 @@ pub fn prepare_typed_trees<'a>(
             ]
         })?;
     }
-    passes::default_arguments::prepare(&mut program, demanded).map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(PreparationRefusalKind::DefaultArgumentBindingFailed),
-        ]
-    })?;
+    let bound_default_arguments =
+        passes::default_arguments::prepare_reporting_changes(&mut program, demanded).map_err(
+            |reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(PreparationRefusalKind::DefaultArgumentBindingFailed),
+                ]
+            },
+        )?;
     let original_machines = program.machines().len();
     let original_conformances = program.conformances().len();
     let first_specialized_type = program.type_reference_table.type_reference_count();
@@ -187,12 +198,28 @@ pub fn prepare_typed_trees<'a>(
         ]
     })?;
     let first_domain_type = program.type_reference_table.type_reference_count();
-    let domain_schemas = passes::domain_applications::prepare(&mut program, demanded);
+    let domain_schemas = passes::domain_applications::prepare(
+        &mut program,
+        demanded,
+        first_stage04_domain_application,
+    );
     // Machine and data specializations can close const expressions that were
     // open in the template (`u<bits::<T>()>`, `[u8; bits::<T>()]`). Settle
     // those expressions before integer-family reduction and specialized layout
-    // evaluation observe them.
-    if let Some(complete) = specialized.as_deref_mut() {
+    // evaluation observe them. When Stage 04 introduced no new entries, bound
+    // default arguments, or const-argument candidates, skip the follow-up scan.
+    let may_have_new_const_arguments = !entries.is_empty()
+        || bound_default_arguments
+        || had_initial_static_argument
+        || has_new_const_argument_candidates(
+            &program,
+            first_preparation_type,
+            first_preparation_expression,
+            first_preparation_static_apps,
+            original_machines,
+            original_conformances,
+        );
+    if may_have_new_const_arguments && let Some(complete) = specialized.as_deref_mut() {
         let settled = complete.evaluate_const_arguments(&mut program, &entries)?;
         if !settled.is_empty() {
             let had_static_argument = settled.iter().any(|input| {
@@ -213,7 +240,11 @@ pub fn prepare_typed_trees<'a>(
                     ]
                 })?;
             }
-            passes::domain_applications::prepare_pending(&mut program);
+            passes::domain_applications::prepare_pending(
+                &mut program,
+                demanded,
+                first_stage04_domain_application,
+            );
         }
     }
     passes::integer_families::prepare_from(&mut program, first_specialized_type).map_err(
@@ -248,6 +279,128 @@ pub fn prepare_typed_trees<'a>(
         })?;
     }
     prepared_source::PreparedTypedTrees::new(PREPARATION, program, &values, entries, domain_schemas)
+}
+
+fn has_new_const_argument_candidates(
+    program: &TypedTrees,
+    first_type: usize,
+    first_expression: usize,
+    first_static_apps: usize,
+    original_machines: usize,
+    original_conformances: usize,
+) -> bool {
+    use crate::source_state::expression::ExpressionNode;
+    use crate::source_state::types::{FixedArrayLength, TypeConstraintNode, TypeReferenceNode};
+
+    let has_const_arg = |arguments: &[crate::source_state::types::TypeReferenceHandle]| {
+        arguments.iter().any(|argument| {
+            matches!(
+                program.type_reference_table.type_reference(*argument),
+                TypeReferenceNode::ConstExpression(_)
+            )
+        })
+    };
+
+    for (_, node) in program
+        .type_reference_table
+        .type_reference_rows_from(first_type)
+    {
+        match node {
+            TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::FixedArray {
+                length: FixedArrayLength::Expression(_),
+                ..
+            } => return true,
+            TypeReferenceNode::Generic { arguments, .. } => {
+                if has_const_arg(
+                    program
+                        .type_reference_table
+                        .type_reference_handles(*arguments),
+                ) {
+                    return true;
+                }
+            }
+            TypeReferenceNode::Constrained { constraints, .. } => {
+                for constraint in program.type_reference_table.constraints(*constraints) {
+                    if let TypeConstraintNode::Domain(domain) = constraint
+                        && has_const_arg(&domain.arguments)
+                    {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if program
+        .expression_table
+        .static_machine_applications()
+        .nth(first_static_apps)
+        .is_some()
+    {
+        return true;
+    }
+
+    for (handle, node) in program
+        .expression_table
+        .iter_expressions_from(first_expression)
+    {
+        match node {
+            ExpressionNode::Call(call) if !call.machine_arguments.is_empty() => return true,
+            ExpressionNode::Name(path) if path.static_application.is_valid() => return true,
+            ExpressionNode::MachineValue(_) => return true,
+            ExpressionNode::Cast(cast) => {
+                if has_const_arg(
+                    program
+                        .type_reference_table
+                        .type_reference_handles(cast.semantic_domain_arguments),
+                ) {
+                    return true;
+                }
+                if let Some(plan) = program.expression_table.resolved_domain_cast(handle)
+                    && plan
+                        .added_domains
+                        .iter()
+                        .chain(&plan.removed_domains)
+                        .any(|entry| {
+                            has_const_arg(
+                                program
+                                    .type_reference_table
+                                    .type_reference_handles(entry.arguments),
+                            )
+                        })
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for implementation in program.conformances().iter().skip(original_conformances) {
+        if has_const_arg(
+            program
+                .type_reference_table
+                .type_reference_handles(implementation.arguments),
+        ) {
+            return true;
+        }
+    }
+
+    for machine in program.machines().iter().skip(original_machines) {
+        for edge in program.machine_trait_conformances(machine) {
+            if has_const_arg(
+                program
+                    .type_reference_table
+                    .type_reference_handles(edge.arguments),
+            ) {
+                return true;
+            }
+        }
+    }
+
+    false
 }
 
 #[cfg(test)]

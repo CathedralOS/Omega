@@ -9,6 +9,7 @@ use symbols::SymbolHandle;
 pub(crate) fn prepare(
     program: &mut TypedTrees,
     demanded: Option<&crate::source_state::references::DeclarationSelection>,
+    always_prepare_from: usize,
 ) -> Vec<prepared_source::DomainSchema> {
     // A family's own predicates are checked even when no caller applies it.
     // Use the same argument substitution as for any other application.
@@ -36,20 +37,106 @@ pub(crate) fn prepare(
             application,
         });
     }
-    prepare_pending(program);
+    prepare_pending(program, demanded, always_prepare_from);
     schemas
+}
+
+/// Demanded domain declarations closed over domain-alias constituents,
+/// refinement parents, and declared constraints on each domain's target type.
+fn demanded_domain_declarations(
+    program: &TypedTrees,
+    selection: &crate::source_state::references::DeclarationSelection,
+) -> Vec<SymbolHandle> {
+    let mut included = Vec::new();
+    let mut worklist = Vec::new();
+    let record = |symbol: SymbolHandle,
+                  included: &mut Vec<SymbolHandle>,
+                  worklist: &mut Vec<SymbolHandle>| {
+        if !symbol.is_valid() {
+            return;
+        }
+        let key = (symbol.arena_index(), symbol.generation());
+        if let Err(slot) =
+            included.binary_search_by_key(&key, |entry| (entry.arena_index(), entry.generation()))
+        {
+            included.insert(slot, symbol);
+            worklist.push(symbol);
+        }
+    };
+    for domain in program.domain_definitions().iter() {
+        if selection.contains(domain.symbol) {
+            record(domain.symbol, &mut included, &mut worklist);
+        }
+    }
+    while let Some(symbol) = worklist.pop() {
+        let Some(definition) = program.domain_definition(symbol) else {
+            continue;
+        };
+        if let Some(alias) = &definition.alias {
+            for member in &alias.constituents {
+                record(member.domain_symbol, &mut included, &mut worklist);
+            }
+        }
+        if let Some(parent) = domain::refinement_parent(program, definition) {
+            record(parent.domain_symbol, &mut included, &mut worklist);
+        }
+        let mut current = definition.target_type;
+        while program.contains_type_reference(current) {
+            let types::TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } = *program.type_reference_table.type_reference(current)
+            else {
+                break;
+            };
+            for constraint in program.type_reference_table.constraints(constraints) {
+                if let types::TypeConstraintNode::Domain(domain_constraint) = constraint
+                    && domain_constraint.subject == types::DomainConstraintSubject::Declared
+                {
+                    record(domain_constraint.symbol, &mut included, &mut worklist);
+                }
+            }
+            current = base_type;
+        }
+    }
+    included
 }
 
 /// Prepare any retained domain application whose theory has not yet been
 /// instantiated (for example, applications created when specialized const
 /// arguments settle after the initial pass).
-pub(crate) fn prepare_pending(program: &mut TypedTrees) {
+///
+/// When `demanded` restricts the compilation closure, pre-existing rows before
+/// `always_prepare_from` are instantiated only for demanded domains (closed
+/// over domain aliases and refinement parents); rows retained during Stage 04
+/// itself (`position >= always_prepare_from`) are always instantiated.
+pub(crate) fn prepare_pending(
+    program: &mut TypedTrees,
+    demanded: Option<&crate::source_state::references::DeclarationSelection>,
+    always_prepare_from: usize,
+) {
+    let demanded_domains = demanded
+        .filter(|selection| selection.explicit_symbols().is_some())
+        .map(|selection| demanded_domain_declarations(program, selection));
     // Copying a fact may retain more applications. Visit those rows in the same pass.
     let mut position = 0;
     let mut arguments_scratch = Vec::new();
     let mut cleanup_arguments = Vec::new();
     while let Some(row) = program.applied_domain_applications.get(position) {
         if row.theory.is_none() {
+            let needed = position >= always_prepare_from
+                || demanded_domains.as_ref().is_none_or(|allowed| {
+                    let key = (row.declaration.arena_index(), row.declaration.generation());
+                    allowed
+                        .binary_search_by_key(&key, |entry| {
+                            (entry.arena_index(), entry.generation())
+                        })
+                        .is_ok()
+                });
+            if !needed {
+                position += 1;
+                continue;
+            }
             let declaration = row.declaration;
             let identity = row.identity;
             arguments_scratch.clear();
@@ -337,7 +424,7 @@ mod tests {
                 .retain_domain_application(declaration, argument, indices)
                 .unwrap();
         }
-        assert!(prepare(&mut program, None).is_empty());
+        assert!(prepare(&mut program, None, 0).is_empty());
         let rows = &program.applied_domain_applications;
         assert_eq!(
             rows.get(0)
@@ -360,7 +447,112 @@ mod tests {
             &TypeReferenceNode::Unit
         );
         let prepared = rows.clone();
-        assert!(prepare(&mut program, None).is_empty());
+        assert!(prepare(&mut program, None, 0).is_empty());
         assert_eq!(program.applied_domain_applications, prepared);
+    }
+
+    #[test]
+    fn demanded_selection_skips_preexisting_undemanded_applied_domain_theories() {
+        use crate::source_state::references::DeclarationSelection;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let domains = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Domain, SymbolNameRef::Static("Demanded")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Unused")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Stage04New")),
+            ],
+        );
+        let demanded_sym = domains.handle_at(0);
+        let unused_sym = domains.handle_at(1);
+        let stage04_sym = domains.handle_at(2);
+        let mut params = Vec::new();
+        for sym in [demanded_sym, unused_sym, stage04_sym] {
+            let param = symbols
+                .insert_children(
+                    sym,
+                    [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
+                )
+                .handle_at(0);
+            params.push(param);
+        }
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
+        for ((sym, name), param) in [
+            (demanded_sym, "Demanded"),
+            (unused_sym, "Unused"),
+            (stage04_sym, "Stage04New"),
+        ]
+        .into_iter()
+        .zip(params)
+        {
+            let target = program
+                .type_reference_table
+                .insert(TypeReferenceNode::Named {
+                    symbol: param,
+                    name: Identifier::generated("T"),
+                });
+            let type_parameters = program
+                .data_type_parameters
+                .insert_many([data::TypeParameter {
+                    name: Identifier::generated("T"),
+                    symbol: param,
+                    kind: data::TypeParameterKind::Type,
+                    ..Default::default()
+                }]);
+            let semantic_id = program.semantic_domains.intern(name);
+            program.push_domain_definition(domain::DomainDefinition {
+                name: Identifier::generated(name),
+                symbol: sym,
+                target_type: target,
+                type_parameters,
+                semantic_id,
+                ..Default::default()
+            });
+        }
+        // Pre-existing rows (index 0 and 1): one demanded, one unused.
+        program
+            .retain_domain_application(demanded_sym, unit, &[])
+            .unwrap();
+        program
+            .retain_domain_application(unused_sym, unit, &[])
+            .unwrap();
+        let watermark = program.applied_domain_applications.iter().len();
+        // Post-watermark row (index 2): retained during Stage 04 itself.
+        program
+            .retain_domain_application(stage04_sym, unit, &[])
+            .unwrap();
+
+        let selection = DeclarationSelection::from_symbols([demanded_sym]);
+        prepare(&mut program, Some(&selection), watermark);
+        assert!(
+            program
+                .applied_domain_applications
+                .get(0)
+                .unwrap()
+                .theory
+                .is_some()
+        );
+        assert!(
+            program
+                .applied_domain_applications
+                .get(1)
+                .unwrap()
+                .theory
+                .is_none()
+        );
+        assert!(
+            program
+                .applied_domain_applications
+                .get(2)
+                .unwrap()
+                .theory
+                .is_some()
+        );
     }
 }

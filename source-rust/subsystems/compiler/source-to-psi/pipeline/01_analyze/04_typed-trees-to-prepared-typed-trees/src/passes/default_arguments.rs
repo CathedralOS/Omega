@@ -24,17 +24,25 @@ struct Read {
     expression: ExpressionHandle,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn prepare(
     program: &mut TypedTrees,
     demanded: Option<&DeclarationSelection>,
 ) -> Result<(), String> {
+    prepare_reporting_changes(program, demanded).map(|_| ())
+}
+
+pub(crate) fn prepare_reporting_changes(
+    program: &mut TypedTrees,
+    demanded: Option<&DeclarationSelection>,
+) -> Result<bool, String> {
     let roots = selected_defaults(program, demanded);
     if roots.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let mut reads = reads(program, roots)?;
     if reads.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     if reads.len() > 1
         && !reads
@@ -47,7 +55,7 @@ pub(crate) fn prepare(
     for member in reads.chunk_by(|left, right| left.member == right.member) {
         bind_member(program, member)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 fn selected_defaults(
