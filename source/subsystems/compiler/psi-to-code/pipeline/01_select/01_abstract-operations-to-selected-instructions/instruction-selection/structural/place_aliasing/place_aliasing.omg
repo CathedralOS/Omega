@@ -807,7 +807,7 @@ public machine place_escapes_same_block_window(
             false -> false,
             true -> {
                 let site: OpaqueMentionSite = opaque_sites[site_index];
-                match site.block_index != owner_block_index || site.inst_index < def_inst_index {
+                match site.block_index != owner_block_index || site.inst_index == TERMINATOR_MENTION_SITE || site.inst_index < def_inst_index {
                     true -> true,
                     false -> scan_opaque_sites(opaque_sites, owner_block_index, def_inst_index, site_index + 1u64)
                 }

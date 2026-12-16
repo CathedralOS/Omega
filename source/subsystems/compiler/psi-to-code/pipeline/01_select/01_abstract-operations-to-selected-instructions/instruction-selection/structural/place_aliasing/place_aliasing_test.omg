@@ -206,6 +206,23 @@ public machine test_fragment_compatibility_and_gpr_return_hops()
     // Indirect call argument <= 16B is compatible regardless of locations.
     require_true(|lvf|::fragment_compatible_call_argument(16u32, true, @bad_arg_locs[..]));
 
+    // Partial and overlapping call-argument fragments fail closed.
+    let partial_arg_locs: [|lvf|::FragmentLocation; 1] = [|lvf|::FragmentLocation { kind: |lvf|::FRAG_LOC_REGISTER, value_byte_offset: 0u32, byte_size: 8u32 }];
+    require_true(!|lvf|::fragment_compatible_call_argument(12u32, false, @partial_arg_locs[..]));
+    let overlap_arg_locs: [|lvf|::FragmentLocation; 2] = [
+        |lvf|::FragmentLocation {
+            kind: |lvf|::FRAG_LOC_REGISTER,
+            value_byte_offset: 0u32,
+            byte_size: 8u32
+        },
+        |lvf|::FragmentLocation {
+            kind: |lvf|::FRAG_LOC_STACK,
+            value_byte_offset: 4u32,
+            byte_size: 4u32
+        }
+    ];
+    require_true(!|lvf|::fragment_compatible_call_argument(8u32, false, @overlap_arg_locs[..]));
+
     // Return placement fragment compatibility for 12-byte direct return in 2 GPRs (8B + 4B).
     let ok_ret_locs: [|lvf|::FragmentLocation; 2] = [
         |lvf|::FragmentLocation {
@@ -343,6 +360,9 @@ public machine test_local_vector_only_straight_line_chain()
     mutable chain_scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     require_true(|lvf|::check_packed_result_local_vector_only(@blocks[..], @insts[..], 0u32, 0u32, 1u32, @mutable chain_scratch[..]));
 
+    // Out-of-bounds defining block fails closed.
+    require_true(!|lvf|::check_packed_result_local_vector_only(@blocks[..], @insts[..], 9u32, 0u32, 1u32, @mutable chain_scratch[..]));
+
     // Truncated instruction slice (OOB block span) fails closed.
     require_true(!|lvf|::check_packed_result_local_vector_only(@blocks[..], @insts[..3u64], 0u32, 0u32, 1u32, @mutable chain_scratch[..]));
 
@@ -384,6 +404,9 @@ public machine test_place_mention_index_range_and_same_block_containment()
     // Opaque site in another block conservatively escapes place 5.
     let other_opaque: [|pa|::OpaqueMentionSite; 1] = [|pa|::OpaqueMentionSite { block_index: 0u32, inst_index: 0u32 }];
     require_true(|pa|::place_escapes_same_block_window(@entries[..], @other_opaque[..], 5u32, 1u32, 2u32));
+    // Opaque terminator mention in the owner block also escapes the same-block window.
+    let term_opaque: [|pa|::OpaqueMentionSite; 1] = [|pa|::OpaqueMentionSite { block_index: 1u32, inst_index: |pa|::TERMINATOR_MENTION_SITE }];
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], @term_opaque[..], 5u32, 1u32, 2u32));
 
     // Unsorted mention entries fail closed to empty range and escapes=true.
     let unsorted_entries: [|pa|::PlaceMentionEntry; 2] = [
