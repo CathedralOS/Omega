@@ -2343,6 +2343,21 @@ public machine test_owned_record_arguments_transfer_a_child_of_the_parameter(
     program.locals[0].type_id = borrow;
     program.insts[3].type_id = borrow;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Only a copyable child can supply an owned operand from a loan.
+    // The call consumes the complete snapshot, leaving the loan intact.
+    verdict.moved_into_argument[4] = 0;
+    let member: u64 = |typed_table|::type_data_a(@typed.pool, child) as u64;
+    require_ok(member > 0 && member <= resolved.multiplicity.length);
+    resolved.multiplicity[member - 1] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let copied: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
+    require_ok(copied.op_tag == |structural|::OP_STRUCTURAL_LEAF_COPY && copied.count_a == 1);
+    require_ok(copied.id_a == bufs.workspace.input.structural_params[0].place_id);
+    require_ok(bufs.workspace.input.struct_arg_count == 1 && bufs.workspace.input.struct_args[0].seg_count == 0);
+    require_ok(bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_OWNED && bufs.workspace.input.struct_args[0].place_id != copied.id_a);
+    require_ok(bufs.workspace.input.struct_args[0].place_id == bufs.workspace.input.struct_op_results[0].place_id);
+    require_ok(bufs.workspace.input.cleanup_action_count == 0);
 }
 
 public machine test_owned_record_arguments_preserve_boundary_access(

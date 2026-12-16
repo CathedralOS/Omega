@@ -104,6 +104,7 @@ public data CanonicalPsiPublishWorkspace {
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
     value_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS];
+    needs_value: [bool; |lowered_ir|::MAX_LOWERED_INSTS];
     local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
     val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
     val_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS];
@@ -753,11 +754,60 @@ machine projects_place(
     opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_CASE_TEST
 }
 
-// Match lower/places/lending.rs. A shared byte argument observes
-// the descriptor at evaluation time, even if another argument writes
-// to its containing record before the call.
-machine capture_byte_field(
+// A projection used only to reach a descendant or lend a field stays
+// a path. A value use needs its own home at the original read, before
+// later operands can change the parent. Index the uses once per program.
+machine mark_value_uses(
+    program: @|lowered_ir|::LoweredProgram,
+    needed: @mutable [bool],
+    index: u64
+)
+    requires index <= |lowered_ir|::MAX_LOWERED_INSTS
+    terminates by |lowered_ir|::MAX_LOWERED_INSTS - index
+{
+    transition {
+        index >= |lowered_ir|::MAX_LOWERED_INSTS -> {},
+        index >= (program.inst_count as u64) && index >= (program.arg_count as u64) && index >= (program.block_count as u64) -> {},
+        _ -> {
+            match index < (program.arg_count as u64) && index < program.args.length {
+                true -> mark(needed, program.args[index]),
+                false -> {}
+            };
+            match index < (program.inst_count as u64) {
+                true -> {
+                    let instruction: |lowered_ir|::LoweredInst = program.insts[index];
+                    match instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE {
+                        true -> mark(needed, instruction.arg_b),
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+            match index < (program.block_count as u64) && index < program.blocks.length && program.blocks[index].terminator_kind == |lowered_ir|::TERM_RETURN {
+                true -> mark(needed, program.blocks[index].term_val_a),
+                false -> {}
+            };
+            mark_value_uses(program, needed, index + 1)
+        }
+    }
+
+    machine mark(
+        values: @mutable [bool],
+        value: u32
+    ) {
+        let id: u64 = value as u64;
+        match id > 0 && id <= values.length {
+            true -> {
+                values[id - 1] = true;
+            },
+            false -> {}
+        }
+    }
+}
+
+machine capture_field(
     ty: u32,
+    access: u8,
     slot: u64,
     source: u64,
     path: @|projection|::Projection,
@@ -776,16 +826,11 @@ machine capture_byte_field(
         id == 0 -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) -> block_state_error(CANONICAL_PUB_CAPACITY),
         _ -> {
-            let place: u64 = |canonical_publish|::push_shared_view_copy(@mutable workspace.input, state.next_op_id, id, source, first, path.count);
+            let place: u64 = |canonical_publish|::push_field_copy(@mutable workspace.input, state.next_op_id, id, source, first, path.count, access);
             transition place != 0 {
                 false -> block_state_error(CANONICAL_PUB_CAPACITY),
                 true -> {
-                    workspace.value_places[slot] = |projection|::Place {
-                        id: place,
-                        storage: id,
-                        access: |declaration|::ACCESS_SHARED_BORROW,
-                        ..
-                    };
+                    workspace.value_places[slot] = |projection|::Place { id: place, storage: id, access: access, .. };
                     block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
                 }
             }
@@ -843,8 +888,10 @@ machine emit_projection(
             };
             transition {
                 place == 0 || (membership && member == 0) -> invalid,
-                !write && aggregate -> state,
-                !write && |views|::shared_bytes(@typed.pool, inst.type_id) -> capture_byte_field(inst.type_id, slot, place, @path, state, workspace),
+                !write && aggregate && !workspace.needs_value[slot] -> state,
+                !write && aggregate -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
+                !write && |views|::shared_bytes(@typed.pool, inst.type_id) ->
+                    capture_field(inst.type_id, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace),
                 !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
@@ -1145,7 +1192,7 @@ machine emit_place(
                             let record: bool = |projection|::nominal(@typed.pool, local.type_id);
                             let producer: u8 = program.insts[source].op;
                             let fresh: bool = match {
-                                record -> b == slot && (establishes_storage(producer) || calls_machine(producer)),
+                                record -> b == slot && (establishes_storage(producer) || calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
@@ -1308,6 +1355,8 @@ machine publish_selected(
                                             workspace.storage_types = zero_value::<|storage|::TypeMap>();
                                             workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
                                             reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
+                                            workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
+                                            mark_value_uses(program, @mutable workspace.needs_value[..], 0);
                                             reset_local_bindings(
                                                 @mutable workspace.local_places,
                                                 @mutable workspace.local_val,
