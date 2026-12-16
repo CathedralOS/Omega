@@ -195,6 +195,61 @@ impl CheckedPackageSource {
     }
 }
 
+/// Source-free package review output produced directly by the zero-`TypedTrees`
+/// additive side-table pipeline (`compile_stage_product`), carrying the
+/// [`source_compiler::publication::AcceptedTerminalSummary`] consumed by
+/// `project_build::package_review::review_package_from_accepted_summary`.
+pub struct SideTableCheckedPackageSource {
+    subject: semantic_vocabulary::PackageKeyIdentity,
+    compiled: SideTableCompiledProduct,
+}
+
+impl SideTableCheckedPackageSource {
+    pub fn subject(&self) -> semantic_vocabulary::PackageKeyIdentity {
+        self.subject
+    }
+
+    pub fn compiled(&self) -> &SideTableCompiledProduct {
+        &self.compiled
+    }
+
+    pub fn accepted_summary(&self) -> &source_compiler::publication::AcceptedTerminalSummary {
+        &self.compiled.summary
+    }
+
+    pub fn psi(&self) -> &PublishedPsi {
+        &self.compiled.psi
+    }
+}
+
+/// Review an eligible package's source end-to-end through the zero-`TypedTrees`
+/// additive side-table pipeline (`SideTablePipelineRequest::compile_stage_product`),
+/// returning a [`SideTableCheckedPackageSource`] whose [`AcceptedTerminalSummary`]
+/// plugs directly into `review_package_from_accepted_summary`.
+pub fn review_package_source_via_side_tables(
+    source: &StageSource<'_>,
+    inputs: &package_compilation::PackageCompilationInputs,
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<SideTableCheckedPackageSource, Vec<Diagnostic>> {
+    if source.product.subject != Some(inputs.root()) {
+        return Err(vec![
+            Diagnostic::error("package review and its deployment have different source subjects")
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
+    }
+    if !SideTablePipelineRequest::is_product_stage_source_eligible(source) {
+        return Err(vec![
+            Diagnostic::error("package source is not eligible for side-table package review")
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
+    }
+    let compiled = SideTablePipelineRequest::compile_stage_product(source, None, None, timings)?;
+    Ok(SideTableCheckedPackageSource {
+        subject: inputs.root(),
+        compiled,
+    })
+}
+
 /// Provider selection and component assumptions derived for one checked source
 /// package under a specific set of accepted semantic bindings.
 pub struct ReviewedPackageProviders {
@@ -1146,5 +1201,218 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
             panic!("expected Artifact::Psi");
         };
         assert_eq!(compiled.psi.to_bytes(), psi_artifact.to_bytes());
+    }
+
+    #[test]
+    fn build_opened_stage_source_and_review_package_via_side_tables_end_to_end() {
+        use source_compiler::compile_product::ProductPolicyInputs;
+        use source_compiler::representations::declaration_selection::{
+            BuildOperation, ExecutedProductSelection, ProductDeclarationOperand,
+            ProductDeclarationRequest, ProductEntryBinding, RootBindingSelection,
+        };
+
+        let package = PackageKeyIdentity::from_digest([0x95; 32]).expect("fixture package key");
+        let other_package =
+            PackageKeyIdentity::from_digest([0x96; 32]).expect("other fixture package key");
+        let pkg_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let build_text = "machine build() -> u64 { 0u64 }\n";
+        let product_text = "\
+public boundary trait Clock {
+    machine now() reaches none;
+}
+public machine main() -> u64 { 42u64 }
+";
+        let core_text =
+            "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
+        let mut files = SourceMap::default();
+        let core_file = files
+            .add_checked_instance(
+                Path::new("core").join("entry.omg"),
+                core_text,
+                "core".into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .clone();
+        let build_file = files
+            .add_checked_instance(
+                pkg_root.join("build.omg"),
+                build_text,
+                pkg_root.clone(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .clone();
+        let product_file = files
+            .add_checked_instance(
+                pkg_root.join("src").join("main.omg"),
+                product_text,
+                pkg_root.clone(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .clone();
+        let source_map = Arc::new(files);
+
+        let mut build_span = ProductEntryBinding {
+            slot: String::new(),
+            implementation: RootBindingSelection::AuthoredPath(String::new()),
+            source_span: Default::default(),
+        }
+        .source_span;
+        build_span.source_id = build_file.source_id;
+        build_span.span.start = 8;
+        build_span.span.end = 13;
+        let activation = source_admission::RetainedDeclaration::from_source_occurrence(
+            build_file.clone(),
+            build_span.span,
+            symbols::SymbolKind::Machine,
+        );
+        let audit_req = Arc::new(ProductDeclarationRequest {
+            source_span: build_span,
+            operation: BuildOperation::ServiceAudit,
+            operands: vec![ProductDeclarationOperand {
+                path: "Clock".to_owned(),
+                source_span: build_span,
+                application: None,
+            }]
+            .into_boxed_slice(),
+        });
+        let declared = vec![Arc::clone(&audit_req)];
+        let executed = vec![ExecutedProductSelection {
+            test_group: None,
+            static_environment: None,
+            target: None,
+            request: audit_req,
+            selecting_machine: Some(build_span),
+            composition: None,
+        }];
+        let accounting =
+            source_compiler::compile_time_invocations::SourceCompletionAccounting::default();
+        let root_bindings = vec![ProductEntryBinding {
+            slot: "linux_x86_64::ProgramEntry".to_owned(),
+            implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
+            source_span: build_span,
+        }];
+        let targets = vec![
+            source_compiler::compile_product::source_targets::SourceTarget {
+                name: "linux_x86_64",
+                entry: semantic_vocabulary::ProgramEntrySourceContract {
+                    owner: "linux_x86_64",
+                    slot_name: "ProgramEntry",
+                    schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+                    semantic_arrival_requirement: "core::ProgramEntry::run",
+                    visible_parameters: &[],
+                },
+                boundary_schema: None,
+                alternate_entries: Vec::new(),
+                entry_contract: None,
+                layout: None,
+                address_model: None,
+                cpu_feature_policies: None,
+                numeric_support: language_core::float_operations::NumericTargetCapabilities {
+                    target: "linux_x86_64",
+                    operations: Vec::new(),
+                },
+            },
+        ];
+
+        let parsed = ParsedStageSources::parse(
+            Arc::clone(&source_map),
+            vec![
+                core_file.source_id,
+                build_file.source_id,
+                product_file.source_id,
+            ],
+            Vec::new(),
+        )
+        .expect("parse Build-opened fixture");
+        let stage = StageSource {
+            parsed: Box::new(parsed),
+            product: ProductSourceInputs {
+                reach_policy: Default::default(),
+                build_accounting: Some(&accounting),
+                declaration_scope: None,
+                build_host: ProductTarget::LinuxX86_64,
+                targets: &targets,
+                realization_targets: &["linux_x86_64"],
+                calling_targets: &[],
+                subject: Some(package),
+                root_binding_requests: &root_bindings,
+                policy: ProductPolicyInputs {
+                    activation_owner: Some(package),
+                    activation: Some(&activation),
+                    declared: &declared,
+                    executed: &executed,
+                    ..ProductPolicyInputs::default()
+                },
+                default_provider_selections: &[],
+                native_bindings: Default::default(),
+                optimizations: Default::default(),
+                proof_index_expansion_terms: 64,
+                automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+            },
+        };
+
+        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
+            &stage
+        ));
+
+        let pkg_inputs = package_compilation::PackageCompilationInputs::new(
+            package,
+            package_compilation::BuildDeclarationKind::Package,
+            vec![package_compilation::PackageSourceBinding::new(
+                package,
+                "build_opened_pkg",
+                pkg_root.clone(),
+            )],
+            Vec::new(),
+        )
+        .expect("build PackageCompilationInputs");
+        let mut timings = CompileTimings::default();
+        let checked = review_package_source_via_side_tables(&stage, &pkg_inputs, &mut timings)
+            .expect("Build-opened StageSource should compile via side-table package review");
+        assert_eq!(checked.subject(), package);
+        assert_eq!(
+            checked
+                .compiled()
+                .prepared
+                .policy
+                .declarations
+                .service_audits
+                .len(),
+            1
+        );
+        assert!(!checked.accepted_summary().is_invocation());
+        assert!(checked.accepted_summary().source_map().is_some());
+        assert!(!checked.psi().to_bytes().is_empty());
+
+        // Mismatched subject fails closed.
+        let wrong_inputs = package_compilation::PackageCompilationInputs::new(
+            other_package,
+            package_compilation::BuildDeclarationKind::Package,
+            vec![package_compilation::PackageSourceBinding::new(
+                other_package,
+                "other_pkg",
+                pkg_root,
+            )],
+            Vec::new(),
+        )
+        .expect("build mismatched PackageCompilationInputs");
+        let Err(mismatch_err) =
+            review_package_source_via_side_tables(&stage, &wrong_inputs, &mut timings)
+        else {
+            panic!("mismatched subject must fail closed");
+        };
+        assert_eq!(
+            mismatch_err[0].refusal_kind,
+            Some(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed.into())
+        );
     }
 }
