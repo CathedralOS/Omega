@@ -5,11 +5,14 @@
 //! canonical Terminal Psi (`Elaboration`), and drops all frontend tables at the Stage 05
 //! translation cliff before Stage 06 checking (`judge_publication`) runs.
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use artifacts::compile_timings::CompileTimings;
 use checked_program_to_psi::{ProducedTerminalProgram, publish_checked_program};
 use diagnostics::Diagnostic;
+use language_core::bundled_files::BundledFile;
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
 };
@@ -39,6 +42,59 @@ pub struct SideTablePipelineRequest {
     pub proof_policy: ProofWorkPolicy,
 }
 
+/// Default bundled `omega::language::core` files preloaded by
+/// [`SideTablePipelineRequest::with_bundled_core`] so ordinary programs using
+/// array/slice indexing compile without manual toolchain wiring.
+pub const DEFAULT_BUNDLED_CORE_FILES: &[BundledFile] = &[BundledFile::CoreIndexing];
+
+/// Parses and appends bundled `omega::language::core` files as
+/// `SourceOrigin::Toolchain` units under the `core` package root into `syntax`
+/// and `sources`.
+pub fn append_bundled_core_files(
+    syntax: &mut syntax_trees::SyntaxTrees,
+    sources: &mut crate::source_inputs::SourceMap,
+    files: &[BundledFile],
+) -> Result<(), Vec<Diagnostic>> {
+    let core_root = Path::new("core");
+    let mut scratch = tokens::TokenScratch::default();
+    for &file in files {
+        let relative = file.core_relative_path();
+        let path = core_root.join(relative);
+        let source_text = std::str::from_utf8(bundled_declarations::bytes(file)).map_err(|_| {
+            vec![Diagnostic::error(format!(
+                "bundled core file `{relative}` is not valid UTF-8"
+            ))]
+        })?;
+        let source_id = sources
+            .add_with_metadata(
+                path,
+                source_text.to_owned(),
+                core_root.to_path_buf(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+            )
+            .source_id;
+        let lexed = source_lexer::lex_unit_reusing(source_text, &mut scratch).map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "bundled core file `{relative}` failed to lex: {error:?}"
+            ))]
+        })?;
+        source_parser::parse_with_origin(
+            syntax,
+            source_id,
+            Arc::from(source_text),
+            Some(true),
+            &lexed,
+        )
+        .map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "bundled core file `{relative}` failed to parse: {error:?}"
+            ))]
+        })?;
+    }
+    Ok(())
+}
+
 impl SideTablePipelineRequest {
     /// Creates a default additive pipeline request from frozen [`syntax_trees::SyntaxTrees`].
     pub fn from_syntax_trees(syntax: syntax_trees::SyntaxTrees) -> Self {
@@ -54,6 +110,28 @@ impl SideTablePipelineRequest {
             optimization: PsiOptimizationSelections::default(),
             proof_policy: ProofWorkPolicy::default(),
         }
+    }
+
+    /// Creates an additive pipeline request with [`DEFAULT_BUNDLED_CORE_FILES`]
+    /// preloaded as `SourceOrigin::Toolchain` units into `syntax` and `sources`.
+    pub fn with_bundled_core(
+        syntax: syntax_trees::SyntaxTrees,
+        sources: crate::source_inputs::SourceMap,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        Self::with_bundled_core_files(syntax, sources, DEFAULT_BUNDLED_CORE_FILES)
+    }
+
+    /// Creates an additive pipeline request with the specified bundled
+    /// `omega::language::core` files preloaded into `syntax` and `sources`.
+    pub fn with_bundled_core_files(
+        mut syntax: syntax_trees::SyntaxTrees,
+        mut sources: crate::source_inputs::SourceMap,
+        files: &[BundledFile],
+    ) -> Result<Self, Vec<Diagnostic>> {
+        append_bundled_core_files(&mut syntax, &mut sources, files)?;
+        let mut request = Self::from_syntax_trees(syntax);
+        request.resolution.sources = Some(Arc::new(sources));
+        Ok(request)
     }
 }
 

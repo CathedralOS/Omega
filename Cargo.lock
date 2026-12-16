@@ -2633,6 +2633,7 @@ dependencies = [
  "bignum",
  "build-model",
  "build-time-evaluation",
+ "bundled-declarations",
  "checked-program-to-psi",
  "closed-predicates",
  "declaration-scope",

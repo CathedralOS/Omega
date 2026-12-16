@@ -30,9 +30,10 @@ pub use driver::parse_source_batch::{
     RetainedSourceParse, SourceImport, SourceImportTarget, SourceInput, SourceItems, SourceSyntax,
 };
 pub use driver::side_table_pipeline::{
-    SideTableCheckedProgram, SideTableLoweredCompilation, SideTablePipelineRequest,
-    check_syntax_via_side_tables, lower_syntax_to_psi_via_side_tables,
-    publish_syntax_via_side_tables, publish_syntax_via_side_tables_with_timings,
+    DEFAULT_BUNDLED_CORE_FILES, SideTableCheckedProgram, SideTableLoweredCompilation,
+    SideTablePipelineRequest, append_bundled_core_files, check_syntax_via_side_tables,
+    lower_syntax_to_psi_via_side_tables, publish_syntax_via_side_tables,
+    publish_syntax_via_side_tables_with_timings,
 };
 pub use driver::stage_sources::ParsedStageSources;
 pub use driver::{compile_product, compile_time_invocations, registered_tests};

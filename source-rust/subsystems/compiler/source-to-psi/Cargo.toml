@@ -34,6 +34,7 @@ source-completion-accounting = { path = "representations/evaluation-receipts" }
 source-provenance = { path = "../foundation/source-provenance" }
 declaration-scope = { path = "../foundation/declaration-scope" }
 source-files = { path = "representations/source-files" }
+bundled-declarations = { path = "representations/source-files/bundled-declarations" }
 checked-program-to-psi = { path = "pipeline/03_check/07_checked-program-to-psi" }
 lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program" }
 prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }
