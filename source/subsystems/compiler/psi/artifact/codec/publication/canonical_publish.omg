@@ -10,6 +10,7 @@ using the existing Omega wire and codec encoders.
 
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
+use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
 use publication/program_interfaces.omg as interfaces;
 use publication/entry_signatures.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
@@ -12342,7 +12343,7 @@ machine encode_operation_evidence_seals(
             let seal: PublishedObligationSeal = input.evidence_seals[idx];
             let p_off: u64 = seal.payload_offset;
             let p_len: u64 = seal.payload_len;
-            transition p_off > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || p_len > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - p_off || p_len == 0u64 {
+            transition p_off > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || p_len > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - p_off || p_len == 0u64 || !|proofs|::check_publication_payload(@input.evidence_payload_bytes[p_off..p_off + p_len]) {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: pos },
                 _ -> {
                     let seal_start: u64 = pos;

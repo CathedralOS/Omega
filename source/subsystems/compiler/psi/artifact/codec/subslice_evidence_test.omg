@@ -60,7 +60,7 @@ machine read_proof(
     let axioms: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
     |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == hypotheses);
     |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == definitions);
-    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes).status == |codec|::CODEC_OK && reader.offset == size);
+    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
     // The final conjunction uses the order proof and weakened equality.
     |fixtures|::require_ok(size >= 13 && width <= size - 13);
     reader.offset = size - 13 - width;

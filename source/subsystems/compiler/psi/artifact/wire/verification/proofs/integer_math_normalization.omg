@@ -1,0 +1,108 @@
+// Match order endpoints as in bounded/proof/integer_math_normalization.rs.
+// Both tables have already passed the canonical term reader. A lift keeps
+// the ValueId and carrier, changes compact integers to sign/magnitude and
+// embeds every other term intact.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+use {psi_declaration_encoding}/error.omg as codec;
+use {wire}/record_views.omg as views;
+use codecs/proofs/proposition_table.omg as prop;
+
+machine same_value(
+    scalar: @[u8],
+    math: @[u8]
+) -> bool {
+    mutable s: |wire|::WireReader = |wire|::WireReader { offset: 5 };
+    mutable m: |wire|::WireReader = |wire|::WireReader { offset: 5 };
+    let value: |wire|::ReadU64Result = |wire|::read_id(@mutable s, scalar);
+    let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable s, scalar);
+    let source: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable m, math);
+    let id: |wire|::ReadU64Result = |wire|::read_id(@mutable m, math);
+    value.status == |codec|::CODEC_OK && ty.status == |codec|::CODEC_OK && source.status == |codec|::CODEC_OK && id.status == |codec|::CODEC_OK
+        && value.value == id.value && ty.value.tag == |places|::SCALAR_INTEGER && ty.value.sub_tag == source.value.sub_tag && ty.value.width_bits == source.value.width_bits
+}
+
+machine same_literal(
+    scalar: @[u8],
+    math: @[u8]
+) -> bool {
+    mutable s: |wire|::WireReader = |wire|::WireReader { offset: 5 };
+    mutable m: |wire|::WireReader = |wire|::WireReader { offset: 5 };
+    let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable s, scalar);
+    mutable literal: |integers|::IntegerValue;
+    let status: u8 = |integers|::read_value(@mutable s, scalar, @mutable literal);
+    let sign: |wire|::ReadBoolResult = |wire|::read_bool(@mutable m, math);
+    let low: |wire|::ReadU64Result = |wire|::read_u64(@mutable m, math);
+    let high: |wire|::ReadU64Result = |wire|::read_u64(@mutable m, math);
+    let negative: bool = literal.sign_tag == 1 && (literal.high >> 63) != 0;
+    transition {
+        ty.status != |codec|::CODEC_OK || status != |codec|::CODEC_OK || sign.status != |codec|::CODEC_OK || low.status != |codec|::CODEC_OK || high.status != |codec|::CODEC_OK ->
+            false,
+        negative -> {
+            let borrow: u64 = match literal.low == 0 {
+                true -> 0u64,
+                false -> 1u64
+            };
+            sign.value && low.value == (0u64 -% literal.low) && high.value == (0u64 -% literal.high -% borrow)
+        },
+        _ -> !sign.value && low.value == literal.low && high.value == literal.high
+    }
+}
+
+machine endpoint_matches(
+    fixed: @[u8],
+    math: @[u8],
+    allow_lowering: bool,
+    address: bool
+) -> bool {
+    mutable s: |wire|::WireReader;
+    let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable s, fixed);
+    mutable m: |wire|::WireReader;
+    let rows: |wire|::ReadU32Result = |wire|::read_u32(@mutable m, math);
+    transition {
+        fixed.length < 5 || math.length < 5 || rows.value != 1 -> false,
+        math[4] == 7 -> {
+            let atom: bool = n.value == 1 && (fixed[4] == 1 || fixed[4] == 3);
+            !address && (!atom || allow_lowering) && |views|::view_bytes_equal(math, |views|::FieldSpan { offset: 5, length: math.length - 5 }, fixed)
+        },
+        n.value != 1 -> false,
+        math[4] == 2 && fixed[4] == 1 -> same_value(fixed, math),
+        math[4] == 1 && fixed[4] == 3 -> same_literal(fixed, math),
+        _ -> false
+    }
+}
+
+// The first and last endpoint can come from different sides of a chain.
+// A mathematical premise can also lower through an embedded scalar.
+// An address only lowers when a MathValue supplies its carrier.
+public machine matches_order(
+    bytes: @[u8],
+    first: |prop|::Statement,
+    last: |prop|::Statement,
+    math: |prop|::Statement,
+    allow_lowering: bool
+) -> bool {
+    let x: |prop|::Operands = first.operands;
+    let y: |prop|::Operands = last.operands;
+    let m: |prop|::Operands = math.operands;
+    transition {
+        x.carrier == 0 || x.carrier != y.carrier -> false,
+        x.left > x.right || x.right > bytes.length || y.right > last.end || last.end > bytes.length -> false,
+        m.left > m.right || m.right > math.end || math.end > bytes.length -> false,
+        _ -> {
+            let left: @[u8] = @bytes[m.left..m.right];
+            let right: @[u8] = @bytes[m.right..math.end];
+            transition {
+                x.address && (!allow_lowering || left.length <= 4 || right.length <= 4 || (left[4] != 2 && right[4] != 2)) -> false,
+                _ ->
+                    endpoint_matches(@bytes[x.left..x.right], left, allow_lowering, x.address) && endpoint_matches(
+                        @bytes[y.right..last.end],
+                        right,
+                        allow_lowering,
+                        x.address
+                    )
+            }
+        }
+    }
+}
