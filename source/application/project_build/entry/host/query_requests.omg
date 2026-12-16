@@ -35,7 +35,8 @@ public machine select(
     transition {
         publication.refused || entry == 0 || entry != publication.entry_id -> Selection::Refused,
         !|closed|::digest32_eq(@publication.fingerprint, @waiting.summary.identity.program_fingerprint) -> Selection::Refused,
-        !call.available || call.serial == 0 || call.serial != waiting.serial || call.receiver_root == 0 || !call.aggregate -> Selection::Refused,
+        !call.available || call.serial == 0 || call.serial != waiting.serial || call.receiver_root == 0 || !call.aggregate || call.scoped_reference ->
+            Selection::Refused,
         call.scalar_count != 0 || call.structural_count != 0 || call.result_type == 0 || call.result_place == 0 || call.result_scalar != 0 || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL ->
             Selection::Refused,
         _ -> {

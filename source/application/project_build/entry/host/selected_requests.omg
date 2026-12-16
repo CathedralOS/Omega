@@ -11,6 +11,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use host/query_requests.omg as queries;
 use host/binding_sites.omg as bindings;
 use host/binding_requests.omg as binding_response;
 use host/dependency_requests.omg as dependencies;
@@ -190,9 +191,26 @@ machine commit(
     }
 }
 
+// A query has no registration slot. Its author and the result layout are
+// checked against the actual waiting call before yielding to the planner.
+machine can_pause(
+    companion: @|source|::Companions,
+    host: @|dependencies|::Host,
+    calls: @[|requests|::Site],
+    waiting: @|requests|::Waiting
+) -> bool {
+    let call: |requests|::Pending = waiting.call;
+    transition {
+        !call.aggregate || call.serial <= host.last_serial || !host.roots.active -> false,
+        host.roots.owner.invocation != host.registrations.owner.activation_id || host.receiver_type != host.roots.original.record_type -> false,
+        call.receiver_root != host.roots.original.root -> false,
+        _ -> |queries|::select(companion, companion.entry_id, calls, waiting) in |queries|::Selection::Selected
+    }
+}
+
 // Keep the checked source call list, artifact and interpreter together
 // until the guest returns. Only a successful return exposes registrations.
-public machine finish(
+public machine drive(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
@@ -200,15 +218,27 @@ public machine finish(
     step: |engine|::RecordStart,
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |storage|::InterpreterState
-) -> |engine|::RecordInvocation
+) -> |engine|::RecordStart
     terminates?
 {
     transition step {
-        |engine|::RecordStart::Finished { invocation } -> |dependencies|::complete(host, invocation),
-        |engine|::RecordStart::Requested { .. } -> {
-            let reply: |requests|::Response = response(companion, host, artifact, vm);
-            let next: |engine|::RecordStart = |engine|::resume_record_response(artifact, calls, reply, tables, vm);
-            finish(companion, host, artifact, calls, next, tables, vm)
+        |engine|::RecordStart::Finished { invocation } -> |engine|::RecordStart::Finished { invocation: |dependencies|::complete(host, invocation) },
+        |engine|::RecordStart::Requested { call } -> {
+            transition call.serial == vm.waiting.serial && can_pause(companion, host, calls, @vm.waiting) {
+                true -> {
+                    // The declaration adapter advances last_serial only
+                    // after matching the acquired Product to this receiver.
+                    |engine|::RecordStart::Requested { call: vm.waiting.call }
+                },
+                false -> {
+                    let reply: |requests|::Response = match vm.waiting.call.aggregate {
+                        true -> |binding_response|::refuse(),
+                        false -> response(companion, host, artifact, vm)
+                    };
+                    let next: |engine|::RecordStart = |engine|::resume_record_response(artifact, calls, reply, tables, vm);
+                    drive(companion, host, artifact, calls, next, tables, vm)
+                }
+            }
         }
     }
 }

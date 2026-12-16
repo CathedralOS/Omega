@@ -7,12 +7,18 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
 use host/dependency_requests.omg as dependencies;
+use {omega_interpreter}/memory/storage.omg;
 use host/binding_sites.omg as bindings;
 use host/selected_requests.omg as selected;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
 public data Session {
     last_activation: u64;
+    query_serial: u64;
+    query_variant: u8;
+    query_length: u64;
+    query_name: [u8; 4096];
+    proof_path: |storage|::PathKey;
     host: |dependencies|::Host;
     // The interpreter indexes every published operation in order. The
     // dependency adapter only indexes actual registration calls.
@@ -26,6 +32,10 @@ public machine clear(
     session: @mutable Session
 ) {
     session.call_count = 0;
+    session.query_serial = 0;
+    session.query_variant = 0;
+    session.query_length = 0;
+    session.proof_path = |storage|::PathKey { .. };
     |tickets|::begin(@mutable session.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     session.host.receiver_type = 0;
     session.host.site_count = 0;
@@ -160,6 +170,7 @@ machine collect(
                             rows.unsafe_selections = rows.unsafe_selections +| 1;
                             true
                         },
+                        |source|::Request::ProductQuery { .. } -> true,
                         |source|::Request::ExtendReach -> {
                             rows.extends = true;
                             true
