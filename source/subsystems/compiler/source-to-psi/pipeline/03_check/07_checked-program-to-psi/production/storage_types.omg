@@ -284,14 +284,16 @@ data Frame [copy] {
     next: u64;
 }
 
-// Arrays of nominal values depend on the element's complete declaration.
-// The same dependency walk handles a parameter and a nested field.
+// An array or a borrowed slice depends on its nominal element layout.
+// A bare slice is not an owned field or result.
 machine needs_layout(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
-    ty: u32
+    ty: u32,
+    reference: bool
 ) -> bool {
-    let element: u32 = match |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY {
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
+    let element: u32 = match kind == |typed_table|::TY_KIND_ARRAY || (reference && kind == |typed_table|::TY_KIND_SLICE) {
         true -> |typed_table|::type_data_a(@typed.pool, ty),
         false -> ty
     };
@@ -310,7 +312,7 @@ public machine declare(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     transition {
-        !needs_layout(resolved, typed, ty) -> leaf(typed, ty, reference, input),
+        !needs_layout(resolved, typed, ty, reference) -> leaf(typed, ty, reference, input),
         _ -> {
             mutable pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
             pending[0] = Frame { ty: ty, next: 0 };
@@ -411,10 +413,12 @@ machine visit(
         _ -> {
             let frame: Frame = pending[depth - 1];
             let ty: u64 = frame.ty as u64;
-            let array: bool = |typed_table|::type_kind(@typed.pool, frame.ty) == |typed_table|::TY_KIND_ARRAY;
+            let kind: u8 = |typed_table|::type_kind(@typed.pool, frame.ty);
+            let slice: bool = kind == |typed_table|::TY_KIND_SLICE;
+            let sequence: bool = slice || kind == |typed_table|::TY_KIND_ARRAY;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, frame.ty);
             let index: u64 = (owner as u64) -| 1;
-            let row: Layout = match array {
+            let row: Layout = match sequence {
                 true -> Layout { .. },
                 false -> layout(program, owner)
             };
@@ -422,14 +426,14 @@ machine visit(
             transition {
                 ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
                 map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
-                array -> {
-                    // For an array, the first type operand names an element type, not a symbol.
+                sequence -> {
+                    // For a sequence, the first type operand names an element type, not a symbol.
                     let length: u64 = match |typed_table|::array_length(@typed.pool, frame.ty) {
                         |typed_table|::FixedArrayLength::Literal { value } -> value,
                         _ -> 0
                     };
                     transition {
-                        length == 0 || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
+                        (!slice && length == 0) || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
                         map.ids[index] == 0 -> {
                             transition depth < pending.length {
                                 false -> Declaration::Full,
@@ -440,7 +444,11 @@ machine visit(
                             }
                         },
                         _ -> {
-                            let id: u64 = |canonical_publish|::nominal_array_type(input, map.ids[index], length);
+                            let shape: |canonical_publish|::NominalSequence = match slice {
+                                true -> |canonical_publish|::NominalSequence::Slice,
+                                false -> |canonical_publish|::NominalSequence::Array { length: length }
+                            };
+                            let id: u64 = |canonical_publish|::nominal_sequence_type(input, map.ids[index], shape);
                             transition id == 0 {
                                 true -> Declaration::Full,
                                 false -> {
@@ -468,7 +476,7 @@ machine visit(
                             pending[depth - 1].next = frame.next +| 1;
                             visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
                         },
-                        needs_layout(resolved, typed, child) -> {
+                        needs_layout(resolved, typed, child, false) -> {
                             transition depth < pending.length {
                                 false -> Declaration::Full,
                                 true -> {

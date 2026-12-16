@@ -1923,6 +1923,47 @@ public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
+public machine test_nominal_slice_parameters_share_the_element_and_keep_their_access(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let token: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Token");
+    require_ok(token > 0 && (token as u64) <= program.records.length);
+    program.records[(token - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
+    let element: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, token, 0, 0);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, element, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, element, 0, 0);
+    let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice, |typed_table|::REF_ACCESS_SHARED, 0);
+    let exclusive: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    _ = |lowered_ir|::append_local(@mutable program, 100, shared, true, false);
+    _ = |lowered_ir|::append_local(@mutable program, 101, array, true, false);
+    _ = |lowered_ir|::append_local(@mutable program, 102, exclusive, true, false);
+    program.machines[0].local_count = 3;
+    program.machines[0].param_count = 3;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 3 && bufs.workspace.input.structural_param_count == 3);
+    let view: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[1];
+    require_ok(view.shape_tag == |type_wire|::TAG_ELEMENT_VIEW && view.target_type == 1 && !view.has_target_access && view.has_type_coordinate);
+    require_ok(view.name_start <= bufs.workspace.input.name_pool.length && view.name_len <= bufs.workspace.input.name_pool.length - view.name_start);
+    require_ok(slices_equal(@bufs.workspace.input.name_pool[view.name_start..view.name_start + view.name_len], "slice(named(name(root::Token)))"));
+    require_ok(bufs.workspace.input.structural_types[2].shape_tag == |type_wire|::TAG_FIXED_ARRAY && bufs.workspace.input.structural_types[2].target_type == 1);
+    require_ok(bufs.workspace.input.structural_params[0].structural_type == view.id && bufs.workspace.input.structural_params[0].access == |declaration|::ACCESS_SHARED_BORROW);
+    require_ok(bufs.workspace.input.structural_params[2].structural_type == view.id && bufs.workspace.input.structural_params[2].access == |declaration|::ACCESS_MUTABLE_BORROW);
+    // A cached slice referent still cannot be passed by value.
+    program.locals[2].type_id = slice;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+}
+
 public machine test_publish_shared_byte_fields_in_lifetime_record(
     bufs: @mutable CanonicalPsiartTestBufs
 )
