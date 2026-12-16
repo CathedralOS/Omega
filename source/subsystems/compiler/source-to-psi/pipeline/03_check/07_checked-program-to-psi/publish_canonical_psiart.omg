@@ -900,6 +900,7 @@ machine emit_byte_array(
 // The same declared array backs a parameter, a local and a constructor.
 // Only copy elements can be reused without a checked ownership transfer.
 machine emit_array(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     typed: @|typed_table|::TypedSyntaxSideTable,
     inst: |lowered_ir|::LoweredInst,
@@ -919,8 +920,9 @@ machine emit_array(
                 false -> 0
             };
             transition {
-                array.array_length != count || array.multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> 0,
-                !emit_array_elements(program, element, storage, inst.arg_a as u64, count, workspace) -> 0,
+                array.array_length != count -> 0,
+                !emit_array_elements(verdict, program, element, storage, array.multiplicity == |declaration|::MULTIPLICITY_AFFINE, inst.arg_a as u64, count, workspace) ->
+                    0,
                 _ -> |canonical_publish|::push_fixed_array(@mutable workspace.input, producer, id, first, count)
             }
         }
@@ -928,9 +930,11 @@ machine emit_array(
 }
 
 machine emit_array_elements(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     element: u32,
     storage: u64,
+    consume: bool,
     first: u64,
     count: u64,
     workspace: @mutable CanonicalPsiPublishWorkspace
@@ -946,6 +950,10 @@ machine emit_array_elements(
             let value: u64 = match {
                 storage == 0 -> lookup_remapped_value(@workspace.val_remap[..], program.args[first]),
                 source == 0 || source > program.insts.length || source > workspace.value_places.length || program.insts[source - 1].type_id != element -> 0,
+                source > verdict.moved_into_argument.length || source > verdict.moved_into_local.length -> 0,
+                verdict.moved_into_local[source - 1] != 0 -> 0,
+                consume && verdict.moved_into_argument[source - 1] as u64 != first + 1 -> 0,
+                !consume && verdict.moved_into_argument[source - 1] != 0 -> 0,
                 _ -> {
                     let place: |projection|::Place = workspace.value_places[source - 1];
                     match place.storage == storage && place.access == |declaration|::ACCESS_OWNED {
@@ -959,7 +967,7 @@ machine emit_array_elements(
                 true -> {
                     workspace.input.struct_ids[slot] = value;
                     workspace.input.struct_id_count = slot + 1;
-                    emit_array_elements(program, element, storage, first + 1, count - 1, workspace)
+                    emit_array_elements(verdict, program, element, storage, consume, first + 1, count - 1, workspace)
                 }
             }
         }
@@ -1882,7 +1890,7 @@ machine emit_place(
                         |storage|::Declaration::Ready { id } -> {
                             let place: u64 = match {
                                 zero -> |canonical_publish|::push_zeroed_storage(@mutable workspace.input, state.next_op_id, id),
-                                initialize -> emit_array(program, typed, inst, id, state.next_op_id, workspace),
+                                initialize -> emit_array(verdict, program, typed, inst, id, state.next_op_id, workspace),
                                 _ ->
                                     |constructors|::establish(
                                         typed,
@@ -1939,6 +1947,8 @@ machine emit_place(
                                     b == slot && (from_local || establishes_storage(producer) || calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ
                                         || producer == |lowered_ir|::OP_INDEX_READ || producer == |lowered_ir|::OP_BLOCK_PARAM),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+                                |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY && original.storage > 0 && original.storage <= workspace.input.structural_types.length && workspace.input.structural_types[original.storage - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
+                                    b == slot && producer == |lowered_ir|::OP_ARRAY_INIT && !local.is_mutable,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
                             // A local names an existing home. Capture its value before

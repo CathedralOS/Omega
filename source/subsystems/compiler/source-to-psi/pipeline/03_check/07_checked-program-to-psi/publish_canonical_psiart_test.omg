@@ -903,6 +903,23 @@ public machine test_structural_arrays_use_owned_places_in_source_order(
     program.args[1] = first;
     resolved.multiplicity[(token - 1) as u64] = |semantics|::MULTIPLICITY_AFFINE;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(first > 0 && (first as u64) <= verdict.moved_into_argument.length);
+    require_ok(second > 0 && (second as u64) <= verdict.moved_into_argument.length);
+    // The checked positions must refer to this initializer in source order.
+    verdict.moved_into_argument[(first as u64) - 1] = 1;
+    verdict.moved_into_argument[(second as u64) - 1] = 2;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.moved_into_argument[(first as u64) - 1] = 2;
+    verdict.moved_into_argument[(second as u64) - 1] = 1;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_op_results[1].multiplicity == |declaration|::MULTIPLICITY_AFFINE);
+    require_ok(bufs.workspace.input.struct_ids[0] == 2 && bufs.workspace.input.struct_ids[1] == 1);
+    // The artifact publisher also checks ownership independently of SSA IDs.
+    bufs.workspace.input.struct_ids[1] = 2;
+    require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.second_bytes[..]).ok);
+    bufs.workspace.input.struct_ids[1] = 1;
+    bufs.workspace.input.structural_types[0].no_code_affine_cleanup = false;
+    require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.second_bytes[..]).ok);
 }
 
 public machine test_whole_array_view_borrows_until_the_consuming_call(

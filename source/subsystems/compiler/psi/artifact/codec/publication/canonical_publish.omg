@@ -3738,6 +3738,17 @@ public machine push_structural_call(
     }
 }
 
+// A fixed array can take custody of complete affine records only when
+// both layouts require no executable cleanup or live linear claims.
+machine affine_record_array(
+    array: PublishedStructuralTypeSpec,
+    element: PublishedStructuralTypeSpec
+) -> bool {
+    array.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && element.multiplicity == array.multiplicity && element.shape_tag == |stype|::TAG_RECORD_PACKED
+        && !array.owns_linear_claim && !element.owns_linear_claim && array.descriptor_cleanup && array.no_code_affine_cleanup && element.descriptor_cleanup
+        && element.no_code_affine_cleanup
+}
+
 // Elements already occupy the ordered struct_ids slice. Return the place
 // separately so a structural result never consumes a scalar value identity.
 public machine push_fixed_array(
@@ -3756,7 +3767,8 @@ public machine push_fixed_array(
             let target: u64 = shape.target_type;
             transition {
                 shape.id != array || shape.shape_tag != |stype|::TAG_FIXED_ARRAY || shape.array_length != count -> 0,
-                target == 0 || target >= array || shape.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED -> 0,
+                target == 0 || target >= array -> 0,
+                shape.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED && !affine_record_array(shape, input.structural_types[target -1]) -> 0,
                 _ -> {
                     let tag: u8 = match input.structural_types[target -1].shape_tag == |stype|::TAG_PRIMITIVE_SCALAR {
                         true -> |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
@@ -7472,14 +7484,15 @@ machine validate_machine_effects_and_ranks(
                                 transition {
                                     array.multiplicity != result.multiplicity || element.multiplicity != result.multiplicity -> false,
                                     sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
-                                        home && unrestricted && result.qual_count == 0 && result.proj_qual_count == 0 && array.array_length == count
-                                            && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM) && !element.owns_linear_claim
-                                            && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
+                                        home && (unrestricted || affine_record_array(array, element)) && result.qual_count == 0 && result.proj_qual_count == 0
+                                            && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM)
+                                            && !element.owns_linear_claim && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
                                             input,
                                             owner,
                                             first_op,
                                             preceding,
                                             element.id,
+                                            !unrestricted,
                                             result.place_id,
                                             first,
                                             count
@@ -7551,6 +7564,7 @@ machine validate_machine_effects_and_ranks(
         first_op: u64,
         preceding: u64,
         element: u64,
+        consume: bool,
         destination: u64,
         first: u64,
         count: u64
@@ -7562,7 +7576,7 @@ machine validate_machine_effects_and_ranks(
             first >= input.struct_ids.length -> false,
             _ -> {
                 let source: u64 = input.struct_ids[first];
-                transition source != 0 && source != destination && (parameter(
+                transition source != 0 && source != destination && (!consume || distinct(input, source, first + 1, count - 1)) && (parameter(
                         input,
                         source,
                         element,
@@ -7570,8 +7584,25 @@ machine validate_machine_effects_and_ranks(
                         owner.structural_param_count as u64
                     ) || produced(input, source, element, first_op, preceding)) {
                     false -> false,
-                    true -> structural_elements(input, owner, first_op, preceding, element, destination, first + 1, count - 1)
+                    true -> structural_elements(input, owner, first_op, preceding, element, consume, destination, first + 1, count - 1)
                 }
+            }
+        }
+
+        // These operands are whole places. Equal roots overlap even if
+        // the caller supplied them through distinct SSA loads.
+        machine distinct(
+            input: @CanonicalPublishInput,
+            place: u64,
+            first: u64,
+            count: u64
+        ) -> bool
+            terminates by count
+        {
+            transition {
+                count == 0 -> true,
+                first >= input.struct_ids.length || input.struct_ids[first] == place -> false,
+                _ -> distinct(input, place, first + 1, count - 1)
             }
         }
 
