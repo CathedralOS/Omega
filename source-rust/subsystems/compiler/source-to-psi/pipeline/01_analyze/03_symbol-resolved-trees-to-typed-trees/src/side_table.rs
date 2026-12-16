@@ -288,6 +288,7 @@ struct LocalBindingEntry {
 #[derive(Debug, Clone)]
 struct TraitMethodEntry {
     name: String,
+    signature_handle: syntax_trees::item::StateSignatureHandle,
     signature_type: TypeId,
     method_generic_owner: u32,
     parameter_domains: Vec<Option<SymbolId>>,
@@ -1912,6 +1913,7 @@ impl<'input> SideTableTyper<'input> {
                 .collect();
             methods.push(TraitMethodEntry {
                 name: sig.name.as_str(self.ast).to_owned(),
+                signature_handle: sig_handle,
                 signature_type: sig_type,
                 method_generic_owner,
                 parameter_domains,
@@ -2448,6 +2450,17 @@ impl<'input> SideTableTyper<'input> {
                                 Some(sig_ty),
                             );
                         }
+                        if !self.conformance_member_requires_compatible(
+                            expected_method.signature_handle,
+                            machine,
+                        ) {
+                            self.record_refusal(
+                                TypeRefusalKind::ContractMismatch,
+                                machine.name.source_span(),
+                                Some(substituted_expected),
+                                Some(sig_ty),
+                            );
+                        }
                     }
 
                     let owner =
@@ -2687,9 +2700,10 @@ impl<'input> SideTableTyper<'input> {
         // so trait/callable method type parameters (e.g. `<const Count: u64>`, `<T>`)
         // stay in scope while lowering the signature's parameter and return types.
         let sig_owner = span
-            .span
-            .start
-            .wrapping_mul(31)
+            .source_id
+            .0
+            .wrapping_mul(1_000_003)
+            .wrapping_add(span.span.start.wrapping_mul(31))
             .wrapping_add(span.span.end)
             .wrapping_add(0x4000_0000) as u32;
         let saved_generics = self.push_generic_parameters(sig_owner, signature.type_parameters);
@@ -4152,6 +4166,300 @@ impl<'input> SideTableTyper<'input> {
         self.state_parameter_lifetimes = saved_param_lifetimes;
         self.state_return_lifetime = saved_return_lifetime;
         self.state_domain_constraints = saved_domain_constraints;
+    }
+
+    fn is_pure_nominal_domain(&self, domain_sym: SymbolId) -> bool {
+        for &item_handle in &self.ast.roots.items {
+            if let Item::Domain(domain) = self.ast.items.item(item_handle)
+                && self.resolved.item_symbol(self.dense_index, item_handle) == Some(domain_sym)
+            {
+                return self.ast.items.proof_facts(domain.facts).is_empty();
+            }
+        }
+        false
+    }
+
+    fn collect_simple_param_bounds(
+        &self,
+        contracts: arena::HandleSpan<CapabilityContract>,
+        param_names: &[String],
+    ) -> Vec<(usize, bool, u64)> {
+        // Returns `(param_index, is_upper_bound, bound_value)` for `param <= K` / `param >= K`.
+        let mut out = Vec::new();
+        let mut stack: Vec<ExpressionHandle> = Vec::new();
+        for contract in self.ast.items.capability_contracts(contracts) {
+            if !matches!(contract.kind, CapabilityContractKind::Requires) {
+                continue;
+            }
+            for fact in self.ast.items.proof_facts(contract.facts) {
+                if let ProofFact::Expression(expr) = fact
+                    && expr.is_valid()
+                {
+                    stack.push(*expr);
+                }
+            }
+        }
+        while let Some(expr) = stack.pop() {
+            match self.ast.expressions.expression(expr) {
+                ExpressionNode::Binary(bin) if bin.operator == BinaryOperator::And => {
+                    stack.push(bin.left);
+                    stack.push(bin.right);
+                }
+                ExpressionNode::Binary(bin)
+                    if matches!(
+                        bin.operator,
+                        BinaryOperator::LessOrEqual | BinaryOperator::GreaterOrEqual
+                    ) =>
+                {
+                    let is_upper = bin.operator == BinaryOperator::LessOrEqual;
+                    if let ExpressionNode::Name { members, .. } =
+                        self.ast.expressions.expression(bin.left)
+                        && let [ident] = self.ast.expressions.identifier_path_members(*members)
+                        && let Some(pos) = param_names
+                            .iter()
+                            .position(|name| name == ident.as_str(self.ast))
+                        && let ExpressionNode::Integer(lit) =
+                            self.ast.expressions.expression(bin.right)
+                        && let Some(bound) = lit.value_u64()
+                    {
+                        out.push((pos, is_upper, bound));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn conformance_member_requires_compatible(
+        &self,
+        trait_sig_handle: syntax_trees::item::StateSignatureHandle,
+        member_machine: &Machine,
+    ) -> bool {
+        let trait_sig = self.ast.items.state_signature(trait_sig_handle);
+        let trait_params: Vec<String> = self
+            .ast
+            .items
+            .state_parameters(trait_sig.parameters)
+            .iter()
+            .map(|&h| {
+                self.ast
+                    .items
+                    .state_parameter(h)
+                    .name
+                    .as_str(self.ast)
+                    .to_owned()
+            })
+            .collect();
+        let trait_bounds = self.collect_simple_param_bounds(trait_sig.contracts, &trait_params);
+        let Some(&first_state_handle) = self.ast.items.state_handles(member_machine.states).first()
+        else {
+            return true;
+        };
+        let first_state = self.ast.items.state(first_state_handle);
+        let member_params: Vec<String> = self
+            .ast
+            .items
+            .state_parameters(first_state.parameters)
+            .iter()
+            .map(|&h| {
+                self.ast
+                    .items
+                    .state_parameter(h)
+                    .name
+                    .as_str(self.ast)
+                    .to_owned()
+            })
+            .collect();
+        let mut member_bounds =
+            self.collect_simple_param_bounds(member_machine.contracts, &member_params);
+        member_bounds
+            .extend(self.collect_simple_param_bounds(first_state.contracts, &member_params));
+        for &(pos, is_upper, member_bound) in &member_bounds {
+            if let Some(&(_, _, trait_bound)) = trait_bounds
+                .iter()
+                .find(|&&(tpos, t_upper, _)| tpos == pos && t_upper == is_upper)
+            {
+                if is_upper && member_bound < trait_bound {
+                    return false;
+                }
+                if !is_upper && member_bound > trait_bound {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn collect_normalized_ensures_conjuncts(
+        &self,
+        contracts: arena::HandleSpan<CapabilityContract>,
+        param_names: &[String],
+    ) -> Vec<String> {
+        fn normalize_expr(
+            ast: &SyntaxTrees,
+            expr: ExpressionHandle,
+            param_names: &[String],
+        ) -> String {
+            match ast.expressions.expression(expr) {
+                ExpressionNode::Name { members, .. } => {
+                    let path = ast.expressions.identifier_path_members(*members);
+                    if path.len() == 1 {
+                        let name = path[0].as_str(ast);
+                        if let Some(pos) = param_names.iter().position(|p| p == name) {
+                            return format!("$p{pos}");
+                        }
+                        return name.to_owned();
+                    }
+                    path.iter()
+                        .map(|i| i.as_str(ast))
+                        .collect::<Vec<_>>()
+                        .join("::")
+                }
+                ExpressionNode::Integer(lit) => lit
+                    .value_u64()
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "int".to_owned()),
+                ExpressionNode::Binary(bin) => format!(
+                    "({:?} {} {})",
+                    bin.operator,
+                    normalize_expr(ast, bin.left, param_names),
+                    normalize_expr(ast, bin.right, param_names)
+                ),
+                _ => format!("?{expr:?}"),
+            }
+        }
+        let mut out = Vec::new();
+        let mut stack: Vec<ExpressionHandle> = Vec::new();
+        for contract in self.ast.items.capability_contracts(contracts) {
+            if !matches!(contract.kind, CapabilityContractKind::Ensures) {
+                continue;
+            }
+            for fact in self.ast.items.proof_facts(contract.facts) {
+                if let ProofFact::Expression(expr) = fact
+                    && expr.is_valid()
+                {
+                    stack.push(*expr);
+                }
+            }
+        }
+        while let Some(expr) = stack.pop() {
+            if let ExpressionNode::Binary(bin) = self.ast.expressions.expression(expr)
+                && bin.operator == BinaryOperator::And
+            {
+                stack.push(bin.left);
+                stack.push(bin.right);
+            } else {
+                out.push(normalize_expr(self.ast, expr, param_names));
+            }
+        }
+        out
+    }
+
+    fn check_const_callable_ensures_for_signature(
+        &mut self,
+        sig_handle: syntax_trees::item::StateSignatureHandle,
+        static_args: &[StaticMachineArgument],
+        span: SourceSpan,
+    ) {
+        let sig = self.ast.items.state_signature(sig_handle);
+        let type_params = self.ast.items.type_parameters(sig.type_parameters).to_vec();
+        for (idx, tp) in type_params.iter().enumerate() {
+            let syntax_trees::item::TypeParameterKind::Const { type_reference } = tp.kind else {
+                continue;
+            };
+            let Some(static_arg) = static_args.get(idx) else {
+                continue;
+            };
+            if static_arg.path.len() != 1 {
+                continue;
+            }
+            let supplied_name = static_arg.path[0].as_str(self.ast);
+            let alias_leaf = match self.ast.type_references.type_reference(type_reference) {
+                TypeReferenceNode::Named(ident) => {
+                    let s = ident.as_str(self.ast);
+                    s.rsplit("::").next().unwrap_or(s)
+                }
+                _ => continue,
+            };
+            let expected_callable_sig = self.ast.roots.items.iter().find_map(|&item_handle| {
+                if let Item::TypeAlias(alias) = self.ast.items.item(item_handle)
+                    && alias.name.as_str(self.ast) == alias_leaf
+                    && alias.expansion.is_valid()
+                    && let TypeReferenceNode::Callable { signature } =
+                        self.ast.type_references.type_reference(alias.expansion)
+                {
+                    Some(*signature)
+                } else {
+                    None
+                }
+            });
+            let Some(expected_sig_handle) = expected_callable_sig else {
+                continue;
+            };
+            let expected_sig = self.ast.items.state_signature(expected_sig_handle);
+            let expected_params: Vec<String> = self
+                .ast
+                .items
+                .state_parameters(expected_sig.parameters)
+                .iter()
+                .map(|&h| {
+                    self.ast
+                        .items
+                        .state_parameter(h)
+                        .name
+                        .as_str(self.ast)
+                        .to_owned()
+                })
+                .collect();
+            let expected_conjuncts =
+                self.collect_normalized_ensures_conjuncts(expected_sig.contracts, &expected_params);
+            if expected_conjuncts.is_empty() {
+                continue;
+            }
+            let supplied_machine = self.ast.roots.items.iter().find_map(|&item_handle| {
+                if let Item::Machine(m) = self.ast.items.item(item_handle)
+                    && m.name.as_str(self.ast) == supplied_name
+                {
+                    Some(m)
+                } else {
+                    None
+                }
+            });
+            let Some(machine) = supplied_machine else {
+                continue;
+            };
+            let Some(&first_state_handle) = self.ast.items.state_handles(machine.states).first()
+            else {
+                continue;
+            };
+            let first_state = self.ast.items.state(first_state_handle);
+            let supplied_params: Vec<String> = self
+                .ast
+                .items
+                .state_parameters(first_state.parameters)
+                .iter()
+                .map(|&h| {
+                    self.ast
+                        .items
+                        .state_parameter(h)
+                        .name
+                        .as_str(self.ast)
+                        .to_owned()
+                })
+                .collect();
+            let mut supplied_conjuncts =
+                self.collect_normalized_ensures_conjuncts(machine.contracts, &supplied_params);
+            supplied_conjuncts.extend(
+                self.collect_normalized_ensures_conjuncts(first_state.contracts, &supplied_params),
+            );
+            if expected_conjuncts
+                .iter()
+                .any(|req| !supplied_conjuncts.contains(req))
+            {
+                self.record_refusal(TypeRefusalKind::ContractMismatch, span, None, None);
+            }
+        }
     }
 
     fn lookup_domain_symbol_by_name(&self, name: &str) -> Option<u32> {
@@ -7115,25 +7423,42 @@ impl<'input> SideTableTyper<'input> {
         }
 
         if let Some(method_owner) = trait_method_generic_owner {
-            let param_domains: Vec<Option<SymbolId>> = self
+            let matched_method = self
                 .trait_schemas
                 .iter()
                 .rev()
                 .flat_map(|schema| schema.methods.iter())
                 .find(|method| method.method_generic_owner == method_owner)
-                .map(|method| method.parameter_domains.clone())
-                .unwrap_or_default();
-            for (index, &arg_handle) in argument_handles.iter().enumerate() {
-                if let Some(Some(expected_domain)) = param_domains.get(index)
-                    && let Some(supplied) = self.known_supplied_domain(arg_handle)
-                    && supplied != Some(*expected_domain)
+                .map(|method| (method.signature_handle, method.parameter_domains.clone()));
+            if let Some((sig_handle, param_domains)) = matched_method {
+                for (index, &arg_handle) in argument_handles.iter().enumerate() {
+                    if let Some(Some(expected_domain)) = param_domains.get(index)
+                        && self.is_pure_nominal_domain(*expected_domain)
+                        && let Some(supplied) = self.known_supplied_domain(arg_handle)
+                        && supplied != Some(*expected_domain)
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::DomainConstraint,
+                            self.ast.expressions.source_span(arg_handle),
+                            None,
+                            None,
+                        );
+                    }
+                }
+                let static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
+                    &call.machine_arguments
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } = self.ast.expressions.expression(call.callee)
                 {
-                    self.record_refusal(
-                        TypeRefusalKind::DomainConstraint,
-                        self.ast.expressions.source_span(arg_handle),
-                        None,
-                        None,
-                    );
+                    &app.arguments
+                } else {
+                    &[]
+                };
+                if !static_args.is_empty() {
+                    self.check_const_callable_ensures_for_signature(sig_handle, static_args, span);
                 }
             }
         }
