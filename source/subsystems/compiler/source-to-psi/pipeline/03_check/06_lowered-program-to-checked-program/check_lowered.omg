@@ -2179,7 +2179,7 @@ machine register_and_check_borrow(
                         true -> {},
                         false -> {
                             let local_slot: u64 = (root_local - 1u32) as u64;
-                            match |s6_loans|::access_is_exclusive(ref_access) && !program.locals[local_slot].is_mutable {
+                            match |s6_loans|::access_is_exclusive(ref_access) && !program.locals[local_slot].is_mutable && !workspace.val_projection_writable[target_slot] {
                                 true ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, root_local),
                                 false -> {
@@ -3629,7 +3629,59 @@ machine valid_case_test(
     transition {
         inst.type_id != |tside|::TYPE_BOOL || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |tside|::MAX_TYPED_SYMBOLS -> false,
         subject == 0 || subject >(program.inst_count as u64) || subject > program.insts.length -> false,
-        _ -> |tside|::case_matches_subject(typed, inst.imm_u64 as u32, program.insts[subject - 1].type_id)
+        _ -> |tside|::case_matches_subject(typed, inst.imm_u64 as u32, |tside|::reference_carrier(@typed.pool, program.insts[subject - 1].type_id))
+    }
+}
+
+machine valid_window_view(
+    typed: @|tside|::TypedSyntaxSideTable,
+    base: u32,
+    result: u32
+) -> bool {
+    let access: u32 = |tside|::type_data_b(@typed.pool, result);
+    transition |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_REFERENCE {
+        false -> false,
+        true -> {
+            transition access {
+                |tside|::REF_ACCESS_SHARED -> |collection_bounds|::valid_view(typed, base, result),
+                |tside|::REF_ACCESS_MUTABLE -> {
+                    let base_ok: bool = |tside|::type_kind(@typed.pool, base) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, base) == |tside|::REF_ACCESS_MUTABLE;
+                    let source: u32 = |tside|::reference_carrier(@typed.pool, base);
+                    let kind: u8 = |tside|::type_kind(@typed.pool, source);
+                    let element: u32 = |tside|::type_data_a(@typed.pool, source);
+                    let view: u32 = |tside|::type_data_a(@typed.pool, result);
+                    base_ok && (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) && element != |tside|::TYPE_NONE && |tside|::type_kind(
+                        @typed.pool,
+                        view
+                    ) == |tside|::TY_KIND_SLICE && |tside|::type_data_a(@typed.pool, view) == element
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine can_zero_element_type(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    depth: u32
+) -> bool
+    terminates by depth
+{
+    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    transition {
+        depth == 0u32 -> false,
+        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_POLICY_INTEGER || |tside|::is_numeric_type(@typed.pool, ty) ->
+            true,
+        kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
+        kind == |tside|::TY_KIND_ARRAY -> {
+            transition |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal {
+                true -> can_zero_element_type(program, typed, |tside|::type_data_a(@typed.pool, ty), depth - 1u32),
+                false -> false
+            }
+        },
+        _ -> false
     }
 }
 
@@ -5133,7 +5185,7 @@ machine check_instruction(
             let base: u64 = inst.arg_a as u64;
             match {
                 !|cverdict|::is_ok(verdict) -> {},
-                base == 0 || base > program.insts.length || inst.imm_u64 > program.insts.length || !|collection_bounds|::valid_view(typed, program.insts[base - 1].type_id, inst.type_id) ->
+                base == 0 || base > program.insts.length || inst.imm_u64 > program.insts.length || !valid_window_view(typed, program.insts[base - 1].type_id, inst.type_id) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
                     let slot: u64 = base - 1;
@@ -5152,11 +5204,12 @@ machine check_instruction(
                     match length.known {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, inst.arg_b),
                         true -> {
-                            register_and_check_borrow(program, inst.arg_a, |tside|::REF_ACCESS_SHARED, machine_idx, block_idx, inst_id, workspace, verdict);
+                            let window_access: u32 = |tside|::type_data_b(@typed.pool, inst.type_id);
+                            register_and_check_borrow(program, inst.arg_a, window_access, machine_idx, block_idx, inst_id, workspace, verdict);
                             workspace.val_origin_local[inst_slot] = workspace.val_origin_local[slot];
                             workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[slot];
                             workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[slot];
-                            workspace.val_projection_writable[inst_slot] = false;
+                            workspace.val_projection_writable[inst_slot] = window_access == |tside|::REF_ACCESS_MUTABLE;
                             // A guard on the source can justify the very last suffix,
                             // including a suffix whose own length is zero.
                             match extent.known && extent.minimum > 0 && extent.minimum <= 18446744073709551615i128 {
@@ -5319,10 +5372,12 @@ machine check_instruction(
         },
         op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             let empty: bool = inst.arg_a == 0 && inst.arg_b == 0 && inst.imm_u64 == 0;
-            match {
-                empty && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_DATA && |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, inst.type_id)) -> {},
-                empty && (|tside|::scalar_array_extent(@typed.pool, inst.type_id) in |tside|::FixedArrayLength::Literal) -> {},
-                _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
+            let ty_kind: u8 = |tside|::type_kind(@typed.pool, inst.type_id);
+            let valid_zero: bool = empty && (ty_kind == |tside|::TY_KIND_DATA || ty_kind == |tside|::TY_KIND_GENERIC_INSTANCE || ty_kind == |tside|::TY_KIND_ARRAY)
+                && can_zero_element_type(program, typed, inst.type_id, 8u32);
+            match valid_zero {
+                true -> {},
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
             };
         },
         op == |lpir|::OP_STRUCT_INIT -> {
