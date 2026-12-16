@@ -403,11 +403,12 @@ fn lower_machine_signature(
         CrashCeiling::Inferred
     };
 
-    let termination = if machine_decl.terminates_guarantee {
-        Termination::Promised
-    } else {
-        Termination::Silent
-    };
+    let termination =
+        if machine_decl.terminates_guarantee || !machine_decl.ranking_subjects.is_empty() {
+            Termination::Promised
+        } else {
+            Termination::Silent
+        };
 
     let operational = OperationalCeilings {
         suspension: if machine_decl.suspends {

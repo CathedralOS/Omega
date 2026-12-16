@@ -180,6 +180,17 @@ fn lower_single_machine(
         .expressions
         .expression_handles(machine_decl.ranking_subjects)
         .to_vec();
+    let ranking_view_name: Option<String> = context
+        .syntax
+        .expressions
+        .identifier_path_members(machine_decl.ranking_view)
+        .last()
+        .map(|ident| ident.as_str(context.syntax).to_owned());
+    let ranking_view_arg_handles: Vec<ExpressionHandle> = context
+        .syntax
+        .expressions
+        .expression_handles(machine_decl.ranking_view_arguments)
+        .to_vec();
     let ranking_range_handle = machine_decl.ranking_range;
     let statement_handles: Vec<StatementHandle> =
         context.syntax.items.statements(state.statements).to_vec();
@@ -198,10 +209,46 @@ fn lower_single_machine(
     };
 
     let ranking = if !ranking_subject_handles.is_empty() {
-        let mut measures = Vec::with_capacity(ranking_subject_handles.len());
-        for measure_handle in ranking_subject_handles {
-            measures.push(lowerer.lower_expression(measure_handle)?);
-        }
+        let mut fixed_bounds = Vec::new();
+        let measures = match (
+            ranking_view_name.as_deref(),
+            ranking_subject_handles.as_slice(),
+        ) {
+            (Some("BoundedDistance"), &[lower_handle, upper_handle]) => {
+                let lower_expr = lowerer.lower_expression(lower_handle)?;
+                let upper_expr = lowerer.lower_expression(upper_handle)?;
+                vec![ranking_distance(lower_expr, upper_expr)]
+            }
+            (Some("IncreasingTo"), &[cursor_handle]) if ranking_view_arg_handles.len() == 1 => {
+                let cursor_expr = lowerer.lower_expression(cursor_handle)?;
+                let limit_expr = lowerer.lower_expression(ranking_view_arg_handles[0])?;
+                fixed_bounds.push(limit_expr.clone());
+                vec![ranking_distance(cursor_expr, limit_expr)]
+            }
+            (Some("SliceLength" | "Length"), &[subject_handle]) => {
+                let subject_expr = lowerer.lower_expression(subject_handle)?;
+                let source = subject_expr.source;
+                let u64_ty = ValueType::plain(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                ));
+                vec![Expression {
+                    call_context: None,
+                    kind: ExpressionKind::CollectionMeasure {
+                        base: Box::new(subject_expr),
+                        measure: crate::source_state::expression::CollectionMeasure::Length,
+                    },
+                    result: Some(u64_ty),
+                    source,
+                }]
+            }
+            _ => {
+                let mut lowered = Vec::with_capacity(ranking_subject_handles.len());
+                for measure_handle in ranking_subject_handles {
+                    lowered.push(lowerer.lower_expression(measure_handle)?);
+                }
+                lowered
+            }
+        };
         let range = if ranking_range_handle.is_valid()
             && let ExpressionNode::Range(range_node) = *lowerer
                 .context
@@ -221,7 +268,7 @@ fn lower_single_machine(
         };
         Some(Ranking {
             measures,
-            fixed_bounds: Vec::new(),
+            fixed_bounds,
             range,
         })
     } else {
@@ -452,11 +499,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .to_vec();
                 if subjects.is_empty() {
                     // Guard-only transition { cond -> target, _ -> fallback }
-                    for arm in &dispatch.arms {
+                    let arm_count = dispatch.arms.len();
+                    for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                        let is_last = arm_index + 1 == arm_count;
                         let guard = match arm.guard {
                             TransitionGuardNode::Always => ArmGuard::Always,
                             TransitionGuardNode::When(condition) => {
-                                ArmGuard::When(self.lower_expression(condition)?)
+                                let cond_expr = self.lower_expression(condition)?;
+                                if is_last {
+                                    ArmGuard::Final(cond_expr)
+                                } else {
+                                    ArmGuard::When(cond_expr)
+                                }
                             }
                         };
                         let target = self.lower_transition_target(arm.target)?;
@@ -475,7 +529,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let mut default_arm = None;
                         for arm in &dispatch.arms {
                             let arm_origin = SourceOrigin::of(arm.source_span);
-                            match arm.patterns.first().map(|pat| pat.pattern) {
+                            let saved_subjects_len = self.saved_subjects.len();
+                            let first_pat = arm.patterns.first();
+                            let has_valid_capture =
+                                first_pat.is_some_and(|pat| pat.capture.is_valid());
+                            if let Some(pat) = first_pat
+                                && pat.capture.is_valid()
+                            {
+                                self.saved_subjects
+                                    .push((pat.capture, subject_expr.clone()));
+                            }
+                            match first_pat.map(|pat| pat.pattern) {
                                 None | Some(MatchPattern::Wildcard) => {
                                     let target = self.lower_transition_target(arm.target)?;
                                     default_arm = Some((target, arm_origin));
@@ -492,6 +556,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             &subject_expr,
                                             destructure,
                                             arm_origin,
+                                            !has_valid_capture,
                                         )?;
                                     let guard_expr = self.combine_optional_guards(
                                         field_cond,
@@ -522,6 +587,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     arms.push((CaseSelector::tag(case_index), target, arm_origin));
                                 }
                             }
+                            self.saved_subjects.truncate(saved_subjects_len);
                         }
                         out.push(Statement::Dispatch {
                             subject: subject_expr,
@@ -532,34 +598,69 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(());
                     }
 
-                    // Scalar dispatch: lower each arm as a guarded Statement::Arm.
-                    for arm in &dispatch.arms {
+                    // Scalar dispatch: lower each arm as a guarded Statement::Arm, simplifying
+                    // boolean literal patterns (`true` / `false`) and closing the final arm.
+                    let arm_count = dispatch.arms.len();
+                    for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                        let is_last = arm_index + 1 == arm_count;
+                        let saved_subjects_len = self.saved_subjects.len();
+                        if let Some(pat) = arm.patterns.first()
+                            && pat.capture.is_valid()
+                        {
+                            self.saved_subjects
+                                .push((pat.capture, subject_expr.clone()));
+                        }
                         let target = self.lower_transition_target(arm.target)?;
                         let arm_origin = SourceOrigin::of(arm.source_span);
                         let guard = match arm.patterns.first().map(|pat| pat.pattern) {
                             None | Some(MatchPattern::Wildcard) => match arm.guard {
                                 TransitionGuardNode::Always => ArmGuard::Always,
                                 TransitionGuardNode::When(condition) => {
-                                    ArmGuard::When(self.lower_expression(condition)?)
+                                    let cond_expr = self.lower_expression(condition)?;
+                                    if is_last {
+                                        ArmGuard::Final(cond_expr)
+                                    } else {
+                                        ArmGuard::When(cond_expr)
+                                    }
                                 }
                             },
                             Some(MatchPattern::Value(pattern_expr)) => {
-                                let rhs = self.lower_expression(pattern_expr)?;
-                                let lhs = subject_expr.clone();
-                                let eq_expr = Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Strict {
-                                        operation: Strict::Equal,
-                                        policy: None,
-                                        left: Box::new(lhs),
-                                        right: Box::new(rhs),
+                                let cond_expr = match self
+                                    .context
+                                    .syntax
+                                    .expressions
+                                    .expression(pattern_expr)
+                                {
+                                    ExpressionNode::Boolean(true) => subject_expr.clone(),
+                                    ExpressionNode::Boolean(false) => Expression {
+                                        call_context: None,
+                                        kind: ExpressionKind::Not(Box::new(subject_expr.clone())),
+                                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                                        source: arm_origin,
                                     },
-                                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                                    source: arm_origin,
+                                    _ => {
+                                        let rhs = self.lower_expression(pattern_expr)?;
+                                        Expression {
+                                            call_context: None,
+                                            kind: ExpressionKind::Strict {
+                                                operation: Strict::Equal,
+                                                policy: None,
+                                                left: Box::new(subject_expr.clone()),
+                                                right: Box::new(rhs),
+                                            },
+                                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                                            source: arm_origin,
+                                        }
+                                    }
                                 };
-                                ArmGuard::When(eq_expr)
+                                if is_last {
+                                    ArmGuard::Final(cond_expr)
+                                } else {
+                                    ArmGuard::When(cond_expr)
+                                }
                             }
                             Some(MatchPattern::Destructure(_)) => {
+                                self.saved_subjects.truncate(saved_subjects_len);
                                 return Err(refuse(
                                     self.machine_id,
                                     Construct::Machine,
@@ -567,6 +668,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 ));
                             }
                         };
+                        self.saved_subjects.truncate(saved_subjects_len);
                         out.push(Statement::Arm {
                             guard,
                             target,
@@ -1551,8 +1653,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 for arg_handle in arg_handles {
                     arguments.push(self.lower_expression(arg_handle)?);
                 }
+                let call_context = Some(terminal_psi::CallAcknowledgement {
+                    origin: terminal_psi::CallOrigin::Authored,
+                    suspend_modality: call.operational_acknowledgement.suspend_modality,
+                    block_modality: call.operational_acknowledgement.block_modality,
+                    suspension_position: true,
+                });
                 Ok(Expression {
-                    call_context: None,
+                    call_context,
                     kind: ExpressionKind::Call {
                         callee,
                         required_contract: None,
@@ -1705,6 +1813,80 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Unserved::Expression("missing record metadata for member access"),
                     )
                 })?;
+
+                // Sum variant payload projection (`SavedSubject.field` with `case_variant`).
+                if member.case_variant.is_some()
+                    || (metadata.field_names.is_empty() && !metadata.case_names.is_empty())
+                {
+                    let case_index = if let Some(variant_ident) = &member.case_variant {
+                        let raw_variant = variant_ident.as_str(self.context.syntax);
+                        let variant_name = raw_variant.rsplit("::").next().unwrap_or(raw_variant);
+                        metadata
+                            .case_names
+                            .iter()
+                            .position(|name| name == variant_name)
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression(
+                                        "unknown sum case_variant on member access",
+                                    ),
+                                )
+                            })?
+                    } else {
+                        metadata
+                            .case_field_names
+                            .iter()
+                            .position(|fields| fields.iter().any(|name| name == &member_name))
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression(
+                                        "unknown sum payload field on member access",
+                                    ),
+                                )
+                            })?
+                    };
+                    let field_index = if let Some(position) = member.position {
+                        position as usize
+                    } else {
+                        metadata
+                            .case_field_names
+                            .get(case_index)
+                            .and_then(|fields| fields.iter().position(|name| name == &member_name))
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression("unknown payload field name on sum case"),
+                                )
+                            })?
+                    };
+                    let effective_result = result_type.or_else(|| {
+                        self.context
+                            .records
+                            .get(record_id)
+                            .and_then(|record| match &record.shape {
+                                StorageShape::Sum(cases) => cases.get(case_index),
+                                _ => None,
+                            })
+                            .and_then(|case_type| case_type.fields.get(field_index))
+                            .map(|field| field.value_type)
+                    });
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Payload {
+                            base: Box::new(base),
+                            case: case_index,
+                            field: field_index,
+                        },
+                        result: effective_result,
+                        source,
+                    });
+                }
+
                 let field_index = if let Some(position) = member.position {
                     position as usize
                 } else {
@@ -2004,6 +2186,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             &subject_expr,
                             destructure,
                             arm_origin,
+                            true,
                         )?;
                         let cond_after_pat = self.combine_optional_guards(
                             field_cond,
@@ -2119,6 +2302,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         subject_expr: &Expression,
         destructure: TableDestructurePattern,
         arm_origin: SourceOrigin,
+        emit_bindings: bool,
     ) -> Checked<(Vec<Statement>, Option<Expression>)> {
         let match_fields = self
             .context
@@ -2178,19 +2362,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             match &field.action {
                 MatchFieldAction::Bind(ident) => {
-                    let binding_name = ident.as_str(self.context.syntax).to_owned();
-                    let Some(value_type) = field_type else {
-                        return Err(refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("destructure payload binding missing field type"),
-                        ));
-                    };
-                    let slot = self.scope.push_local(value_type, None, binding_name);
-                    bindings.push(Statement::Bind {
-                        slot,
-                        value: payload_expr,
-                    });
+                    if emit_bindings {
+                        let binding_name = ident.as_str(self.context.syntax).to_owned();
+                        let Some(value_type) = field_type else {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression(
+                                    "destructure payload binding missing field type",
+                                ),
+                            ));
+                        };
+                        let slot = self.scope.push_local(value_type, None, binding_name);
+                        bindings.push(Statement::Bind {
+                            slot,
+                            value: payload_expr,
+                        });
+                    }
                 }
                 MatchFieldAction::Equal(eq_handle) => {
                     let rhs = self.lower_expression(*eq_handle)?;
@@ -2301,6 +2489,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     subject_expr,
                     destructure,
                     arm_origin,
+                    true,
                 )?;
                 let with_fields = conjoin_optional_expr(Some(is_case), field_cond, arm_origin);
                 let combined =
@@ -2436,6 +2625,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             Construct::Machine,
             Unserved::Transition("unresolved sum case pattern in dispatch"),
         ))
+    }
+}
+
+fn ranking_distance(lower: Expression, upper: Expression) -> Expression {
+    let result = lower
+        .result
+        .and_then(ValueType::scalar)
+        .map(ValueType::plain);
+    let source = lower.source;
+    Expression {
+        call_context: None,
+        source,
+        kind: ExpressionKind::Strict {
+            operation: Strict::Subtract,
+            policy: Some(Policy::Saturating),
+            left: Box::new(upper),
+            right: Box::new(lower),
+        },
+        result,
     }
 }
 
