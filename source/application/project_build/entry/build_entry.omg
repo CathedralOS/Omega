@@ -1,3 +1,5 @@
+use {syntax_trees_text}/expressions/values.omg;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {backend_target}/target_profile.omg as target_prof;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -75,5 +77,58 @@ machine matches_name(
         name.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && name.owned_start <= arena.owned_len && name.owned_len <= arena.owned_len - name.owned_start ->
             |target_prof|::bytes_eq(@arena.owned_bytes[name.owned_start..name.owned_start + name.owned_len], expected),
         _ -> false
+    }
+}
+
+// This is a capture hint only. The checked receiver must still choose a
+// successor, and its returned entry must match a captured file exactly.
+public data SuccessorLiteral [copy] {
+    case Absent;
+    case Present(start: u64, end: u64);
+}
+
+public machine successor_literal(
+    source: @[u8],
+    decoded: @[u8],
+    expressions: @|values|::ExpressionTable,
+    generation: u32,
+    slot: u64
+) -> SuccessorLiteral {
+    transition {
+        generation == 0 || slot >= expressions.count || slot >= expressions.nodes.length -> SuccessorLiteral::Absent,
+        _ ->
+            match expressions.nodes[slot] {
+                |values|::ExpressionNode::StructLiteral { value } -> {
+                    let first: u64 = value.fields.start.arena_index as u64;
+                    transition {
+                        value.fields.count != 1 || value.fields.start.generation != generation || first == 0 || first > expressions.fields.length || first > expressions.field_count as u64 ->
+                            SuccessorLiteral::Absent,
+                        !matches_name(source, @expressions.path_text, value.constructor_name, "BuildProduct::InterpretedBuild") -> SuccessorLiteral::Absent,
+                        _ -> {
+                            let field: |values|::TableStructLiteralField = expressions.fields[first - 1];
+                            let id: u64 = field.value.arena_index as u64;
+                            transition {
+                                field.qualifier.kind != |ids|::IDENT_KIND_MISSING || !matches_name(source, @expressions.path_text, field.name, "entry") ->
+                                    SuccessorLiteral::Absent,
+                                field.value.generation != generation || id == 0 || id > expressions.count || id > expressions.nodes.length ->
+                                    SuccessorLiteral::Absent,
+                                _ ->
+                                    match expressions.nodes[id - 1] {
+                                        |values|::ExpressionNode::String { byte_start, byte_end } -> {
+                                            let start: u64 = byte_start as u64;
+                                            let end: u64 = byte_end as u64;
+                                            transition start < end && end <= decoded.length && |declarations|::build_entry_is_valid(@decoded[start..end]) {
+                                                true -> SuccessorLiteral::Present { start: start, end: end },
+                                                false -> SuccessorLiteral::Absent
+                                            }
+                                        },
+                                        _ -> SuccessorLiteral::Absent
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> SuccessorLiteral::Absent
+            }
     }
 }

@@ -507,7 +507,8 @@ machine compile_and_run(
                             |project|::SourceCommand::Run,
                             display_path,
                             source,
-                            @scratch.frontend_workspace.parsed.roots,
+                            @scratch.frontend_workspace.parsed,
+                            logical_path,
                             prefix,
                             inventory,
                             @mutable scratch.build_inputs

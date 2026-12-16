@@ -1,3 +1,4 @@
+use {syntax_trees_text}/expressions/values.omg;
 use build_entry.omg as entry;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -121,4 +122,42 @@ public machine test_only_a_free_build_overrides_main()
     |entry|::record_machine(source, @tables, @members[..], free, @mutable roots);
     let second: |planner|::SelectedStage = |planner|::select_stage(roots, "main.omg", "linux_x86_64", request);
     require_true(second.status == |planner|::PLAN_OK && !second.default_main_slot.exists && second.authored_entry.span_start == 5);
+}
+
+public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
+    satisfies BuildEntryTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "BuildProduct::InterpretedBuild entry other";
+    let decoded: @[u8] = "other.omgproduct.omg";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.count = 2;
+    tables.expressions.field_count = 1;
+    tables.expressions.nodes[0] = |values|::ExpressionNode::String { byte_start: 9, byte_end: 20 };
+    tables.expressions.nodes[1] = |values|::ExpressionNode::StructLiteral {
+        value: |values|::TableStructLiteral {
+            constructor_name: make_source_ident(0, 30),
+            fields: make_handle_span(1, 1),
+            ..
+        }
+    };
+    tables.expressions.fields[0] = |values|::TableStructLiteralField { name: make_source_ident(31, 36), value: make_handle(1), .. };
+    match |entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) {
+        |entry|::SuccessorLiteral::Present { start, end } -> require_true(start == 9 && end == 20),
+        _ -> require_true(false)
+    };
+    require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 0) in |entry|::SuccessorLiteral::Absent);
+    require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 2, 1) in |entry|::SuccessorLiteral::Absent);
+    require_true(|entry|::successor_literal(source, "other.omg../file.omg", @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
+    require_true(|entry|::successor_literal(source, "other.omg", @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
+    tables.expressions.fields[0].name = make_source_ident(37, 42);
+    require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
+    tables.expressions.fields[0].name = make_source_ident(31, 36);
+    tables.expressions.nodes[0] = |values|::ExpressionNode::Name {
+        name: make_source_ident(37, 42),
+        members: make_handle_span(0, 0),
+        application: |values|::StaticSymbolApplication { .. }
+    };
+    require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
 }
