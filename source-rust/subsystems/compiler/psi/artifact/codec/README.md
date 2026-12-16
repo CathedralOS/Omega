@@ -73,6 +73,13 @@ the checked policy roots. The compile-time interpreter checks the
 selected entry against those roots. Ordinary Psi execution, program
 publication and native lowering continue to refuse tag 152.
 
+When an executable program still has local provider choices, the compiler
+may need a calling policy to plan the installation itself. The complete
+program must pass publication review. The compile-time evaluator checks
+the selected, declared policy and its direct callees under the same
+restrictions as package review. This grants no choice of provider and
+does not admit the program for execution.
+
 For a saved launch with an approved host package lock, `omega run --keep`
 writes `psi.receiver`. Its first 66 bytes repeat `psi.identity`, followed
 by the 32-byte BLAKE3 digest checked when the host opened the lock.
