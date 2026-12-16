@@ -444,16 +444,30 @@ machine instance_type(
     finish_instance(symbol, start, arguments.count, typed)
 }
 
-machine finish_instance(
+// The caller staged exactly this suffix, after completing all child
+// types. Only a new application can retain it. An existing application
+// already owns its arguments, including inferred constructor lengths.
+public machine finish_instance(
     symbol: u32,
     start: u32,
     count: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    transition |tside|::is_ok(typed) {
-        false -> |tside|::TYPE_NONE,
-        true -> {
+    transition {
+        !|tside|::is_ok(typed) -> |tside|::TYPE_NONE,
+        (start as u64) + (count as u64) != (typed.pool.args_count as u64) || (typed.pool.args_count as u64) > typed.pool.args.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let before: u32 = typed.pool.count;
             let instance: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, symbol, start, count);
+            match typed.pool.count == before {
+                true -> {
+                    typed.pool.args_count = start;
+                },
+                false -> {}
+            };
             match instance == |tside|::TYPE_NONE {
                 true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
                 false -> {}
