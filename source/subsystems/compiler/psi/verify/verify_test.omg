@@ -494,6 +494,10 @@ public machine test_positive_psiart_v4_modules(
         }
     );
 
+    // The successful audit leaves the same closed body available to execution.
+    require_true(buffers.workspace.state.inspection.summary.count == 1 && buffers.workspace.state.inspection.summary.machines[0].body.operation_count == 3
+        && buffers.workspace.state.scalar_operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
+
     // Exact custody compares every field, even when the supplied digest
     // is unchanged and a subsequent identity-only request succeeds.
     mutable stale: |loading|::TerminalArtifactManifest = arith_manifest;

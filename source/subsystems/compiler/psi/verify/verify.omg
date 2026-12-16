@@ -151,13 +151,14 @@ public machine inspect_artifact_manifest_with_slots(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
-    match |module_inspection|::read(
+    match |module_inspection|::read_indexed(
             artifact_bytes,
             limits,
             ids,
             @mutable workspace.inspection.declaration_scratch[..],
             @mutable workspace.inspection.metadata,
-            @mutable workspace.inspection.tables
+            @mutable workspace.inspection.tables,
+            @mutable workspace.inspection.goals[..]
         ) {
         |module_inspection|::ModuleInspection::Module { summary } -> {
             mutable manifest: |wire_loading|::TerminalArtifactManifest;
@@ -235,13 +236,14 @@ machine verify_decoded_module(
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
-    match |module_inspection|::read(
+    match |module_inspection|::read_indexed(
             artifact_bytes,
             policy.limits,
             ids,
             @mutable workspace.inspection.declaration_scratch[..],
             @mutable workspace.inspection.metadata,
-            @mutable workspace.inspection.tables
+            @mutable workspace.inspection.tables,
+            @mutable workspace.inspection.goals[..]
         ) {
         |module_inspection|::ModuleInspection::Module { summary } ->
             verify_module_custody_and_admission(artifact_bytes, policy, ids, workspace, format_marker, envelope_account, @summary),
@@ -420,15 +422,15 @@ machine verify_scalar_program_bodies(
     // A named host entry can carry local storage into native emission.
     // Generic and contained policies still require scalar closure.
     let native_admission: bool = selected.length != 0 && policy.admission_mode in |refusals|::VerifyAdmissionMode::Host;
-    match |scalar_inspection|::inspect_program(
+    match |scalar_inspection|::inspect_bodies(
             artifact_bytes,
-            policy.limits,
+            module_summary,
             selected,
             @mutable workspace.scalar_parameters[..],
             @mutable workspace.scalar_operations[..],
             @mutable workspace.scalar_arguments[..],
             native_admission,
-            ids,
+            @ids[..],
             @mutable workspace.inspection
         ) {
         |scalar_inspection|::InspectionStatus::Program -> {
