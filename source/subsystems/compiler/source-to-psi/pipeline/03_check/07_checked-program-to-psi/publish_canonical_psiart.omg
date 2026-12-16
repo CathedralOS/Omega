@@ -605,6 +605,73 @@ machine emit_integer_site(
     }
 }
 
+// lower/operations.rs assigns a safety obligation to a non-widening
+// conversion. The proof belongs to the cast, the range to its operand,
+// and the equality witness to the actual published producer.
+machine emit_exact_cast(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    source: u64,
+    source_type: |scalar_body|::ScalarType,
+    target_type: |scalar_body|::ScalarType,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
+    let operand: u64 = instruction.arg_a as u64;
+    let target: u64 = workspace.input.op_count;
+    let index: u64 = workspace.input.struct_op_count;
+    transition {
+        instruction.arg_b != 0 || instruction.selection != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
+            block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
+        !is_fixed_integer_scalar(source_type) || !is_fixed_integer_scalar(target_type) || |storage|::fixed_storage_scalar(instruction.type_id) == |typed_table|::TYPE_NONE ->
+            block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
+        slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot] -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
+        target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
+        _ -> {
+            let carrier: u32 = |storage|::fixed_storage_scalar(program.insts[operand - 1].type_id);
+            let fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, source, @workspace.input, state.first_op);
+            transition {
+                carrier == |typed_table|::TYPE_NONE || !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, carrier)) ->
+                    block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
+                !fact.has_bounds || !|canonical_publish|::canonical_push_exact_cast_seal(@mutable workspace.input, state.machine_id, state.next_obligation_id, source, source_type, target_type, fact) ->
+                    block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
+                _ -> {
+                    workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
+                        op_tag: |structural|::OP_INTEGER_EXACT_CAST,
+                        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                        id_a: source,
+                        id_b: state.next_obligation_id,
+                        ..
+                    };
+                    workspace.input.struct_op_count = index + 1;
+                    workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                        id: state.next_op_id,
+                        result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: target_type },
+                        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                        constant: index,
+                        ..
+                    };
+                    workspace.input.op_count = target + 1;
+                    workspace.val_remap[slot] = state.next_value_id;
+                    workspace.val_types[slot] = target_type;
+                    mutable next: MachineBlockState = block_state_with_op_and_value(
+                        state,
+                        increment_u64_clamped(state.next_op_id),
+                        increment_u64_clamped(state.next_value_id)
+                    );
+                    next.next_obligation_id = increment_u64_clamped(state.next_obligation_id);
+                    next
+                }
+            }
+        }
+    }
+}
+
 machine map_scalar_op_kind(
     opcode: u8,
     immediate: u64,
@@ -2947,7 +3014,36 @@ machine publish_selected(
                                                 let can_widen: bool = is_fixed_integer_scalar(source_type) && is_fixed_integer_scalar(result_scalar_type)
                                                     && source_type.width < result_scalar_type.width && (!source_type.signed || result_scalar_type.signed);
                                                 transition !can_widen {
-                                                    true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
+                                                    true -> {
+                                                        let next: MachineBlockState = emit_exact_cast(
+                                                            typed,
+                                                            verdict,
+                                                            program,
+                                                            inst_slot,
+                                                            source_value,
+                                                            source_type,
+                                                            result_scalar_type,
+                                                            state,
+                                                            workspace
+                                                        );
+                                                        transition next.error_code != CANONICAL_PUB_OK {
+                                                            true -> next,
+                                                            false ->
+                                                                emit_block_ops(
+                                                                    resolved,
+                                                                    typed,
+                                                                    verdict,
+                                                                    program,
+                                                                    inst_base,
+                                                                    offset + 1u64,
+                                                                    inst_count,
+                                                                    local_start,
+                                                                    local_count,
+                                                                    next,
+                                                                    workspace
+                                                                )
+                                                        }
+                                                    },
                                                     false -> {
                                                         let target_slot: u64 = workspace.input.op_count;
                                                         transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {

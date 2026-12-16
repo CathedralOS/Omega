@@ -7355,3 +7355,50 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     let refused: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!refused.ok && refused.written == 0);
 }
+
+// Rust omega --emit-psi for "let x: S = v; let n: T = x as T;".
+// The first seal compares ValueId 1 against the target limits. Both a
+// checked interval and a literal definition must ask that same question.
+public machine test_exact_cast_evidence(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    let i: |scalar|::ScalarType = |scalar|::signed_type(32);
+    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let small: |scalar|::ScalarType = |scalar|::signed_type(8);
+    let positive: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, hi_mag: 16, .. };
+    let mixed: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_neg: 1, lo_mag: 128, hi_mag: 127, .. };
+    let literal: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 128, .. };
+    check(i, u, positive, 43, 17050572665521069093u64);
+    check(u, small, positive, 43, 408003705415206363u64);
+    check(i, small, mixed, 95, 4850746770337512u64);
+    check(i, small, literal, 95, 4850746770337512u64);
+    let high: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 255, .. };
+    check(|scalar|::unsigned_type(16), |scalar|::unsigned_type(8), high, 43, 2547639941968045707u64);
+    mutable w: |evidence|::Payload;
+    require_ok(!|evidence|::encode_cast(@mutable w, 1, i, u, 7, mixed));
+    require_ok(!|evidence|::encode_cast(@mutable w, 1, i, small, 7, |evidence|::OperandFact { has_bounds: true, hi_mag: 128,.. }));
+    require_ok(!|evidence|::encode_cast(@mutable w, 1, u, small, 7, literal));
+    require_ok(!|evidence|::encode_cast(@mutable w, 1, i, small, 7, |evidence|::OperandFact { .. }));
+    require_ok(!|evidence|::encode_cast(@mutable w, 1, small, i, 7, positive));
+    require_ok(!w.cursor.ok && w.cursor.next_pos == 0);
+
+    machine check(
+        source: |scalar|::ScalarType,
+        target: |scalar|::ScalarType,
+        fact: |evidence|::OperandFact,
+        size: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable w: |evidence|::Payload;
+        require_ok(|evidence|::encode_cast(@mutable w, 1, source, target, 1, fact));
+        let end: u64 = w.cursor.next_pos;
+        require_ok(size <= end && end <= w.bytes.length);
+        require_ok(fingerprint(@w.bytes[..size], 0, 14695981039346656037u64) == expected);
+        require_ok(|oevd|::check_publication_payload(@w.bytes[..end]));
+    }
+}

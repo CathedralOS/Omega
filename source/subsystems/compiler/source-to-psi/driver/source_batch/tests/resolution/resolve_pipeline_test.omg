@@ -2749,6 +2749,68 @@ public machine test_signed_comparison_edges_keep_carrier_limits()
     require_ok(|envelope|::parse_through_check_text(gap, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
+public machine test_exact_cast_proof_belongs_to_the_conversion()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "machine cast() -> u8 { let n: u16 = 255u16; n as u8 }";
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let count: u64 = workspace.lowered.inst_count as u64;
+    require_ok(count > 0 && count <= workspace.lowered.insts.length && count <= workspace.verdict.exact_arithmetic_proved.length);
+    let slot: u64 = count - 1;
+    require_ok(workspace.lowered.insts[slot].op == |lpir|::OP_CAST && workspace.verdict.exact_arithmetic_proved[slot]);
+    require_ok(workspace.verdict.discharged_obligations == 1);
+    let invalid: @[u8] = "machine cast() -> u8 { let n: u16 = 256u16; n as u8 }";
+    require_ok(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && !workspace.verdict.exact_arithmetic_proved[slot]);
+}
+
+public machine test_exact_cast_checks_the_entire_operand_interval()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    check("machine cast(x: u16) -> u8 { transition x < 256u16 { true -> x as u8, false -> 0u8 } }", true, @mutable workspace);
+    check("machine cast(x: u16) -> u8 { transition x <= 256u16 { true -> x as u8, false -> 0u8 } }", false, @mutable workspace);
+    check("machine cast(x: i8) -> u16 { transition x >= 0i8 { true -> x as u16, false -> 0u16 } }", true, @mutable workspace);
+    check("machine cast(x: i8) -> u16 { transition x >= -1i8 { true -> x as u16, false -> 0u16 } }", false, @mutable workspace);
+    check("machine cast(x: u64) -> i8 requires x < 128 ensures result >= 0i8 { x as i8 }", true, @mutable workspace);
+    check("machine cast(x: u64) -> i8 requires x <= 128 { x as i8 }", false, @mutable workspace);
+    check("machine cast(x: i64) -> u64 requires x >= 0i64 ensures result <= 9223372036854775807u64 { x as u64 }", true, @mutable workspace);
+    check("machine cast(x: u64) -> i64 requires x <= 9223372036854775808u64 { x as i64 }", false, @mutable workspace);
+    check("machine cast(x: i32) -> i8 requires x >= -128i32 && x <= -1i32 ensures result < 0i8 { x as i8 }", true, @mutable workspace);
+
+    machine check(
+        source: @[u8],
+        fits: bool,
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, ws);
+        match fits {
+            true -> require_ok(result in |envelope|::ParseThroughCheckResult::Complete),
+            false -> {
+                require_ok(result in |envelope|::ParseThroughCheckResult::CheckRefused);
+                require_ok(ws.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+            }
+        };
+    }
+}
+
+public machine test_exact_cast_preserves_index_bounds()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let bounded: @[u8] = "machine lookup(value: i32) -> i32 requires value >= 0 && value <= 1 { let mapping: [i32; 2] = [0x40, 0x41]; mapping[value as u64] }";
+    require_ok(|envelope|::parse_through_check_text(bounded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let wide: @[u8] = "machine lookup(value: i32) -> i32 requires value >= 0 && value <= 2 { let mapping: [i32; 2] = [0x40, 0x41]; mapping[value as u64] }";
+    require_ok(|envelope|::parse_through_check_text(wide, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
 public machine test_application_publishes_lossless_integer_casts()
     satisfies ResolvePipelineTests::run
     crashes? Trap
@@ -2784,6 +2846,14 @@ public machine test_application_publishes_lossless_integer_casts()
         @mutable publication,
         @mutable bytes[..]
     );
+    // Stage 07 reopens sealed operations with the module reader. The
+    // scalar-only reader used by check below accepts unsealed bodies.
+    let exact: @[u8] = "machine cast() -> u8 { let n: u16 = 255u16; n as u8 } machine main() { let m: u8 = cast(); }";
+    require_ok(|envelope|::parse_through_check_text(exact, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let image: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(image.ok && image.written > 0 && image.written <= bytes.length && image.entry_machine_id == 2);
+    require_ok(publication.publication.input.evidence_seal_count == 1 && publication.publication.input.evidence_seals[0].machine_id == 1);
+    require_ok(publication.publication.input.evidence_seals[0].obligation_id == 1);
     check(
         "machine cast(x: i8) -> u16 { x as u16 } machine main() { let n: u16 = cast(10i8); }",
         false,
@@ -2808,7 +2878,14 @@ public machine test_application_publishes_lossless_integer_casts()
     )
         crashes? Trap
     {
-        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
+        let checked_source: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, ws);
+        match accepted {
+            true -> require_ok(checked_source in |envelope|::ParseThroughCheckResult::Complete),
+            false -> {
+                require_ok(checked_source in |envelope|::ParseThroughCheckResult::CheckRefused);
+                require_ok(ws.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+            }
+        };
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, ws, output, buffer);
         require_ok(result.ok == accepted && (result.written > 0) == accepted);
         match accepted {

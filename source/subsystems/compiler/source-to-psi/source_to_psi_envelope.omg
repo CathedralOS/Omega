@@ -1010,7 +1010,7 @@ machine supported_expressions(
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
                         || supported_integer_operation(typed, typed.expr_types[index], expression)),
-                // Stage 07 admits identical carriers and integer widening.
+                // Stage 07 checks the cast proof for conversions that can lose values.
                 |values|::ExpressionNode::Cast { expression } ->
                     expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT && index < typed.expr_types.length
                         && integer_scalar(typed.expr_types[index]),

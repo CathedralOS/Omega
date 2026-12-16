@@ -320,12 +320,11 @@ machine premises(
 
 // A constant provides a definition axiom. A bound provides an ordered
 // premise. Use equality transport or transitivity to reach the exact limit.
-machine prove(
+machine begin_bound_proof(
     w: @mutable Payload,
     bound: |goal|::ScalarBound,
     fact: Witness,
-    index: u64,
-    base: u32
+    index: u64
 ) {
     let upper_first: bool = bound.upper && !fact.constant;
     match upper_first {
@@ -369,6 +368,16 @@ machine prove(
             )
     };
     count(w, 1);
+}
+
+machine prove(
+    w: @mutable Payload,
+    bound: |goal|::ScalarBound,
+    fact: Witness,
+    index: u64,
+    base: u32
+) {
+    begin_bound_proof(w, bound, fact, index);
     relation(w, bound, false, 0);
     count(w, base);
     count(w, base +% 1);
@@ -722,7 +731,7 @@ machine definitions(
 ) {
     let left: u64 = w.left;
     let right: u64 = w.right;
-    let first_left: bool = left <= right;
+    let first_left: bool = right == 0 || left <= right;
     let ty: |scalar|::ScalarType = w.carrier;
     emit(w, indexed, 0, first_left, ty, a);
     match a.definitions == 2 {
@@ -1200,5 +1209,110 @@ machine encode_range(
             };
             w.cursor.ok
         }
+    }
+}
+
+// IntegerExactCast bounds the source SSA value in mathematical integers.
+// A literal defines the value once. For an interval, each source-typed
+// premise is lifted by transitivity to its corresponding target limit.
+public machine encode_cast(
+    w: @mutable Payload,
+    identity: u64,
+    source: |scalar|::ScalarType,
+    target: |scalar|::ScalarType,
+    operand: u64,
+    fact: OperandFact
+) -> bool {
+    w.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
+    w.carrier = source;
+    w.left = operand;
+    w.right = 0;
+    let input: |goal|::IntegerTypeMeta = fixed_type(source);
+    let output: |goal|::IntegerTypeMeta = fixed_type(target);
+    let domain: |goal|::FixedBounds = |goal|::fixed_bounds(input);
+    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(output);
+    let shape: u8 = |goal|::exact_cast_goal_shape(input, output);
+    let both: bool = shape == |goal|::PROP_BOTH_BOUNDS;
+    let upper: bool = shape == |goal|::PROP_UPPER_ONLY;
+    let first: |goal|::ScalarBound = |goal|::ScalarBound {
+        left: true,
+        upper: upper,
+        limit: match upper {
+            true -> bounds.maximum,
+            false -> bounds.minimum
+        },
+        ..
+    };
+    let second: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: bounds.maximum, .. };
+    let a: Witness = witness(fact, first, domain.minimum, domain.maximum);
+    let b: Witness = witness(fact, second, domain.minimum, domain.maximum);
+    transition {
+        identity == 0 || operand == 0 || source.tag != |places|::SCALAR_INTEGER || target.tag != |places|::SCALAR_INTEGER -> false,
+        !domain.valid || !bounds.valid || !a.known || (both && !b.known) -> false,
+        // Total conversions belong to IntegerWiden or reuse their operand.
+        !both && !upper && shape != |goal|::PROP_LOWER_ONLY -> false,
+        _ -> {
+            w.cursor.ok = true;
+            let q: Arithmetic = Arithmetic {
+                shape: shape,
+                left: a.endpoint,
+                bounds: bounds,
+                definitions: 1,
+                ..
+            };
+            arithmetic_goal(w, q);
+            match a.constant {
+                true -> {
+                    count(w, 0);
+                    count(w, 1);
+                    definitions(w, q, false);
+                },
+                false -> {
+                    premises(w, |goal|::ScalarClause { first: first, second: second, pair: both }, a, b, false);
+                    count(w, 0);
+                }
+            };
+            word(w, identity);
+            short(w, 11);
+            count(
+                w,
+                match both {
+                    true -> 7,
+                    false -> 3
+                }
+            );
+            prove_cast_bound(w, q, first, a, 0, 0);
+            match both {
+                true -> {
+                    prove_cast_bound(w, q, second, b, 1, 3);
+                    tag(w, 5);
+                    count(w, 2);
+                    arithmetic_goal(w, q);
+                    count(w, 2);
+                    count(w, 5);
+                },
+                false -> {}
+            };
+            w.cursor.ok
+        }
+    }
+
+    machine prove_cast_bound(
+        w: @mutable Payload,
+        q: Arithmetic,
+        bound: |goal|::ScalarBound,
+        fact: Witness,
+        index: u64,
+        base: u32
+    ) {
+        match fact.constant {
+            true -> prove_bound(w, q, bound.upper, base),
+            false -> {
+                begin_bound_proof(w, bound, fact, index);
+                comparison(w, q, bound.upper, false);
+                count(w, base);
+                count(w, base +% 1);
+            }
+        };
     }
 }

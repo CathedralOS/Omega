@@ -12459,6 +12459,29 @@ public machine canonical_push_safety_int_seal(
     canonical_push_safety_int_seal_with_facts(input, machine_id, obligation_id, op_tag, left_id, right_id, left_type, right_type, unknown, unknown)
 }
 
+public machine canonical_push_exact_cast_seal(
+    input: @mutable CanonicalPublishInput,
+    machine_id: u64,
+    obligation_id: u64,
+    source_id: u64,
+    source_type: |scalar|::ScalarType,
+    target_type: |scalar|::ScalarType,
+    source_fact: |evidence|::OperandFact
+) -> bool {
+    transition input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
+        false -> false,
+        true -> {
+            mutable payload: |evidence|::Payload;
+            let ok: bool = |evidence|::encode_cast(@mutable payload, input.evidence_seal_count + 1, source_type, target_type, source_id, source_fact);
+            let size: u64 = payload.cursor.next_pos;
+            transition ok && size <= payload.bytes.length {
+                true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload.bytes[..size]),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine canonical_push_runtime_index_seal_with_facts(
     input: @mutable CanonicalPublishInput,
     machine_id: u64,
