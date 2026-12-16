@@ -121,7 +121,9 @@ mod writes;
 
 #[cfg(test)]
 use declaration::zero_eligibility;
-pub(crate) use declaration::{Records, borrowed_access, byte_domain_identity, declare};
+pub(crate) use declaration::{
+    Records, borrowed_access, byte_domain_identity, declare, natural_record,
+};
 use declaration::{ZeroEligibilityError, is_stored_view};
 
 /// What a slot holds: a scalar slot the value bound to it, a record slot the

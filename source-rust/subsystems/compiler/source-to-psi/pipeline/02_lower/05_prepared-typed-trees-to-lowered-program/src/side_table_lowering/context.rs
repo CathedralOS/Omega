@@ -84,6 +84,7 @@ pub(crate) struct LoweredMachinePlan {
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
 pub(crate) struct SideTableContext<'a> {
+    pub(super) address_type: IntegerType,
     pub syntax: &'a SyntaxTrees,
     pub dense_index: &'a DenseSyntaxIndex,
     pub resolved: &'a ResolvedSideTable,
@@ -190,6 +191,7 @@ impl<'a> SideTableContext<'a> {
         let initial_symbol_capacity = typed.symbol_types.len().max(64);
         let initial_type_capacity = typed.type_pool.rows.len().max(32);
         Self {
+            address_type: IntegerType::supported_address_representation(),
             syntax,
             dense_index,
             resolved,
@@ -2217,6 +2219,26 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(super) fn integer_type(&self, type_id: TypeId) -> Option<IntegerType> {
+        let row = self.typed.type_pool.row(type_id)?;
+        if row.kind != TypeKind::Int {
+            return None;
+        }
+        match type_id {
+            TypeId::ADDRESS => Some(self.address_type),
+            TypeId::ISIZE => IntegerType::new(IntegerSign::Signed, 64).ok(),
+            _ => {
+                let sign = if row.data_first != 0 {
+                    IntegerSign::Signed
+                } else {
+                    IntegerSign::Unsigned
+                };
+                let bits = u16::try_from(row.data_second).ok()?;
+                IntegerType::new(sign, bits).ok()
+            }
+        }
+    }
+
     /// Lowers a canonical `TypeId` from `TypedSideTable::type_pool` to a Stage 05 `Option<ValueType>`
     /// (`None` for `Unit`/`Never`, `Some(ValueType)` for scalars, records, sums, arrays, slices,
     /// strings, tuples, and instantiated generic data types).
@@ -2237,15 +2259,13 @@ impl<'a> SideTableContext<'a> {
             TypeKind::Unit | TypeKind::Never => Ok(None),
             TypeKind::Bool => Ok(Some(ValueType::plain(ScalarType::Boolean))),
             TypeKind::Int => {
-                let scalar =
-                    integer_type_for_builtin_or_row(type_id, row.data_first, row.data_second)
-                        .ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("unsupported integer carrier in TypePool"),
-                            )
-                        })?;
+                let scalar = self.integer_type(type_id).ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("unsupported integer carrier in TypePool"),
+                    )
+                })?;
                 Ok(Some(ValueType::plain(ScalarType::Integer(scalar))))
             }
             TypeKind::Float => {
@@ -3726,33 +3746,5 @@ fn policy_for_domain_name(name: &str) -> Option<Policy> {
         "Saturating" => Some(Policy::Saturating),
         "Trapping" => Some(Policy::Trapping),
         _ => None,
-    }
-}
-
-fn integer_type_for_builtin_or_row(
-    type_id: TypeId,
-    data_first: u32,
-    data_second: u32,
-) -> Option<IntegerType> {
-    match type_id {
-        TypeId::U8 => IntegerType::new(IntegerSign::Unsigned, 8).ok(),
-        TypeId::U16 => IntegerType::new(IntegerSign::Unsigned, 16).ok(),
-        TypeId::U32 => IntegerType::new(IntegerSign::Unsigned, 32).ok(),
-        TypeId::U64 => IntegerType::new(IntegerSign::Unsigned, 64).ok(),
-        TypeId::I8 => IntegerType::new(IntegerSign::Signed, 8).ok(),
-        TypeId::I16 => IntegerType::new(IntegerSign::Signed, 16).ok(),
-        TypeId::I32 => IntegerType::new(IntegerSign::Signed, 32).ok(),
-        TypeId::I64 => IntegerType::new(IntegerSign::Signed, 64).ok(),
-        TypeId::ADDRESS => IntegerType::address(64).ok(),
-        TypeId::ISIZE => IntegerType::new(IntegerSign::Signed, 64).ok(),
-        _ => {
-            let sign = if data_first != 0 {
-                IntegerSign::Signed
-            } else {
-                IntegerSign::Unsigned
-            };
-            let bits = u16::try_from(data_second).ok()?;
-            IntegerType::new(sign, bits).ok()
-        }
     }
 }

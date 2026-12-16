@@ -216,6 +216,31 @@ pub(crate) struct Declared<'a> {
     pub native_layouts: NativeLayoutCatalog,
 }
 
+/// Every record, including those introduced by an entry contract, has
+/// one native layout in declaration order. Nominal identities and
+/// realizations are filled in only for authored layouts.
+pub(crate) fn natural_record(
+    native_layouts: &mut NativeLayoutCatalog,
+    id: StructuralTypeId,
+    fields: Vec<StructuralFieldDeclaration>,
+) -> StructuralTypeShape {
+    native_layouts.insert(
+        id,
+        TerminalIdentityIndex::ABSENT,
+        TerminalIdentityIndex::ABSENT,
+        TerminalIdentityIndex::ABSENT,
+        fields.iter().map(|field| NativeLayoutFieldIdentity {
+            field: field.id,
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+        }),
+        [],
+    );
+    StructuralTypeShape::Record {
+        fields,
+        storage: StructuralRecordStorage::Packed,
+    }
+}
+
 /// Builds Terminal Psi declarations for all record types in ID order.
 ///
 /// Copy permission follows the declaration; affine data is never promoted to
@@ -357,26 +382,7 @@ pub(crate) fn declare<'a, 'b>(
                 }
             }
             crate::StorageShape::TypeParameter(_) => StructuralTypeShape::TypeParameter,
-            crate::StorageShape::Record(_) => {
-                // Default layout entry for a record without an authored layout.
-                // Native identities stay absent here; the decoder requires one
-                // entry per record and none for sums.
-                native_layouts.insert(
-                    id,
-                    TerminalIdentityIndex::ABSENT,
-                    TerminalIdentityIndex::ABSENT,
-                    TerminalIdentityIndex::ABSENT,
-                    fields.iter().map(|field| NativeLayoutFieldIdentity {
-                        field: field.id,
-                        declaration_identity: TerminalIdentityIndex::ABSENT,
-                    }),
-                    [],
-                );
-                StructuralTypeShape::Record {
-                    fields,
-                    storage: StructuralRecordStorage::Packed,
-                }
-            }
+            crate::StorageShape::Record(_) => natural_record(&mut native_layouts, id, fields),
             crate::StorageShape::Sum(_) => StructuralTypeShape::Sum {
                 cases: cases
                     .into_iter()

@@ -129,6 +129,47 @@ pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::Sym
     roots
 }
 
+pub(super) struct LoweringTargets {
+    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
+    cpu_feature_policies: Vec<Option<language_core::cpu_features::TargetCpuFeaturePolicies>>,
+}
+
+/// One lowering pass shares a single address carrier across all bound entries and outputs.
+pub(super) fn lowering_targets(
+    build: &super::ProductSourceInputs<'_>,
+) -> Result<LoweringTargets, Vec<Diagnostic>> {
+    let mut cpu_feature_policies = Vec::new();
+    let mut address_model: Option<semantic_vocabulary::ScalarAddressModel> = None;
+    for name in build
+        .calling_targets
+        .iter()
+        .chain(build.realization_targets.iter())
+    {
+        let profile = crate::compile_product::source_targets::target_named(build.targets, name)
+            .map_err(|error| vec![error])?;
+        if !cpu_feature_policies.contains(&profile.cpu_feature_policies) {
+            cpu_feature_policies.push(profile.cpu_feature_policies);
+        }
+        if let Some(model) = &profile.address_model {
+            match &address_model {
+                Some(existing) if existing.carrier.bits() != model.carrier.bits() => {
+                    return Err(vec![Diagnostic::error(format!(
+                        "source compilation cannot mix {}-bit and {}-bit target address widths in one lowering pass",
+                        existing.carrier.bits(),
+                        model.carrier.bits(),
+                    ))]);
+                }
+                Some(_) => {}
+                None => address_model = Some(model.clone()),
+            }
+        }
+    }
+    Ok(LoweringTargets {
+        address_model,
+        cpu_feature_policies,
+    })
+}
+
 pub(super) fn prepare_roster(
     pass: &mut ProductSourcePass<'_, '_>,
     typed: crate::source_state::TypedTrees,
@@ -324,32 +365,10 @@ pub(super) fn prepare_roster(
             exported_machines.push(binding.implementation_symbol);
         }
     }
-    let mut cpu_feature_policies = Vec::new();
-    let mut address_model: Option<semantic_vocabulary::ScalarAddressModel> = None;
-    for name in build
-        .calling_targets
-        .iter()
-        .chain(build.realization_targets.iter())
-    {
-        let profile = crate::compile_product::source_targets::target_named(build.targets, name)
-            .map_err(|error| vec![error])?;
-        if !cpu_feature_policies.contains(&profile.cpu_feature_policies) {
-            cpu_feature_policies.push(profile.cpu_feature_policies);
-        }
-        if let Some(model) = &profile.address_model {
-            match &address_model {
-                Some(existing) if existing.carrier.bits() != model.carrier.bits() => {
-                    return Err(vec![Diagnostic::error(format!(
-                        "source compilation cannot mix {}-bit and {}-bit target address widths in one lowering pass",
-                        existing.carrier.bits(),
-                        model.carrier.bits(),
-                    ))]);
-                }
-                Some(_) => {}
-                None => address_model = Some(model.clone()),
-            }
-        }
-    }
+    let LoweringTargets {
+        address_model,
+        cpu_feature_policies,
+    } = lowering_targets(build)?;
     let mut roster = source_roster::SourceCompilationRoster {
         declaration_metadata,
         entries: external_roots,
