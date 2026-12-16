@@ -460,7 +460,8 @@ machine run_import(
                                 @mutable program
                             ) in |lowering|::ModuleResult::Complete);
                             check(program.machine_count == expected && helper < 2);
-                            check(program.machines[0].sym_id == first.root_syms[0]);
+                            // The entry file starts with the use declaration.
+                            check(program.machines[0].sym_id == first.root_syms[1]);
                             check(program.machines[1].sym_id == bindings[0].root_syms[helper]);
                             match expected == 3 {
                                 false -> {},
