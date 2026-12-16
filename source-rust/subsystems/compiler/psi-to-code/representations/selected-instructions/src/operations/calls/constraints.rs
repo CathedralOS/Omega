@@ -9,32 +9,7 @@ use register_model::{
 use target_vocabulary::LegalizedNormalizedForeignCall;
 use target_vocabulary::NormalizedForeignCallMechanism;
 
-use crate::{
-    SelectedFunction, SelectedInstruction, SelectedInstructionKind, SelectedNormalizedForeignCall,
-};
 use calling_conventions::validate_boundary_entry_plan_with_callback_materializations;
-
-pub fn foreign_call_record<'function>(
-    function: &'function SelectedFunction,
-    instruction: &SelectedInstruction,
-) -> Option<&'function SelectedNormalizedForeignCall> {
-    let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = instruction.kind
-    else {
-        return None;
-    };
-    let record = function
-        .normalized_foreign_calls
-        .get(usize::try_from(ordinal).ok()?)?;
-    if record.instruction != instruction.id || record.call.boundary != boundary {
-        return None;
-    }
-    let mut matching = function
-        .normalized_foreign_calls
-        .iter()
-        .filter(|candidate| candidate.instruction == instruction.id);
-    let unique = matching.next()?;
-    (matching.next().is_none() && unique == record).then_some(record)
-}
 
 pub fn foreign_argument_registers(
     call: &LegalizedNormalizedForeignCall,

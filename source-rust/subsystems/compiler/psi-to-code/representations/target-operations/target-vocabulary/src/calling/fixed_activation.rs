@@ -100,16 +100,6 @@ pub enum FixedActivationAction {
 }
 
 impl FixedActivationAction {
-    pub const fn prepares_split(self) -> bool {
-        matches!(
-            self,
-            Self::Prepare {
-                storage: terminal_psi::TerminalActivationStorage::Split,
-                ..
-            }
-        )
-    }
-
     pub const fn operation(self) -> ActivationOperation {
         match self {
             Self::Prepare { .. } => ActivationOperation::Prepare,

@@ -974,27 +974,6 @@ impl SelectedInstructionKind {
         }
     }
 
-    /// Returns the frame slot directly read by this instruction, if any.
-    pub const fn reads_frame_slot(&self) -> Option<FrameStorageSlotId> {
-        match self.slot_ref() {
-            Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                slot,
-                access: FrameSlotAccessKind::Load { .. },
-                ..
-            })) => Some(slot),
-            Some(InstructionSlotRef::DedicatedLocal {
-                slot,
-                writes: false,
-            }) => Some(FrameStorageSlotId::Local(slot)),
-            Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                access: FrameSlotAccessKind::Store { .. } | FrameSlotAccessKind::Address,
-                ..
-            }))
-            | Some(InstructionSlotRef::DedicatedLocal { writes: true, .. })
-            | None => None,
-        }
-    }
-
     /// Returns the frame slot directly written by this instruction, if any.
     pub const fn writes_frame_slot(&self) -> Option<FrameStorageSlotId> {
         match self.slot_ref() {

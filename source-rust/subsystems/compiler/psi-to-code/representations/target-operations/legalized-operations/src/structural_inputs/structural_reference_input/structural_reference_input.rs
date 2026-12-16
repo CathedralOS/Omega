@@ -85,15 +85,6 @@ pub fn scalar_storage_type(
     declarations.scalar_storage_type(root)
 }
 
-pub fn scalar_reference_export_width(
-    selected: StructuralTypeId,
-    access: terminal_psi::StructuralAccess,
-    declarations: &NativeGeometry<'_>,
-) -> Option<u32> {
-    let scalar = scalar_storage_type(selected, declarations)?;
-    terminal_semantics::reference_storage_export_byte_width(scalar, access).map(u32::from)
-}
-
 pub fn stack_pointer_offset(placement: &ValuePlacement) -> Option<u32> {
     match placement.locations.as_slice() {
         [

@@ -152,10 +152,6 @@ impl ProgramEntryVisibleParameterSignature {
             .expect("Extent entry parameter carries an Extent layout")
     }
 
-    pub const fn optional_extent_value_layout(&self) -> Option<&ProgramEntryExtentValueLayout> {
-        self.extent_value_layout.as_ref()
-    }
-
     pub const fn is_const(&self) -> bool {
         self.is_const
     }

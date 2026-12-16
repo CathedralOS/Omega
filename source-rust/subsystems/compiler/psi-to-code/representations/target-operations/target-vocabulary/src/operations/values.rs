@@ -100,29 +100,6 @@ impl TargetReferenceOriginBase {
 }
 
 impl TargetReferenceOrigin {
-    pub fn type_projection(
-        &self,
-    ) -> std::borrow::Cow<'_, [terminal_psi::ReferenceOriginProjection]> {
-        match &self.base {
-            TargetReferenceOriginBase::NativeAddress { .. }
-            | TargetReferenceOriginBase::Storage { .. }
-            | TargetReferenceOriginBase::Invocation { .. }
-            | TargetReferenceOriginBase::Provider { .. } => std::borrow::Cow::Borrowed(&self.path),
-            TargetReferenceOriginBase::IncomingContents { slot, .. } => {
-                let mut path = slot
-                    .iter()
-                    .cloned()
-                    .map(terminal_psi::ReferenceOriginProjection::Exact)
-                    .collect::<Vec<_>>();
-                path.push(terminal_psi::ReferenceOriginProjection::Exact(
-                    StructuralPathSegment::Referent,
-                ));
-                path.extend_from_slice(&self.path);
-                std::borrow::Cow::Owned(path)
-            }
-        }
-    }
-
     pub fn storage_envelope(&self) -> Option<(PlaceId, Vec<StructuralPathSegment>, bool, bool)> {
         let root = self.base.root_place()?;
         if let TargetReferenceOriginBase::IncomingContents { slot, .. } = &self.base {

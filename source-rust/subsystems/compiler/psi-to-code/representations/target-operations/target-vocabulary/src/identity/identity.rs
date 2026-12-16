@@ -34,7 +34,6 @@ use crate::{MachineRegister, TargetAccessCallAssociation, TargetAccessCallBindin
 use calling_conventions::ConventionalSumLayout;
 use operation_evidence::provenance::PsiProvenance;
 use operation_evidence::provenance::WorkSettlement;
-use operation_operands::values::ValueBinding;
 use semantic_vocabulary::{IntegerType, IntegerValue};
 use structural_types::{
     encode_entry_claim, encode_structural_parameter, encode_structural_type,
@@ -170,15 +169,6 @@ pub fn encode_register(bytes: &mut Vec<u8>, register: MachineRegister) {
     };
     bytes.push(tag);
     bytes.push(payload);
-}
-
-pub fn encode_bindings(bytes: &mut Vec<u8>, bindings: &[ValueBinding]) {
-    encode_len(bytes, bindings.len());
-    for binding in bindings {
-        crate::codec_bytes::push_encoded(bytes, binding.parameter.get().to_le_bytes());
-        crate::codec_bytes::push_encoded(bytes, binding.argument.get().to_le_bytes());
-        encode_scalar_type(bytes, binding.scalar_type);
-    }
 }
 
 pub fn encode_scalar_type(bytes: &mut Vec<u8>, scalar_type: semantic_vocabulary::ScalarType) {
