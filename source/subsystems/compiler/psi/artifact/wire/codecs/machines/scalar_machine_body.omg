@@ -1,6 +1,7 @@
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // unranked scalar control-flow graph.
 use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as checked;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/sections/structure/structural_catalog.omg as record_types;
 use codecs/layout/native_record_places.omg as local_records;
@@ -3472,22 +3473,35 @@ machine valid_ops(
     }
 }
 
+// The normal result of a trapping operation uses the corresponding
+// exact row. Retain the original kind for proof and crash obligations.
+public machine normal_return_kind(
+    operation: @ScalarOperation
+) -> u8 {
+    transition {
+        operation.kind != |structural|::OP_TRAPPING_INTEGER -> operation.kind,
+        operation.constant > 255 -> |checked|::TAG_NONE,
+        _ -> |checked|::trapping_row(operation.constant as u8).tag
+    }
+}
+
 public machine is_trapping_integer(
     operation: @ScalarOperation
 ) -> bool {
-    operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant >= (|structural|::TRAPPING_ADD as u64) && operation.constant <= (|structural|::TRAPPING_CONVERT as u64)
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && normal_return_kind(operation) != |checked|::TAG_NONE
 }
 
 public machine is_trapping_conversion(
     operation: @ScalarOperation
 ) -> bool {
-    operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant == (|structural|::TRAPPING_CONVERT as u64)
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && normal_return_kind(operation) == |structural|::OP_INTEGER_EXACT_CAST
 }
 
 public machine is_trapping_shift(
     operation: @ScalarOperation
 ) -> bool {
-    operation.kind == |structural|::OP_TRAPPING_INTEGER && (operation.constant == (|structural|::TRAPPING_SHIFT_LEFT as u64) || operation.constant == (|structural|::TRAPPING_SHIFT_RIGHT as u64))
+    let kind: u8 = normal_return_kind(operation);
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && (kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT)
 }
 
 machine valid_shift(
@@ -3503,13 +3517,12 @@ machine valid_scalar_operation(
     left: ScalarType,
     right: ScalarType
 ) -> bool {
-    let kind: u8 = operation.kind;
+    let kind: u8 = normal_return_kind(operation);
     let result: ScalarType = operation.result.scalar_type;
     transition {
-        is_trapping_shift(operation) -> valid_shift(left, right, result),
-        !native_checked_integer(kind) && !is_trapping_integer(operation) -> valid_leaf(operation, left, right),
-        native_checked_integer(kind) && operation.obligation == 0 -> false,
-        kind == |structural|::OP_INTEGER_EXACT_CAST || is_trapping_conversion(operation) -> operation.right == 0 && fixed_integer(left) && fixed_integer(result),
+        !native_checked_integer(kind) -> valid_leaf(operation, left, right),
+        operation.kind != |structural|::OP_TRAPPING_INTEGER && operation.obligation == 0 -> false,
+        kind == |structural|::OP_INTEGER_EXACT_CAST -> operation.right == 0 && fixed_integer(left) && fixed_integer(result),
         kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
         _ -> fixed_integer(left) && same_type(left, right) && same_type(left, result)
     }

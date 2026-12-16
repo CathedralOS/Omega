@@ -1,17 +1,29 @@
-// Arithmetic is evaluated on normalized locals. For saturation the
-// mathematical result can be wider than i64 even for signed operands.
-// Compare the available distance with the operand magnitude before
-// choosing between the endpoint and the low word of the result.
+// Locals carry normalized integers. For checked and saturating arithmetic
+// compare the available distance with the operand magnitude. This works
+// even when the mathematical result would exceed an entire Wasm word.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {backend_wasm_lower_ops}/lower_ops.omg as forms;
 use lowering/atomics_and_memory64.omg as op;
 use saved_psi_to_wasm.omg as wasm;
 
+machine conversion(
+    kind: u8
+) -> bool {
+    kind == |structural|::OP_INTEGER_EXACT_CAST
+}
+
+machine shift(
+    kind: u8
+) -> bool {
+    kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT || kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT
+        || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT
+}
+
 machine accepts(
     kind: u8
 ) -> bool {
-    (kind >= |scalar|::WRAPPING_INTEGER_ADD && kind <= |scalar|::SATURATING_INTEGER_MULTIPLY) || (kind >= |structural|::OP_EXACT_INTEGER_ADD && kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER)
+    (kind >= |scalar|::WRAPPING_INTEGER_ADD && kind <= |scalar|::SATURATING_INTEGER_MULTIPLY) || |scalar|::native_checked_integer(kind) || shift(kind)
 }
 
 machine arithmetic_operator(
@@ -46,6 +58,7 @@ machine emit(
     ops: @mutable [|op|::WasmOp],
     cursor: u64,
     kind: u8,
+    trapping: bool,
     left: |wasm|::LocalBinding,
     right: |wasm|::LocalBinding,
     destination: |wasm|::LocalBinding
@@ -65,8 +78,11 @@ machine emit(
     };
     let opcode: u8 = |wasm|::map_lower_ops_opcode_to_wasm_op_kind(|forms|::select_integer_arithmetic_opcode(register_kind, operation, signed));
     transition {
-        !accepts(kind) || opcode == 255 || width == 0 || width > 64 || !|scalar|::same_type(left.scalar, destination.scalar) || !|scalar|::same_type(right.scalar, destination.scalar) ->
-            |wasm|::MAX_OPS_POOL + 3,
+        !accepts(kind) || width == 0 || width > 64 -> |wasm|::MAX_OPS_POOL + 3,
+        conversion(kind) -> emit_conversion(ops, cursor, left, destination),
+        !|scalar|::same_type(left.scalar, destination.scalar) -> |wasm|::MAX_OPS_POOL + 3,
+        shift(kind) -> emit_shift(ops, cursor, kind, left, right, destination),
+        opcode == 255 || !|scalar|::same_type(right.scalar, destination.scalar) -> |wasm|::MAX_OPS_POOL + 3,
         _ -> {
             let top: u64 = 1u64 <<% (width - 1);
             let interval: Arithmetic = Arithmetic {
@@ -82,9 +98,17 @@ machine emit(
                     false -> (top +% top) -% 1
                 }
             };
-            let input: u64 = match saturate {
-                true -> endpoint(ops, cursor, interval, false),
-                false -> cursor
+            // Wasm traps on division by zero. Signed rem_s alone would
+            // return zero for MIN % -1, which the trapping policy forbids.
+            let checked: bool = (kind >= |structural|::OP_EXACT_INTEGER_ADD && kind <= |structural|::OP_EXACT_INTEGER_MULTIPLY) || (signed && (kind == |structural|::OP_EXACT_INTEGER_DIVIDE
+                || (trapping && kind == |structural|::OP_EXACT_INTEGER_REMAINDER)));
+            let input: u64 = match {
+                checked -> {
+                    let invalid: u64 = overflow(ops, cursor, interval);
+                    trap_if_true(ops, invalid)
+                },
+                saturate -> endpoint(ops, cursor, interval, false),
+                _ -> cursor
             };
             let pair: u64 = match signed && (kind == |structural|::OP_WRAPPING_INTEGER_DIVIDE || kind == |structural|::OP_SATURATING_INTEGER_DIVIDE) {
                 true -> divisor_pair(ops, input, interval, kind == |structural|::OP_SATURATING_INTEGER_DIVIDE),
@@ -96,10 +120,8 @@ machine emit(
             let raw: u64 = simple(ops, pair, opcode);
             let value: u64 = match saturate {
                 true -> {
-                    let limit: u64 = room(ops, raw, interval);
-                    let amount: u64 = magnitude(ops, limit, right);
-                    let overflow: u64 = simple(ops, amount, |op|::OP_I64_LT_U);
-                    simple(ops, overflow, |op|::OP_SELECT_I64)
+                    let exceeds: u64 = overflow(ops, raw, interval);
+                    simple(ops, exceeds, |op|::OP_SELECT_I64)
                 },
                 false -> raw
             };
@@ -260,14 +282,8 @@ machine divisor_pair(
         false -> expr.right
     };
     let fallback: u64 = |wasm|::push_integer_operand(ops, start, original, true);
-    let lhs: u64 = |wasm|::push_integer_operand(ops, fallback, expr.left, true);
-    let lo: u64 = |wasm|::integer_constant(ops, lhs, true, expr.low);
-    let is_min: u64 = simple(ops, lo, |op|::OP_I64_EQ);
-    let rhs: u64 = |wasm|::push_integer_operand(ops, is_min, expr.right, true);
-    let minus_one: u64 = |wasm|::integer_constant(ops, rhs, true, 0xffffffffffffffffu64);
-    let is_negative_one: u64 = simple(ops, minus_one, |op|::OP_I64_EQ);
-    let overflow: u64 = simple(ops, is_negative_one, |op|::OP_I32_AND);
-    let safe: u64 = simple(ops, overflow, |op|::OP_SELECT_I64);
+    let exceeds: u64 = overflow(ops, fallback, expr);
+    let safe: u64 = simple(ops, exceeds, |op|::OP_SELECT_I64);
     match saturate {
         true -> |wasm|::push_integer_operand(ops, safe, expr.right, true),
         false -> safe
@@ -283,4 +299,140 @@ machine simple(
     ensures result <= |wasm|::MAX_OPS_POOL + 1
 {
     |wasm|::push_wasm_op(ops, cursor, |op|::wasm_op_simple(kind))
+}
+
+machine overflow(
+    ops: @mutable [|op|::WasmOp],
+    cursor: u64,
+    expr: Arithmetic
+) -> u64
+    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
+    ensures result <= |wasm|::MAX_OPS_POOL + 1
+{
+    transition expr.operation == |forms|::ARITH_OP_DIVIDE || expr.operation == |forms|::ARITH_OP_REMAINDER {
+        true -> {
+            let lhs: u64 = |wasm|::push_integer_operand(ops, cursor, expr.left, true);
+            let lo: u64 = |wasm|::integer_constant(ops, lhs, true, expr.low);
+            let is_min: u64 = simple(ops, lo, |op|::OP_I64_EQ);
+            let rhs: u64 = |wasm|::push_integer_operand(ops, is_min, expr.right, true);
+            let minus_one: u64 = |wasm|::integer_constant(ops, rhs, true, 0xffffffffffffffffu64);
+            let is_negative_one: u64 = simple(ops, minus_one, |op|::OP_I64_EQ);
+            simple(ops, is_negative_one, |op|::OP_I32_AND)
+        },
+        false -> {
+            let limit: u64 = room(ops, cursor, expr);
+            let amount: u64 = magnitude(ops, limit, expr.right);
+            simple(ops, amount, |op|::OP_I64_LT_U)
+        }
+    }
+}
+
+machine trap_if_true(
+    ops: @mutable [|op|::WasmOp],
+    cursor: u64
+) -> u64
+    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
+    ensures result <= |wasm|::MAX_OPS_POOL + 1
+{
+    let guard: u64 = |wasm|::push_wasm_op(ops, cursor, |op|::wasm_op_block(|op|::OP_IF, |op|::BLOCK_EMPTY));
+    let trap: u64 = simple(ops, guard, |op|::OP_UNREACHABLE);
+    simple(ops, trap, |op|::OP_END)
+}
+
+machine emit_shift(
+    ops: @mutable [|op|::WasmOp],
+    cursor: u64,
+    kind: u8,
+    left: |wasm|::LocalBinding,
+    right: |wasm|::LocalBinding,
+    destination: |wasm|::LocalBinding
+) -> u64
+    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL
+    ensures result <= |wasm|::MAX_OPS_POOL + 3
+{
+    let wide: bool = left.val_type == |op|::VALTYPE_I64;
+    let register_kind: u64 = match wide {
+        true -> |forms|::WASM_VALUE_I64,
+        false -> |forms|::WASM_VALUE_I32
+    };
+    let wrapping: bool = kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT || kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT;
+    let to_left: bool = kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT;
+    let direction: u64 = match to_left {
+        true -> |forms|::SHIFT_DIR_LEFT,
+        false -> |forms|::SHIFT_DIR_RIGHT
+    };
+    let opcode: u8 = |wasm|::map_lower_ops_opcode_to_wasm_op_kind(|forms|::select_integer_shift_opcode(register_kind, direction, left.scalar.signed));
+    transition opcode == 255 {
+        true -> |wasm|::MAX_OPS_POOL + 3,
+        false -> {
+            // Compare before any register narrowing. Negative signed counts
+            // are also out of range under this unsigned comparison.
+            let start: u64 = match wrapping {
+                true -> cursor,
+                false -> {
+                    let count: u64 = |wasm|::push_integer_operand(ops, cursor, right, true);
+                    let width: u64 = |wasm|::integer_constant(ops, count, true, left.scalar.width as u64);
+                    let valid: u64 = simple(ops, width, |op|::OP_I64_LT_U);
+                    let invalid: u64 = simple(ops, valid, |op|::OP_I32_EQZ);
+                    trap_if_true(ops, invalid)
+                }
+            };
+            let lhs: u64 = |wasm|::push_integer_operand(ops, start, left, wide);
+            let rhs: u64 = |wasm|::push_integer_operand(ops, lhs, right, !wrapping && wide);
+            let operands: u64 = match {
+                wrapping -> |wasm|::wrapping_shift_count(ops, rhs, left, right),
+                !wide && right.val_type == |op|::VALTYPE_I64 -> simple(ops, rhs, |op|::OP_I32_WRAP_I64),
+                _ -> rhs
+            };
+            let result_cursor: u64 = simple(ops, operands, opcode);
+            |wasm|::store_integer_result(ops, result_cursor, destination)
+        }
+    }
+}
+
+// Intersect the destination interval with the source's sign domain.
+// Subtract its lower bound so one unsigned comparison handles both ends.
+machine emit_conversion(
+    ops: @mutable [|op|::WasmOp],
+    cursor: u64,
+    source: |wasm|::LocalBinding,
+    destination: |wasm|::LocalBinding
+) -> u64
+    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL
+    ensures result <= |wasm|::MAX_OPS_POOL + 3
+{
+    let width: u64 = destination.scalar.width as u64;
+    transition width == 0 || width > 64 {
+        true -> |wasm|::MAX_OPS_POOL + 3,
+        false -> {
+            let top: u64 = 1u64 <<% (width - 1);
+            let low: u64 = match source.scalar.signed && destination.scalar.signed {
+                true -> 0u64 -% top,
+                false -> 0
+            };
+            let high: u64 = match {
+                destination.scalar.signed -> top -% 1,
+                source.scalar.signed && width == 64 -> 0x7fffffffffffffffu64,
+                _ -> (top +% top) -% 1
+            };
+            let span: u64 = |wasm|::integer_constant(ops, cursor, true, high -% low);
+            let value: u64 = |wasm|::push_integer_operand(ops, span, source, true);
+            let distance: u64 = match low == 0 {
+                true -> value,
+                false -> {
+                    let origin: u64 = |wasm|::integer_constant(ops, value, true, low);
+                    simple(ops, origin, |op|::OP_I64_SUB)
+                }
+            };
+            let invalid: u64 = simple(ops, distance, |op|::OP_I64_LT_U);
+            let safe: u64 = trap_if_true(ops, invalid);
+            let wide: bool = destination.val_type == |op|::VALTYPE_I64;
+            let loaded: u64 = |wasm|::push_integer_operand(ops, safe, source, wide);
+            let word: u64 = match !wide && source.val_type == |op|::VALTYPE_I64 {
+                true -> simple(ops, loaded, |op|::OP_I32_WRAP_I64),
+                false -> loaded
+            };
+            |wasm|::store_integer_result(ops, word, destination)
+        }
+    }
 }
