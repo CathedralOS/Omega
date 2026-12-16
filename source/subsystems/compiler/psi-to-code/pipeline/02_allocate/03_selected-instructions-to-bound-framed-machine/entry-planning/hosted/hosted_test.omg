@@ -261,6 +261,9 @@ public machine test_runtime_order_permutations_and_rejections()
     mutable ops: [|he|::HostedOpRow; 8];
     assert_true(|he|::plan_hosted_entry(|he|::TARGET_UEFI_X64, |he|::MODE_LOADER_STACK, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
     assert_true(|he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, |he|::MODE_RECEIVER, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, 99u64, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, 99u64, @valid[..], 1u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(|he|::TARGET_WINDOWS_ARM64, 4u64, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
 }
 
 public machine test_windows_internet_exports_and_effects()
