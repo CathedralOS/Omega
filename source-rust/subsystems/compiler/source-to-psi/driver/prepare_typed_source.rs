@@ -49,15 +49,6 @@ pub use source_completion_accounting::SourcePreparationFailure;
 impl<'request> SourcePreparationRequest<'request> {
     /// Complete preparation and let the lowered-form checker judge this exact
     /// request. Build execution receives the accepted program and actual costs.
-    #[allow(dead_code)]
-    pub(super) fn judge(
-        self,
-        publication: terminal_codec::TerminalPublication,
-        providers: InvocationProviders<'_>,
-    ) -> Result<JudgedSource, SourcePreparationFailure> {
-        self.judge_with_timings(publication, providers, &mut Default::default())
-    }
-
     pub(super) fn judge_with_timings(
         self,
         publication: terminal_codec::TerminalPublication,

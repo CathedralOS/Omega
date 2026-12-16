@@ -209,17 +209,6 @@ pub(super) fn callable_descriptions_for_sites(
     Ok(descriptions)
 }
 
-/// Every callable description the program's checked `reflect::callable`
-/// queries produce. A plan's route is accepted only as one of these: the
-/// bytes alone grant nothing (`reflect.omg`, `CallableInfo`).
-#[cfg(test)]
-#[allow(dead_code)]
-pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Description>, String> {
-    let callable_targets = super::super::reflect_callable_targets(typed);
-    let (sites, _) = collect_callable_sites_from(typed, &callable_targets, 0);
-    callable_descriptions_for_sites(typed, &sites)
-}
-
 /// The declaration a returned `CallableInfo` names, matched on every byte
 /// it carries within the domain's dependency scope (Build vs Product).
 pub(super) fn authenticated_route(
