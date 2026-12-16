@@ -857,3 +857,52 @@ machine test_packing_leaves_outputs_untouched_on_error()
     require_true(sum_res.error == |geom|::AGG_ERR_OUTPUT_TOO_SMALL && out_common[0u64] == 555u64 && out_ranges[0u64].start == 99u64 && out_ranges[0u64].len == 99u64
         && out_case_offsets[0u64] == 333u64 && out_case_offsets[1u64] == 444u64);
 }
+
+machine test_layout_property_bits_derivation_and_recast_checks()
+    satisfies LayoutGeometryTests::run
+    crashes? Trap
+{
+    let u32_prop: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(4u64, 4u64, |geom|::TYF_POD_BYTES);
+    let u8_prop: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(1u64, 1u64, |geom|::TYF_POD_BYTES);
+    let u64_prop: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(8u64, 8u64, |geom|::TYF_POD_BYTES);
+    let bool_prop: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(1u64, 1u64, |geom|::TYF_NO_PADDING);
+
+    // 1. Packed record { u32, u32 } -> size 8, align 4 -> TYF_NO_PADDING | TYF_ALL_BITS_VALID.
+    let packed_fields: [|geom|::LayoutPropertySummary; 2] = [u32_prop, u32_prop];
+    let packed_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(8u64, 4u64), @packed_fields[..], false, false);
+    require_true(packed_flags == |geom|::TYF_POD_BYTES);
+    require_true(|geom|::layout_property_flags_no_padding(packed_flags) && |geom|::layout_property_flags_all_bits_valid(packed_flags));
+
+    // 2. Padded record { u8, u64 } -> size 16 (7 padding bytes) -> TYF_NONE (fails byte_view shared!).
+    let padded_fields: [|geom|::LayoutPropertySummary; 2] = [u8_prop, u64_prop];
+    let padded_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(16u64, 8u64), @padded_fields[..], false, false);
+    require_true(padded_flags == |geom|::TYF_NONE && !|geom|::byte_view_shared_flags_ok(padded_flags));
+
+    // 3. Record with bool field { u8, bool } -> size 2, no padding, NOT all bits valid.
+    let bool_rec_fields: [|geom|::LayoutPropertySummary; 2] = [u8_prop, bool_prop];
+    let bool_rec_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(2u64, 1u64), @bool_rec_fields[..], false, false);
+    require_true(bool_rec_flags == |geom|::TYF_NO_PADDING);
+    require_true(|geom|::byte_view_shared_flags_ok(bool_rec_flags) && !|geom|::byte_view_mutable_flags_ok(bool_rec_flags, false));
+
+    // 4. Data invariant clears TYF_ALL_BITS_VALID while keeping TYF_NO_PADDING; bit gaps clear both.
+    let inv_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(8u64, 4u64), @packed_fields[..], true, false);
+    require_true(inv_flags == |geom|::TYF_NO_PADDING);
+    let gap_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(8u64, 4u64), @packed_fields[..], false, true);
+    require_true(gap_flags == |geom|::TYF_NONE);
+
+    // 5. Arrays inherit element flags (and empty arrays get TYF_POD_BYTES); sums fail closed.
+    let arr_u32: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(u32_prop, 4u64);
+    require_true(arr_u32.error == |geom|::AGG_ERR_NONE && arr_u32.summary.geometry.byte_size == 16u64 && arr_u32.summary.flags == |geom|::TYF_POD_BYTES);
+    let arr_bool0: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(bool_prop, 0u64);
+    require_true(arr_bool0.error == |geom|::AGG_ERR_NONE && arr_bool0.summary.geometry.byte_size == 0u64 && arr_bool0.summary.flags == |geom|::TYF_POD_BYTES);
+    require_true(|geom|::derive_sum_layout_properties() == |geom|::TYF_NONE);
+
+    // 6. O(1) recast & whole-representation checks (positive & negative twins).
+    require_true(|geom|::recast_shared_flags_ok(arr_u32.summary.flags, u32_prop.flags, false));
+    require_true(!|geom|::recast_shared_flags_ok(u8_prop.flags, bool_prop.flags, false));
+    require_true(!|geom|::recast_shared_flags_ok(padded_flags, u64_prop.flags, false));
+    require_true(|geom|::recast_mutable_flags_ok(u32_prop.flags, u8_prop.flags, false));
+    require_true(!|geom|::recast_mutable_flags_ok(u32_prop.flags, u8_prop.flags, true));
+    require_true(|geom|::whole_representation_view_ok(arr_u32.summary, u32_prop));
+    require_true(!|geom|::whole_representation_view_ok(u32_prop, u64_prop));
+}

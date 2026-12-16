@@ -1,0 +1,419 @@
+// Flat open-addressed FNV-1a hash table keyed by `(span, parent_decl)` with
+// `dirty_buckets` O(dirty) resets and caller-owned growable rehash (>70% load).
+//
+// Mark 3 #4 data-layout win:
+// - Flat power-of-two open-addressed table (`h & mask`), `value_id == 0` empty,
+//   linear probing with zero `HashMap`/`BTreeMap` and zero heap allocations.
+// - Every occupied bucket index is recorded in `dirty_buckets` so per-machine
+//   resets clear strictly `dirty_buckets[0..dirty_count]` in O(dirty) instead
+//   of zeroing the full table capacity.
+// - Zero hard caps: when load would exceed 70% (`(entry_count + 1) * 10 > cap * 7`),
+//   `fnv_table_insert` returns `FNV_STATUS_NEED_GROW` so the caller can supply
+//   a larger power-of-two table and rehash in O(dirty) via `fnv_table_rehash_into`.
+
+use {wire}/hashes/fnv1a.omg as fnv;
+
+public const FNV_EMPTY_VALUE: u32 = 0u32;
+
+public const FNV_STATUS_INSERTED: u8 = 0u8;
+public const FNV_STATUS_EXISTING: u8 = 1u8;
+public const FNV_STATUS_NEED_GROW: u8 = 2u8;
+public const FNV_STATUS_INVALID: u8 = 3u8;
+
+public data FnvBucketEntry [copy] {
+    span_start: u64;
+    span_len: u64;
+    parent_decl: u32;
+    value_id: u32;
+}
+
+public data FnvTableState [copy] {
+    entry_count: u64;
+    dirty_count: u64;
+}
+
+public data FnvLookupResult [copy] {
+    found: bool;
+    value_id: u32;
+    bucket_index: u64;
+}
+
+public data FnvInsertResult [copy] {
+    status: u8;
+    value_id: u32;
+    bucket_index: u64;
+}
+
+public data FnvRehashResult [copy] {
+    ok: bool;
+    state: FnvTableState;
+}
+
+public machine fnv_empty_entry(
+) -> FnvBucketEntry {
+    FnvBucketEntry {
+        span_start: 0u64,
+        span_len: 0u64,
+        parent_decl: 0u32,
+        value_id: FNV_EMPTY_VALUE
+    }
+}
+
+public machine fnv_table_init(
+) -> FnvTableState {
+    FnvTableState { entry_count: 0u64, dirty_count: 0u64 }
+}
+
+machine is_power_of_two_u64(
+    value: u64
+) -> bool
+    ensures !result || value >= 2u64
+{
+    value >= 2u64 && (value & (value - 1u64)) == 0u64
+}
+
+machine span_bytes_equal(
+    source_pool: @[u8],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
+) -> bool {
+    match left_len == right_len && left_len <= source_pool.length && left_start <= source_pool.length - left_len && right_start <= source_pool.length - right_len {
+        false -> false,
+        true ->
+            match left_start == right_start {
+                true -> true,
+                false -> compare_bytes(@source_pool[left_start..left_start + left_len], @source_pool[right_start..right_start + right_len], 0u64)
+            }
+    }
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index <= left.length
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            false -> true,
+            true ->
+                match left[byte_index] == right[byte_index] {
+                    true -> compare_bytes(left, right, byte_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Computes the 64-bit FNV-1a hash for `(source_pool[span_start..span_start+span_len], parent_decl)`.
+public machine fnv_hash_span_key(
+    source_pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    parent_decl: u32
+) -> u64
+    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len
+{
+    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u32(@mutable hasher, parent_decl);
+    |fnv|::fnv1a_byte(@mutable hasher, 0xffu8);
+    |fnv|::fnv1a_bytes(@mutable hasher, @source_pool[span_start..span_start + span_len]);
+    |fnv|::fnv1a_finish(hasher)
+}
+
+// Looks up `(span, parent_decl)` in a power-of-two open-addressed bucket table.
+public machine fnv_table_lookup(
+    buckets: @[FnvBucketEntry],
+    source_pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    parent_decl: u32
+) -> FnvLookupResult {
+    match is_power_of_two_u64(buckets.length) && span_len <= source_pool.length && span_start <= source_pool.length - span_len {
+        false -> FnvLookupResult { found: false, value_id: FNV_EMPTY_VALUE, bucket_index: 0u64 },
+        true -> {
+            let mask: u64 = buckets.length - 1u64;
+            let start_bucket: u64 = fnv_hash_span_key(source_pool, span_start, span_len, parent_decl) & mask;
+            match start_bucket < buckets.length {
+                true -> probe(buckets, source_pool, span_start, span_len, parent_decl, mask, start_bucket, buckets.length),
+                false -> FnvLookupResult { found: false, value_id: FNV_EMPTY_VALUE, bucket_index: 0u64 }
+            }
+        }
+    }
+
+    machine probe(
+        table: @[FnvBucketEntry],
+        pool: @[u8],
+        start: u64,
+        len: u64,
+        parent: u32,
+        mask: u64,
+        slot: u64,
+        remaining: u64
+    ) -> FnvLookupResult
+        requires table.length >= 2u64 && mask == table.length - 1u64 && slot < table.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> FnvLookupResult { found: false, value_id: FNV_EMPTY_VALUE, bucket_index: 0u64 },
+            false -> {
+                let entry: FnvBucketEntry = table[slot];
+                match entry.value_id == FNV_EMPTY_VALUE {
+                    true -> FnvLookupResult { found: false, value_id: FNV_EMPTY_VALUE, bucket_index: slot },
+                    false ->
+                        match entry.parent_decl == parent && span_bytes_equal(pool, entry.span_start, entry.span_len, start, len) {
+                            true -> FnvLookupResult { found: true, value_id: entry.value_id, bucket_index: slot },
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < table.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(table, pool, start, len, parent, mask, next_slot, remaining - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Inserts `(span, parent_decl) -> value_id` (where `value_id != 0`) into a
+// power-of-two bucket slice, recording touched slots in `dirty_buckets` for
+// O(dirty) resets. Returns `FNV_STATUS_NEED_GROW` if inserting a new key would
+// exceed 70% load or exhaust `dirty_buckets`.
+public machine fnv_table_insert(
+    state: @mutable FnvTableState,
+    buckets: @mutable [FnvBucketEntry],
+    dirty_buckets: @mutable [u32],
+    source_pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    parent_decl: u32,
+    value_id: u32
+) -> FnvInsertResult {
+    match value_id == FNV_EMPTY_VALUE || !is_power_of_two_u64(buckets.length) || buckets.length > 4294967295u64 || !(span_len <= source_pool.length
+            && span_start <= source_pool.length - span_len) {
+        true -> FnvInsertResult {
+                status: FNV_STATUS_INVALID,
+                value_id: FNV_EMPTY_VALUE,
+                bucket_index: 0u64
+            },
+        false -> {
+            let cap: u64 = buckets.length;
+            let mask: u64 = cap - 1u64;
+            let start_bucket: u64 = fnv_hash_span_key(source_pool, span_start, span_len, parent_decl) & mask;
+            match start_bucket < cap {
+                true -> probe_insert(state, buckets, dirty_buckets, source_pool, span_start, span_len, parent_decl, value_id, mask, start_bucket, cap),
+                false -> FnvInsertResult {
+                        status: FNV_STATUS_INVALID,
+                        value_id: FNV_EMPTY_VALUE,
+                        bucket_index: 0u64
+                    }
+            }
+        }
+    }
+
+    machine exceeds_load_threshold(
+        entry_count: u64,
+        capacity: u64
+    ) -> bool
+        requires capacity <= 4294967295u64
+    {
+        match entry_count >= capacity {
+            true -> true,
+            false -> (entry_count + 1u64) * 10u64 > capacity * 7u64
+        }
+    }
+
+    machine probe_insert(
+        st: @mutable FnvTableState,
+        table: @mutable [FnvBucketEntry],
+        dirty: @mutable [u32],
+        pool: @[u8],
+        start: u64,
+        len: u64,
+        parent: u32,
+        val: u32,
+        mask: u64,
+        slot: u64,
+        remaining: u64
+    ) -> FnvInsertResult
+        requires table.length >= 2u64 && table.length <= 4294967295u64 && mask == table.length - 1u64 && slot < table.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> FnvInsertResult {
+                    status: FNV_STATUS_NEED_GROW,
+                    value_id: FNV_EMPTY_VALUE,
+                    bucket_index: 0u64
+                },
+            false -> {
+                let entry: FnvBucketEntry = table[slot];
+                match entry.value_id == FNV_EMPTY_VALUE {
+                    true ->
+                        match exceeds_load_threshold(st.entry_count, table.length) || st.dirty_count >= dirty.length || st.dirty_count >= 4294967295u64
+                                || st.entry_count >= 4294967295u64 {
+                            true -> FnvInsertResult {
+                                    status: FNV_STATUS_NEED_GROW,
+                                    value_id: FNV_EMPTY_VALUE,
+                                    bucket_index: slot
+                                },
+                            false -> {
+                                table[slot] = FnvBucketEntry {
+                                    span_start: start,
+                                    span_len: len,
+                                    parent_decl: parent,
+                                    value_id: val
+                                };
+                                dirty[st.dirty_count] = slot as u32;
+                                st.entry_count = st.entry_count + 1u64;
+                                st.dirty_count = st.dirty_count + 1u64;
+                                FnvInsertResult {
+                                    status: FNV_STATUS_INSERTED,
+                                    value_id: val,
+                                    bucket_index: slot
+                                }
+                            }
+                        },
+                    false ->
+                        match entry.parent_decl == parent && span_bytes_equal(pool, entry.span_start, entry.span_len, start, len) {
+                            true -> FnvInsertResult {
+                                    status: FNV_STATUS_EXISTING,
+                                    value_id: entry.value_id,
+                                    bucket_index: slot
+                                },
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < table.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe_insert(st, table, dirty, pool, start, len, parent, val, mask, next_slot, remaining - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Rehashes all live entries recorded in `old_dirty_buckets[0..old_state.dirty_count]`
+// into a caller-supplied larger power-of-two `new_buckets` + `new_dirty_buckets`
+// slice in O(dirty), preserving zero hard caps.
+public machine fnv_table_rehash_into(
+    old_state: FnvTableState,
+    old_buckets: @[FnvBucketEntry],
+    old_dirty_buckets: @[u32],
+    source_pool: @[u8],
+    new_buckets: @mutable [FnvBucketEntry],
+    new_dirty_buckets: @mutable [u32]
+) -> FnvRehashResult {
+    match !is_power_of_two_u64(new_buckets.length) || new_buckets.length > 4294967295u64 || old_state.dirty_count > old_dirty_buckets.length {
+        true -> FnvRehashResult { ok: false, state: fnv_table_init() },
+        false -> {
+            mutable next_state: FnvTableState = fnv_table_init();
+            let ok: bool = rehash_step(
+                @mutable next_state,
+                old_buckets,
+                old_dirty_buckets,
+                old_state.dirty_count,
+                source_pool,
+                new_buckets,
+                new_dirty_buckets,
+                0u64
+            );
+            FnvRehashResult { ok: ok, state: next_state }
+        }
+    }
+
+    machine rehash_step(
+        next_state: @mutable FnvTableState,
+        old_table: @[FnvBucketEntry],
+        old_dirty: @[u32],
+        dirty_count: u64,
+        pool: @[u8],
+        new_table: @mutable [FnvBucketEntry],
+        new_dirty: @mutable [u32],
+        dirty_index: u64
+    ) -> bool
+        requires dirty_count <= old_dirty.length && dirty_index <= dirty_count
+        terminates by dirty_count - dirty_index
+    {
+        transition dirty_index < dirty_count {
+            false -> true,
+            true -> {
+                let bucket_idx: u64 = old_dirty[dirty_index] as u64;
+                match bucket_idx < old_table.length {
+                    false -> false,
+                    true -> {
+                        let entry: FnvBucketEntry = old_table[bucket_idx];
+                        match entry.value_id == FNV_EMPTY_VALUE {
+                            true -> rehash_step(next_state, old_table, old_dirty, dirty_count, pool, new_table, new_dirty, dirty_index + 1u64),
+                            false -> {
+                                let ins: FnvInsertResult = fnv_table_insert(
+                                    next_state,
+                                    new_table,
+                                    new_dirty,
+                                    pool,
+                                    entry.span_start,
+                                    entry.span_len,
+                                    entry.parent_decl,
+                                    entry.value_id
+                                );
+                                match ins.status == FNV_STATUS_INSERTED || ins.status == FNV_STATUS_EXISTING {
+                                    true -> rehash_step(next_state, old_table, old_dirty, dirty_count, pool, new_table, new_dirty, dirty_index + 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Clears strictly the buckets listed in `dirty_buckets[0..state.dirty_count]`
+// in O(dirty) without touching cold empty buckets, resets `state` to empty, and
+// returns the exact number of buckets cleared.
+public machine fnv_table_reset(
+    state: @mutable FnvTableState,
+    buckets: @mutable [FnvBucketEntry],
+    dirty_buckets: @[u32]
+) -> u64 {
+    let limit: u64 = match
+    state.dirty_count <= dirty_buckets.length {
+        true -> state.dirty_count, false -> dirty_buckets.length
+    }
+    ;
+    let cleared: u64 = clear_step(buckets, dirty_buckets, limit, 0u64, 0u64);
+    state.entry_count = 0u64;
+    state.dirty_count = 0u64;
+    cleared
+
+    machine clear_step(
+        table: @mutable [FnvBucketEntry],
+        dirty: @[u32],
+        count: u64,
+        dirty_index: u64,
+        cleared_so_far: u64
+    ) -> u64
+        requires count <= dirty.length && dirty_index <= count && cleared_so_far <= dirty_index
+        terminates by count - dirty_index
+    {
+        transition dirty_index < count {
+            false -> cleared_so_far,
+            true -> {
+                let slot: u64 = dirty[dirty_index] as u64;
+                match slot < table.length {
+                    true -> {
+                        table[slot] = fnv_empty_entry();
+                        clear_step(table, dirty, count, dirty_index + 1u64, cleared_so_far + 1u64)
+                    },
+                    false -> clear_step(table, dirty, count, dirty_index + 1u64, cleared_so_far)
+                }
+            }
+        }
+    }
+}
