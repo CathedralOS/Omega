@@ -4940,3 +4940,141 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
+
+public machine test_parameter_indexed_array_field_bound_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    let row_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 35u32, 0u32, 0u32);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Machine 0: read_and_sub(row: Row, idx: u64) requires idx < 4 && row.cells[idx] <= 80 -> 80 - local_row.cells[local_idx]
+    let p_row0: u32 = |lpir|::append_local(@mutable program, 10u32, row_ty, true, false);
+    let p_idx0: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_U64, true, false);
+    let l_row0: u32 = |lpir|::append_local(@mutable program, 12u32, row_ty, false, false);
+    let l_idx0: u32 = |lpir|::append_local(@mutable program, 13u32, |tside|::TYPE_U64, false, false);
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 3i128 };
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let ld_r0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, row_ty, p_row0, 0u32, 0u64);
+    let _st_r0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STORE_LOCAL, row_ty, l_row0, ld_r0, 0u64);
+    let ld_i0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, p_idx0, 0u32, 0u64);
+    let _st_i0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, l_idx0, ld_i0, 0u64);
+    let lr0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, row_ty, l_row0, 0u32, 0u64);
+    let li0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, l_idx0, 0u32, 0u64);
+    let rd_cells: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, arr_ty, lr0, 0u32, 0u64);
+    let elem0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, rd_cells, li0, 0u64);
+    let c80: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 80u64);
+    let spare: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_SUB, |tside|::TYPE_U64, c80, elem0, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, spare, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 4u32
+    };
+
+    // Machine 1: run(r: Row) requires r.cells[2] <= 80 -> read_and_sub(r, 2)
+    let p_row1: u32 = |lpir|::append_local(@mutable program, 14u32, row_ty, true, false);
+    let b1: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b1);
+    let ld_r1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, row_ty, p_row1, 0u32, 0u64);
+    let c2: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 2u64);
+    require_ok(|lpir|::append_arg(@mutable program, ld_r1));
+    require_ok(|lpir|::append_arg(@mutable program, c2));
+    let call0: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, |tside|::TYPE_U64, 1u32, 0u32, 2u64);
+    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, call0, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 4u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 4u32,
+        local_count: 1u32
+    };
+
+    // Machine 2: main() constructs Row { cells: [10, 20, 50, 80] } and calls run(row)
+    let b2: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b2);
+    let e0: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 10u64);
+    let e1: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 20u64);
+    let e2: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 50u64);
+    let e3: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 80u64);
+    require_ok(|lpir|::append_arg(@mutable program, e0));
+    require_ok(|lpir|::append_arg(@mutable program, e1));
+    require_ok(|lpir|::append_arg(@mutable program, e2));
+    require_ok(|lpir|::append_arg(@mutable program, e3));
+    let arr_v: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_ARRAY_INIT, arr_ty, 2u32, 4u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, arr_v));
+    let row_v: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_STRUCT_INIT, row_ty, 6u32, 1u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, row_v));
+    let call1: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CALL, |tside|::TYPE_U64, 2u32, 7u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b2, |lpir|::TERM_RETURN, call1, 0u32, 0u32, 0u32);
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        param_start: 5u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b2,
+        block_start: 2u32,
+        block_count: 1u32,
+        local_start: 5u32,
+        local_count: 0u32
+    };
+    program.machine_count = 3u32;
+
+    program.param_field_bounds[0] = |lpir|::ParameterFieldBound {
+        owner: 0u64,
+        param_local: p_row0,
+        has_index: true,
+        index_param: p_idx0,
+        depth: 1u64,
+        upper: true,
+        endpoint: 80u64,
+        ..
+    };
+    program.param_field_bounds[1] = |lpir|::ParameterFieldBound {
+        owner: 1u64,
+        param_local: p_row1,
+        has_index: true,
+        index_param: 0u32,
+        index_const: 2u64,
+        depth: 1u64,
+        upper: true,
+        endpoint: 80u64,
+        ..
+    };
+    program.param_field_bound_count = 2u64;
+
+    // Positive: callee `80 - local_row.cells[local_idx]`, `run(r)` calling `read_and_sub(r, 2)`, and `main()` all admit.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `main()` putting `81` (> 80) at `cells[2]` fails closed at call precondition.
+    require_ok(e2 == 16u32);
+    program.insts[15].imm_u64 = 81u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: `run(r)` calling `read_and_sub(r, 3)` when only `r.cells[2] <= 80` is assumed fails closed.
+    program.insts[15].imm_u64 = 50u64;
+    require_ok(c2 == 12u32);
+    program.insts[11].imm_u64 = 3u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
