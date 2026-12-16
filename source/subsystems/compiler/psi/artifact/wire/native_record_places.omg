@@ -349,11 +349,9 @@ machine read_storage(
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             let h: |types|::DeclarationHeader = row.header;
+            place.multiplicity = h.multiplicity;
             transition {
-                h.shape.shape_tag != |types|::TAG_RECORD_PACKED || h.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || h.shape.declares_requires || row.clause_count != 0 ->
-                    false,
-                h.owns_linear_claim || !h.no_code_affine_cleanup || !h.descriptor_cleanup || h.has_erased_lifetimes || h.cleanup_declaration != 0 || h.cleanup_machine != 0 || h.quotient_carrier != 0 ->
-                    false,
+                h.shape.shape_tag != |types|::TAG_RECORD_PACKED || !plain_local(@row) -> false,
                 row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.ids.length -> false,
                 _ -> {
                     let input: @[u8] = @bytes[..row.payload_end];
@@ -374,15 +372,23 @@ machine read_storage(
     }
 }
 
-// A sum home is construction-only. The selected case owns its field list,
+// The selected case owns its field list,
 // independent of the flattened field count in the type catalog.
 machine plain_sum(
     row: @|catalog|::StructuralRow
 ) -> bool {
+    row.header.shape.shape_tag == |types|::TAG_SUM && row.case_count > 0 && plain_local(row)
+}
+
+// Records and sums share the same whole-value ownership rules. Only
+// scalar leaves are decoded, and dropping a root cannot invoke code.
+machine plain_local(
+    row: @|catalog|::StructuralRow
+) -> bool {
     let h: |types|::DeclarationHeader = row.header;
-    h.shape.shape_tag == |types|::TAG_SUM && row.case_count > 0 && !h.shape.declares_requires && row.clause_count == 0 && (h.multiplicity == |tags|::MULTIPLICITY_AFFINE
-        || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim && h.no_code_affine_cleanup && h.descriptor_cleanup && !h.has_erased_lifetimes
-        && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
+    !h.shape.declares_requires && row.clause_count == 0 && (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
+        && !h.owns_linear_claim && h.no_code_affine_cleanup && h.descriptor_cleanup && !h.has_erased_lifetimes && h.cleanup_declaration == 0 && h.cleanup_machine == 0
+        && h.quotient_carrier == 0
 }
 
 machine read_cases(
@@ -592,7 +598,7 @@ public machine field_position(
     }
 }
 
-// A whole affine case without claims or cleanup code still needs its
+// A whole affine value without claims or cleanup code still needs its
 // exact DiscardRoot on return, in reverse establishment order.
 public machine return_cleanup(
     bytes: @[u8],
@@ -624,11 +630,11 @@ public machine discard_root(
     status == |codec|::CODEC_OK && action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && action.subject.place == dest && dest != 0
 }
 
-// A Rust local binding can move a constructed sum into a vacant home.
+// A Rust local binding can move a constructed value into a vacant home.
 // Consume a whole owned value once. Both declarations must have the
 // same claim-free, no-code-cleanup type and the destination must be dropped
 // on the jump out of this block.
-public machine move_sum(
+public machine move_local(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     locals: @mutable Locals
@@ -648,10 +654,10 @@ public machine move_sum(
                 locals.root_count != 2 || locals.roots[0] != source || locals.roots[1] != dest -> 0,
                 // An unrestricted home needs RetireHome instead.
                 target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
-                source == 0 || source == dest || source > locals.slots.length || !target.live || target.case_count == 0 -> 0,
+                source == 0 || source == dest || source > locals.slots.length || !target.live -> 0,
                 _ -> {
                     let value: Place = locals.slots[source - 1];
-                    transition !value.live || value.storage != target.storage || value.case_count == 0 {
+                    transition !value.live || value.storage != target.storage {
                         true -> 0,
                         false -> {
                             locals.root_count = 0;

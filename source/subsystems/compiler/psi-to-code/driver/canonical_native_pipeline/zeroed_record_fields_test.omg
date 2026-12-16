@@ -561,16 +561,11 @@ public machine test_case_uses_only_the_selected_payload(
 
 // The Rust publisher moves an owned sum from the entry to a vacant
 // home on the next block, then discards the destination on its jump.
-public machine test_owned_sum_move_requires_the_destination_cleanup(
+// The second operation result becomes a vacant home for the first.
+// The jump out of its block must discharge that destination exactly once.
+machine finish_owned_move(
     bufs: @mutable RecordFieldTestBufs
-)
-    satisfies RecordFieldTests::run
-    crashes? Trap
-{
-    prepare_case(bufs);
-    // Use Empty to allocate the second result home and dispatch without
-    // adding fields. Replace its constructor so the move starts with a vacant local.
-    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 3, 1, 3, 1, 0) == 2);
+) {
     bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL,
         result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
@@ -628,6 +623,47 @@ public machine test_owned_sum_move_requires_the_destination_cleanup(
     bufs.publish_input.machines[0].block_ext_count = 1;
     bufs.publish_input.machines[0].structural_place_count = 2;
     bufs.publish_input.machines[0].block_count = 3;
+}
+
+public machine test_owned_record_move_requires_the_destination_cleanup(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record(bufs, true);
+    bufs.publish_input.structural_types[0].multiplicity = 2;
+    bufs.publish_input.struct_op_results[0].multiplicity = 2;
+    bufs.publish_input.blocks.rows[0].op_count = 2;
+    bufs.publish_input.machines[0].result = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
+    bufs.publish_input.op_count = 2;
+    bufs.publish_input.struct_op_count = 1;
+    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 3, 1, 0, 0, 1) == 2);
+    finish_owned_move(bufs);
+    require_ok(admit(bufs));
+    bufs.publish_input.cleanup_actions[0].place_id = 1;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.cleanup_actions[0].place_id = 2;
+    bufs.publish_input.block_exts[0].cleanup_count = 0;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.block_exts[0].cleanup_count = 1;
+    bufs.publish_input.struct_args[0].access = 2;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_args[0].access = 1;
+    require_ok(admit(bufs));
+}
+
+public machine test_owned_sum_move_requires_the_destination_cleanup(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_case(bufs);
+    // Use Empty to allocate the second result home and dispatch without
+    // adding fields. Replace its constructor so the move starts with a vacant local.
+    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 3, 1, 3, 1, 0) == 2);
+    finish_owned_move(bufs);
     require_ok(admit(bufs));
     bufs.publish_input.structural_types[0].multiplicity = 1;
     bufs.publish_input.struct_op_results[0].multiplicity = 1;
