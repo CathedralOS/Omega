@@ -609,13 +609,19 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine signed_eval(row: OmegaBinaryExpressionSyntax, kind: i32) {
         transition self.eval_const_expr(source, row.right, kind) {
-            1 -> signed_checked(row, self.const_eval_low, self.const_eval_high)
+            1 -> signed_checked(row, kind, self.const_eval_low, self.const_eval_high)
             _ -> unsupported()
         }
     }
-    machine signed_checked(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+    machine signed_checked(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
         transition ((high == 0) && (low >= 0)) || ((high == -1) && (low < 0) && (low > -2147483648)) {
             true -> signed_relation(row, low)
+            _ -> signed_checked_wide(row, kind, low, high)
+        }
+    }
+    machine signed_checked_wide(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
+        transition kind == 65 {
+            true -> wide_signed_relation(row, low, high)
             _ -> unsupported()
         }
     }
@@ -818,8 +824,62 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine endpoint(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
         transition (high == 0) && (low >= 0) {
             true -> endpoint_signed(row, kind, low)
+            _ -> endpoint_wide(row, kind, low, high)
+        }
+    }
+    machine endpoint_wide(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
+        transition kind == 65 {
+            true -> wide_signed_relation(row, low, high)
             _ -> unsigned(row, kind, low, high)
         }
+    }
+    machine wide_signed_relation(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> retain_wide_signed(row, 1, low, high)
+            OmegaBinaryOperatorKind::GreaterEqual -> retain_wide_signed(row, 0, low, high)
+            OmegaBinaryOperatorKind::Less -> wide_signed_strict_max(row, low, high)
+            OmegaBinaryOperatorKind::Greater -> wide_signed_strict_min(row, low, high)
+            OmegaBinaryOperatorKind::Equal -> wide_signed_equal(row, low, high)
+            _ -> unsupported()
+        }
+    }
+    machine wide_signed_strict_max(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition (low != 0) || (high != -2147483648) {
+            true -> retain_wide_signed(row, 1, omega_previous_limb(low), omega_previous_high(low, high))
+            _ -> unsupported()
+        }
+    }
+    machine wide_signed_strict_min(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition (low != -1) || (high != 2147483647) {
+            true -> retain_wide_signed(row, 0, omega_next_limb(low), omega_next_high(low, high))
+            _ -> unsupported()
+        }
+    }
+    machine wide_signed_equal(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition self.bound_total + 1 < 16384 {
+            true -> wide_signed_equal_store(row, low, high)
+            _ -> unsupported()
+        }
+    }
+    machine wide_signed_equal_store(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::WideSignedBound(0);
+        self.entry_bounds[self.bound_total].root = self.place_roots[row.left];
+        self.entry_bounds[self.bound_total].offset = self.place_offsets[row.left];
+        self.entry_bounds[self.bound_total].field = self.place_fields[row.left];
+        self.entry_bounds[self.bound_total].maximum = low;
+        self.entry_bounds[self.bound_total].ceiling_high = high;
+        self.bound_total = self.bound_total + 1;
+        transition true { true -> retain_wide_signed(row, 1, low, high) }
+    }
+    machine retain_wide_signed(row: OmegaBinaryExpressionSyntax, is_upper: i32, low: i32, high: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::WideSignedBound(is_upper);
+        self.entry_bounds[self.bound_total].root = self.place_roots[row.left];
+        self.entry_bounds[self.bound_total].offset = self.place_offsets[row.left];
+        self.entry_bounds[self.bound_total].field = self.place_fields[row.left];
+        self.entry_bounds[self.bound_total].maximum = low;
+        self.entry_bounds[self.bound_total].ceiling_high = high;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine endpoint_signed(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32) {
         transition omega_signed_width(kind) > 0 {
@@ -1222,6 +1282,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 argument, lit_first, lit_count, guard, truth))
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> proved_order(index, self.prove_signed_range(source,
                 state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth))
+            OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
             OmegaEntryBoundKind::SliceExtent{term, relation, width} -> proved_order(index, self.prove_slice_term(source, state_index, before,
@@ -1245,6 +1306,14 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 conditional_order(index, bound, argument, flag_slot, flag_want, bound_strict)
             OmegaEntryBoundKind::PlaceBool{want} -> proved_order(index,
                 self.prove_place_bool_entry(source, state_index, before, bound, argument, want, guard, truth))
+        }
+    }
+    machine wide_signed_call(index: i32, bound: OmegaEntryBound, argument: i32, is_upper: i32) {
+        transition is_upper {
+            0 -> proved_order(index, self.prove_signed_i64_window(source, state_index, before, argument,
+                bound.maximum, bound.ceiling_high, -1, 2147483647, guard, truth, 8))
+            _ -> proved_order(index, self.prove_signed_i64_window(source, state_index, before, argument,
+                0, -2147483648, bound.maximum, bound.ceiling_high, guard, truth, 8))
         }
     }
     machine conditional_order(index: i32, bound: OmegaEntryBound, argument: i32,

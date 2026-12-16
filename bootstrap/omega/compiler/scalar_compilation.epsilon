@@ -91,6 +91,7 @@ data OmegaStateInvocation {
 data OmegaEntryBoundKind {
     case Interval;
     case SignedRange(has_min: i32, has_max: i32);
+    case WideSignedBound(is_upper: i32);
     case StrictOrder;
     case InclusiveOrder;
     case EqualOrder;
@@ -11194,6 +11195,14 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaBinaryOperatorKind::Add -> exact_sum(row)
             OmegaBinaryOperatorKind::Subtract -> difference(row)
             OmegaBinaryOperatorKind::Multiply -> product_bound(row)
+            OmegaBinaryOperatorKind::ShiftLeft -> exact_shl_bound(row)
+            _ -> derived()
+        }
+    }
+    machine exact_shl_bound(row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) && (minimum > 0) &&
+            (self.prove_bound(source, state_index, before, row.left, minimum, -1, guard, truth) == 1) {
+            true -> shl_upper()
             _ -> derived()
         }
     }
