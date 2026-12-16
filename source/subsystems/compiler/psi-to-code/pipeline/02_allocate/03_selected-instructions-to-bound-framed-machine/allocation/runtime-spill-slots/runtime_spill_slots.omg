@@ -461,12 +461,18 @@ public data WindowPositionEntry [copy] {
     block_index: u32;
     inst_index: u32;
     window_index: u32;
-    is_emitted: bool;
+    reload_index: u32;
+}
+
+public machine window_position_is_emitted_load(
+    entry: WindowPositionEntry
+) -> bool {
+    entry.reload_index == entry.inst_index
 }
 
 // 1:1 port of flat CSR window-position bucketing in `slot/slot.rs::assign`:
-// groups `(block_index, inst_index, is_emitted)` positions by `window_index`
-// in O(W + U) so each window iterates only its own positions.
+// groups `(block_index, inst_index, reload_index)` uses by `window_index`
+// in O(W + U) so each window iterates only its own uses.
 public machine bucket_window_positions(
     window_count: u64,
     positions: @[WindowPositionEntry],
@@ -831,6 +837,317 @@ public machine bucket_valid_slot_accesses(
                     }
                 };
                 scatter_valid_accesses(slot_count, invalid_slots, raw_accesses, cursors, bucketed_out, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+machine u32_non_decreasing_loop(
+    values: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx < values.length {
+        false -> true,
+        true ->
+            match idx == 0u64 || values[idx - 1u64] <= values[idx] {
+                true -> u32_non_decreasing_loop(values, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine contains_sorted_u32_span(
+    values: @[u32],
+    target: u32,
+    lo: u64,
+    span: u64
+) -> bool
+    requires lo <= values.length && span <= values.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < values.length - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u32 = values[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> contains_sorted_u32_span(values, target, mid + 1u64, span_m1 - half),
+                                false -> contains_sorted_u32_span(values, target, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_point_u32_lt_span(
+    values: @[u32],
+    bound: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= values.length && span <= values.length - lo
+    ensures result <= values.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] < bound {
+                        true -> partition_point_u32_lt_span(values, bound, mid + 1u64, span_m1 - half),
+                        false -> partition_point_u32_lt_span(values, bound, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_point_u32_le_span(
+    values: @[u32],
+    bound: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= values.length && span <= values.length - lo
+    ensures result <= values.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] <= bound {
+                        true -> partition_point_u32_le_span(values, bound, mid + 1u64, span_m1 - half),
+                        false -> partition_point_u32_le_span(values, bound, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_point_u32_lt_u64_span(
+    values: @[u32],
+    bound: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= values.length && span <= values.length - lo
+    ensures result <= values.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match (values[mid] as u64) < bound {
+                        true -> partition_point_u32_lt_u64_span(values, bound, mid + 1u64, span_m1 - half),
+                        false -> partition_point_u32_lt_u64_span(values, bound, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_point_load_le_span(
+    entries: @[InstSlotEntry],
+    bound: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    ensures result <= entries.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match entries[mid].inst_idx <= bound {
+                        true -> partition_point_load_le_span(entries, bound, mid + 1u64, span_m1 - half),
+                        false -> partition_point_load_le_span(entries, bound, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `BlockUsePositions::reload_index` (`slot/slot.rs`, #18176):
+// returns the actual reload instruction index that supplies `use_index`.
+// A shared operand reads the register loaded at the first unpinned use since
+// the previous clobber (a clobber closes its span after that instruction's
+// uses). Pinned, dedicated, non-shared, or malformed inputs fail closed to
+// `use_index`.
+public machine resolve_block_reload_index(
+    unpinned: @[u32],
+    pinned: @[u32],
+    dedicated: @[u32],
+    use_index: u32,
+    shared_reload: bool,
+    span_closes: @[u32]
+) -> u32 {
+    let inputs_ok: bool = shared_reload && u32_non_decreasing_loop(unpinned, 0u64) && u32_non_decreasing_loop(pinned, 0u64) && u32_non_decreasing_loop(
+        dedicated,
+        0u64
+    ) && u32_non_decreasing_loop(span_closes, 0u64);
+    match !inputs_ok {
+        true -> use_index,
+        false ->
+            match contains_sorted_u32_span(pinned, use_index, 0u64, pinned.length) || contains_sorted_u32_span(dedicated, use_index, 0u64, dedicated.length) {
+                true -> use_index,
+                false -> {
+                    let close_count: u64 = partition_point_u32_lt_span(span_closes, use_index, 0u64, span_closes.length);
+                    let first: u64 = match close_count > 0u64 {
+                        false -> 0u64,
+                        true -> partition_point_u32_le_span(unpinned, span_closes[close_count - 1u64], 0u64, unpinned.length)
+                    };
+                    match first < unpinned.length {
+                        false -> use_index,
+                        true -> {
+                            let candidate: u32 = unpinned[first];
+                            match candidate <= use_index {
+                                true -> candidate,
+                                false -> use_index
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine has_intervening_existing_store_loop(
+    events: @[SlotTimelineEvent],
+    idx: u64,
+    reload_pos: u64,
+    store_pos: u64
+) -> bool
+    requires idx <= events.length
+    terminates by events.length - idx
+{
+    match idx < events.length {
+        false -> false,
+        true -> {
+            let ev: SlotTimelineEvent = events[idx];
+            let invalid_kind: bool = ev.kind > EVENT_NEW_LOAD;
+            let blocks: bool = invalid_kind || (ev.kind == EVENT_EXISTING_STORE && ev.inst_idx >= reload_pos && ev.inst_idx < store_pos);
+            match blocks {
+                true -> true,
+                false -> has_intervening_existing_store_loop(events, idx + 1u64, reload_pos, store_pos)
+            }
+        }
+    }
+}
+
+machine has_intervening_new_store_loop(
+    new_stores: @[InstSlotEntry],
+    idx: u64,
+    reload_pos: u64,
+    store_pos: u64,
+    load_slot: u32
+) -> bool
+    requires idx <= new_stores.length
+    terminates by new_stores.length - idx
+{
+    match idx < new_stores.length {
+        false -> false,
+        true -> {
+            let st: InstSlotEntry = new_stores[idx];
+            match st.inst_idx >= reload_pos && st.inst_idx < store_pos && st.slot_id == load_slot {
+                true -> true,
+                false -> has_intervening_new_store_loop(new_stores, idx + 1u64, reload_pos, store_pos, load_slot)
+            }
+        }
+    }
+}
+
+// 1:1 port of Direction A same-slot store elision guards in
+// `slot/slot.rs::plan_same_slot_elisions` (#18176):
+// rejects elision when the block has settlements, when eliding an emitted
+// shared reload would starve a later shared use in the same span, or when
+// any existing or newly anchored store wrote `load_slot` in `[reload_pos, store_pos)`.
+public machine can_elide_same_slot_store(
+    block_has_settlements: bool,
+    use_pos: u64,
+    reload_pos: u64,
+    store_pos: u64,
+    load_slot: u32,
+    shared_reload: bool,
+    span_closes: @[u32],
+    load_insts: @[InstSlotEntry],
+    end_of_block_live: bool,
+    existing_events: @[SlotTimelineEvent],
+    new_stores: @[InstSlotEntry]
+) -> bool {
+    let basic_ok: bool = !block_has_settlements && reload_pos <= use_pos && use_pos <= store_pos && u32_non_decreasing_loop(span_closes, 0u64)
+        && inst_slots_strictly_sorted_loop(load_insts, 0u64);
+    match !basic_ok {
+        true -> false,
+        false -> {
+            let starves: bool = match shared_reload && reload_pos == use_pos {
+                false -> false,
+                true -> {
+                    let close_idx: u64 = partition_point_u32_lt_u64_span(span_closes, use_pos, 0u64, span_closes.length);
+                    let has_next_close: bool = close_idx < span_closes.length;
+                    let next_use_idx: u64 = partition_point_load_le_span(load_insts, use_pos, 0u64, load_insts.length);
+                    match next_use_idx < load_insts.length {
+                        true -> {
+                            let later_use: u64 = load_insts[next_use_idx].inst_idx;
+                            match has_next_close {
+                                false -> true,
+                                true -> (span_closes[close_idx] as u64) >= later_use
+                            }
+                        },
+                        false -> end_of_block_live && !has_next_close
+                    }
+                }
+            };
+            match starves {
+                true -> false,
+                false ->
+                    !has_intervening_existing_store_loop(existing_events, 0u64, reload_pos, store_pos) && !has_intervening_new_store_loop(
+                        new_stores,
+                        0u64,
+                        reload_pos,
+                        store_pos,
+                        load_slot
+                    )
             }
         }
     }
