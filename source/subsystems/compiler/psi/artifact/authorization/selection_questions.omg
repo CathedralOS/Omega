@@ -340,33 +340,33 @@ public machine module_push_bytes(
 }
 
 machine pool_eq(
-    pool_a: @[u8; 4096],
+    pool_a: @[u8],
     left_span: TextSpan,
-    pool_b: @[u8; 4096],
+    pool_b: @[u8],
     right_span: TextSpan
 ) -> bool {
     let left_start: u64 = left_span.start as u64;
     let left_len: u64 = left_span.len as u64;
     let right_start: u64 = right_span.start as u64;
     let right_len: u64 = right_span.len as u64;
-    match left_len == right_len && left_start <= SQ_MAX_POOL && left_len <= SQ_MAX_POOL - left_start && right_start <= SQ_MAX_POOL && left_len <= SQ_MAX_POOL - right_start {
+    match left_len == right_len && left_start <= pool_a.length && left_len <= pool_a.length - left_start && right_start <= pool_b.length && left_len <= pool_b.length - right_start {
         true -> scan(pool_a, left_start, pool_b, right_start, left_len, 0u64),
         _ -> false
     }
 
     machine scan(
-        left_pool: @[u8; 4096],
+        left_pool: @[u8],
         left_start: u64,
-        right_pool: @[u8; 4096],
+        right_pool: @[u8],
         right_start: u64,
         span_len: u64,
         byte_index: u64
     ) -> bool
         requires byte_index <= span_len
-            && left_start <= SQ_MAX_POOL
-            && span_len <= SQ_MAX_POOL - left_start
-            && right_start <= SQ_MAX_POOL
-            && span_len <= SQ_MAX_POOL - right_start
+            && left_start <= left_pool.length
+            && span_len <= left_pool.length - left_start
+            && right_start <= right_pool.length
+            && span_len <= right_pool.length - right_start
         terminates by span_len - byte_index
     {
         transition byte_index < span_len {
@@ -438,29 +438,29 @@ public machine product_schema_custody_build(
     match request_count <= 32u64 && declaration_count <= SQ_MAX_DECLS {
         true -> {
             mutable row_texts: [TextSpan; 32];
-            build_rows(m, packet, request_count, declaration_count, 0u64, @mutable row_texts, out);
+            build_rows(m, packet, request_count, declaration_count, 0u64, @mutable row_texts[..], out);
         },
         _ -> {}
     };
 
     machine find_existing_name(
         m: @SelectionModuleView,
-        row_texts: @[TextSpan; 32],
+        row_texts: @[TextSpan],
         row_count: u64,
         req_text: TextSpan,
         row_index: u64
     ) -> u64
-        requires row_index <= row_count && row_count <= 32u64
-        ensures result <= 32u64
+        requires row_index <= row_count && row_count <= row_texts.length
+        ensures result <= row_texts.length
         terminates by row_count - row_index
     {
         transition row_index < row_count {
             true ->
-                match pool_eq(@m.pool, row_texts[row_index], @m.pool, req_text) {
+                match pool_eq(@m.pool[..], row_texts[row_index], @m.pool[..], req_text) {
                     true -> row_index,
                     _ -> find_existing_name(m, row_texts, row_count, req_text, row_index + 1u64)
                 },
-            _ -> 32u64
+            _ -> row_texts.length
         }
     }
 
@@ -485,12 +485,12 @@ public machine product_schema_custody_build(
     }
 
     machine shift_rows_right(
-        row_texts: @mutable [TextSpan; 32],
+        row_texts: @mutable [TextSpan],
         out: @mutable ProductSchemaCustody,
         insert_at: u64,
         cursor: u64
     )
-        requires insert_at <= cursor && cursor < 32u64
+        requires insert_at <= cursor && cursor < 32u64 && cursor < row_texts.length
         terminates by cursor - insert_at
     {
         transition cursor > insert_at {
@@ -510,10 +510,10 @@ public machine product_schema_custody_build(
         request_count: u64,
         declaration_count: u64,
         request_index: u64,
-        row_texts: @mutable [TextSpan; 32],
+        row_texts: @mutable [TextSpan],
         out: @mutable ProductSchemaCustody
     )
-        requires request_index <= request_count && request_count <= 32u64 && declaration_count <= SQ_MAX_DECLS
+        requires request_index <= request_count && request_count <= 32u64 && row_texts.length >= 32u64 && declaration_count <= SQ_MAX_DECLS
         terminates by request_count - request_index
     {
         transition request_index < request_count {
@@ -522,7 +522,7 @@ public machine product_schema_custody_build(
                 let current_count: u64 = out.count;
                 match current_count <= 32u64 {
                     true -> {
-                        let existing_idx: u64 = find_existing_name(m, row_texts, current_count, req.identity_text, 0u64);
+                        let existing_idx: u64 = find_existing_name(m, @row_texts[..], current_count, req.identity_text, 0u64);
                         match existing_idx < current_count {
                             true -> {
                                 out.rows[existing_idx].calling_policy = out.rows[existing_idx].calling_policy || req.is_calling_policy;
@@ -582,7 +582,7 @@ public machine product_schema_custody_build(
         transition declaration_index < declaration_count {
             true -> {
                 let decl_row: SelectionDeclaration = packet.decls[declaration_index];
-                match decl_row.purpose == PURPOSE_PRODUCT && pool_eq(@m.pool, req_text, @packet.pool, decl_row.identity) {
+                match decl_row.purpose == PURPOSE_PRODUCT && pool_eq(@m.pool[..], req_text, @packet.pool[..], decl_row.identity) {
                     true ->
                         match row.has_owner {
                             true -> {
@@ -835,8 +835,8 @@ public machine validate_selection_questions(
                                                             match st_j != SQ_OK {
                                                                 true -> st_j,
                                                                 _ ->
-                                                                    match !all_covered(@sc.covered_calls, cc, 0u64) || !all_covered(
-                                                                            @sc.covered_descs,
+                                                                    match !all_covered(@sc.covered_calls[..], cc, 0u64) || !all_covered(
+                                                                            @sc.covered_descs[..],
                                                                             desc_c,
                                                                             0u64
                                                                         ) {
@@ -898,7 +898,7 @@ public machine validate_selection_questions(
         transition candidate_index < declaration_count {
             true ->
                 match p.decls[first_index].id == p.decls[candidate_index].id || (p.decls[first_index].purpose == p.decls[candidate_index].purpose
-                        && pool_eq(@p.pool, p.decls[first_index].identity, @p.pool, p.decls[candidate_index].identity)) {
+                        && pool_eq(@p.pool[..], p.decls[first_index].identity, @p.pool[..], p.decls[candidate_index].identity)) {
                     true -> true,
                     _ -> has_dup_decl(p, declaration_count, first_index, candidate_index + 1u64)
                 },
@@ -1254,7 +1254,7 @@ public machine validate_selection_questions(
                                 match di >= dc || di >= SQ_MAX_DECLS || bi >= bc || bi >= SQ_MAX_BOUNDARIES {
                                     true -> SQ_ERR_BAD_ORIGIN,
                                     _ ->
-                                        match !pool_eq(@m.pool, m.boundaries[bi].semantic_declaration, @p.pool, p.decls[di].identity) {
+                                        match !pool_eq(@m.pool[..], m.boundaries[bi].semantic_declaration, @p.pool[..], p.decls[di].identity) {
                                             true -> SQ_ERR_BAD_ORIGIN,
                                             _ ->
                                                 match find_borigin_decl(sc, jn.target_id, 0u64) != 0u64 {
@@ -1308,7 +1308,7 @@ public machine validate_selection_questions(
                 match sc.origin_machine[origin_index] == mi.id && sc.origin_head[origin_index] == mi.entry {
                     true -> {
                         let di: u64 = find_decl_idx(p, dc, sc.origin_decl[origin_index], 0u64);
-                        match di < dc && di < SQ_MAX_DECLS && pool_eq(@m.pool, mi.semantic_declaration, @p.pool, p.decls[di].identity) {
+                        match di < dc && di < SQ_MAX_DECLS && pool_eq(@m.pool[..], mi.semantic_declaration, @p.pool[..], p.decls[di].identity) {
                             true -> true,
                             _ -> machine_has_entry_origin_step(m, p, dc, mi, sc, origin_count, origin_index + 1u64)
                         }
@@ -1537,15 +1537,15 @@ public machine validate_selection_questions(
                                             2u8 -> {
                                                 let sdi: u64 = find_decl_idx(p, dc, q.ref_decl, 0u64);
                                                 sdi < dc && sdi < SQ_MAX_DECLS && p.decls[sdi].has_callable_identity && pool_eq(
-                                                    @m.pool,
+                                                    @m.pool[..],
                                                     c.contract_identity,
-                                                    @p.pool,
+                                                    @p.pool[..],
                                                     p.decls[sdi].callable_identity
                                                 )
                                             },
                                             _ -> false
                                         },
-                                    1u8 -> jn.target_kind == CALL_TARGET_SELECTED && pool_eq(@m.pool, c.contract_identity, @p.pool, q.ref_text),
+                                    1u8 -> jn.target_kind == CALL_TARGET_SELECTED && pool_eq(@m.pool[..], c.contract_identity, @p.pool[..], q.ref_text),
                                     4u8 -> true,
                                     _ -> false
                                 };
@@ -1656,11 +1656,11 @@ public machine validate_selection_questions(
     }
 
     machine all_covered(
-        flags: @[bool; 64],
+        flags: @[bool],
         flag_count: u64,
         flag_index: u64
     ) -> bool
-        requires flag_index <= flag_count && flag_count <= 64u64
+        requires flag_index <= flag_count && flag_count <= flags.length
         terminates by flag_count - flag_index
     {
         transition flag_index < flag_count {
@@ -1772,12 +1772,12 @@ public machine admit_selection_questions_with_consent(
     }
 
     machine table_has(
-        arr: @[u64; 64],
+        arr: @[u64],
         item_count: u64,
         qid: u64,
         item_index: u64
     ) -> bool
-        requires item_index <= item_count && item_count <= 64u64
+        requires item_index <= item_count && item_count <= arr.length
         terminates by item_count - item_index
     {
         transition item_index < item_count {
@@ -1817,7 +1817,7 @@ public machine admit_selection_questions_with_consent(
                         let build_q: bool = q.purpose == PURPOSE_BUILD && q.role != ROLE_PRODUCT_DESIGNATION;
                         let deferred_in: bool = q.purpose == PURPOSE_PRODUCT && q.role == ROLE_PRODUCT_DESIGNATION && q.ref_kind == REF_PRODUCT_INPUT;
                         let consent_allows_q: bool = has_consent && consent.question_count <= 64u64 && table_has(
-                            @consent.allowed_questions,
+                            @consent.allowed_questions[..],
                             consent.question_count,
                             q.id,
                             0u64
@@ -1875,7 +1875,7 @@ public machine admit_selection_questions_with_consent(
                                                             true -> SQ_ERR_WRONG_SOURCE_CONTEXT,
                                                             _ -> {
                                                                 let consent_allows_lib: bool = has_consent && consent.supplied_count <= 64u64
-                                                                    && table_has(@consent.allowed_supplied, consent.supplied_count, q.id, 0u64);
+                                                                    && table_has(@consent.allowed_supplied[..], consent.supplied_count, q.id, 0u64);
                                                                 let sel_consented: bool = req_consented && build_q && match own.custody.kind {
                                                                     2u8 -> own.purpose == PURPOSE_BUILD,
                                                                     1u8 -> true,
