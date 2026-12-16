@@ -483,6 +483,139 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     expr.result = Some(target_ty);
                 }
             }
+            (ExpressionNode::String(bytes), ValueType::Record(record_id, _, _)) => {
+                if self
+                    .context
+                    .records
+                    .get(record_id)
+                    .is_some_and(|rec| matches!(rec.shape, StorageShape::FixedArray { .. }))
+                {
+                    let u8_int = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
+                    let u8_val_ty = ValueType::plain(ScalarType::Integer(u8_int));
+                    let source = expr.source;
+                    let elements = bytes
+                        .iter()
+                        .map(|&byte| Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(byte))),
+                            result: Some(u8_val_ty),
+                            source,
+                        })
+                        .collect();
+                    expr.kind = ExpressionKind::Array { elements };
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::ArrayLiteral(elements_span), ValueType::Record(record_id, _, _)) => {
+                let elem_scalar_ty = self
+                    .context
+                    .records
+                    .get(record_id)
+                    .and_then(|record| match record.shape {
+                        StorageShape::FixedArray { element, .. } => {
+                            self.context.records.get(element)
+                        }
+                        _ => None,
+                    })
+                    .and_then(|elem_rec| match elem_rec.shape {
+                        StorageShape::PrimitiveScalar {
+                            scalar_type,
+                            qualification,
+                        } => Some(ValueType::Scalar(scalar_type, qualification)),
+                        _ => None,
+                    });
+                if let ExpressionKind::Array { elements } = &mut expr.kind {
+                    if let Some(elem_target) = elem_scalar_ty {
+                        let handles = self
+                            .context
+                            .syntax
+                            .expressions
+                            .expression_handles(*elements_span);
+                        for (&elem_handle, elem_expr) in handles.iter().zip(elements.iter_mut()) {
+                            if elem_expr.result != Some(elem_target) {
+                                self.coerce_literal_expression(elem_handle, elem_expr, elem_target);
+                            }
+                        }
+                    }
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::Cast(cast), _) => {
+                let value_handle = cast.value;
+                match &mut expr.kind {
+                    ExpressionKind::Requalify(inner) => {
+                        let inner_target = match target_ty {
+                            ValueType::Scalar(scalar, _) => ValueType::plain(scalar),
+                            other => other,
+                        };
+                        if inner.result != Some(inner_target) {
+                            self.coerce_literal_expression(value_handle, inner, inner_target);
+                        }
+                        if inner.result.and_then(ValueType::scalar) == target_ty.scalar() {
+                            expr.result = Some(target_ty);
+                        }
+                    }
+                    ExpressionKind::Establish { operand: inner, .. } => {
+                        if inner.result != Some(target_ty) {
+                            self.coerce_literal_expression(value_handle, inner, target_ty);
+                        }
+                        if inner.result == Some(target_ty) {
+                            expr.result = Some(target_ty);
+                        }
+                    }
+                    _ => {
+                        self.coerce_literal_expression(value_handle, expr, target_ty);
+                    }
+                }
+            }
+            (ExpressionNode::Unary(unary), ValueType::Scalar(ScalarType::Integer(_), _)) => {
+                let inner_handle = unary.operand;
+                match &mut expr.kind {
+                    ExpressionKind::BitwiseNot(operand) => {
+                        if operand.result != Some(target_ty) {
+                            self.coerce_literal_expression(inner_handle, operand, target_ty);
+                        }
+                        if operand.result == Some(target_ty) {
+                            expr.result = Some(target_ty);
+                        }
+                    }
+                    ExpressionKind::Strict { left, right, .. } => {
+                        // Unary `-x` lowers as `0 - x`.
+                        if let ExpressionKind::Integer(_) = left.kind
+                            && let ValueType::Scalar(ScalarType::Integer(int_ty), _) = target_ty
+                        {
+                            let zero = match int_ty.sign() {
+                                IntegerSign::Signed => IntegerValue::Signed(0),
+                                IntegerSign::Unsigned => IntegerValue::Unsigned(0),
+                            };
+                            left.kind = ExpressionKind::Integer(zero);
+                            left.result = Some(target_ty);
+                        }
+                        if right.result != Some(target_ty) {
+                            self.coerce_literal_expression(inner_handle, right, target_ty);
+                        }
+                        if left.result == Some(target_ty) && right.result == Some(target_ty) {
+                            expr.result = Some(target_ty);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (ExpressionNode::Binary(binary), ValueType::Scalar(ScalarType::Integer(_), _)) => {
+                let left_handle = binary.left;
+                let right_handle = binary.right;
+                if let ExpressionKind::Strict { left, right, .. } = &mut expr.kind {
+                    if left.result != Some(target_ty) {
+                        self.coerce_literal_expression(left_handle, left, target_ty);
+                    }
+                    if right.result != Some(target_ty) {
+                        self.coerce_literal_expression(right_handle, right, target_ty);
+                    }
+                    if left.result == Some(target_ty) && right.result == Some(target_ty) {
+                        expr.result = Some(target_ty);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -635,7 +768,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
 
                 if local.initial_value.is_valid() {
-                    let init_expr = self.lower_expression(local.initial_value)?;
+                    let mut init_expr = self.lower_expression(local.initial_value)?;
+                    if !is_ref && init_expr.result != Some(value_type) {
+                        self.coerce_literal_expression(
+                            local.initial_value,
+                            &mut init_expr,
+                            value_type,
+                        );
+                    }
                     if local.relevance == language_core::BindingRelevance::Erased {
                         out.push(Statement::Witness {
                             slot,
@@ -704,8 +844,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::Assignment(assignment) => {
-                let value = self.lower_expression(assignment.value)?;
                 let target_expr = self.lower_expression(assignment.target)?;
+                let mut value = self.lower_expression(assignment.value)?;
+                if let Some(dest_ty) = target_expr.result
+                    && value.result != Some(dest_ty)
+                {
+                    self.coerce_literal_expression(assignment.value, &mut value, dest_ty);
+                }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
                     if self.scope.is_borrowed(slot) || self.scope.is_homed(slot) {
                         let slot_home = if self.scope.is_homed(slot)
@@ -2353,6 +2498,135 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
                     // carrier cast preserves the carrier value.
                     return Ok(operand);
+                } else if let (Some(from_scalar), Some(to_scalar)) = (
+                    operand.result.and_then(ValueType::scalar),
+                    target_type.and_then(ValueType::scalar),
+                ) && (matches!(from_scalar, ScalarType::IeeeFloat(_))
+                    || matches!(to_scalar, ScalarType::IeeeFloat(_)))
+                {
+                    use numerics::arithmetic::ArithmeticDomain;
+                    use numerics::intrinsics::{NumericIntrinsic, NumericType};
+                    let float_num_ty = |fmt: IeeeFloatFormat| match fmt {
+                        IeeeFloatFormat::Binary32 => NumericType::F32,
+                        IeeeFloatFormat::Binary64 => NumericType::F64,
+                    };
+                    let (meaning, established_operand) = match (from_scalar, to_scalar) {
+                        (ScalarType::Integer(from_int), ScalarType::IeeeFloat(to_fmt)) => {
+                            let carrier = semantic_vocabulary::fixed_integer_type(from_int).ok();
+                            let meaning = carrier.map(|int_carrier| NumericIntrinsic::Conversion {
+                                source: NumericType::Integer(int_carrier),
+                                target: float_num_ty(to_fmt),
+                                domain: ArithmeticDomain::Exact,
+                            });
+                            let source_term = ScalarTerm::value(
+                                semantic_vocabulary::ValueId::new(1)
+                                    .expect("fixed predicate formal"),
+                                ScalarType::Integer(from_int),
+                            );
+                            let established = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses: vec![Proposition::IntegerIeeeFloatExact {
+                                        source: source_term,
+                                        target: to_fmt,
+                                    }],
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
+                                        format!(
+                                            "the integer value is exactly representable in {}",
+                                            match to_fmt {
+                                                IeeeFloatFormat::Binary32 => "f32",
+                                                IeeeFloatFormat::Binary64 => "f64",
+                                            }
+                                        ),
+                                    ),
+                                },
+                                result: Some(ValueType::plain(from_scalar)),
+                                source,
+                            };
+                            (meaning, established)
+                        }
+                        (ScalarType::IeeeFloat(from_fmt), ScalarType::Integer(to_int)) => {
+                            let carrier = semantic_vocabulary::fixed_integer_type(to_int).ok();
+                            let meaning = carrier.map(|int_carrier| NumericIntrinsic::Conversion {
+                                source: float_num_ty(from_fmt),
+                                target: NumericType::Integer(int_carrier),
+                                domain: ArithmeticDomain::Exact,
+                            });
+                            let source_term = ScalarTerm::value(
+                                semantic_vocabulary::ValueId::new(1)
+                                    .expect("fixed predicate formal"),
+                                ScalarType::IeeeFloat(from_fmt),
+                            );
+                            let established = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses: vec![Proposition::IeeeFloatIntegerExact {
+                                        source: source_term,
+                                        target: to_int,
+                                    }],
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
+                                        "the float value is exactly representable in the target integer".to_owned(),
+                                    ),
+                                },
+                                result: Some(ValueType::plain(from_scalar)),
+                                source,
+                            };
+                            (meaning, established)
+                        }
+                        (ScalarType::IeeeFloat(from_fmt), ScalarType::IeeeFloat(to_fmt)) => {
+                            let meaning = Some(NumericIntrinsic::Conversion {
+                                source: float_num_ty(from_fmt),
+                                target: float_num_ty(to_fmt),
+                                domain: ArithmeticDomain::Exact,
+                            });
+                            (meaning, operand)
+                        }
+                        _ => (None, operand),
+                    };
+                    if let Some(intrinsic) = meaning
+                        && let Ok(decl_path) =
+                            terminal_semantics::numeric_primitives::declaration_path(intrinsic)
+                        && let Some(resolved_target) = self.context.resolve_call_target(
+                            self.source,
+                            self.active_spec,
+                            handle,
+                            ExpressionHandle::default(),
+                            &decl_path,
+                        )
+                    {
+                        let callee = match resolved_target {
+                            ResolvedSideTableCall::Machine(machine_id) => {
+                                CallTarget::Machine(machine_id)
+                            }
+                            ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
+                                boundary: boundary_id,
+                                installed_interrupt: None,
+                            },
+                        };
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Call {
+                                callee,
+                                arguments: vec![established_operand],
+                                proof_arguments: Vec::new(),
+                                required_contract: None,
+                                static_reach_binding: None,
+                                static_reach_arguments: Vec::new(),
+                                forwarded_binders: Vec::new(),
+                                designated: None,
+                            },
+                            result: target_type,
+                            source,
+                        });
+                    }
+                    (
+                        ExpressionKind::Cast(Box::new(established_operand)),
+                        target_type,
+                    )
                 } else {
                     (ExpressionKind::Cast(Box::new(operand)), target_type)
                 };

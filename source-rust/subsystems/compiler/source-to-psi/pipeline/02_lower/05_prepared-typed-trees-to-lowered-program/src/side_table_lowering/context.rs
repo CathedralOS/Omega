@@ -1497,6 +1497,89 @@ impl<'a> SideTableContext<'a> {
                             )
                         })?
                     }
+                    FixedArrayExtent::Expression {
+                        type_reference_slot,
+                        ..
+                    } => {
+                        let from_prepared = |val: PreparedConstValue| match val {
+                            PreparedConstValue::Uint(length) => Some(length),
+                            PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
+                            _ => None,
+                        };
+                        let resolved_expr = self
+                            .prepared
+                            .expression_const_value(type_reference_slot)
+                            .and_then(from_prepared)
+                            .or_else(|| {
+                                self.syntax
+                                    .type_references
+                                    .iter_type_references()
+                                    .find_map(|(tr_handle, tr_node)| {
+                                        if self.dense_index.type_reference_slot(tr_handle)
+                                            != Some(type_reference_slot)
+                                        {
+                                            return None;
+                                        }
+                                        let expr_handle = match tr_node {
+                                            syntax_trees::types::TypeReferenceNode::FixedArray {
+                                                length:
+                                                    syntax_trees::types::FixedArrayLength::Expression(
+                                                        length_tr,
+                                                    ),
+                                                ..
+                                            } => match self
+                                                .syntax
+                                                .type_references
+                                                .type_reference(*length_tr)
+                                            {
+                                                syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                                    expr_handle,
+                                                ) => *expr_handle,
+                                                _ => return None,
+                                            },
+                                            syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                                expr_handle,
+                                            ) => *expr_handle,
+                                            _ => return None,
+                                        };
+                                        if let Some(expr_slot) =
+                                            self.dense_index.expression_slot(expr_handle)
+                                            && let Some(val) = self
+                                                .prepared
+                                                .expression_const_value(expr_slot)
+                                                .and_then(from_prepared)
+                                        {
+                                            return Some(val);
+                                        }
+                                        if let syntax_trees::expression::ExpressionNode::Integer(
+                                            lit,
+                                        ) = self.syntax.expressions.expression(expr_handle)
+                                        {
+                                            return lit.value_u64();
+                                        }
+                                        if let Some(sym) = self
+                                            .resolved
+                                            .expression_symbol(self.dense_index, expr_handle)
+                                            && let Some(val) = self
+                                                .prepared
+                                                .symbol_const_value(sym.raw())
+                                                .and_then(from_prepared)
+                                        {
+                                            return Some(val);
+                                        }
+                                        None
+                                    })
+                            });
+                        resolved_expr.ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type(
+                                    "array extent missing or symbolic on side-table path",
+                                ),
+                            )
+                        })?
+                    }
                     _ => {
                         return Err(refuse(
                             machine_id,
