@@ -589,8 +589,14 @@ public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
     let sext_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(sext_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
 
-    // Negative twin 1: unsupported source width (24 bits) fails closed.
-    bufs.input_program.operations[1u64].immediate_magnitude = 24u64;
+    bufs.input_program.operations[1].immediate_magnitude = 24;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.operations[1].immediate_magnitude == 24);
+
+    // Only a nonempty proper subword can be extended.
+    bufs.input_program.operations[1].immediate_magnitude = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.input_program.operations[1].immediate_magnitude = 64;
     let bad_w: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(bad_w == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
 

@@ -1969,9 +1969,12 @@ machine append_x86_integer_input(
     transition {
         pos > REL32_SPAN -> INVALID_OFFSET,
         bits == 64 -> append_x86_copy_i64(text_store, dst, src, pos, workspace),
-        bits != 8 && bits != 16 && bits != 32 -> INVALID_OFFSET,
+        bits == 0 || bits > 64 -> INVALID_OFFSET,
         _ -> {
-            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_extend_scalar(ext, src, dst, @mutable workspace.instruction_scratch[..]);
+            let enc: |x86_selected|::AppendResult = match bits == 8 || bits == 16 || bits == 32 {
+                true -> |x86_scalar|::encode_extend_scalar(ext, src, dst, @mutable workspace.instruction_scratch[..]),
+                false -> |x86_scalar|::encode_extend_integer_word(src, dst, (bits & 255) as u8, signed, @mutable workspace.instruction_scratch[..])
+            };
             transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
                 true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
                 false -> INVALID_OFFSET

@@ -469,9 +469,7 @@ machine rewrite_immediate(
         mid >= MAX_REWRITE_VREGS || !constants.has_imm_def[mid] || inst.writes_flags -> false,
         (signed || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && constants.imm_def_opcode[mid] == |selected_ir|::SEL_OP_SHL_RI && constants.imm_def_shift[mid] == count -> {
             let bits: u8 = 64 - count;
-            inst.opcode = |selected_ir|::extension_opcode(bits, signed);
-            inst.word_extension.bits = bits;
-            inst.word_extension.signed = signed;
+            |selected_ir|::set_extension(inst, bits, signed);
             inst.source_left_vreg = constants.imm_def_src[mid];
             inst.source_right_vreg = 0;
             inst.immediate_value = 0;

@@ -198,13 +198,15 @@ public data SelectedInstructionEntry [copy] {
 
 // Scalar extensions with dedicated instruction forms retain their opcodes.
 // All other fixed subword widths travel with the instruction.
-public machine extension_opcode(
+public machine set_extension(
+    instruction: @mutable SelectedInstructionEntry,
     bits: u8,
     signed: bool
-) -> u8
+)
     requires bits > 0 && bits < 64
 {
-    match {
+    instruction.word_extension = |arithmetic|::IntegerWordExtension { bits: bits, signed: signed };
+    instruction.opcode = match {
         bits == 8 && signed -> SEL_OP_SEXT_I8,
         bits == 8 -> SEL_OP_ZEXT_U8,
         bits == 16 && signed -> SEL_OP_SEXT_I16,
@@ -212,7 +214,7 @@ public machine extension_opcode(
         bits == 32 && signed -> SEL_OP_SEXT_I32,
         bits == 32 -> SEL_OP_ZEXT_U32,
         _ -> SEL_OP_EXTEND_INTEGER_WORD
-    }
+    };
 }
 
 public machine is_extension(

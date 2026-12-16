@@ -2146,6 +2146,18 @@ public machine test_parameter_move_precedes_first_branch_target(
     let extend: [u8; 4] = [0x48, 0x0f, 0xbe, 0xdb];
     require_ok(|target_profile_mod|::bytes_eq(@bufs.workspace.text_bytes[entry - 4..entry], @extend[..]));
     bufs.bound.parameter_moves[6].carrier.bits = 24;
+    let narrow: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let first_narrow: u64 = bufs.workspace.state.block_offsets[0];
+    require_ok(narrow.admitted && first_narrow >= 8 && first_narrow <= 4096);
+    // SHL RBX, 40 followed by SAR RBX, 40 extends the low 24 bits.
+    let shifts: [u8; 8] = [0x48, 0xc1, 0xe3, 40, 0x48, 0xc1, 0xfb, 40];
+    require_ok(|target_profile_mod|::bytes_eq(@bufs.workspace.text_bytes[first_narrow - 8..first_narrow], @shifts[..]));
+    bufs.bound.parameter_moves[6].carrier.bits = 65;
     let unsupported: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,

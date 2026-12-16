@@ -217,8 +217,7 @@ machine lower_operation_entry(
     let conversion: bool = |abstract_ir|::integer_conversion(op_kind);
     let is_extend: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
     let is_minmax: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
-    let extend_ok: bool = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && (source_op.immediate_magnitude == 8u64 || source_op.immediate_magnitude == 16u64
-        || source_op.immediate_magnitude == 32u64));
+    let extend_ok: bool = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0 && source_op.immediate_magnitude < 64);
     let minmax_ok: bool = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
     let conversion_ok: bool = match conversion {
         false -> source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT,
