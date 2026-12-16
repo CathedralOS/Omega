@@ -314,6 +314,29 @@ machine prepare_array(
     bufs.publish_input.machine_count = 1;
 }
 
+public machine test_zeroed_array_requires_cleanup_on_element_and_array(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_array(bufs, |scalar_body|::unsigned_type(64));
+    require_ok(admit(bufs));
+    bufs.publish_input.structural_types[0].no_code_affine_cleanup = false;
+    require_ok(!admit(bufs));
+    bufs.publish_input.structural_types[0].no_code_affine_cleanup = true;
+    bufs.publish_input.structural_types[0].descriptor_cleanup = false;
+    require_ok(!admit(bufs));
+    bufs.publish_input.structural_types[0].descriptor_cleanup = true;
+    bufs.publish_input.structural_types[1].no_code_affine_cleanup = false;
+    require_ok(!admit(bufs));
+    bufs.publish_input.structural_types[1].no_code_affine_cleanup = true;
+    bufs.publish_input.structural_types[1].descriptor_cleanup = false;
+    require_ok(!admit(bufs));
+    bufs.publish_input.structural_types[1].descriptor_cleanup = true;
+    require_ok(admit(bufs));
+}
+
 public machine test_projected_read_uses_the_program_operation_limit(
     bufs: @mutable RecordFieldTestBufs
 )
