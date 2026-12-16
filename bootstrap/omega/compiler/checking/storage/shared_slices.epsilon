@@ -3319,37 +3319,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (strict == 0) && (value != index) &&
             (self.prove_index_at_length(source, state_index, before, value, slot, guard, truth, 1) == 1) {
             true -> return 1
-            _ -> succ_strict_mid(value)
-        }
-    }
-    // When `index == value + 1` and `strict == 1`, any preserved u64 parameter `mid`
-    // satisfying `value < mid` and `mid < slot.length` implies `value + 1 < slot.length`.
-    machine succ_strict_mid(value: i32) {
-        transition (strict == 1) && (value != index) {
-            true -> succ_strict_cell(self.ordered_scalar_cell(source, state_index, before, value, 1, 1))
             _ -> guarded()
-        }
-    }
-    machine succ_strict_cell(vcell: i32) {
-        transition vcell >= 0 {
-            true -> succ_strict_scan(vcell, self.state_first_parameter(state_index),
-                self.state_first_parameter(state_index) + self.state_parameter_count(state_index))
-            _ -> guarded()
-        }
-    }
-    machine succ_strict_scan(vcell: i32, mid: i32, limit: i32) {
-        transition mid < limit {
-            true -> succ_strict_try(vcell, mid, limit)
-            _ -> guarded()
-        }
-    }
-    machine succ_strict_try(vcell: i32, mid: i32, limit: i32) {
-        transition (mid != vcell) && (self.parameter_types[mid] == 64) &&
-            (self.preserve_entry_place(state_index, before, mid, 0) == 1) &&
-            (self.parameter_order(source, state_index, before, mid, 0, slot, 8, guard, truth, 1) == 1) &&
-            (self.parameter_order(source, state_index, before, vcell, 0, mid, 0, guard, truth, 1) == 1) {
-            true -> return 1
-            _ -> succ_strict_scan(vcell, mid + 1, limit)
         }
     }
     machine guarded() {
@@ -3891,7 +3861,42 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine equal_peer() {
-        return self.equal_index_peer_at_length(source, state_index, before, index, slot, guard, truth, strict);
+        transition self.equal_index_peer_at_length(source, state_index, before, index, slot, guard, truth, strict) {
+            1 -> return 1
+            _ -> succ_strict_mid(self.order_base(index))
+        }
+    }
+    // When `index == value + 1` and `strict == 1`, any preserved u64 parameter `mid`
+    // satisfying `value < mid` and `mid < slot.length` implies `value + 1 < slot.length`.
+    // Keep this O(P) parameter scan last so direct, guarded, and offset-addition proofs
+    // resolve before searching intermediate parameters.
+    machine succ_strict_mid(value: i32) {
+        transition (strict == 1) && (value != index) {
+            true -> succ_strict_cell(self.ordered_scalar_cell(source, state_index, before, value, 1, 1))
+            _ -> return 0
+        }
+    }
+    machine succ_strict_cell(vcell: i32) {
+        transition vcell >= 0 {
+            true -> succ_strict_scan(vcell, self.state_first_parameter(state_index),
+                self.state_first_parameter(state_index) + self.state_parameter_count(state_index))
+            _ -> return 0
+        }
+    }
+    machine succ_strict_scan(vcell: i32, mid: i32, limit: i32) {
+        transition mid < limit {
+            true -> succ_strict_try(vcell, mid, limit)
+            _ -> return 0
+        }
+    }
+    machine succ_strict_try(vcell: i32, mid: i32, limit: i32) {
+        transition (mid != vcell) && (self.parameter_types[mid] == 64) &&
+            (self.preserve_entry_place(state_index, before, mid, 0) == 1) &&
+            (self.parameter_order(source, state_index, before, mid, 0, slot, 8, guard, truth, 1) == 1) &&
+            (self.parameter_order(source, state_index, before, vcell, 0, mid, 0, guard, truth, 1) == 1) {
+            true -> return 1
+            _ -> succ_strict_scan(vcell, mid + 1, limit)
+        }
     }
 }
 

@@ -51,12 +51,18 @@ machine OmegaScalarCompiler::guard_goal_depth(@mutable self, goal: OmegaGuardGoa
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
-    let active: i32 = (expression >= 0) && (expression == self.value_guard.condition) && (truth == self.value_guard.truth);
-    let stable: i32 = (expression >= 0) && (self.pure_value(expression) == 0);
-    let depth: i32 = self.guard_goal_depth(goal);
-    transition self.predicate_implies_in_scope(goal, expression, truth, expression, truth, depth, active, stable) {
+    transition self.guard_implies_direct(goal, expression, truth) {
         1 -> return 1
-        _ -> check_active(active, depth)
+        _ -> transitive()
+    }
+    machine transitive() {
+        let active: i32 = (expression >= 0) && (expression == self.value_guard.condition) && (truth == self.value_guard.truth);
+        let stable: i32 = (expression >= 0) && (self.pure_value(expression) == 0);
+        let depth: i32 = self.guard_goal_depth(goal);
+        transition self.predicate_implies_in_scope(goal, expression, truth, expression, truth, depth, active, stable) {
+            1 -> return 1
+            _ -> check_active(active, depth)
+        }
     }
     machine check_active(active: i32, depth: i32) {
         transition active {

@@ -51,6 +51,35 @@ machine omega_next_high(low: i32, high: i32) -> i32 {
     transition low == -1 { true -> return omega_next_limb(high) _ -> return high }
 }
 
+// Unsigned 32-bit borrow and wrap-around subtraction without signed i32 overflow.
+machine omega_u32_borrow(a: i32, b: i32) -> i32 {
+    return (a ^ -2147483648) < (b ^ -2147483648);
+}
+
+machine omega_u32_sub(a: i32, b: i32) -> i32 {
+    let al: i32 = a & 2147483647;
+    let bl: i32 = b & 2147483647;
+    let top: i32 = (a < 0) ^ (b < 0) ^ (al < bl);
+    transition al < bl {
+        true -> combine((al - bl + 2147483647) + 1, top)
+        _ -> combine(al - bl, top)
+    }
+    machine combine(low: i32, sign: i32) {
+        transition sign {
+            1 -> return low ^ -2147483648
+            _ -> return low
+        }
+    }
+}
+
+machine omega_word_sub_high(a_low: i32, a_high: i32, b_low: i32, b_high: i32) -> i32 {
+    let hi: i32 = omega_u32_sub(a_high, b_high);
+    transition omega_u32_borrow(a_low, b_low) {
+        1 -> return omega_previous_limb(hi)
+        _ -> return hi
+    }
+}
+
 machine omega_word_sub_lit_low(word: i32, lit: i32) -> i32 {
     transition lit == 0 {
         true -> return word
@@ -211,6 +240,34 @@ machine OmegaScalarCompiler::prove_word_ceiling(
              (self.prove_word_ceiling(source, state_index, before, row.left,
                 maximum, cap_high, guard, truth) == 1)) {
             true -> return 1
+            _ -> diff_wide_floor(row)
+        }
+    }
+    // For checked unsigned subtraction `left - right <= cap`, if `left <= U`
+    // with `U > cap`, then `right >= U - cap` proves `left - right <= cap`.
+    machine diff_wide_floor(row: OmegaBinaryExpressionSyntax) {
+        transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
+            true -> diff_wide_upper(row, self.expr_u64_upper(source, state_index, before, row.left, guard, truth, 8))
+            _ -> small()
+        }
+    }
+    machine diff_wide_upper(row: OmegaBinaryExpressionSyntax, upper: OmegaWordUpper) {
+        transition upper {
+            OmegaWordUpper::AtMost{low, high} -> diff_wide_need(row, low, high)
+            _ -> small()
+        }
+    }
+    machine diff_wide_need(row: OmegaBinaryExpressionSyntax, l_low: i32, l_high: i32) {
+        transition omega_word_at_most(l_low, l_high, maximum, cap_high) {
+            1 -> return 1
+            _ -> diff_wide_check(row,
+                omega_u32_sub(l_low, maximum),
+                omega_word_sub_high(l_low, l_high, maximum, cap_high))
+        }
+    }
+    machine diff_wide_check(row: OmegaBinaryExpressionSyntax, f_low: i32, f_high: i32) {
+        transition self.prove_word_floor(source, state_index, before, row.right, f_low, f_high, guard, truth) {
+            1 -> return 1
             _ -> small()
         }
     }
@@ -464,7 +521,8 @@ machine OmegaScalarCompiler::prove_word_floor(
     machine place() {
         let root: i32 = self.place_roots[expression];
         let offset: i32 = self.place_offsets[expression];
-        transition (self.guard_implies(OmegaGuardGoal::WordFloor(root, offset, minimum, floor_high), guard, truth) == 1) ||
+        transition ((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::WordFloor(root, offset, minimum, floor_high), guard, truth) == 1)) ||
             (self.statement_arm_goal(state_index, before, root, offset, self.place_fields[expression],
                 self.place_types[expression], OmegaGuardGoal::WordFloor(root, offset, minimum, floor_high)) == 1) {
             true -> return 1
@@ -1064,6 +1122,17 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
              ((self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, 0, guard, truth) == 1) &&
                 (self.signed_i64_binary_guard(state_index, before, 1, row.right, row.left, guard, truth) == 1))) {
             true -> return 1
+            _ -> add_opposite_sign(guard, truth)
+        }
+    }
+    // Opposite-sign operands cannot overflow any two's-complement signed carrier:
+    // if left >= 0 and right <= 0 (or vice versa), MIN <= left + right <= MAX.
+    machine add_opposite_sign(guard: i32, truth: i32) {
+        transition ((self.prove_signed_range(source, state_index, before, row.left, 1, 0, 0, 0, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0, guard, truth) == 1)) ||
+            ((self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, 0, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 1, 0, 0, 0, guard, truth) == 1)) {
+            true -> return 1
             _ -> both_small(guard, truth)
         }
     }
@@ -1103,6 +1172,18 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
         transition (self.signed_i32_literal_ok(row.left) == 1) && (self.signed_i32_literal_value(row.left) == 0) &&
             ((self.prove_signed_range(source, state_index, before, row.right, 1, omega_signed_safe_min(carrier), 0, 0, guard, truth) == 1) ||
              ((carrier == 65) && (self.signed_not_i64_min(source, state_index, before, row.right, guard, truth) == 1))) {
+            true -> return 1
+            _ -> sub_sign(guard, truth)
+        }
+    }
+    // In every two's-complement signed carrier, MIN = -MAX - 1:
+    // - left >= -1 and right >= 0 => MIN = -1 - MAX <= left - right <= MAX.
+    // - left <= -1 and right <= 0 => MIN <= left - right <= -1 - MIN = MAX.
+    machine sub_sign(guard: i32, truth: i32) {
+        transition ((self.prove_signed_range(source, state_index, before, row.left, 1, -1, 0, 0, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 1, 0, 0, 0, guard, truth) == 1)) ||
+            ((self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, -1, guard, truth) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0, guard, truth) == 1)) {
             true -> return 1
             _ -> both_small(guard, truth)
         }

@@ -1183,9 +1183,15 @@ machine OmegaScalarCompiler::statement_arm_stable_goal(
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
     transition (before >= 0) && (before < body.statement_count) {
-        true -> run(self.enclosing_match_edges[body.first_statement + before],
-            self.arm_query_state, self.arm_query_before)
+        true -> direct_first(body)
         _ -> return 0
+    }
+    machine direct_first(body: OmegaMachineStateSyntax) {
+        transition self.statement_arm_direct_stable_goal(state, before, goal) {
+            1 -> return 1
+            _ -> run(self.enclosing_match_edges[body.first_statement + before],
+                self.arm_query_state, self.arm_query_before)
+        }
     }
     machine run(edge: i32, prev_state: i32, prev_before: i32) {
         self.arm_query_state = state;
