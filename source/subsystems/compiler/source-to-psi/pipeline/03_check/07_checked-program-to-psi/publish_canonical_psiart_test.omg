@@ -3245,7 +3245,14 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
     bufs.workspace.boundaries.collect_requests = true;
     bufs.workspace.input.structural_type_count = 2;
-    bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec { id: 1, shape_tag: |type_wire|::TAG_SUM, .. };
+    bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |type_wire|::TAG_SUM,
+        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
     bufs.workspace.input.structural_types[1] = |canonical_publish|::PublishedStructuralTypeSpec { id: 2, .. };
     require_ok(locator > 0 && locator as u64 <= bufs.workspace.storage_types.ids.length);
     bufs.workspace.storage_types.ids[(locator - 1) as u64] = 1;
