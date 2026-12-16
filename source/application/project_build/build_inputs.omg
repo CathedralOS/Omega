@@ -9,9 +9,9 @@ use {omega_source}/source.omg as src;
 use {system}/filesystem.omg as fs;
 use {system}/stderr.omg as err;
 
-data Member [copy] {
+public data Member [copy] {
     case File;
-    case Absent;
+    case Absent(length: u64);
     case Unsupported;
 }
 
@@ -106,10 +106,10 @@ machine select_main(
             }
         },
         has_build -> Member::File,
-        _ -> Member::Absent
+        _ -> Member::Absent { length: 0 }
     };
     transition build {
-        Member::Absent -> original,
+        Member::Absent { .. } -> original,
         Member::Unsupported -> {
             |err|::ErrorConsole::write_line("omega: cannot capture hosted Build input `build.omg` as a regular file");
             Admission::Refused
@@ -229,10 +229,25 @@ public machine admits_import(
     blocks?
     terminates?
 {
+    blocks? import_member(inventory, path, start) in Member::File
+}
+
+// Report the first absent component in the original metadata walk.
+// A path outside an explicit inventory never reaches the filesystem.
+public machine import_member(
+    inventory: @|capture|::Inventory,
+    path: @[u8],
+    start: u64
+) -> Member
+    requires start <= path.length
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
     transition {
-        inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> false,
-        inventory.count > 0 && !contains (@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], @path[start..], 0) -> false,
-        _ -> blocks? lookup(path, start, start, start) in Member::File
+        inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> Member::Unsupported,
+        inventory.count > 0 && !contains (@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], @path[start..], 0) -> Member::Unsupported,
+        _ -> blocks? lookup(path, start, start, start)
     }
 
     machine contains(
@@ -274,18 +289,18 @@ machine lookup(
 {
     transition {
         pos < path.length && path[pos] != 47u8 -> blocks? lookup(path, start, component, pos + 1),
-        |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..pos]) -> Member::Absent,
+        |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..pos]) -> Member::Absent { length: pos - start },
         _ -> {
             transition blocks? |staged|::metadata(@path[..pos]) {
                 |fs|::MetadataResult::Error { kind } ->
                     match kind {
-                        |fs|::ErrorKind::NotFound -> Member::Absent,
+                        |fs|::ErrorKind::NotFound -> Member::Absent { length: pos - start },
                         _ -> Member::Unsupported
                     },
                 |fs|::MetadataResult::Ok { meta } -> {
                     transition {
                         pos < path.length && |fs|::metadata_is_dir(@meta) -> blocks? lookup(path, start, pos + 1, pos + 1),
-                        pos < path.length -> Member::Absent,
+                        pos < path.length -> Member::Absent { length: pos - start },
                         |fs|::metadata_is_file(@meta) -> Member::File,
                         _ -> Member::Unsupported
                     }

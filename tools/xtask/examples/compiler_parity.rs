@@ -532,6 +532,37 @@ fn main() {
         failures
     }
 
+    fn successor_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let follow = |entry: &str| {
+            format!(
+                r#"machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::InterpretedBuild {{ entry: "{entry}" }}; }}"#
+            )
+        };
+        let first = "generated/first.omg";
+        let last = "generated/last.omg";
+        fs::write(dir.join("build.omg"), follow(first)).unwrap();
+        let mut total = 0;
+        let mut failures = 0;
+        let mut check = |reason: &str| {
+            for (op, status) in [("--check", 1), ("build", 1), ("run", 200)] {
+                total += 1;
+                failures += compare_rejection(dir, compilers, &[op, "build.omg"], status, reason);
+            }
+        };
+        // Distinguish the first absent component from the requested entry.
+        check("captured entry is absent: generated");
+        fs::create_dir(dir.join("generated")).unwrap();
+        fs::write(dir.join(first), follow(last)).unwrap();
+        check("captured entry is absent: generated/last.omg");
+        fs::write(dir.join(last), follow(first)).unwrap();
+        check("Build successor repeats the same inputs for");
+        println!(
+            "{}/{total} successor diagnostics matched status, stdout and stderr",
+            total - failures
+        );
+        failures
+    }
+
     fn write_chain(dir: &Path, depth: usize, wrong: bool) {
         let mut source = String::new();
         let mut arg = "x".to_owned();
@@ -799,6 +830,9 @@ fn main() {
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);
+        let dir = root.0.join("successor");
+        fs::create_dir(&dir).unwrap();
+        failures += successor_diagnostics(&dir, &args);
         let dir = root.0.join("run-inputs");
         fs::create_dir(&dir).unwrap();
         failures += run_inputs(&dir, &args);
