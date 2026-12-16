@@ -4709,6 +4709,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm_origin,
                             )?
                         {
+                            let arm_value = self.lower_expression(arm.value)?;
+                            if inferred_result.is_none() {
+                                inferred_result = arm_value.result;
+                            }
                             let selector_guard = if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
                                 Expression {
