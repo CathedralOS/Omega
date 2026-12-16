@@ -36,7 +36,9 @@ fn main() {
         )
     }
 
-    fn activation_diagnostics(dir: &Path, compilers: &[PathBuf]) {
+    fn activation_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut total = 0;
+        let mut failures = 0;
         for (body, reason) in [
             ("", "Build returned no project role"),
             (
@@ -70,10 +72,18 @@ fn main() {
                     "{op}: {reference:?}"
                 );
                 let hosted = run(dir, &compilers[1], &args);
-                assert_eq!(hosted, reference, "{op} rejected {body:?}");
+                total += 1;
+                if hosted != reference {
+                    failures += 1;
+                    eprintln!("{op} {body:?} expected {reference:?}, got {hosted:?}");
+                }
             }
         }
-        println!("15 Build activation diagnostics matched status, stdout and stderr");
+        println!(
+            "{}/{total} Build activation diagnostics matched status, stdout and stderr",
+            total - failures
+        );
+        failures
     }
 
     fn write_chain(dir: &Path, depth: usize, wrong: bool) {
@@ -289,12 +299,12 @@ fn main() {
     assert_ne!(args[0], args[1]);
     let root = Scratch(env::temp_dir().join(format!("omega-parity-{}", std::process::id())));
     fs::create_dir(&root.0).unwrap();
+    let mut failures = 0;
     if !saved {
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
-        activation_diagnostics(&dir, &args);
+        failures += activation_diagnostics(&dir, &args);
     }
-    let mut failures = 0;
     for (index, cli) in args.iter().enumerate() {
         let dir = root.0.join(index.to_string());
         fs::create_dir(&dir).unwrap();
