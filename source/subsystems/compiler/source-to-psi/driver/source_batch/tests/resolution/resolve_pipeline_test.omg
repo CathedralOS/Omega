@@ -3258,6 +3258,21 @@ public machine test_recursive_calls_need_progress_across_machine_boundaries()
     refuse_cycle(direct, @mutable workspace);
 }
 
+public machine test_saved_ranks_need_the_original_decrease()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let saved: @[u8] = "machine fill(remaining: u64) terminates by remaining { transition remaining > 0 { true -> { let ordinal: u64 = remaining - 1; let next: u64 = ordinal; fill(next) }, false -> {} } }";
+    let same: @[u8] = "machine fill(remaining: u64) terminates by remaining { let next: u64 = remaining; fill(next) }";
+    let changed: @[u8] = "machine fill(remaining: u64) terminates by remaining { transition remaining > 0 { true -> { mutable next: u64 = remaining - 1; next = remaining; fill(next) }, false -> {} } }";
+    let wraps: @[u8] = "machine fill(remaining: u64) terminates by remaining { let next: u64 = remaining -% 1u64; fill(next) }";
+    require_ok(|envelope|::parse_through_check_text(saved, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refuse_cycle(same, @mutable workspace);
+    refuse_cycle(changed, @mutable workspace);
+    refuse_cycle(wraps, @mutable workspace);
+}
+
 public machine test_preserving_calls_need_a_decrease_on_every_return_path()
     satisfies ResolvePipelineTests::run
     crashes? Trap
