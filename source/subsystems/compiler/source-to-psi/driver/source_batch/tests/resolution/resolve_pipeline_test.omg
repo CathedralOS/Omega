@@ -2560,6 +2560,38 @@ public machine test_application_publishes_a_fixed_array_read_before_a_match()
     require_ok(|envelope|::parse_through_check_text(bad_index, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
+public machine test_application_publishes_checked_block_results()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let unit: @[u8] = "machine main() { let flag: bool = true; transition flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } } }";
+    let result: @[u8] = "machine choose(flag: bool) -> u64 { transition flag { true -> { let a: u64 = 42; a }, false -> { let b: u64 = 13; b } } } machine main() crashes? Trap { transition choose(true) == 42 && choose(false) == 13 { true -> {}, false -> { crash Trap; } } }";
+    check(unit, 1, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(result, 2, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let overflow: @[u8] = "machine choose(flag: bool, x: u64) -> u64 { transition flag { true -> { let a: u64 = x + 1; a }, false -> x } } machine main() { let result: u64 = choose(true, 1); }";
+    require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+
+    machine check(
+        source: @[u8],
+        machines: u64,
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        let output: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(output.ok && output.written > 0 && output.written <= bytes.length);
+        require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..output.written]) == machines);
+    }
+}
+
 public machine test_application_publishes_scalar_match_joins()
     satisfies ResolvePipelineTests::run
     crashes? Trap
