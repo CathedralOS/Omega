@@ -361,6 +361,11 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             };
             check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
             check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            check(!|supply|::requires_providers(@buffers.host));
+            buffers.host.roots.provider_count = 1;
+            check(|supply|::requires_providers(@buffers.host));
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.roots.provider_count = 0;
             let declared: |planner|::ManifestTextSpan = plan.resolved_dependencies[0].normalized_locator;
             let explicit: |planner|::ManifestTextSpan = plan.resolved_dependencies[0].alias;
             plan.resolved_dependencies[0].alias = declared;

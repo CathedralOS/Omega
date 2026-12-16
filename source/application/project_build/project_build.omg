@@ -1,4 +1,5 @@
 use {omega_package_manager}/driver/staged_entry.omg as paths;
+use {build_entry}/host/successor_supply.omg as supply;
 use project_build/bundled_input.omg as bundled;
 use project_build/child_input.omg as acquisition;
 use project_build/path_input.omg as local_child;
@@ -1516,6 +1517,25 @@ machine child_reason(
     }
 }
 
+data ChildStep<'stage> [copy] {
+    case Refused(reason: @'stage[u8]);
+    case Supplied(result: |initial|::Invocation);
+}
+
+machine closed_supply(
+    host: @|requests|::Host,
+    library: @|bundled|::Workspace,
+    child: @ChildWorkspace
+) -> bool {
+    transition library.library {
+        |toolchain|::Snapshot::Verified { count, used, identity } -> {
+            library.opened && count <= library.audit.records.length && used <= library.bytes.length && !|supply|::requires_providers(host) && |frontend|::build_is_closed(@child.publication)
+                && |supply|::matches_closed_bundles(@child.plan, host, @child.candidates, identity, @library.bytes[..used], @library.audit.records[..count])
+        },
+        _ -> false
+    }
+}
+
 // Derive the plan from the stage that actually returned, which need not
 // be the first entry selected on the command line. Its parse and text
 // still belong to the parent. No bytes are reopened during the join.
@@ -1528,7 +1548,7 @@ machine plan_children<'stage>(
     host: @|requests|::Host,
     library: @|bundled|::Workspace,
     child: @mutable ChildWorkspace
-) -> @'stage[u8]
+) -> ChildStep<'stage>
     terminates?
     crashes? Trap
 {
@@ -1544,9 +1564,11 @@ machine plan_children<'stage>(
         _ -> false
     };
     transition {
-        !next -> child_reason(|children|::check(host, @mutable child.candidates)),
+        !next -> ChildStep::Refused {
+                reason: child_reason(|children|::check(host, @mutable child.candidates))
+            },
         size == 0 || size > used || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
-            "invalid retained Build entry",
+            ChildStep::Refused { reason: "invalid retained Build entry" },
         _ -> {
             let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], parsed);
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -1564,15 +1586,17 @@ machine plan_children<'stage>(
                 @mutable child.plan
             );
             transition planned {
-                |joined|::Result::InvalidReturn -> "successor Build does not belong to the completed receiver",
-                |joined|::Result::Children { reason } -> child_reason(reason),
-                |joined|::Result::InvalidPlan { status } -> |planner|::plan_status_message(status),
+                |joined|::Result::InvalidReturn -> ChildStep::Refused {
+                        reason: "successor Build does not belong to the completed receiver"
+                    },
+                |joined|::Result::Children { reason } -> ChildStep::Refused { reason: child_reason(reason) },
+                |joined|::Result::InvalidPlan { status } -> ChildStep::Refused { reason: |planner|::plan_status_message(status) },
                 |joined|::Result::Ready { .. } -> {
                     let entry: |planner|::ManifestTextSpan = child.plan.entry_path;
                     let limit: u64 = child.plan.normalized_pool_len;
                     transition {
                         entry.length == 0 || limit > child.plan.normalized_pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
-                            "invalid planned successor path",
+                            ChildStep::Refused { reason: "invalid planned successor path" },
                         _ -> {
                             let selection: |successor|::Selection = |build_sources|::captured_entry(
                                 @child.plan.normalized_pool[entry.offset..entry.offset + entry.length],
@@ -1598,16 +1622,32 @@ machine plan_children<'stage>(
                                                     @mutable child.inputs,
                                                     @mutable child.frontend_workspace
                                                 ) {
-                                                Libraries::Invalid -> "invalid successor Build package import",
-                                                Libraries::Missing -> "successor Build import has no matching dependency alias",
-                                                Libraries::MissingFile -> "successor Build import is absent from the captured dependency",
-                                                Libraries::NeedsLocal -> "successor Build requires a checked local dependency library",
-                                                Libraries::Capacity -> "successor Build imports exceed hosted storage",
-                                                Libraries::InvalidEntry -> "invalid successor Build entry or prelude",
-                                                Libraries::InvalidMember -> "cannot prepare the supplied Build module or its imports",
-                                                Libraries::Resolution -> "cannot resolve successor Build with supplied packages",
-                                                Libraries::Typing -> "cannot type successor Build with supplied packages",
-                                                Libraries::Selected -> "successor Build requires checked package libraries and providers",
+                                                Libraries::Invalid -> ChildStep::Refused { reason: "invalid successor Build package import" },
+                                                Libraries::Missing -> ChildStep::Refused {
+                                                        reason: "successor Build import has no matching dependency alias"
+                                                    },
+                                                Libraries::MissingFile ->
+                                                    ChildStep::Refused {
+                                                        reason: "successor Build import is absent from the captured dependency"
+                                                    },
+                                                Libraries::NeedsLocal ->
+                                                    ChildStep::Refused {
+                                                        reason: "successor Build requires a checked local dependency library"
+                                                    },
+                                                Libraries::Capacity -> ChildStep::Refused { reason: "successor Build imports exceed hosted storage" },
+                                                Libraries::InvalidEntry -> ChildStep::Refused { reason: "invalid successor Build entry or prelude" },
+                                                Libraries::InvalidMember ->
+                                                    ChildStep::Refused {
+                                                        reason: "cannot prepare the supplied Build module or its imports"
+                                                    },
+                                                Libraries::Resolution -> ChildStep::Refused {
+                                                        reason: "cannot resolve successor Build with supplied packages"
+                                                    },
+                                                Libraries::Typing -> ChildStep::Refused { reason: "cannot type successor Build with supplied packages" },
+                                                Libraries::Selected ->
+                                                    ChildStep::Refused {
+                                                        reason: "successor Build requires checked package libraries and providers"
+                                                    },
                                                 Libraries::Checked { entry as selected } -> {
                                                     match prepare_selected(
                                                             selected,
@@ -1616,18 +1656,40 @@ machine plan_children<'stage>(
                                                             @mutable child.publication,
                                                             @mutable child.artifact[..]
                                                         ) {
-                                                        BuildCompilation::Refused { reason } -> build_input_error(reason, false),
-                                                        BuildCompilation::Published { .. } -> "successor Build requires checked package services and providers"
+                                                        BuildCompilation::Refused { reason } -> ChildStep::Refused { reason: build_input_error(reason, false) },
+                                                        BuildCompilation::Published { machine_id, written, fingerprint } -> {
+                                                            transition closed_supply(host, library, child) {
+                                                                false ->
+                                                                    ChildStep::Refused {
+                                                                        reason: "successor Build requires checked package services and providers"
+                                                                    },
+                                                                true ->
+                                                                    ChildStep::Supplied {
+                                                                        result: |activation|::start(
+                                                                            @child.artifact[..],
+                                                                            written,
+                                                                            fingerprint,
+                                                                            machine_id,
+                                                                            @child.publication,
+                                                                            true,
+                                                                            @child.cursor.inventory.arguments,
+                                                                            @mutable child.execution
+                                                                        )
+                                                                    }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             },
-                                        |batch|::BatchResult::PageCapacity -> "successor Build imports exceed hosted storage",
-                                        |batch|::BatchResult::Refused { .. } -> "cannot parse the captured successor Build",
-                                        _ -> "invalid successor Build source or local import"
+                                        |batch|::BatchResult::PageCapacity -> ChildStep::Refused { reason: "successor Build imports exceed hosted storage" },
+                                        |batch|::BatchResult::Refused { .. } -> ChildStep::Refused { reason: "cannot parse the captured successor Build" },
+                                        _ -> ChildStep::Refused { reason: "invalid successor Build source or local import" }
                                     }
                                 },
-                                |successor|::Selection::Missing -> "successor Build entry is absent from the captured package",
-                                _ -> "invalid captured successor Build entry"
+                                |successor|::Selection::Missing -> ChildStep::Refused {
+                                        reason: "successor Build entry is absent from the captured package"
+                                    },
+                                _ -> ChildStep::Refused { reason: "invalid captured successor Build entry" }
                             }
                         }
                     }
@@ -1971,6 +2033,11 @@ machine visit_children(
     }
 }
 
+public data Continuation [copy] {
+    case Reported;
+    case Supplied(result: |initial|::Invocation);
+}
+
 // The command keeps the parent receiver, source pages and argument
 // storage intact. A child starts with an empty inventory and arguments.
 public machine continue_build(
@@ -1984,7 +2051,7 @@ public machine continue_build(
     target: u8,
     root: @[u8],
     child: @mutable ChildWorkspace
-)
+) -> Continuation
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -1995,10 +2062,14 @@ public machine continue_build(
     let stage: |custody|::TextSpan = inputs.files[0].path;
     let used: u64 = inputs.prepared.byte_count;
     transition {
-        !needs_children(outcome) || |installed|::pending(@runtime.dependencies) == 0 ->
-            report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]),
-        inputs.child || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
-            source_error(command, "", path, "", ": ", "invalid retained Build entry"),
+        !needs_children(outcome) || |installed|::pending(@runtime.dependencies) == 0 -> {
+            report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]);
+            Continuation::Reported
+        },
+        inputs.child || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start -> {
+            source_error(command, "", path, "", ": ", "invalid retained Build entry");
+            Continuation::Reported
+        },
         _ -> {
             let manifest: @[u8] = @inputs.pool[stage.start..stage.start + stage.len];
             // Build and run hold the canonical directory of the explicit
@@ -2022,17 +2093,37 @@ public machine continue_build(
             child.cursor.selected = |requests|::Source::Unknown;
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
             let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child, 0);
-            match complete {
-                false -> {},
+            let next: Continuation = match complete {
+                false -> Continuation::Reported,
                 true -> {
-                    let reason: @[u8] = plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, children, child);
-                    source_error(command, "", path, "", ": ", reason);
+                    transition plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, children, child) {
+                        ChildStep::Refused { reason } -> {
+                            source_error(command, "", path, "", ": ", reason);
+                            Continuation::Reported
+                        },
+                        ChildStep::Supplied { result } -> {
+                            transition command in SourceCommand::Run {
+                                true -> {
+                                    report_build_input_error(
+                                        command,
+                                        path,
+                                        BuildInputResult::Activation { result: result },
+                                        @child.inputs,
+                                        @child.execution.product_text[..]
+                                    );
+                                    Continuation::Reported
+                                },
+                                false -> Continuation::Supplied { result: result }
+                            }
+                        }
+                    }
                 }
             };
             runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
             |installed|::clear(@mutable child.execution.dependencies);
             child.cursor.selected = |requests|::Source::Unknown;
             |children|::reset(@mutable child.candidates);
+            next
         }
     }
 }
@@ -2133,7 +2224,7 @@ machine select_closed_product(
         span.len == 0 || span.start > used || span.len > used - span.start -> false,
         _ -> {
             mutable selected: |planner|::BuildPlanRequest = request;
-            selected.is_successor = inputs.successor_name.len != 0;
+            selected.is_successor = request.is_successor || inputs.successor_name.len != 0;
             let entries: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], parsed);
             |subject|::select(subject, entries, result, text, @inputs.pool[span.start..span.start + span.len], selected, target)
         }
@@ -2232,10 +2323,11 @@ public machine plan_target(
                     let command: SourceCommand = SourceCommand::Build { verbose: false };
                     // The requested successor belongs to the manifest directory.
                     // Select the call here so each path has one borrow origin.
-                    match outcome in BuildInputResult::SuccessorRefused {
+                    let next: Continuation = match outcome in BuildInputResult::SuccessorRefused {
                         true -> {
                             |children|::reset(@mutable project.child.candidates);
                             report_build_input_error(command, manifest_path, outcome, @project.build_inputs, @project.execution.product_text[..]);
+                            Continuation::Reported
                         },
                         false ->
                             blocks? continue_build(
@@ -2251,7 +2343,36 @@ public machine plan_target(
                                 @mutable project.child
                             )
                     };
-                    false
+                    transition next {
+                        Continuation::Reported -> false,
+                        Continuation::Supplied { result } -> {
+                            mutable final_request: |planner|::BuildPlanRequest = plan_request;
+                            final_request.is_successor = true;
+                            let accepted: bool = !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && (project.product.absent || (plan_request.check_only
+                                && project.product.path_len != 0)) && select_closed_product(
+                                result,
+                                @project.child.execution.product_text[..],
+                                @project.child.inputs,
+                                @project.child.frontend_workspace.parsed,
+                                final_request,
+                                directory.target,
+                                @mutable project.product
+                            );
+                            transition accepted {
+                                true -> project.product.absent || blocks? check_named_product(project, request.verbose, inventory),
+                                false -> {
+                                    report_build_input_error(
+                                        SourceCommand::Build { verbose: request.verbose },
+                                        display_path,
+                                        BuildInputResult::Activation { result: result },
+                                        @project.child.inputs,
+                                        @project.child.execution.product_text[..]
+                                    );
+                                    false
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },

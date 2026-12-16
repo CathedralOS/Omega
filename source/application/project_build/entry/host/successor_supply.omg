@@ -12,6 +12,14 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {pm_bundled_build_store}/member.omg;
 use {wire}/record_views.omg as views;
 
+// Providers do not affect the identity of the supplied pages. They do
+// require a separate join before the successor may execute.
+public machine requires_providers(
+    host: @|requests|::Host
+) -> bool {
+    host.roots.provider_count != 0
+}
+
 public machine matches_closed_bundles(
     plan: @|planner|::ValidatedBuildPlan,
     host: @|requests|::Host,
