@@ -1638,6 +1638,7 @@ machine emit_place(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
+    block: u64,
     local_start: u64,
     local_count: u64,
     state: MachineBlockState,
@@ -1833,7 +1834,7 @@ machine emit_place(
             }
         },
         inst.op == |lowered_ir|::OP_INDEX_WRITE -> emit_array_access(typed, verdict, program, slot, state, workspace),
-        a == 0 || a > program.locals.length || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
+        a == 0 || a > program.locals.length || a >(program.local_count as u64) || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
         _ -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[a - 1];
             transition {
@@ -1891,7 +1892,11 @@ machine emit_place(
                             let home: |projection|::Place = workspace.local_places[a - 1];
                             transition {
                                 next.error_code != 0 -> next,
-                                !fresh || program.insts[source].type_id != local.type_id || place.id == 0 -> invalid,
+                                !fresh || program.insts[source].type_id != local.type_id -> invalid,
+                                // A view keeps either a parameter's published place or the
+                                // deferred scalar source of a local borrow through the alias.
+                                place.id == 0 && (place.scalar_source == 0 || b <= block || inst.imm_u64 != 0) -> invalid,
+                                home.scalar_source != 0 -> invalid,
                                 home.id == 0 -> {
                                     workspace.local_places[a - 1] = place;
                                     next
@@ -1907,9 +1912,15 @@ machine emit_place(
                         }
                     }
                 },
-                (inst.op == |lowered_ir|::OP_PARAM || inst.op == |lowered_ir|::OP_LOAD_LOCAL) && workspace.local_places[a - 1].id != 0 -> {
-                    workspace.value_places[slot] = workspace.local_places[a - 1];
-                    state
+                inst.op == |lowered_ir|::OP_PARAM || inst.op == |lowered_ir|::OP_LOAD_LOCAL -> {
+                    let place: |projection|::Place = workspace.local_places[a - 1];
+                    transition place.id != 0 || (place.scalar_source != 0 && !local.is_param && b == 0 && inst.imm_u64 == 0) {
+                        false -> invalid,
+                        true -> {
+                            workspace.value_places[slot] = place;
+                            state
+                        }
+                    }
                 },
                 _ -> invalid
             }
@@ -3057,17 +3068,7 @@ machine translate_program(
                                     state.next_value_id,
                                     @mutable workspace.input
                                 ),
-                            false ->
-                                |scalar_views|::retain(
-                                    typed,
-                                    program,
-                                    inst_slot,
-                                    inst_base,
-                                    local_start,
-                                    local_count,
-                                    @mutable workspace.value_places[..],
-                                    @mutable workspace.local_places[..]
-                                )
+                            false -> |scalar_views|::retain(typed, program, inst_slot, inst_base, local_start, local_count, @mutable workspace.value_places[..])
                         };
                         transition accepted {
                             false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
@@ -3087,7 +3088,18 @@ machine translate_program(
                     opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (verdict.payload_case[inst_slot] as u64) != instruction.imm_u64 ->
                         block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                     establishes_storage(opcode) || opcode == |lowered_ir|::OP_COLLECTION_LENGTH || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || (opcode == |lowered_ir|::OP_CAST && instruction.imm_u64 != 0) || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || opcode == |lowered_ir|::OP_INDEX_WRITE || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
-                        let next: MachineBlockState = emit_place(resolved, typed, verdict, program, inst_slot, local_start, local_count, state, workspace);
+                        let next: MachineBlockState = emit_place(
+                            resolved,
+                            typed,
+                            verdict,
+                            program,
+                            inst_slot,
+                            inst_base,
+                            local_start,
+                            local_count,
+                            state,
+                            workspace
+                        );
                         transition next.error_code == CANONICAL_PUB_OK {
                             true ->
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),

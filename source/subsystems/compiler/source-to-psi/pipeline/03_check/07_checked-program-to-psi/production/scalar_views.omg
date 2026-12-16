@@ -34,7 +34,7 @@ public machine handles(
     let op: u8 = inst.op;
     transition {
         op == |ir|::OP_DEREF -> integer(inst.type_id),
-        op == |ir|::OP_BORROW || op == |ir|::OP_CAST || op == |ir|::OP_STORE_LOCAL || op == |ir|::OP_LOAD_LOCAL -> shared(pool, inst.type_id) != 0,
+        op == |ir|::OP_BORROW || op == |ir|::OP_CAST -> shared(pool, inst.type_id) != 0,
         _ -> false
     }
 }
@@ -59,8 +59,7 @@ public machine retain(
     block: u64,
     first: u64,
     count: u64,
-    values: @mutable [|projection|::Place],
-    locals: @mutable [|projection|::Place]
+    values: @mutable [|projection|::Place]
 ) -> bool {
     transition {
         slot >= program.insts.length || slot >= values.length -> false,
@@ -71,22 +70,6 @@ public machine retain(
             let b: u64 = inst.arg_b as u64;
             transition {
                 target == 0 || inst.imm_u64 != 0 -> false,
-                inst.op == |ir|::OP_STORE_LOCAL || inst.op == |ir|::OP_LOAD_LOCAL -> {
-                    transition {
-                        a == 0 || a > locals.length || a > program.locals.length || !immutable(program, a, inst.type_id, first, count) -> false,
-                        program.locals[a - 1].is_param -> false,
-                        inst.op == |ir|::OP_LOAD_LOCAL -> {
-                            values[slot] = locals[a - 1];
-                            b == 0 && values[slot].scalar_source != 0
-                        },
-                        b == 0 || b > slot || b <= block || b > values.length || b > program.insts.length -> false,
-                        program.insts[b - 1].type_id != inst.type_id || values[b - 1].scalar_source == 0 || locals[a - 1].scalar_source != 0 -> false,
-                        _ -> {
-                            locals[a - 1] = values[b - 1];
-                            true
-                        }
-                    }
-                },
                 a == 0 || a > slot || a <= block || a > values.length || a > program.insts.length -> false,
                 inst.op == |ir|::OP_BORROW -> {
                     let base: |ir|::LoweredInst = program.insts[a - 1];
