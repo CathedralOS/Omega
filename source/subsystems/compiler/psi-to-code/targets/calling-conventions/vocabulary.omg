@@ -1239,7 +1239,7 @@ public machine encode_state_plan_identity(
             },
             2u8 -> |cb|::write_byte(out, pos, 3u8),
             3u8 -> |cb|::write_byte(out, pos, 4u8),
-            REGIME_ALPHA -> |cb|::write_byte(out, pos, 5u8),
+            4u8 -> |cb|::write_byte(out, pos, 5u8),
             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
@@ -1279,7 +1279,6 @@ public machine encode_state_plan_identity(
                 }
             },
             3u8 -> |cb|::write_byte(out, pos, 4u8),
-            REGIME_ALPHA -> |cb|::write_byte(out, pos, 5u8),
             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
