@@ -1,0 +1,350 @@
+// constraint_identity.rs::normalized_declared_domain_identity. A constraint
+// on a Product parameter belongs to the declaring file and its attachment.
+// Resolve the written alias in the parameter's file before reading either.
+use product/query_nominal.omg as nominal_type;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {psi_application_identity}/encoding.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {syntax_trees_text}/types/types.omg;
+
+machine name(
+    id: |ids|::Identifier,
+    generation: u32,
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable
+) -> u32 {
+    let span: |syntax|::SyntaxSpan = id.source_span.span;
+    transition {
+        id.kind != |ids|::IDENT_KIND_SOURCE_BACKED || id.source_gen != generation || id.source_span.source_id != file.source_id.index -> 0,
+        span.start >= span.end || span.end > source.length -> 0,
+        _ -> |symbols|::lookup_name_id(@product.names, @source[span.start..span.end])
+    }
+}
+
+machine module_scope(
+    aliases: @[|symbols|::FileAlias],
+    source: u64,
+    alias: u32,
+    found: u32,
+    index: u64
+) -> u32
+    requires index <= aliases.length
+    terminates by aliases.length - index
+{
+    transition {
+        alias == 0 -> 0,
+        index == aliases.length -> found,
+        aliases[index].name != alias || aliases[index].importer != source -> module_scope(aliases, source, alias, found, index + 1),
+        !aliases[index].same_instance || found != 0 || aliases[index].scope == 0 -> 0,
+        _ -> module_scope(aliases, source, alias, aliases[index].scope, index + 1)
+    }
+}
+
+machine attached(
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    carrier: u32,
+    leaf: u32,
+    found: bool,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let owner: u64 = (carrier as u64) -| 1;
+    transition {
+        leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS || product.symbol_kind[owner] != |symbols|::KIND_DATA ->
+            false,
+        remaining == 0 -> found,
+        remaining > product.domains.length -> false,
+        _ -> {
+            let row: |symbols|::MembershipDomain = product.domains[remaining - 1];
+            let slot: u64 = (row.symbol as u64) -| 1;
+            transition {
+                row.symbol == 0 || row.symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+                row.leaf_name != leaf || product.symbol_parent[slot] != scope || row.owner_scope != product.symbol_parent[owner] || row.owner_name != product.symbol_name[owner] ->
+                    attached(product, scope, carrier, leaf, found, remaining - 1),
+                found || row.generic || product.symbol_kind[slot] != |symbols|::KIND_DOMAIN || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION ->
+                    false,
+                product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 -> false,
+                _ -> attached(product, scope, carrier, leaf, true, remaining - 1)
+            }
+        }
+    }
+}
+
+// The overload key uses the Product namespace containing the declaration.
+// The descriptive type uses the nominal path including its filename.
+machine directories(
+    path: @[u8],
+    first: u64,
+    index: u64,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool
+    requires first <= index
+    requires index <= path.length
+    terminates by path.length - index
+{
+    transition {
+        !writer.ok -> false,
+        index == path.length -> first < index,
+        path[index] != 47 -> directories(path, first, index + 1, output, writer),
+        first == index -> false,
+        _ -> {
+            |encoding|::append(output, writer, "::");
+            |encoding|::append(output, writer, @path[first..index]);
+            directories(path, index + 1, index + 1, output, writer)
+        }
+    }
+}
+
+machine encode(
+    file: @|custody|::SourceFile,
+    path: @[u8],
+    owner: @[u8],
+    leaf: @[u8],
+    qualified: bool,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool {
+    transition {
+        path.length == 0 || owner.length == 0 || leaf.length == 0 -> false,
+        !qualified -> {
+            |encoding|::append(output, writer, "package:");
+            |encoding|::hex(output, writer, @file.package_identity.digest[..]);
+            |encoding|::append(output, writer, ":product");
+            let ok: bool = directories(path, 0, 0, output, writer);
+            |encoding|::append(output, writer, "::");
+            |encoding|::append(output, writer, owner);
+            |encoding|::append(output, writer, "::");
+            |encoding|::append(output, writer, leaf);
+            ok && writer.ok
+        },
+        _ -> {
+            mutable local: [u8; 4096];
+            mutable label: |encoding|::Writer = |encoding|::start();
+            |encoding|::append(@mutable local[..], @mutable label, path);
+            |encoding|::append(@mutable local[..], @mutable label, "::");
+            |encoding|::append(@mutable local[..], @mutable label, owner);
+            |encoding|::append(@mutable local[..], @mutable label, "::");
+            |encoding|::append(@mutable local[..], @mutable label, leaf);
+            transition {
+                !label.ok || label.length > local.length -> false,
+                _ -> {
+                    mutable nominal: [u8; 8448];
+                    mutable item: |encoding|::Writer = |encoding|::start();
+                    |encoding|::nominal(@mutable nominal[..], @mutable item, @file.package_identity.digest, @local[..label.length]);
+                    transition {
+                        !item.ok || item.length > nominal.length -> false,
+                        _ -> {
+                            |encoding|::append(output, writer, "declared-domain(");
+                            |encoding|::atom(output, writer, "name", @nominal[..item.length]);
+                            |encoding|::append(output, writer, ")");
+                            writer.ok
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|types|::TypeReferenceTable,
+    generation: u32,
+    domain: |types|::DomainConstraint,
+    carrier: u32,
+    qualified: bool,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool {
+    let path: |syntax|::PageHandleSpan = domain.name.path;
+    let at: u64 = path.start.arena_index as u64;
+    let count: u64 = product.file_alias_count;
+    transition {
+        domain.arguments.count != 0 || path.count != 1 || path.start.generation != generation || at == 0 || at > table.used || at > table.names.length -> false,
+        carrier == 0 || (carrier as u64) > product.symbol_name.length || count > product.file_aliases.length -> false,
+        _ -> {
+            let alias: u32 = name(domain.name.qualifier, generation, file, source, product);
+            let leaf: u32 = name(table.names[at - 1], generation, file, source, product);
+            let scope: u32 = module_scope(@product.file_aliases[..count], file.source_id.index, alias, 0, 0);
+            let filename: u32 = |nominal_type|::filename(file, product, scope);
+            transition {
+                filename == 0 || !attached(product, scope, carrier, leaf, false, product.domain_count) -> false,
+                _ ->
+                    encode(
+                        file,
+                        |executed|::path(@product.names, filename),
+                        |executed|::path(@product.names, product.symbol_name[(carrier - 1) as u64]),
+                        |executed|::path(@product.names, leaf),
+                        qualified,
+                        output,
+                        writer
+                    )
+            }
+        }
+    }
+}
+
+// Match the reference normalizer's byte order and collapse duplicate
+// coordinates before framing them as constraint atoms.
+data Names {
+    bytes: [u8; 16384];
+    writer: |encoding|::Writer;
+    spans: [|records|::ByteSpan; 512];
+    count: u64;
+}
+
+machine compare(
+    a: @[u8],
+    b: @[u8],
+    i: u64
+) -> u8
+    requires i <= a.length
+    requires i <= b.length
+    terminates by a.length - i
+{
+    transition {
+        i == a.length && i == b.length -> 1,
+        i == a.length -> 0,
+        i == b.length -> 2,
+        a[i] < b[i] -> 0,
+        a[i] > b[i] -> 2,
+        _ -> compare(a, b, i + 1)
+    }
+}
+
+machine order(
+    bytes: @[u8],
+    a: |records|::ByteSpan,
+    b: |records|::ByteSpan
+) -> u8 {
+    transition {
+        a.start > bytes.length || a.len > bytes.length - a.start -> 3,
+        b.start > bytes.length || b.len > bytes.length - b.start -> 3,
+        _ -> compare(@bytes[a.start..a.start + a.len], @bytes[b.start..b.start + b.len], 0)
+    }
+}
+
+machine insert(
+    names: @mutable Names,
+    item: |records|::ByteSpan,
+    index: u64
+) -> bool
+    requires index <= 512
+    terminates by 512 - index
+{
+    transition {
+        index > names.count || index >= names.spans.length -> false,
+        index == names.count -> {
+            names.spans[index] = item;
+            names.count = index + 1;
+            true
+        },
+        _ -> {
+            let current: |records|::ByteSpan = names.spans[index];
+            transition order(@names.bytes[..], item, current) {
+                0 -> {
+                    names.spans[index] = item;
+                    insert(names, current, index + 1)
+                },
+                1 -> true,
+                2 -> insert(names, item, index + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine collect(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|types|::TypeReferenceTable,
+    generation: u32,
+    carrier: u32,
+    qualified: bool,
+    index: u64,
+    end: u64,
+    names: @mutable Names
+) -> bool
+    requires index <= end
+    terminates by end - index
+{
+    let start: u64 = names.writer.length;
+    transition {
+        index == end -> true,
+        index >= table.constraints.length -> false,
+        !select(file, source, product, table, generation, table.constraints[index], carrier, qualified, @mutable names.bytes[..], @mutable names.writer) ->
+            false,
+        _ -> {
+            let length: u64 = names.writer.length;
+            transition {
+                start >= length || length > names.bytes.length -> false,
+                !insert(names, |records|::ByteSpan { start: start, len: length - start }, 0) -> false,
+                _ -> collect(file, source, product, table, generation, carrier, qualified, index + 1, end, names)
+            }
+        }
+    }
+}
+
+machine write(
+    names: @Names,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    index: u64
+) -> bool
+    requires index <= 512
+    terminates by 512 - index
+{
+    transition {
+        !writer.ok -> false,
+        index == names.count -> index != 0,
+        index >= names.spans.length -> false,
+        _ -> {
+            let item: |records|::ByteSpan = names.spans[index];
+            transition {
+                item.start > names.bytes.length || item.len > names.bytes.length - item.start -> false,
+                _ -> {
+                    |encoding|::append(output, writer, ",declared-domain(");
+                    |encoding|::atom(output, writer, "name", @names.bytes[item.start..item.start + item.len]);
+                    |encoding|::append(output, writer, ")");
+                    write(names, output, writer, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine append(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|types|::TypeReferenceTable,
+    generation: u32,
+    carrier: u32,
+    qualified: bool,
+    span: |syntax|::PageHandleSpan,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool {
+    let base: u64 = (span.start.arena_index as u64) -| 1;
+    let end: u64 = base + (span.count as u64);
+    mutable names: Names;
+    names.count = 0;
+    names.writer = |encoding|::start();
+    transition {
+        generation == 0 || span.start.generation != generation || span.start.arena_index == 0 || span.count == 0 -> false,
+        end > table.constraint_count || end > table.constraints.length -> false,
+        !collect(file, source, product, table, generation, carrier, qualified, base, end, @mutable names) -> false,
+        _ -> write(@names, output, writer, 0)
+    }
+}

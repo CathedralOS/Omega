@@ -4,7 +4,7 @@
 use product/query_answers.omg as answers;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use product/query_identities.omg as identities;
-use product/query_nominal.omg as nominal_type;
+use product/query_applications.omg as applications;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
@@ -93,6 +93,7 @@ machine encode(
 // as well. A named lifetime needs its own verified owner and ordinal.
 machine parameter_type(
     file: @|custody|::SourceFile,
+    source: @[u8],
     parameter: |machines|::StateParameterNode,
     generation: u32,
     qualified: bool,
@@ -125,8 +126,9 @@ machine parameter_type(
                                 true -> |encoding|::append(output, writer, "ref-mut("),
                                 false -> |encoding|::append(output, writer, "ref(")
                             };
-                            let inner: |records|::ByteSpan = |nominal_type|::parameter(
+                            let inner: |records|::ByteSpan = |applications|::parameter(
                                 file,
+                                source,
                                 referee,
                                 generation,
                                 qualified,
@@ -148,7 +150,7 @@ machine parameter_type(
                         }
                     }
                 },
-                _ -> |nominal_type|::parameter(file, reference, generation, qualified, tables, product, typed, expected, output, writer)
+                _ -> |applications|::parameter(file, source, reference, generation, qualified, tables, product, typed, expected, output, writer)
             }
     }
 }
@@ -201,6 +203,7 @@ machine signature_parameters(
                     };
                     let name: |records|::ByteSpan = parameter_type(
                         file,
+                        source,
                         parameter,
                         span.start.generation,
                         false,
@@ -354,6 +357,7 @@ public machine prepare(
                                     };
                                     child.qualified_type = parameter_type(
                                         file,
+                                        source,
                                         parameter,
                                         first.generation,
                                         true,
