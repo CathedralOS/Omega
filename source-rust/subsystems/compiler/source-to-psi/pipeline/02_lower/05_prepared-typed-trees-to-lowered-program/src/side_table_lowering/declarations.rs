@@ -560,6 +560,10 @@ fn index_item_tree(
             let domain_name = domain_def.name.as_str(context.syntax).to_owned();
             context.bind_domain(symbol_id, domain_name, item_handle);
         }
+        Item::Const(const_def) => {
+            let const_name = const_def.name.as_str(context.syntax).to_owned();
+            context.bind_const_item(const_name, item_handle);
+        }
         Item::TypeAlias(alias) => {
             let expansion = alias.expansion;
             if expansion.is_valid()

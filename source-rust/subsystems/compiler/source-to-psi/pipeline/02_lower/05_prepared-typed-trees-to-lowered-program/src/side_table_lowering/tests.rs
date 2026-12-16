@@ -4066,3 +4066,108 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
         "public caller declaring `reaches none` must publish empty root_service_reach so Stage 06 refuses undeclared `Journal` calls"
     );
 }
+
+#[test]
+fn refuses_trailing_tail_value_after_crash_in_block_expression() {
+    fn build_block_with_crash(
+        include_trailing_tail: bool,
+    ) -> Result<terminal_check_tables::program::Elaboration, terminal_check_tables::Refusal> {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_ret = make_named_type(&mut syntax, "u64");
+
+        let crash_target = syntax
+            .statements
+            .insert_transition_target(TransitionTargetNode::Terminal);
+        let crash_stmt = syntax
+            .statements
+            .insert(StatementNode::Transition(TableTransition {
+                target: crash_target,
+                guard: TransitionGuardNode::Always,
+                exit: TransitionExit::Crash(SyntaxCrashCause::Trap),
+                ends_dispatch: true,
+                source_span: dummy_span(10, 20),
+                ..Default::default()
+            }));
+        let block_stmts = syntax.statements.insert_block_statements([crash_stmt]);
+        let tail = if include_trailing_tail {
+            syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)))
+        } else {
+            ExpressionHandle::invalid()
+        };
+        let block_expr = syntax.expressions.insert(ExpressionNode::Block(
+            syntax_trees::expression::TableBlockExpression {
+                statements: block_stmts,
+                tail,
+            },
+        ));
+        let ret_target = syntax
+            .statements
+            .insert_transition_target(TransitionTargetNode::Value(block_expr));
+        let ret_stmt = syntax
+            .statements
+            .insert(StatementNode::Transition(TableTransition {
+                target: ret_target,
+                guard: TransitionGuardNode::Always,
+                exit: TransitionExit::Ordinary,
+                ends_dispatch: true,
+                source_span: dummy_span(5, 30),
+                ..Default::default()
+            }));
+        let stmts = push_statements(&mut syntax, &[ret_stmt]);
+        let state = syntax.items.insert_state(&State {
+            name: make_ident("fail_block", 1),
+            return_type: u64_ret,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("fail_block", 1),
+            is_public: true,
+            states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let sym = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, sym);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u64_ret).unwrap(),
+            TypeId::U64,
+        );
+        typed.bind_expression_type(
+            dense_index.expression_slot(block_expr).unwrap(),
+            TypeId::U64,
+        );
+        if tail.is_valid() {
+            typed.bind_expression_type(dense_index.expression_slot(tail).unwrap(), TypeId::U64);
+        }
+        prepared.register_monomorphic_specialization(
+            sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+    }
+
+    assert!(
+        build_block_with_crash(false).is_ok(),
+        "block ending directly in `crash Trap;` without trailing value should lower cleanly"
+    );
+    assert!(
+        build_block_with_crash(true).is_err(),
+        "block with trailing tail value after `crash Trap;` must be refused fail-closed"
+    );
+}

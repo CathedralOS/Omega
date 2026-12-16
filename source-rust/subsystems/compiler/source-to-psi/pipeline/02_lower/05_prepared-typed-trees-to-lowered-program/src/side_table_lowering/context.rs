@@ -129,6 +129,10 @@ pub(crate) struct SideTableContext<'a> {
     state_machines: Vec<(MachineSource, Option<SpecId>, String, MachineId)>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
     domain_items: Vec<(u32, String, ItemHandle)>,
+    /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
+    const_items: Vec<(String, ItemHandle)>,
+    /// Active `Item::Data` symbols currently being materialized (cycle guard for proof-only recursive types).
+    materializing_data_symbols: Vec<u32>,
     /// Flat lookup from conformance method name to `MachineId` (fallback for method syntax).
     method_machines: Vec<(String, MachineId)>,
     /// Flat lookup from `(conformance_subject, method_name)` to `MachineId`.
@@ -184,6 +188,8 @@ impl<'a> SideTableContext<'a> {
             scalar_element_records: Vec::new(),
             state_machines: Vec::new(),
             domain_items: Vec::new(),
+            const_items: Vec::new(),
+            materializing_data_symbols: Vec::new(),
             method_machines: Vec::new(),
             qualified_method_machines: Vec::new(),
             type_to_callable_signature: Vec::new(),
@@ -564,14 +570,21 @@ impl<'a> SideTableContext<'a> {
         if callee_expression.is_valid()
             && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
                 self.syntax.expressions.expression(callee_expression)
-            && let Some(last_ident) = self
-                .syntax
-                .expressions
-                .identifier_path_members(*members)
-                .last()
-            && let Some(boundary_id) = self.boundary_for_name(last_ident.as_str(self.syntax))
         {
-            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+            let path = self.syntax.expressions.identifier_path_members(*members);
+            if path.len() >= 2 {
+                let prev = path[path.len() - 2].as_str(self.syntax);
+                let last = path[path.len() - 1].as_str(self.syntax);
+                let qualified = format!("{prev}::{last}");
+                if let Some(boundary_id) = self.boundary_for_name(&qualified) {
+                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
+                }
+            }
+            if let Some(last_ident) = path.last()
+                && let Some(boundary_id) = self.boundary_for_name(last_ident.as_str(self.syntax))
+            {
+                return Some(ResolvedSideTableCall::Boundary(boundary_id));
+            }
         }
         None
     }
@@ -630,6 +643,18 @@ impl<'a> SideTableContext<'a> {
 
     pub(crate) fn bind_domain(&mut self, symbol_id: u32, name: String, item_handle: ItemHandle) {
         self.domain_items.push((symbol_id, name, item_handle));
+    }
+
+    pub(crate) fn bind_const_item(&mut self, name: String, item_handle: ItemHandle) {
+        self.const_items.push((name, item_handle));
+    }
+
+    pub(crate) fn const_item_by_name(&self, name: &str) -> Option<ItemHandle> {
+        let short_target = name.rsplit("::").next().unwrap_or(name);
+        self.const_items.iter().find_map(|(entry_name, handle)| {
+            let short_entry = entry_name.rsplit("::").next().unwrap_or(entry_name);
+            (entry_name == name || short_entry == short_target).then_some(*handle)
+        })
     }
 
     pub(crate) fn domain_name_for_symbol(&self, symbol_id: u32) -> Option<&str> {
@@ -941,6 +966,17 @@ impl<'a> SideTableContext<'a> {
             {
                 return Some(state_machine_id);
             }
+            if let Some((qualifier, member)) = target_name.rsplit_once("::") {
+                if let Some(qualified_id) = self.machine_for_qualified_method(qualifier, member) {
+                    return Some(qualified_id);
+                }
+                if let Some(method_machine_id) = self.machine_for_method_name(member) {
+                    return Some(method_machine_id);
+                }
+                if let Some(named_machine_id) = self.machine_for_name(member) {
+                    return Some(named_machine_id);
+                }
+            }
             if let Some(method_machine_id) = self.machine_for_method_name(target_name) {
                 return Some(method_machine_id);
             }
@@ -953,12 +989,22 @@ impl<'a> SideTableContext<'a> {
                 self.syntax.expressions.expression(callee_expression)
         {
             let path = self.syntax.expressions.identifier_path_members(*members);
+            if path.len() >= 2 {
+                let qualifier = path[path.len() - 2].as_str(self.syntax);
+                let member = path[path.len() - 1].as_str(self.syntax);
+                if let Some(qualified_id) = self.machine_for_qualified_method(qualifier, member) {
+                    return Some(qualified_id);
+                }
+            }
             if let Some(last_ident) = path.last() {
                 let name = last_ident.as_str(self.syntax);
                 if let Some(state_machine_id) =
                     self.state_machine_for(current_source, active_spec, name)
                 {
                     return Some(state_machine_id);
+                }
+                if let Some(method_machine_id) = self.machine_for_method_name(name) {
+                    return Some(method_machine_id);
                 }
                 if let Some(named_machine_id) = self.machine_for_name(name) {
                     return Some(named_machine_id);
@@ -1090,13 +1136,35 @@ impl<'a> SideTableContext<'a> {
                 ))
             }
             TypeKind::Data => {
-                let record_id = self.record_for_symbol(row.data_first).ok_or_else(|| {
-                    refuse(
+                let record_id = if let Some(id) = self.record_for_symbol(row.data_first) {
+                    id
+                } else if let Some(item_handle) = self.item_for_symbol(row.data_first)
+                    && let Item::Data(definition) = self.syntax.items.item(item_handle)
+                    && definition.type_parameters.is_empty()
+                {
+                    if self.materializing_data_symbols.contains(&row.data_first) {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type(
+                                "recursive data declaration cannot be lowered to RecordType",
+                            ),
+                        ));
+                    }
+                    self.materializing_data_symbols.push(row.data_first);
+                    let result =
+                        self.materialize_data_record(machine_id, definition, &[], Some(type_id));
+                    self.materializing_data_symbols.pop();
+                    let id = result?;
+                    self.bind_symbol_record(row.data_first, id);
+                    id
+                } else {
+                    return Err(refuse(
                         machine_id,
                         Construct::Machine,
                         Unserved::Type("data declaration not lowered to RecordType"),
-                    )
-                })?;
+                    ));
+                };
                 Ok(Some(ValueType::Record(
                     record_id,
                     Qualification::NONE,
@@ -1104,15 +1172,30 @@ impl<'a> SideTableContext<'a> {
                 )))
             }
             TypeKind::GenericInstance => {
-                if let Some(existing_id) = self.record_for_type(type_id) {
-                    return Ok(Some(ValueType::record(existing_id)));
-                }
                 let owner_symbol = row.data_first;
-                let instance_args: Vec<u32> = self
+                let raw_instance_args: Vec<u32> = self
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third)
                     .to_vec();
+                let mut instance_args = Vec::with_capacity(raw_instance_args.len());
+                let mut substituted_any = false;
+                for raw_arg in raw_instance_args {
+                    if let Some(arg_type) = TypeId::new(raw_arg)
+                        && let Some(arg_row) = self.typed.type_pool.row(arg_type)
+                        && arg_row.kind == TypeKind::GenericParam
+                        && let Some(&concrete_raw) =
+                            spec_type_args.get(arg_row.data_second as usize)
+                    {
+                        instance_args.push(concrete_raw);
+                        substituted_any = true;
+                    } else {
+                        instance_args.push(raw_arg);
+                    }
+                }
+                if !substituted_any && let Some(existing_id) = self.record_for_type(type_id) {
+                    return Ok(Some(ValueType::record(existing_id)));
+                }
                 let Some(item_handle) = self.item_for_symbol(owner_symbol) else {
                     return Err(refuse(
                         machine_id,
@@ -1127,12 +1210,21 @@ impl<'a> SideTableContext<'a> {
                         Unserved::Type("generic instance owner is not Item::Data"),
                     ));
                 };
-                let record_id = self.materialize_data_record(
-                    machine_id,
-                    definition,
-                    &instance_args,
-                    Some(type_id),
-                )?;
+                if self.materializing_data_symbols.contains(&owner_symbol) {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type(
+                            "recursive generic data declaration cannot be lowered to RecordType",
+                        ),
+                    ));
+                }
+                let cache_key = (!substituted_any).then_some(type_id);
+                self.materializing_data_symbols.push(owner_symbol);
+                let result =
+                    self.materialize_data_record(machine_id, definition, &instance_args, cache_key);
+                self.materializing_data_symbols.pop();
+                let record_id = result?;
                 Ok(Some(ValueType::record(record_id)))
             }
             TypeKind::Str => {
@@ -1160,7 +1252,9 @@ impl<'a> SideTableContext<'a> {
                 Ok(Some(ValueType::record(record_id)))
             }
             TypeKind::Array => {
-                if let Some(existing_id) = self.record_for_type(type_id) {
+                if spec_type_args.is_empty()
+                    && let Some(existing_id) = self.record_for_type(type_id)
+                {
                     return Ok(Some(ValueType::record(existing_id)));
                 }
                 let element_type_id = TypeId::new(row.data_first).ok_or_else(|| {
@@ -1173,17 +1267,33 @@ impl<'a> SideTableContext<'a> {
                 let extent_value = match self.typed.type_pool.array_extent(type_id) {
                     FixedArrayExtent::Literal(length) => length,
                     FixedArrayExtent::ConstParameter { symbol_slot } => {
-                        match self.prepared.symbol_const_value(symbol_slot) {
-                            Some(PreparedConstValue::Uint(length)) => length,
-                            Some(PreparedConstValue::Int(length)) if length >= 0 => length as u64,
-                            _ => {
-                                return Err(refuse(
-                                    machine_id,
-                                    Construct::Machine,
-                                    Unserved::Type("unresolved const-parameter array extent"),
-                                ));
-                            }
-                        }
+                        let resolved_const = self
+                            .prepared
+                            .symbol_const_value(symbol_slot)
+                            .or_else(|| {
+                                self.prepared
+                                    .symbol_const_value(symbol_slot.saturating_add(1))
+                            })
+                            .and_then(|val| match val {
+                                PreparedConstValue::Uint(length) => Some(length),
+                                PreparedConstValue::Int(length) if length >= 0 => {
+                                    Some(length as u64)
+                                }
+                                _ => None,
+                            })
+                            .or_else(|| {
+                                spec_type_args.iter().find_map(|&raw_arg| {
+                                    let arg_ty = TypeId::new(raw_arg)?;
+                                    self.typed.type_pool.const_u64_value(arg_ty)
+                                })
+                            });
+                        resolved_const.ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("unresolved const-parameter array extent"),
+                            )
+                        })?
                     }
                     _ => {
                         return Err(refuse(
@@ -1243,7 +1353,9 @@ impl<'a> SideTableContext<'a> {
                     case_names: Vec::new(),
                     case_field_names: Vec::new(),
                 });
-                self.bind_type_record(type_id, record_id);
+                if spec_type_args.is_empty() {
+                    self.bind_type_record(type_id, record_id);
+                }
                 Ok(Some(ValueType::record(record_id)))
             }
             TypeKind::Slice => {
@@ -1518,7 +1630,7 @@ impl<'a> SideTableContext<'a> {
     }
 
     /// Materializes a `DataDefinition` (monomorphic or instantiated with `type_args`)
-    /// into `self.records` and `self.record_metadata`.
+    /// into `self.records` and `self.record_metadata` in topological order.
     pub(crate) fn materialize_data_record(
         &mut self,
         machine_id: MachineId,
@@ -1526,37 +1638,45 @@ impl<'a> SideTableContext<'a> {
         type_args: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
-        let record_name = definition.name.as_str(self.syntax).to_owned();
-        let placeholder = RecordType {
+        let base_name = definition.name.as_str(self.syntax);
+        let record_name = if type_args.is_empty() {
+            base_name.to_owned()
+        } else {
+            let formatted_args: Vec<String> = type_args
+                .iter()
+                .map(|&raw_arg| {
+                    if let Some(arg_ty) = TypeId::new(raw_arg)
+                        && let Some(const_val) = self.typed.type_pool.const_u64_value(arg_ty)
+                    {
+                        const_val.to_string()
+                    } else {
+                        format!("#{raw_arg}")
+                    }
+                })
+                .collect();
+            format!("{base_name}<{}>", formatted_args.join(", "))
+        };
+        let (shape, field_names, case_names, case_field_names) =
+            self.lower_data_shape(machine_id, definition, type_args)?;
+        let record_id = self.records.push(RecordType {
             multiplicity: source_multiplicity(definition.properties.multiplicity),
             cleanup: None,
             identity: record_name,
-            shape: StorageShape::Record(Vec::new()),
+            shape,
             requires: Vec::new(),
             authored_layout: None,
             has_erased_lifetimes: !definition.lifetime_parameters.is_empty(),
             erased: Vec::new(),
-        };
-        let record_id = self.records.push(placeholder);
+        });
         self.record_metadata.push(LoweredRecordMetadata {
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: Vec::new(),
+            field_names,
+            case_names,
+            case_field_names,
         });
         if let Some(type_id) = cache_type_id {
             self.bind_type_record(type_id, record_id);
         }
-        let (shape, field_names, case_names, case_field_names) =
-            self.lower_data_shape(machine_id, definition, type_args)?;
-        if let Some(record_row) = self.records.get_mut(record_id) {
-            record_row.shape = shape;
-        }
-        if let Some(metadata) = self.record_metadata.get_mut(record_id) {
-            metadata.field_names = field_names;
-            metadata.case_names = case_names;
-            metadata.case_field_names = case_field_names;
-        }
-        if cache_type_id.is_some() && !definition.requires_facts.is_empty() {
+        if !definition.requires_facts.is_empty() {
             let data_requires = super::contracts::lower_data_requires(
                 self, machine_id, record_id, definition, type_args,
             )?;

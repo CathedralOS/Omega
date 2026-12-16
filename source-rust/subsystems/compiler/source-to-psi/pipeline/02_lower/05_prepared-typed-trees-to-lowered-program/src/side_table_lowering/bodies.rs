@@ -124,8 +124,14 @@ pub(crate) fn lower_machine_bodies(
                 )
             })?
             .clone();
-        let (body, ranking) =
-            lower_single_machine(context, plan, &signature, &mut scratch, collected_calls)?;
+        let (body, ranking) = lower_single_machine(
+            context,
+            signatures,
+            plan,
+            &signature,
+            &mut scratch,
+            collected_calls,
+        )?;
         if let (Some(ranking_clause), Some(sig_mut)) =
             (ranking, signatures.get_mut(plan.machine_id))
         {
@@ -228,6 +234,7 @@ impl SlotScope {
 
 struct BodyLowerer<'a, 'ctx> {
     context: &'a mut SideTableContext<'ctx>,
+    signatures: &'a IdTable<MachineId, Signature>,
     source: MachineSource,
     machine_id: MachineId,
     active_spec: Option<SpecId>,
@@ -243,6 +250,7 @@ struct BodyLowerer<'a, 'ctx> {
 
 fn lower_single_machine(
     context: &mut SideTableContext<'_>,
+    signatures: &IdTable<MachineId, Signature>,
     plan: LoweredMachinePlan,
     signature: &Signature,
     scratch: &mut BodyLoweringScratch,
@@ -313,6 +321,7 @@ fn lower_single_machine(
 
     let mut lowerer = BodyLowerer {
         context,
+        signatures,
         source: plan.source,
         machine_id: plan.machine_id,
         active_spec: plan.spec_id,
@@ -436,6 +445,113 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
         self.context
             .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)
+    }
+
+    fn coerce_literal_expression(
+        &self,
+        handle: ExpressionHandle,
+        expr: &mut Expression,
+        target_ty: ValueType,
+    ) {
+        match (
+            self.context.syntax.expressions.expression(handle),
+            target_ty,
+        ) {
+            (ExpressionNode::Integer(literal), ValueType::Scalar(ScalarType::Integer(_), _)) => {
+                if let Some(coerced) = integer_value_from_literal(literal, target_ty) {
+                    expr.kind = ExpressionKind::Integer(coerced);
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::Float(spelling), ValueType::Scalar(ScalarType::IeeeFloat(fmt), _)) => {
+                if let Ok(parsed) = spelling
+                    .as_str(self.context.syntax)
+                    .trim_end_matches("f32")
+                    .trim_end_matches("f64")
+                    .replace('_', "")
+                    .parse::<f64>()
+                {
+                    let ieee = match fmt {
+                        IeeeFloatFormat::Binary32 => {
+                            IeeeFloatValue::Binary32((parsed as f32).to_bits())
+                        }
+                        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
+                    };
+                    expr.kind = ExpressionKind::Float(ieee);
+                    expr.result = Some(target_ty);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn adapt_call_argument(
+        &self,
+        arg_handle: ExpressionHandle,
+        mut arg_expr: Expression,
+        position: usize,
+        callee_sig_info: Option<&(Vec<ValueType>, Vec<(usize, language_core::ReferenceAccess)>)>,
+    ) -> Expression {
+        if let Some((params, borrowed)) = callee_sig_info {
+            if let Some(&expected_ty) = params.get(position)
+                && arg_expr.result != Some(expected_ty)
+            {
+                self.coerce_literal_expression(arg_handle, &mut arg_expr, expected_ty);
+            }
+            if let Some(access) = borrowed
+                .iter()
+                .find_map(|&(pos, acc)| (pos == position).then_some(acc))
+                && !matches!(
+                    arg_expr.kind,
+                    ExpressionKind::Borrow { .. }
+                        | ExpressionKind::CollectionView { .. }
+                        | ExpressionKind::CollectionSubslice { .. }
+                )
+            {
+                let arg_result = arg_expr.result;
+                let arg_source = arg_expr.source;
+                let home = match arg_result {
+                    Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
+                    _ => None,
+                };
+                return Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access,
+                        place: Box::new(arg_expr),
+                        home,
+                        window: None,
+                    },
+                    result: arg_result,
+                    source: arg_source,
+                };
+            }
+            return arg_expr;
+        }
+        // Fallback for dynamic `CallTarget::Selected` where the callee signature is not
+        // directly available in `signatures`/`boundaries`.
+        if let ExpressionKind::Slot(slot) = arg_expr.kind
+            && let Some(access) = self.scope.borrowed_access(slot)
+        {
+            let arg_result = arg_expr.result;
+            let arg_source = arg_expr.source;
+            let home = match arg_result {
+                Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
+                _ => None,
+            };
+            return Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access,
+                    place: Box::new(arg_expr),
+                    home,
+                    window: None,
+                },
+                result: arg_result,
+                source: arg_source,
+            };
+        }
+        arg_expr
     }
 
     fn lower_statement(
@@ -890,7 +1006,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 for subject_handle in subjects {
                     lowered_subjects.push(self.lower_expression(subject_handle)?);
                 }
-                for arm in &dispatch.arms {
+                let arm_count = dispatch.arms.len();
+                for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                    let is_last = arm_index + 1 == arm_count;
                     let arm_origin = SourceOrigin::of(arm.source_span);
                     let saved_name_len = self.scope.name_slots.len();
                     let saved_sym_len = self.scope.symbol_slots.len();
@@ -918,6 +1036,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.scope.symbol_slots.truncate(saved_sym_len);
                     let target = wrap_target_with_bindings(arm_bindings, raw_target, arm_origin);
                     let guard = match arm_cond {
+                        Some(cond_expr) if is_last => ArmGuard::Final(cond_expr),
                         Some(cond_expr) => ArmGuard::When(cond_expr),
                         None => ArmGuard::Always,
                     };
@@ -1328,9 +1447,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .expressions
                     .expression_handles(elements_span)
                     .to_vec();
+                let expected_scalar_type = match result_type {
+                    Some(ValueType::Record(record_id, _, _)) => self
+                        .context
+                        .records
+                        .get(record_id)
+                        .and_then(|record| match record.shape {
+                            StorageShape::FixedArray { element, .. } => {
+                                self.context.records.get(element)
+                            }
+                            _ => None,
+                        })
+                        .and_then(|elem_rec| match elem_rec.shape {
+                            StorageShape::PrimitiveScalar {
+                                scalar_type,
+                                qualification,
+                            } => Some(ValueType::Scalar(scalar_type, qualification)),
+                            _ => None,
+                        }),
+                    _ => None,
+                };
                 let mut elements = Vec::with_capacity(element_handles.len());
                 for element_handle in element_handles {
-                    elements.push(self.lower_expression(element_handle)?);
+                    let mut elem = self.lower_expression(element_handle)?;
+                    if let Some(target_ty) = expected_scalar_type
+                        && elem.result != Some(target_ty)
+                    {
+                        self.coerce_literal_expression(element_handle, &mut elem, target_ty);
+                    }
+                    elements.push(elem);
                 }
                 Ok(Expression {
                     call_context: None,
@@ -1589,6 +1734,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.lookup_const_generic_param(ident_name, result_type, source)
                     {
                         return Ok(const_expr);
+                    }
+                    // 3c. Named `Item::Const` fallback when Stage 02/04 didn't attach symbol_const_value.
+                    if let Some(const_handle) = self.context.const_item_by_name(ident_name)
+                        && let syntax_trees::item::Item::Const(const_def) =
+                            self.context.syntax.items.item(const_handle)
+                    {
+                        return self.lower_expression(const_def.value());
                     }
                 }
                 if let Some(ValueType::Record(record_id, _, _)) = result_type
@@ -2206,9 +2358,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     span: call_span,
                 });
 
+                let callee_sig_info: Option<(
+                    Vec<ValueType>,
+                    Vec<(usize, language_core::ReferenceAccess)>,
+                )> = match &callee {
+                    CallTarget::Machine(target_id) => self.signatures.get(*target_id).map(|sig| {
+                        (
+                            sig.parameters.clone(),
+                            sig.borrowed
+                                .iter()
+                                .map(|item| (item.position, item.access))
+                                .collect(),
+                        )
+                    }),
+                    CallTarget::Boundary { boundary, .. } => {
+                        self.context.boundaries.row(*boundary).map(|row| {
+                            (
+                                row.signature.parameters.clone(),
+                                row.signature
+                                    .borrowed
+                                    .iter()
+                                    .map(|item| (item.position, item.access))
+                                    .collect(),
+                            )
+                        })
+                    }
+                    CallTarget::Selected { .. } => None,
+                };
+
                 let mut arguments = Vec::new();
                 if call.receiver.is_valid() && !call.target_is_static {
-                    arguments.push(self.lower_expression(call.receiver)?);
+                    let recv_expr = self.lower_expression(call.receiver)?;
+                    let adapted = self.adapt_call_argument(
+                        call.receiver,
+                        recv_expr,
+                        0,
+                        callee_sig_info.as_ref(),
+                    );
+                    arguments.push(adapted);
                 }
                 let arg_handles: Vec<ExpressionHandle> = self
                     .context
@@ -2217,34 +2404,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .expression_handles(call.arguments)
                     .to_vec();
                 for arg_handle in arg_handles {
+                    let arg_pos = arguments.len();
                     let arg_expr = self.lower_expression(arg_handle)?;
-                    // Forwarding a borrowed formal directly (e.g. `selector(a, b, observation)`
-                    // or `observe(tallies, 0)`) must present an explicit `ExpressionKind::Borrow`
-                    // so `lower/calls.rs` emits the matching `StructuralArgument` loan.
-                    let arg_expr = if let ExpressionKind::Slot(slot) = arg_expr.kind
-                        && let Some(access) = self.scope.borrowed_access(slot)
-                    {
-                        let arg_result = arg_expr.result;
-                        let arg_source = arg_expr.source;
-                        let home = match arg_result {
-                            Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
-                            _ => None,
-                        };
-                        Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Borrow {
-                                access,
-                                place: Box::new(arg_expr),
-                                home,
-                                window: None,
-                            },
-                            result: arg_result,
-                            source: arg_source,
-                        }
-                    } else {
-                        arg_expr
-                    };
-                    arguments.push(arg_expr);
+                    let adapted = self.adapt_call_argument(
+                        arg_handle,
+                        arg_expr,
+                        arg_pos,
+                        callee_sig_info.as_ref(),
+                    );
+                    arguments.push(adapted);
                 }
                 let call_context = Some(terminal_psi::CallAcknowledgement {
                     origin: terminal_psi::CallOrigin::Authored,
@@ -2559,10 +2727,41 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .block_statements(block.statements)
                     .to_vec();
                 let mut block_statements = Vec::with_capacity(block_stmt_handles.len());
+                let mut diverged = false;
                 for stmt_handle in block_stmt_handles {
+                    if diverged {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Statement(
+                                "unreachable trailing statement after diverging crash or transition in block",
+                            ),
+                        ));
+                    }
+                    let before_len = block_statements.len();
                     self.lower_statement(stmt_handle, false, &mut block_statements)?;
+                    if block_statements[before_len..].iter().any(|stmt| {
+                        matches!(
+                            stmt,
+                            Statement::Arm {
+                                guard: ArmGuard::Always,
+                                ..
+                            }
+                        )
+                    }) {
+                        diverged = true;
+                    }
                 }
                 let value = if block.tail.is_valid() {
+                    if diverged {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Statement(
+                                "unreachable trailing value after diverging crash or transition in block",
+                            ),
+                        ));
+                    }
                     Some(Box::new(self.lower_expression(block.tail)?))
                 } else {
                     None
@@ -2843,59 +3042,116 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     }
                     Some(MatchPattern::Destructure(destructure)) => {
-                        let Some(record_id) = sum_record_id else {
+                        if let Some(record_id) = sum_record_id {
+                            let case_index =
+                                self.resolve_case_index(record_id, destructure.head)?;
+                            let saved_name_len = self.scope.name_slots.len();
+                            let saved_sym_len = self.scope.symbol_slots.len();
+                            let (field_bindings, field_cond) = self.lower_destructure_fields(
+                                record_id,
+                                case_index,
+                                &subject_expr,
+                                destructure,
+                                arm_origin,
+                                true,
+                            )?;
+                            let cond_after_pat = self.combine_optional_guards(
+                                field_cond,
+                                destructure.guard,
+                                arm_origin,
+                            )?;
+                            let final_cond = self.combine_optional_guards(
+                                cond_after_pat,
+                                arm.guard,
+                                arm_origin,
+                            )?;
+                            let raw_arm_value = self.lower_expression(arm.value)?;
+                            self.scope.name_slots.truncate(saved_name_len);
+                            self.scope.symbol_slots.truncate(saved_sym_len);
+                            let arm_value = if field_bindings.is_empty() {
+                                raw_arm_value
+                            } else {
+                                let val_result = raw_arm_value.result;
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Block {
+                                        statements: field_bindings,
+                                        value: Some(Box::new(raw_arm_value)),
+                                    },
+                                    result: val_result,
+                                    source: arm_origin,
+                                }
+                            };
+                            if inferred_result.is_none() {
+                                inferred_result = arm_value.result;
+                            }
+                            arms.push((
+                                Selector::Case(CaseSelector {
+                                    case: case_index,
+                                    condition: final_cond.map(Box::new),
+                                }),
+                                arm_value,
+                            ));
+                        } else if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result
+                            && self
+                                .context
+                                .records
+                                .get(record_id)
+                                .is_some_and(|rec| matches!(rec.shape, StorageShape::Record(_)))
+                        {
+                            let saved_name_len = self.scope.name_slots.len();
+                            let saved_sym_len = self.scope.symbol_slots.len();
+                            let (field_bindings, field_cond) = self.lower_destructure_fields(
+                                record_id,
+                                0,
+                                &subject_expr,
+                                destructure,
+                                arm_origin,
+                                false,
+                            )?;
+                            let cond_after_pat = self.combine_optional_guards(
+                                field_cond,
+                                destructure.guard,
+                                arm_origin,
+                            )?;
+                            let final_cond = self.combine_optional_guards(
+                                cond_after_pat,
+                                arm.guard,
+                                arm_origin,
+                            )?;
+                            let raw_arm_value = self.lower_expression(arm.value)?;
+                            self.scope.name_slots.truncate(saved_name_len);
+                            self.scope.symbol_slots.truncate(saved_sym_len);
+                            let arm_value = if field_bindings.is_empty() {
+                                raw_arm_value
+                            } else {
+                                let val_result = raw_arm_value.result;
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Block {
+                                        statements: field_bindings,
+                                        value: Some(Box::new(raw_arm_value)),
+                                    },
+                                    result: val_result,
+                                    source: arm_origin,
+                                }
+                            };
+                            if inferred_result.is_none() {
+                                inferred_result = arm_value.result;
+                            }
+                            if let Some(cond) = final_cond {
+                                arms.push((Selector::Guard(cond), arm_value));
+                            } else if default.is_none() {
+                                default = Some(Box::new(arm_value));
+                            }
+                        } else {
                             self.saved_subjects.truncate(saved_subjects_checkpoint);
                             return Err(refuse(
                                 self.machine_id,
                                 Construct::Machine,
                                 Unserved::Expression("destructure match arm on non-sum subject"),
                             ));
-                        };
-                        let case_index = self.resolve_case_index(record_id, destructure.head)?;
-                        let saved_name_len = self.scope.name_slots.len();
-                        let saved_sym_len = self.scope.symbol_slots.len();
-                        let (field_bindings, field_cond) = self.lower_destructure_fields(
-                            record_id,
-                            case_index,
-                            &subject_expr,
-                            destructure,
-                            arm_origin,
-                            true,
-                        )?;
-                        let cond_after_pat = self.combine_optional_guards(
-                            field_cond,
-                            destructure.guard,
-                            arm_origin,
-                        )?;
-                        let final_cond =
-                            self.combine_optional_guards(cond_after_pat, arm.guard, arm_origin)?;
-                        let raw_arm_value = self.lower_expression(arm.value)?;
-                        self.scope.name_slots.truncate(saved_name_len);
-                        self.scope.symbol_slots.truncate(saved_sym_len);
-                        let arm_value = if field_bindings.is_empty() {
-                            raw_arm_value
-                        } else {
-                            let val_result = raw_arm_value.result;
-                            Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Block {
-                                    statements: field_bindings,
-                                    value: Some(Box::new(raw_arm_value)),
-                                },
-                                result: val_result,
-                                source: arm_origin,
-                            }
-                        };
-                        if inferred_result.is_none() {
-                            inferred_result = arm_value.result;
                         }
-                        arms.push((
-                            Selector::Case(CaseSelector {
-                                case: case_index,
-                                condition: final_cond.map(Box::new),
-                            }),
-                            arm_value,
-                        ));
                     }
                 }
             }
