@@ -71,6 +71,107 @@ public machine find_domain_row(
     find_domain_row_loop(domains, count, id, 0u64)
 }
 
+// O(1) dense/base-offset fast path + O(log D) binary search for sorted
+// `DomainDeclRow` tables, rejecting adjacent duplicate domain IDs fail-closed.
+public machine find_domain_row_sorted(
+    domains: @[DomainDeclRow],
+    count: u64,
+    id: u64
+) -> u64
+    ensures result <= count
+{
+    match count == 0u64 || count > domains.length {
+        true -> count,
+        false -> {
+            let found: u64 = locate(domains, count, id);
+            match found >= count || found >= domains.length {
+                true -> count,
+                false -> {
+                    let dup_prev: bool = found > 0u64 && domains[found - 1u64].id == id;
+                    let dup_next: bool = found + 1u64 < count && domains[found + 1u64].id == id;
+                    match dup_prev || dup_next {
+                        true -> count,
+                        false -> found
+                    }
+                }
+            }
+        }
+    }
+
+    machine locate(
+        domains: @[DomainDeclRow],
+        count: u64,
+        id: u64
+    ) -> u64
+        requires count >= 1u64 && count <= domains.length
+        ensures result <= count
+    {
+        let first: u64 = domains[0u64].id;
+        match id < first {
+            true -> count,
+            false ->
+                match id == first {
+                    true -> 0u64,
+                    false -> {
+                        let last_idx: u64 = count - 1u64;
+                        let last: u64 = domains[last_idx].id;
+                        match id > last {
+                            true -> count,
+                            false ->
+                                match id == last {
+                                    true -> last_idx,
+                                    false -> {
+                                        let dense_idx: u64 = id - first;
+                                        match dense_idx < count && domains[dense_idx].id == id {
+                                            true -> dense_idx,
+                                            false ->
+                                                match last_idx <= 1u64 {
+                                                    true -> count,
+                                                    false -> bsearch(domains, count, id, 1u64, last_idx)
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine bsearch(
+        domains: @[DomainDeclRow],
+        count: u64,
+        id: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires count <= domains.length && lo <= hi
+        ensures result <= count
+        terminates by hi - lo
+    {
+        match lo >= hi {
+            true -> count,
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < count && mid < domains.length {
+                    false -> count,
+                    true -> {
+                        let cur: u64 = domains[mid].id;
+                        match cur == id {
+                            true -> mid,
+                            false ->
+                                match cur < id {
+                                    true -> bsearch(domains, count, id, mid + 1u64, hi),
+                                    false -> bsearch(domains, count, id, lo, mid)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine call_restored_domains_loop(
     ensures: @[CallEnsureRow],
     ensure_count: u64,

@@ -70,6 +70,22 @@ public data DomainRequirementRow [copy] {
     domain: u64;
 }
 
+// Mirrors Rust `#19687` (`Declared::new` borrowed block-parameter precomputation):
+// non-`Owned` block parameter candidates validated against machine block and
+// structural-place tables once per machine.
+public data BorrowedBlockParamCandidate [copy] {
+    place: u64;
+    block_id: u64;
+    position: u64;
+}
+
+public data StructuralPlaceKindRow [copy] {
+    place: u64;
+    is_block_param: bool;
+    block_id: u64;
+    position: u64;
+}
+
 public machine path_segment_eq(
     left: PathSegment,
     right: PathSegment
@@ -606,4 +622,628 @@ public machine formal_domains_cover_requirements(
         true -> true,
         false -> formal_domains_cover_requirements_loop(formals, formal_count, whole_pool, projected_pool, decl_paths, reqs, req_count, req_paths, 0u64)
     }
+}
+
+// O(1) dense/base-offset fast path + O(log N) binary search mirroring
+// Rust `sorted_index_by_u64_id` (`#19687`). Returns `count` if absent.
+public machine sorted_u64_find(
+    sorted: @[u64],
+    count: u64,
+    target: u64
+) -> u64
+    ensures result <= count
+{
+    match count == 0u64 || count > sorted.length {
+        true -> count,
+        false -> {
+            let first: u64 = sorted[0u64];
+            match target < first {
+                true -> count,
+                false ->
+                    match target == first {
+                        true -> 0u64,
+                        false -> {
+                            let last_idx: u64 = count - 1u64;
+                            let last: u64 = sorted[last_idx];
+                            match target > last {
+                                true -> count,
+                                false ->
+                                    match target == last {
+                                        true -> last_idx,
+                                        false -> {
+                                            let dense_idx: u64 = target -first;
+                                            match dense_idx < count && sorted[dense_idx] == target {
+                                                true -> dense_idx,
+                                                false ->
+                                                    match last_idx <= 1u64 {
+                                                        true -> count,
+                                                        false -> bsearch(sorted, count, target, 1u64, last_idx)
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine bsearch(
+        sorted: @[u64],
+        count: u64,
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires count <= sorted.length && lo <= hi
+        ensures result <= count
+        terminates by hi - lo
+    {
+        match lo >= hi {
+            true -> count,
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < count && mid < sorted.length {
+                    false -> count,
+                    true -> {
+                        let cur: u64 = sorted[mid];
+                        match cur == target {
+                            true -> mid,
+                            false ->
+                                match cur < target {
+                                    true -> bsearch(sorted, count, target, mid + 1u64, hi),
+                                    false -> bsearch(sorted, count, target, lo, mid)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sorted `DeclaredRootRow` lookup with O(1) base-offset fast path, O(log N)
+// binary search, and fail-closed adjacent-duplicate rejection.
+public machine declared_find_row_sorted(
+    rows: @[DeclaredRootRow],
+    count: u64,
+    place: u64
+) -> u64
+    ensures result <= count
+{
+    match count == 0u64 || count > rows.length {
+        true -> count,
+        false -> {
+            let found: u64 = locate(rows, count, place);
+            match found >= count || found >= rows.length {
+                true -> count,
+                false -> {
+                    let dup_prev: bool = found > 0u64 && rows[found - 1u64].place == place;
+                    let dup_next: bool = found + 1u64 < count && rows[found + 1u64].place == place;
+                    match dup_prev || dup_next {
+                        true -> count,
+                        false -> found
+                    }
+                }
+            }
+        }
+    }
+
+    machine locate(
+        rows: @[DeclaredRootRow],
+        count: u64,
+        place: u64
+    ) -> u64
+        requires count >= 1u64 && count <= rows.length
+        ensures result <= count
+    {
+        let first: u64 = rows[0u64].place;
+        match place < first {
+            true -> count,
+            false ->
+                match place == first {
+                    true -> 0u64,
+                    false -> {
+                        let last_idx: u64 = count - 1u64;
+                        let last: u64 = rows[last_idx].place;
+                        match place > last {
+                            true -> count,
+                            false ->
+                                match place == last {
+                                    true -> last_idx,
+                                    false -> {
+                                        let dense_idx: u64 = place - first;
+                                        match dense_idx < count && rows[dense_idx].place == place {
+                                            true -> dense_idx,
+                                            false ->
+                                                match last_idx <= 1u64 {
+                                                    true -> count,
+                                                    false -> bsearch_rows(rows, count, place, 1u64, last_idx)
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine bsearch_rows(
+        rows: @[DeclaredRootRow],
+        count: u64,
+        place: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires count <= rows.length && lo <= hi
+        ensures result <= count
+        terminates by hi - lo
+    {
+        match lo >= hi {
+            true -> count,
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < count && mid < rows.length {
+                    false -> count,
+                    true -> {
+                        let cur: u64 = rows[mid].place;
+                        match cur == place {
+                            true -> mid,
+                            false ->
+                                match cur < place {
+                                    true -> bsearch_rows(rows, count, place, mid + 1u64, hi),
+                                    false -> bsearch_rows(rows, count, place, lo, mid)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `#19687` (`Declared::new` -> `borrowed_block_params`):
+// Precomputes the strictly sorted list of valid non-`Owned` block parameter places
+// matching `arrival_parameter`'s exact uniqueness checks on machine blocks and
+// structural place rows, replacing per-write whole-machine scans.
+// Fails closed (returns 0) on insufficient scratch/output capacity, and excludes
+// any candidate whose block ID, place row, or candidate place is missing, duplicated,
+// or mismatched in kind/block/position.
+public machine collect_borrowed_block_params(
+    candidates: @[BorrowedBlockParamCandidate],
+    block_ids: @[u64],
+    place_rows: @[StructuralPlaceKindRow],
+    scratch_blocks: @mutable [u64],
+    scratch_block_counts: @mutable [u8],
+    scratch_candidates: @mutable [BorrowedBlockParamCandidate],
+    scratch_place_counts: @mutable [u8],
+    scratch_place_matches: @mutable [bool],
+    out_places: @mutable [u64]
+) -> u64
+    ensures result <= out_places.length
+{
+    let n: u64 = candidates.length;
+    transition n == 0u64 || n > scratch_blocks.length || n > scratch_block_counts.length || n > scratch_candidates.length || n > scratch_place_counts.length
+            || n > scratch_place_matches.length || n > out_places.length {
+        true -> 0u64,
+        false -> {
+            copy_candidate_blocks(candidates, scratch_blocks, 0u64);
+            sort_u64s(scratch_blocks, n);
+            let unique_blocks: u64 = dedup_u64s(scratch_blocks, n, 1u64, 1u64);
+            zero_u8s(scratch_block_counts, unique_blocks, 0u64);
+            count_blocks(block_ids, scratch_blocks, unique_blocks, scratch_block_counts, 0u64);
+
+            copy_candidates(candidates, scratch_candidates, 0u64);
+            sort_candidates_by_place(scratch_candidates, n);
+            zero_u8s(scratch_place_counts, n, 0u64);
+            zero_bools(scratch_place_matches, n, 0u64);
+            count_place_rows(place_rows, scratch_candidates, n, scratch_place_counts, scratch_place_matches, 0u64);
+
+            emit_valid(
+                scratch_candidates,
+                n,
+                scratch_blocks,
+                unique_blocks,
+                scratch_block_counts,
+                scratch_place_counts,
+                scratch_place_matches,
+                out_places,
+                0u64,
+                0u64
+            )
+        }
+    }
+
+    machine copy_candidate_blocks(
+        src: @[BorrowedBlockParamCandidate],
+        dst: @mutable [u64],
+        idx: u64
+    )
+        requires src.length <= dst.length && idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {},
+            false -> {
+                dst[idx] = src[idx].block_id;
+                copy_candidate_blocks(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_u64s(
+        buf: @mutable [u64],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {},
+            false -> outer_u64(buf, len, 1u64)
+        }
+
+        machine outer_u64(
+            buf: @mutable [u64],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length && i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {},
+                false -> {
+                    let key: u64 = buf[i];
+                    shift_u64(buf, key, i);
+                    outer_u64(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_u64(
+            buf: @mutable [u64],
+            key: u64,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: u64 = buf[j - 1u64];
+                    match prev > key {
+                        true -> {
+                            buf[j] = prev;
+                            shift_u64(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine dedup_u64s(
+        buf: @mutable [u64],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length && len >= 1u64 && read_idx <= len && write_idx >= 1u64 && write_idx <= read_idx
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        match read_idx >= len {
+            true -> write_idx,
+            false -> {
+                let cur: u64 = buf[read_idx];
+                match cur == buf[write_idx - 1u64] {
+                    true -> dedup_u64s(buf, len, read_idx + 1u64, write_idx),
+                    false -> {
+                        buf[write_idx] = cur;
+                        dedup_u64s(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_u8s(
+        buf: @mutable [u8],
+        len: u64,
+        idx: u64
+    )
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {},
+            false -> {
+                buf[idx] = 0u8;
+                zero_u8s(buf, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine zero_bools(
+        buf: @mutable [bool],
+        len: u64,
+        idx: u64
+    )
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {},
+            false -> {
+                buf[idx] = false;
+                zero_bools(buf, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_blocks(
+        block_ids: @[u64],
+        unique_blocks: @[u64],
+        unique_len: u64,
+        counts: @mutable [u8],
+        idx: u64
+    )
+        requires unique_len <= unique_blocks.length && unique_len <= counts.length && idx <= block_ids.length
+        terminates by block_ids.length - idx
+    {
+        match idx >= block_ids.length {
+            true -> {},
+            false -> {
+                let pos: u64 = sorted_u64_find(unique_blocks, unique_len, block_ids[idx]);
+                match pos < unique_len {
+                    true -> {
+                        let cur: u8 = counts[pos];
+                        match cur < 255u8 {
+                            true -> {
+                                counts[pos] = cur + 1u8;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_blocks(block_ids, unique_blocks, unique_len, counts, idx + 1u64)
+            }
+        }
+    }
+
+    machine copy_candidates(
+        src: @[BorrowedBlockParamCandidate],
+        dst: @mutable [BorrowedBlockParamCandidate],
+        idx: u64
+    )
+        requires src.length <= dst.length && idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {},
+            false -> {
+                dst[idx] = src[idx];
+                copy_candidates(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_candidates_by_place(
+        buf: @mutable [BorrowedBlockParamCandidate],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {},
+            false -> outer_cand(buf, len, 1u64)
+        }
+
+        machine outer_cand(
+            buf: @mutable [BorrowedBlockParamCandidate],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length && i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {},
+                false -> {
+                    let key: BorrowedBlockParamCandidate = buf[i];
+                    shift_cand(buf, key, i);
+                    outer_cand(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_cand(
+            buf: @mutable [BorrowedBlockParamCandidate],
+            key: BorrowedBlockParamCandidate,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: BorrowedBlockParamCandidate = buf[j - 1u64];
+                    match prev.place > key.place {
+                        true -> {
+                            buf[j] = prev;
+                            shift_cand(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_candidate_place(
+        sorted: @[BorrowedBlockParamCandidate],
+        len: u64,
+        place: u64
+    ) -> u64
+        requires len >= 1u64 && len <= sorted.length
+        ensures result <= len
+    {
+        let first: u64 = sorted[0u64].place;
+        match place < first {
+            true -> len,
+            false ->
+                match place == first {
+                    true -> 0u64,
+                    false -> {
+                        let last_idx: u64 = len - 1u64;
+                        let last: u64 = sorted[last_idx].place;
+                        match place > last {
+                            true -> len,
+                            false ->
+                                match place == last {
+                                    true -> last_idx,
+                                    false ->
+                                        match last_idx <= 1u64 {
+                                            true -> len,
+                                            false -> bsearch_cand(sorted, len, place, 1u64, last_idx)
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine bsearch_cand(
+        sorted: @[BorrowedBlockParamCandidate],
+        len: u64,
+        place: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires len <= sorted.length && lo <= hi
+        ensures result <= len
+        terminates by hi - lo
+    {
+        match lo >= hi {
+            true -> len,
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < sorted.length {
+                    false -> len,
+                    true -> {
+                        let cur: u64 = sorted[mid].place;
+                        match cur == place {
+                            true -> mid,
+                            false ->
+                                match cur < place {
+                                    true -> bsearch_cand(sorted, len, place, mid + 1u64, hi),
+                                    false -> bsearch_cand(sorted, len, place, lo, mid)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_place_rows(
+        rows: @[StructuralPlaceKindRow],
+        cands: @[BorrowedBlockParamCandidate],
+        n: u64,
+        place_counts: @mutable [u8],
+        place_matches: @mutable [bool],
+        idx: u64
+    )
+        requires n >= 1u64 && n <= cands.length && n <= place_counts.length && n <= place_matches.length && idx <= rows.length
+        terminates by rows.length - idx
+    {
+        match idx >= rows.length {
+            true -> {},
+            false -> {
+                let row: StructuralPlaceKindRow = rows[idx];
+                let pos: u64 = find_candidate_place(cands, n, row.place);
+                match pos < n {
+                    true -> {
+                        let cur: u8 = place_counts[pos];
+                        match cur < 255u8 {
+                            true -> {
+                                place_counts[pos] = cur + 1u8;
+                            },
+                            false -> {}
+                        };
+                        let cand: BorrowedBlockParamCandidate = cands[pos];
+                        match row.is_block_param && row.block_id == cand.block_id && row.position == cand.position {
+                            true -> {
+                                place_matches[pos] = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_place_rows(rows, cands, n, place_counts, place_matches, idx + 1u64)
+            }
+        }
+    }
+
+    machine emit_valid(
+        cands: @[BorrowedBlockParamCandidate],
+        n: u64,
+        unique_blocks: @[u64],
+        unique_len: u64,
+        block_counts: @[u8],
+        place_counts: @[u8],
+        place_matches: @[bool],
+        out_places: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires n <= cands.length && unique_len <= unique_blocks.length && unique_len <= block_counts.length && n <= place_counts.length
+        requires n <= place_matches.length && n <= out_places.length && idx <= n && written <= idx
+        ensures result <= out_places.length
+        terminates by n - idx
+    {
+        match idx >= n {
+            true -> written,
+            false -> {
+                let cand: BorrowedBlockParamCandidate = cands[idx];
+                let dup_prev: bool = idx > 0u64 && cands[idx - 1u64].place == cand.place;
+                let dup_next: bool = idx + 1u64 < n && cands[idx + 1u64].place == cand.place;
+                let block_pos: u64 = sorted_u64_find(unique_blocks, unique_len, cand.block_id);
+                let block_unique: bool = block_pos < unique_len && block_counts[block_pos] == 1u8;
+                let ok: bool = !dup_prev && !dup_next && block_unique && place_counts[idx] == 1u8 && place_matches[idx];
+                match ok {
+                    true -> {
+                        out_places[written] = cand.place;
+                        emit_valid(cands, n, unique_blocks, unique_len, block_counts, place_counts, place_matches, out_places, idx + 1u64, written + 1u64)
+                    },
+                    false -> emit_valid(cands, n, unique_blocks, unique_len, block_counts, place_counts, place_matches, out_places, idx + 1u64, written)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `#19687` (`Declared::is_borrowed_block_parameter`).
+public machine is_borrowed_block_parameter(
+    sorted_places: @[u64],
+    count: u64,
+    place: u64
+) -> bool {
+    count > 0u64 && count <= sorted_places.length && sorted_u64_find(sorted_places, count, place) < count
 }
