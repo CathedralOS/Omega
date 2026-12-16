@@ -421,14 +421,14 @@ public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
         uses_iv2_next: false
     };
 
-    let fwd: |lf|::SsaForwardingPlan = |lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 4u64, 99u64);
+    let fwd: |lf|::SsaForwardingPlan = |lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 4u64, 99u64);
     require_ok(fwd.valid && fwd.forwarded_count == 1u64 && fwd.skipped_count == 2u64);
     require_ok(fwd.forwarded[0u64].read_value == 80u64 && fwd.forwarded[0u64].forwarded_value == 42u64);
     require_ok(fwd.skipped_indices[0u64] == 0u64 && fwd.skipped_indices[1u64] == 3u64);
 
     // Non-skipped op using iv2_next invalidates the plan.
     b2_ops[2u64].uses_iv2_next = true;
-    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 4u64, 99u64).valid);
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 4u64, 99u64).valid);
 }
 
 public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
@@ -567,12 +567,13 @@ public machine test_admit_lowering_fail_closed()
         has_scalar_write_value: false,
         uses_iv2_next: false
     };
-    require_ok(|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 1u64, 99u64).valid);
+    require_ok(|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 1u64, 99u64).valid);
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[0u64..0u64], 1u64, @b2_ops[..], 1u64, 99u64).valid);
     b1_ops[0u64].op_kind = 99u8;
-    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 1u64, 99u64).valid);
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 1u64, 99u64).valid);
     b1_ops[0u64].op_kind = |lf|::BODY_OP_WRITE_IV;
     b2_ops[0u64].op_kind = 99u8;
-    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 1u64, 99u64).valid);
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 1u64, 99u64).valid);
 
     // component_suppliers: unknown AssumptionRow.kind must fail closed with CS_ERR_INVALID_ASSUMPTION_KIND.
     let ok_assumptions: [|cs|::AssumptionRow; 2] = [

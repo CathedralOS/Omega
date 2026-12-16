@@ -176,11 +176,11 @@ machine push_helpers_for_op(
     helpers: @[ScopeInstalledHelper],
     machine_id: u64,
     op_id: u64,
-    pending: @mutable [u64; 128],
+    pending: @mutable [u64],
     pending_len: u64,
     i: u64
 ) -> u64
-    requires pending_len <= 128u64 && i <= helpers.length
+    requires pending_len <= 128u64 && pending.length >= 128u64 && i <= helpers.length
     terminates by helpers.length - i
 {
     match i < helpers.length {
@@ -204,12 +204,12 @@ machine push_callbacks_for_op(
     callbacks: @[ScopeCallbackDesc],
     machine_id: u64,
     op_id: u64,
-    reached_cbs: @mutable [bool; 64],
-    pending: @mutable [u64; 128],
+    reached_cbs: @mutable [bool],
+    pending: @mutable [u64],
     pending_len: u64,
     i: u64
 ) -> u64
-    requires pending_len <= 128u64 && callbacks.length <= 64u64 && i <= callbacks.length
+    requires pending_len <= 128u64 && pending.length >= 128u64 && callbacks.length <= reached_cbs.length && i <= callbacks.length
     terminates by callbacks.length - i
 {
     match i < callbacks.length {
@@ -501,45 +501,29 @@ machine retain_boundary(
     }
 }
 
-machine reset_bools_128(
-    arr: @mutable [bool; 128],
+machine reset_bools(
+    arr: @mutable [bool],
     i: u64
 )
-    requires i <= 128u64
-    terminates by 128u64 - i
+    requires i <= arr.length
+    terminates by arr.length - i
 {
-    match i < 128u64 {
+    match i < arr.length {
         false -> {},
         _ -> {
             arr[i] = false;
-            reset_bools_128(arr, i + 1u64)
-        }
-    }
-}
-
-machine reset_bools_64(
-    arr: @mutable [bool; 64],
-    i: u64
-)
-    requires i <= 64u64
-    terminates by 64u64 - i
-{
-    match i < 64u64 {
-        false -> {},
-        _ -> {
-            arr[i] = false;
-            reset_bools_64(arr, i + 1u64)
+            reset_bools(arr, i + 1u64)
         }
     }
 }
 
 machine push_slice_pending(
     src: @[u64],
-    pending: @mutable [u64; 128],
+    pending: @mutable [u64],
     pending_len: u64,
     i: u64
 ) -> u64
-    requires pending_len <= 128u64 && i <= src.length
+    requires pending_len <= 128u64 && pending.length >= 128u64 && i <= src.length
     terminates by src.length - i
 {
     match i < src.length {
@@ -716,15 +700,15 @@ machine process_ops_loop(
                                         }
                                     },
                                 4u8 -> { // OP_BOUNDARY_CALL
-                                    let p1: u64 = push_helpers_for_op(helpers, machine_id, op.op_id, @mutable bufs.pending, pending_len, 0u64);
+                                    let p1: u64 = push_helpers_for_op(helpers, machine_id, op.op_id, @mutable bufs.pending[..], pending_len, 0u64);
                                     let p2: u64 = match p1 <= 128u64 {
                                         true ->
                                             push_callbacks_for_op(
                                                 callbacks,
                                                 machine_id,
                                                 op.op_id,
-                                                @mutable bufs.reached_callbacks,
-                                                @mutable bufs.pending,
+                                                @mutable bufs.reached_callbacks[..],
+                                                @mutable bufs.pending[..],
                                                 p1,
                                                 0u64
                                             ),
@@ -850,12 +834,12 @@ machine process_ops_loop(
 
 machine collect_reached_boundaries(
     boundaries: @[ScopeBoundaryDesc],
-    reached: @[bool; 128],
-    out_boundaries: @mutable [u64; 128],
+    reached: @[bool],
+    out_boundaries: @mutable [u64],
     out_len: u64,
     i: u64
 ) -> u64
-    requires boundaries.length <= 128u64 && out_len <= i && i <= boundaries.length
+    requires boundaries.length <= reached.length && boundaries.length <= out_boundaries.length && out_len <= i && i <= boundaries.length
     terminates by boundaries.length - i
 {
     match i < boundaries.length {
@@ -873,12 +857,12 @@ machine collect_reached_boundaries(
 
 machine collect_reached_callbacks(
     callbacks: @[ScopeCallbackDesc],
-    reached: @[bool; 64],
-    out_callbacks: @mutable [|ner|::ReachedCallback; 64],
+    reached: @[bool],
+    out_callbacks: @mutable [|ner|::ReachedCallback],
     out_len: u64,
     i: u64
 ) -> u64
-    requires callbacks.length <= 64u64 && out_len <= i && i <= callbacks.length
+    requires callbacks.length <= reached.length && callbacks.length <= out_callbacks.length && out_len <= i && i <= callbacks.length
     terminates by callbacks.length - i
 {
     match i < callbacks.length {
@@ -929,8 +913,8 @@ machine dfs_reach_loop(
 {
     match pending_len == 0u64 {
         true -> {
-            let b_len: u64 = collect_reached_boundaries(boundaries, @bufs.reached_boundaries, @mutable bufs.out_boundaries, 0u64, 0u64);
-            let c_len: u64 = collect_reached_callbacks(callbacks, @bufs.reached_callbacks, @mutable bufs.out_callbacks, 0u64, 0u64);
+            let b_len: u64 = collect_reached_boundaries(boundaries, @bufs.reached_boundaries[..], @mutable bufs.out_boundaries[..], 0u64, 0u64);
+            let c_len: u64 = collect_reached_callbacks(callbacks, @bufs.reached_callbacks[..], @mutable bufs.out_callbacks[..], 0u64, 0u64);
             match b_len <= 128u64 && c_len <= 64u64 {
                 false -> ScopeDeriveResult {
                         status: SCOPE_ERR_CAPACITY,
@@ -1067,7 +1051,7 @@ machine dfs_reach_loop(
                                                                         _ -> {
                                                                             let p1: u64 = push_slice_pending(
                                                                                 @cleanup_machines[m.cleanup_machines_range.start..m.cleanup_machines_range.end],
-                                                                                @mutable bufs.pending,
+                                                                                @mutable bufs.pending[..],
                                                                                 op_res.pending_len,
                                                                                 0u64
                                                                             );
@@ -1225,11 +1209,11 @@ public machine derive_target_reach(
                 prepared_worker_count: 0u64
             },
         _ -> {
-            reset_bools_128(@mutable bufs.visited_machines, 0u64);
-            reset_bools_128(@mutable bufs.reached_boundaries, 0u64);
-            reset_bools_64(@mutable bufs.reached_callbacks, 0u64);
+            reset_bools(@mutable bufs.visited_machines[..], 0u64);
+            reset_bools(@mutable bufs.reached_boundaries[..], 0u64);
+            reset_bools(@mutable bufs.reached_callbacks[..], 0u64);
             bufs.pending[0u64] = entry;
-            let plen: u64 = push_slice_pending(extra_roots, @mutable bufs.pending, 1u64, 0u64);
+            let plen: u64 = push_slice_pending(extra_roots, @mutable bufs.pending[..], 1u64, 0u64);
             let is_wasm: bool = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64;
             match plen <= 128u64 {
                 true ->

@@ -106,12 +106,12 @@ machine empty_ver(
 }
 
 machine find_incoming(
-    incoming: @[IncomingBinding; 16],
+    incoming: @[IncomingBinding],
     len: u64,
     value_id: u64,
     i: u64
 ) -> OptVersion
-    requires len <= 16u64 && i <= len
+    requires len <= incoming.length && i <= len
     terminates by len - i
 {
     match i < len {
@@ -164,11 +164,11 @@ machine observe_register_value(
     edge_id: u64,
     view_id: u32,
     value_id: u64,
-    incoming: @[IncomingBinding; 16],
+    incoming: @[IncomingBinding],
     incoming_len: u64,
     block_ops: @[AsmOpDesc]
 ) -> ObserveOutcome
-    requires incoming_len <= 16u64
+    requires incoming_len <= incoming.length
 {
     match view_id != result_view {
         true -> ObserveOutcome { status: VER_ERR_WORKING_REGISTER, version: empty_ver() },
@@ -220,18 +220,18 @@ machine fill_adjacent_bindings(
     regs: @[u32],
     args: @[u64],
     next_params: @[u64],
-    incoming: @[IncomingBinding; 16],
+    incoming: @[IncomingBinding],
     incoming_len: u64,
     block_ops: @[AsmOpDesc],
-    arrived: @mutable [IncomingBinding; 16],
+    arrived: @mutable [IncomingBinding],
     out_versions: @mutable [AssemblyRegisterVersion],
     out_count: u64,
     i: u64
 ) -> AdjacentFillResult
-    requires incoming_len <= 16u64
+    requires incoming_len <= incoming.length
         && regs.length == args.length
         && regs.length == next_params.length
-        && regs.length <= 16u64
+        && regs.length <= arrived.length
         && i <= regs.length
         && out_count <= out_versions.length
     terminates by regs.length - i
@@ -292,18 +292,18 @@ public machine derive_assembly_register_versions(
         _ -> {
             let z: IncomingBinding = IncomingBinding { param_value_id: 0u64, version: empty_ver() };
             mutable incoming: [IncomingBinding; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
-            derive_blocks_loop(result_view, blocks, ops, block_params, exit_regs, term_args, @mutable incoming, 0u64, out_versions, 0u64, 0u64)
+            derive_blocks_loop(result_view, blocks, ops, block_params, exit_regs, term_args, @mutable incoming[..], 0u64, out_versions, 0u64, 0u64)
         }
     }
 }
 
 machine copy_incoming_loop(
-    dst: @mutable [IncomingBinding; 16],
-    src: @[IncomingBinding; 16],
+    dst: @mutable [IncomingBinding],
+    src: @[IncomingBinding],
     len: u64,
     i: u64
 )
-    requires len <= 16u64 && i <= len
+    requires len <= dst.length && len <= src.length && i <= len
     terminates by len - i
 {
     match i < len {
@@ -323,13 +323,13 @@ machine derive_blocks_loop(
     block_params: @[u64],
     exit_regs: @[u32],
     term_args: @[u64],
-    incoming: @mutable [IncomingBinding; 16],
+    incoming: @mutable [IncomingBinding],
     incoming_len: u64,
     out_versions: @mutable [AssemblyRegisterVersion],
     out_count: u64,
     index: u64
 ) -> DeriveVersionsResult
-    requires incoming_len <= 16u64 && out_count <= out_versions.length && index <=
+    requires incoming_len <= incoming.length && incoming.length >= 16u64 && out_count <= out_versions.length && index <=
     blocks.length
     terminates by
     blocks.length - index
@@ -371,10 +371,10 @@ machine derive_blocks_loop(
                                                                 regs,
                                                                 args,
                                                                 params,
-                                                                incoming,
+                                                                @incoming[..],
                                                                 incoming_len,
                                                                 b_ops,
-                                                                @mutable arrived,
+                                                                @mutable arrived[..],
                                                                 out_versions,
                                                                 out_count,
                                                                 0u64
@@ -385,7 +385,7 @@ machine derive_blocks_loop(
                                                                     match fill.out_count <= out_versions.length && fill.arrived_len <= 16u64 {
                                                                         false -> DeriveVersionsResult { status: VER_ERR_CAPACITY, count: 0u64 },
                                                                         _ -> {
-                                                                            copy_incoming_loop(incoming, @arrived, fill.arrived_len, 0u64);
+                                                                            copy_incoming_loop(incoming, @arrived[..], fill.arrived_len, 0u64);
                                                                             derive_blocks_loop(
                                                                                 result_view,
                                                                                 blocks,
@@ -416,7 +416,7 @@ machine derive_blocks_loop(
                                                 b.term_edge_id,
                                                 b.exit_tag,
                                                 b.term_return_value,
-                                                incoming,
+                                                @incoming[..],
                                                 incoming_len,
                                                 b_ops
                                             );

@@ -753,12 +753,12 @@ data LiveForwardEntry [copy] {
 }
 
 machine find_live_forward_loop(
-    entries: @[LiveForwardEntry; 16],
+    entries: @[LiveForwardEntry],
     entry_count: u64,
     root_place: u64,
     scan_index: u64
 ) -> u64
-    requires scan_index <= entry_count && entry_count <= MAX_LIVE_FORWARDS
+    requires scan_index <= entry_count && entry_count <= entries.length
     ensures result <= entry_count
     terminates by entry_count - scan_index
 {
@@ -773,15 +773,15 @@ machine find_live_forward_loop(
 }
 
 machine collect_b1_writes_loop(
-    b1_ops: @[BodyOpForwardingRow; 16],
+    b1_ops: @[BodyOpForwardingRow],
     b1_count: u64,
     op_index: u64,
-    entries: @mutable [LiveForwardEntry; 16],
+    entries: @mutable [LiveForwardEntry],
     entry_count: u64
 ) -> u64
-    requires op_index <= b1_count && b1_count <= MAX_LOOP_OPS
+    requires op_index <= b1_count && b1_count <= b1_ops.length && b1_count <= entries.length
     requires entry_count <= op_index
-    ensures result <= MAX_LIVE_FORWARDS
+    ensures result <= entries.length
     terminates by b1_count - op_index
 {
     transition op_index < b1_count {
@@ -789,7 +789,7 @@ machine collect_b1_writes_loop(
             let row: BodyOpForwardingRow = b1_ops[op_index];
             match row.op_kind == BODY_OP_WRITE_IV {
                 true -> {
-                    let existing: u64 = find_live_forward_loop(entries, entry_count, row.root_place, 0u64);
+                    let existing: u64 = find_live_forward_loop(@entries[..], entry_count, row.root_place, 0u64);
                     match existing < entry_count {
                         true -> {
                             entries[existing].active = row.has_scalar_write_value;
@@ -811,7 +811,7 @@ machine collect_b1_writes_loop(
                 _ ->
                     match row.op_kind == BODY_OP_WRITE_OTHER {
                         true -> {
-                            let existing: u64 = find_live_forward_loop(entries, entry_count, row.root_place, 0u64);
+                            let existing: u64 = find_live_forward_loop(@entries[..], entry_count, row.root_place, 0u64);
                             match existing < entry_count {
                                 true -> {
                                     entries[existing].active = false;
@@ -829,18 +829,18 @@ machine collect_b1_writes_loop(
 }
 
 machine scan_b2_forwarding_loop(
-    b2_ops: @[BodyOpForwardingRow; 16],
+    b2_ops: @[BodyOpForwardingRow],
     b2_count: u64,
     l2_iv_next: u64,
     op_index: u64,
-    live_entries: @mutable [LiveForwardEntry; 16],
+    live_entries: @mutable [LiveForwardEntry],
     live_count: u64,
     fwd_count: u64,
     skip_count: u64,
     plan: @mutable SsaForwardingPlan
 )
-    requires op_index <= b2_count && b2_count <= MAX_LOOP_OPS
-    requires live_count <= MAX_LIVE_FORWARDS
+    requires op_index <= b2_count && b2_count <= b2_ops.length && b2_count <= MAX_LOOP_OPS
+    requires live_count <= live_entries.length
     requires fwd_count <= op_index && skip_count <= op_index
     terminates by b2_count - op_index
 {
@@ -860,7 +860,7 @@ machine scan_b2_forwarding_loop(
                         _ ->
                             match row.op_kind == BODY_OP_READ_IV {
                                 true -> {
-                                    let idx: u64 = find_live_forward_loop(live_entries, live_count, row.root_place, 0u64);
+                                    let idx: u64 = find_live_forward_loop(@live_entries[..], live_count, row.root_place, 0u64);
                                     match idx < live_count && live_entries[idx].active && live_entries[idx].scalar_type_tag == row.scalar_type_tag {
                                         true -> {
                                             plan.forwarded[fwd_count] = ForwardedPair {
@@ -898,7 +898,7 @@ machine scan_b2_forwarding_loop(
                                 _ -> {
                                     match row.op_kind == BODY_OP_WRITE_IV || row.op_kind == BODY_OP_WRITE_OTHER {
                                         true -> {
-                                            let idx: u64 = find_live_forward_loop(live_entries, live_count, row.root_place, 0u64);
+                                            let idx: u64 = find_live_forward_loop(@live_entries[..], live_count, row.root_place, 0u64);
                                             match idx < live_count {
                                                 true -> {
                                                     live_entries[idx].active = false;
@@ -932,11 +932,11 @@ machine scan_b2_forwarding_loop(
 }
 
 machine body_ops_valid(
-    ops: @[BodyOpForwardingRow; 16],
+    ops: @[BodyOpForwardingRow],
     count: u64,
     op_index: u64
 ) -> bool
-    requires op_index <= count && count <= MAX_LOOP_OPS
+    requires op_index <= count && count <= ops.length
     terminates by count - op_index
 {
     transition op_index < count {
@@ -953,9 +953,9 @@ machine body_ops_valid(
 // Mirrors same-index SSA producer-consumer forwarding across fused B1 + B2,
 // invalidating forwarded entries after writes and rejecting non-skipped uses of `iv2_next`.
 public machine plan_body2_ssa_forwarding(
-    b1_ops: @[BodyOpForwardingRow; 16],
+    b1_ops: @[BodyOpForwardingRow],
     b1_count: u64,
-    b2_ops: @[BodyOpForwardingRow; 16],
+    b2_ops: @[BodyOpForwardingRow],
     b2_count: u64,
     l2_iv_next: u64
 ) -> SsaForwardingPlan
@@ -963,7 +963,7 @@ public machine plan_body2_ssa_forwarding(
     requires b2_count <= MAX_LOOP_OPS
 {
     mutable plan: SsaForwardingPlan;
-    transition !body_ops_valid(b1_ops, b1_count, 0u64) || !body_ops_valid(b2_ops, b2_count, 0u64) {
+    transition b1_count > b1_ops.length || b2_count > b2_ops.length || !body_ops_valid(b1_ops, b1_count, 0u64) || !body_ops_valid(b2_ops, b2_count, 0u64) {
         true -> {
             plan.valid = false;
             plan
@@ -971,8 +971,8 @@ public machine plan_body2_ssa_forwarding(
         _ -> {
             plan.valid = true;
             mutable live_entries: [LiveForwardEntry; 16];
-            let live_count: u64 = collect_b1_writes_loop(b1_ops, b1_count, 0u64, @mutable live_entries, 0u64);
-            scan_b2_forwarding_loop(b2_ops, b2_count, l2_iv_next, 0u64, @mutable live_entries, live_count, 0u64, 0u64, @mutable plan);
+            let live_count: u64 = collect_b1_writes_loop(b1_ops, b1_count, 0u64, @mutable live_entries[..], 0u64);
+            scan_b2_forwarding_loop(b2_ops, b2_count, l2_iv_next, 0u64, @mutable live_entries[..], live_count, 0u64, 0u64, @mutable plan);
             plan
         }
     }
