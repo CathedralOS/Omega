@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use binding_tickets.omg as tickets;
 
 public trait BindingTests {
@@ -181,4 +182,83 @@ public machine test_service_descriptions_share_tickets_but_never_execute_roots()
     check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
     |tickets|::begin(@mutable host, owner, original);
     check(host.service_count == 0 && host.issued == 0);
+}
+
+// Match two different selection instructions sharing one requirement.
+machine site(
+    op: u64,
+    boundary: u64
+) -> |tickets|::Site {
+    |tickets|::Site { machine_id: 2, operation_id: op, boundary_id: boundary }
+}
+
+public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_order()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    |tickets|::begin(@mutable host, owner, original);
+    check(!|tickets|::install_provider(@mutable host, site(1, 1), site(2, 2), 1, |tickets|::ProviderForm::Target));
+    check(|tickets|::install_provider(@mutable host, site(1, 1), site(2, 2), 0, |tickets|::ProviderForm::Target));
+    check(!|tickets|::install_provider(@mutable host, site(1, 1), site(4, 2), 1, |tickets|::ProviderForm::Target));
+    check(|tickets|::install_provider(@mutable host, site(3, 1), site(4, 2), 1, |tickets|::ProviderForm::Target));
+    check(|tickets|::install_provider(@mutable host, site(5, 1), site(6, 3), 2, |tickets|::ProviderForm::TargetedMode));
+    check(|tickets|::install_provider(@mutable host, site(7, 1), site(8, 4), 3, |tickets|::ProviderForm::Mode));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(7, 1), receiver) in |tickets|::Result::Ticket);
+    let first: |tickets|::Arguments = |tickets|::Arguments::Target { ticket: 0, code: 0 };
+    let mode: |tickets|::Arguments = |tickets|::Arguments::Mode { ticket: 3, mode: |catalog|::COMP_MODE_INDEPENDENT };
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), first) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Target { ticket: 0, code: 256 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(6, 3), |tickets|::Arguments::TargetedMode { ticket: 2, code: 16, mode: 1 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(8, 4), |tickets|::Arguments::Mode { ticket: 3, mode: 2 }) in |tickets|::Result::Refused);
+    check(host.provider_count == 0 && host.consumed == 0);
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), |tickets|::Arguments::Target { ticket: 1, code: 1 }) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(6, 3), |tickets|::Arguments::TargetedMode { ticket: 2, code: 4, mode: 1 }) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, site(8, 4), mode) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(|tickets|::returned_to(@host, owner) && host.provider_count == 4 && host.committed == 0);
+    check(host.providers[0].index == 1 && host.providers[0].target == |catalog|::TARGET_LINUX_X86_64 && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
+    check(host.providers[1].index == 0 && host.providers[1].target == |catalog|::TARGET_LINUX_ARM64);
+    check(host.providers[2].target == |catalog|::TARGET_WINDOWS_X86_64 && host.providers[2].mode == |catalog|::COMP_MODE_INDEPENDENT);
+    check(host.providers[3].target == |catalog|::TARGET_NONE && host.providers[3].mode == |catalog|::COMP_MODE_INDEPENDENT);
+}
+
+public machine test_provider_and_root_tickets_cannot_cross_or_escape_on_failed_return()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    |tickets|::begin(@mutable host, owner, original);
+    let binding: |tickets|::Binding = |tickets|::Binding {
+        root_index: 0,
+        request: |tickets|::Request { source_id: 5, start: 2, end: 6, slot: 7, implementation: 8 },
+        prepare: site(1, 1),
+        bind: site(2, 2)
+    };
+    check(|tickets|::install(@mutable host, binding));
+    check(|tickets|::install_provider(@mutable host, site(3, 1), site(4, 3), 0, |tickets|::ProviderForm::Plain));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+    let root: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+    let product: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), root) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), product) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), product) in |tickets|::Result::Unit);
+    check(host.provider_count == 1 && host.providers[0].target == |catalog|::TARGET_NONE && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
+    check(!|tickets|::returned_to(@host, owner) && host.committed == 0 && host.provider_count == 0);
+    |tickets|::begin(@mutable host, owner, original);
+    check(host.provider_count == 0 && host.provider_sites == 0);
 }
