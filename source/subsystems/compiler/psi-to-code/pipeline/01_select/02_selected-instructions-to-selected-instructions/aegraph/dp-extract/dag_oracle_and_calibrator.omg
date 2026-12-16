@@ -108,10 +108,43 @@ data RootMaskResult [copy] {
     mask: u64;
 }
 
+machine child_seen_earlier(
+    child_raw: u32,
+    seen_mask: u64
+) -> bool {
+    let child_id: u64 = child_raw as u64;
+    child_id < DAG_ORACLE_MAX_CLASSES && (seen_mask & class_bit_u64(child_raw)) != 0u64
+}
+
+machine span_nodes_valid_loop(
+    nodes: @[|dp|::ENodeRecord],
+    cursor: u64,
+    end_index: u64,
+    seen_mask: u64
+) -> bool
+    requires cursor <= end_index && end_index <= nodes.length
+    terminates by end_index - cursor
+{
+    match cursor < end_index {
+        false -> true,
+        true -> {
+            let node: |dp|::ENodeRecord = nodes[cursor];
+            let arity_ok: bool = node.arity <= 3u8;
+            let c0_ok: bool = node.arity < 1u8 || child_seen_earlier(node.c0, seen_mask);
+            let c1_ok: bool = node.arity < 2u8 || child_seen_earlier(node.c1, seen_mask);
+            let c2_ok: bool = node.arity < 3u8 || child_seen_earlier(node.c2, seen_mask);
+            match arity_ok && c0_ok && c1_ok && c2_ok {
+                false -> false,
+                true -> span_nodes_valid_loop(nodes, cursor + 1u64, end_index, seen_mask)
+            }
+        }
+    }
+}
+
 machine count_combinations_loop(
     topological_order: @[u32],
     classes: @[|dp|::EClassSpan],
-    nodes_length: u64,
+    nodes: @[|dp|::ENodeRecord],
     order_index: u64,
     running_product: u64,
     seen_mask: u64
@@ -133,15 +166,21 @@ machine count_combinations_loop(
                     let span: |dp|::EClassSpan = classes[class_id];
                     let start_index: u64 = span.nodes_start as u64;
                     let choice_count: u64 = span.nodes_len as u64;
-                    let valid_span: bool = choice_count >= 1u64 && choice_count <= DAG_ORACLE_MAX_COMBINATIONS && start_index <= nodes_length
-                        && choice_count <= nodes_length - start_index;
+                    let valid_span: bool = choice_count >= 1u64 && choice_count <= DAG_ORACLE_MAX_COMBINATIONS && start_index <= nodes.length
+                        && choice_count <= nodes.length - start_index;
                     match valid_span {
                         false -> failed,
                         true -> {
-                            let next_product: u64 = running_product *% choice_count;
-                            match next_product <= DAG_ORACLE_MAX_COMBINATIONS {
+                            let end_index: u64 = start_index + choice_count;
+                            match span_nodes_valid_loop(nodes, start_index, end_index, seen_mask) {
                                 false -> failed,
-                                true -> count_combinations_loop(topological_order, classes, nodes_length, order_index + 1u64, next_product, seen_mask | bit)
+                                true -> {
+                                    let next_product: u64 = running_product *% choice_count;
+                                    match next_product <= DAG_ORACLE_MAX_COMBINATIONS {
+                                        false -> failed,
+                                        true -> count_combinations_loop(topological_order, classes, nodes, order_index + 1u64, next_product, seen_mask | bit)
+                                    }
+                                }
                             }
                         }
                     }
@@ -309,7 +348,7 @@ public machine dag_oracle_optimum(
     match topological_order.length <= DAG_ORACLE_MAX_CLASSES {
         false -> none_result,
         true -> {
-            let count_res: OracleCountResult = count_combinations_loop(topological_order, classes, nodes.length, 0u64, 1u64, 0u64);
+            let count_res: OracleCountResult = count_combinations_loop(topological_order, classes, nodes, 0u64, 1u64, 0u64);
             match count_res.total_combinations == 0u64 || count_res.total_combinations > DAG_ORACLE_MAX_COMBINATIONS {
                 true -> none_result,
                 false -> {
