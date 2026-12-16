@@ -1,0 +1,713 @@
+// 1:1 port of instruction-selection `selection/inputs/references/address_join_input.rs`:
+//   - `find_address_join` (unique non-entry block-parameter address join)
+//   - `carrier_shape` (16-byte scalar-reference descriptor vs 8-byte pointer carrier)
+//   - `storage_base` and `projection_base` (register pointer, element/byte view home,
+//     or unique non-block-parameter local storage slot with overflow-checked extent)
+//   - `root_type` (exclusive borrow vs shared/reading borrow priority chains)
+//   - `loan_declaration` (parameter fallback to exclusive address join)
+//   - `compute_address_join_projection` (ScalarReference vs Address transport)
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const BASE_KIND_NONE: u8 = 0u8;
+public const BASE_KIND_REGISTER: u8 = 1u8;
+public const BASE_KIND_LOCAL: u8 = 2u8;
+
+public const TRANSPORT_NONE: u8 = 0u8;
+public const TRANSPORT_ADDRESS: u8 = 1u8;
+public const TRANSPORT_SCALAR_REF_DESCRIPTOR: u8 = 2u8;
+public const TRANSPORT_SCALAR_REF_CANONICAL: u8 = 3u8;
+
+const U32_MAX: u32 = 4294967295u32;
+
+public data ArrivalParamRow [copy] {
+    block_id: u64;
+    place_id: u64;
+    position: u32;
+    structural_type: u64;
+    access: u8;
+    is_address_join: bool;
+    declares_block_parameter: bool;
+}
+
+public data OptAddressJoin [copy] {
+    found: bool;
+    block_id: u64;
+    place_id: u64;
+    structural_type: u64;
+    access: u8;
+}
+
+public data CarrierShape [copy] {
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data PointerBindingRow [copy] {
+    place_id: u64;
+    vreg_id: u64;
+}
+
+public data LocalStorageSlotRow [copy] {
+    slot_id: u64;
+    has_structural_place: bool;
+    structural_place: u64;
+    is_structural_block_param: bool;
+    byte_size: u32;
+}
+
+public data ViewHomeRow [copy] {
+    place_id: u64;
+    backing_pointer_vreg: u64;
+    byte_offset_vreg: u64;
+}
+
+public data PointerSlotRow [copy] {
+    byte_offset: u32;
+    indices_empty: bool;
+    scalar_descriptor: bool;
+}
+
+public data AddressBaseResult [copy] {
+    kind: u8;
+    id: u64;
+    has_base_byte_offset: bool;
+    base_byte_offset_vreg: u64;
+    consumed_first_pointer_slot: bool;
+}
+
+public data OptTypeId [copy] {
+    found: bool;
+    type_id: u64;
+}
+
+public data OptLoanDecl [copy] {
+    found: bool;
+    from_join: bool;
+    place_id: u64;
+    structural_type: u64;
+    access: u8;
+}
+
+public machine is_exclusive_borrow(
+    access: u8
+) -> bool
+    reaches none
+{
+    access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
+}
+
+// Mirrors `address_join_input.rs::join` (lines 19-31).
+public machine find_address_join(
+    entry_block: u64,
+    arrivals: @[ArrivalParamRow],
+    place: u64
+) -> OptAddressJoin
+    reaches none
+{
+    scan(entry_block, arrivals, place, 0u64, 0u64, 0u64)
+
+    machine scan(
+        entry_blk: u64,
+        rows: @[ArrivalParamRow],
+        target: u64,
+        idx: u64,
+        matches: u64,
+        first_idx: u64
+    ) -> OptAddressJoin
+        requires idx <= rows.length && (matches == 0u64 || first_idx < rows.length)
+        terminates by rows.length - idx
+        reaches none
+    {
+        match idx >= rows.length {
+            true ->
+                match matches == 1u64 {
+                    false -> OptAddressJoin {
+                            found: false,
+                            block_id: 0u64,
+                            place_id: 0u64,
+                            structural_type: 0u64,
+                            access: 0u8
+                        },
+                    true -> {
+                        let row: ArrivalParamRow = rows[first_idx];
+                        match row.block_id != entry_blk && row.is_address_join && row.declares_block_parameter {
+                            true ->
+                                OptAddressJoin {
+                                    found: true,
+                                    block_id: row.block_id,
+                                    place_id: row.place_id,
+                                    structural_type: row.structural_type,
+                                    access: row.access
+                                },
+                            false -> OptAddressJoin {
+                                    found: false,
+                                    block_id: 0u64,
+                                    place_id: 0u64,
+                                    structural_type: 0u64,
+                                    access: 0u8
+                                }
+                        }
+                    }
+                },
+            false ->
+                match rows[idx].place_id == target {
+                    true ->
+                        match matches == 0u64 {
+                            true -> scan(entry_blk, rows, target, idx + 1u64, 1u64, idx),
+                            false -> OptAddressJoin {
+                                    found: false,
+                                    block_id: 0u64,
+                                    place_id: 0u64,
+                                    structural_type: 0u64,
+                                    access: 0u8
+                                }
+                        },
+                    false -> scan(entry_blk, rows, target, idx + 1u64, matches, first_idx)
+                }
+        }
+    }
+}
+
+// Mirrors `address_join_input.rs::carrier_shape` (lines 33-42).
+public machine carrier_shape(
+    is_scalar_storage: bool
+) -> CarrierShape
+    reaches none
+{
+    match is_scalar_storage {
+        true -> CarrierShape { byte_size: 16u32, alignment: 8u16 },
+        false -> CarrierShape { byte_size: 8u32, alignment: 8u16 }
+    }
+}
+
+// Mirrors `address_join_input.rs::storage_base` (lines 249-272).
+public machine storage_base(
+    place: u64,
+    byte_offset: u32,
+    byte_count: u32,
+    pointers: @[PointerBindingRow],
+    local_slots: @[LocalStorageSlotRow]
+) -> AddressBaseResult
+    reaches none
+{
+    let ptr_idx: u64 = find_pointer(pointers, place, 0u64);
+    match ptr_idx < pointers.length {
+        true ->
+            AddressBaseResult {
+                kind: BASE_KIND_REGISTER,
+                id: pointers[ptr_idx].vreg_id,
+                has_base_byte_offset: false,
+                base_byte_offset_vreg: 0u64,
+                consumed_first_pointer_slot: false
+            },
+        false -> find_unique_local(local_slots, place, byte_offset, byte_count, 0u64, 0u64, 0u64)
+    }
+
+    machine find_pointer(
+        ps: @[PointerBindingRow],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= ps.length
+        ensures result <= ps.length
+        terminates by ps.length - idx
+        reaches none
+    {
+        match idx >= ps.length {
+            true -> ps.length,
+            false ->
+                match ps[idx].place_id == target {
+                    true -> idx,
+                    false -> find_pointer(ps, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine find_unique_local(
+        slots: @[LocalStorageSlotRow],
+        target: u64,
+        off: u32,
+        cnt: u32,
+        idx: u64,
+        matches: u64,
+        first_idx: u64
+    ) -> AddressBaseResult
+        requires idx <= slots.length && (matches == 0u64 || first_idx < slots.length)
+        terminates by slots.length - idx
+        reaches none
+    {
+        match idx >= slots.length {
+            true ->
+                match matches == 1u64 {
+                    false ->
+                        AddressBaseResult {
+                            kind: BASE_KIND_NONE,
+                            id: 0u64,
+                            has_base_byte_offset: false,
+                            base_byte_offset_vreg: 0u64,
+                            consumed_first_pointer_slot: false
+                        },
+                    true -> {
+                        let slot: LocalStorageSlotRow = slots[first_idx];
+                        let fits: bool = cnt <= U32_MAX - off && off + cnt <= slot.byte_size;
+                        match fits {
+                            true ->
+                                AddressBaseResult {
+                                    kind: BASE_KIND_LOCAL,
+                                    id: slot.slot_id,
+                                    has_base_byte_offset: false,
+                                    base_byte_offset_vreg: 0u64,
+                                    consumed_first_pointer_slot: false
+                                },
+                            false ->
+                                AddressBaseResult {
+                                    kind: BASE_KIND_NONE,
+                                    id: 0u64,
+                                    has_base_byte_offset: false,
+                                    base_byte_offset_vreg: 0u64,
+                                    consumed_first_pointer_slot: false
+                                }
+                        }
+                    }
+                },
+            false -> {
+                let s: LocalStorageSlotRow = slots[idx];
+                match s.has_structural_place && s.structural_place == target && !s.is_structural_block_param {
+                    true ->
+                        match matches == 0u64 {
+                            true -> find_unique_local(slots, target, off, cnt, idx + 1u64, 1u64, idx),
+                            false ->
+                                AddressBaseResult {
+                                    kind: BASE_KIND_NONE,
+                                    id: 0u64,
+                                    has_base_byte_offset: false,
+                                    base_byte_offset_vreg: 0u64,
+                                    consumed_first_pointer_slot: false
+                                }
+                        },
+                    false -> find_unique_local(slots, target, off, cnt, idx + 1u64, matches, first_idx)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `address_join_input.rs::projection_base` (lines 216-247).
+public machine projection_base(
+    place: u64,
+    byte_offset: u32,
+    byte_count: u32,
+    pointer_slots: @[PointerSlotRow],
+    pointers: @[PointerBindingRow],
+    local_slots: @[LocalStorageSlotRow],
+    element_views: @[ViewHomeRow],
+    byte_views: @[ViewHomeRow]
+) -> AddressBaseResult
+    reaches none
+{
+    let ev_idx: u64 = find_view(element_views, place, 0u64);
+    let bv_idx: u64 = find_view(byte_views, place, 0u64);
+    let has_view: bool = ev_idx < element_views.length || bv_idx < byte_views.length;
+    match pointer_slots.length > 0u64 && has_view {
+        true -> {
+            let first: PointerSlotRow = pointer_slots[0u64];
+            match first.byte_offset != 0u32 || !first.indices_empty || first.scalar_descriptor {
+                true ->
+                    AddressBaseResult {
+                        kind: BASE_KIND_NONE,
+                        id: 0u64,
+                        has_base_byte_offset: false,
+                        base_byte_offset_vreg: 0u64,
+                        consumed_first_pointer_slot: false
+                    },
+                false -> {
+                    let v: ViewHomeRow = match ev_idx < element_views.length {
+                        true -> element_views[ev_idx],
+                        false -> byte_views[bv_idx]
+                    };
+                    AddressBaseResult {
+                        kind: BASE_KIND_REGISTER,
+                        id: v.backing_pointer_vreg,
+                        has_base_byte_offset: true,
+                        base_byte_offset_vreg: v.byte_offset_vreg,
+                        consumed_first_pointer_slot: true
+                    }
+                }
+            }
+        },
+        false -> storage_base(place, byte_offset, byte_count, pointers, local_slots)
+    }
+
+    machine find_view(
+        vs: @[ViewHomeRow],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= vs.length
+        ensures result <= vs.length
+        terminates by vs.length - idx
+        reaches none
+    {
+        match idx >= vs.length {
+            true -> vs.length,
+            false ->
+                match vs[idx].place_id == target {
+                    true -> idx,
+                    false -> find_view(vs, target, idx + 1u64)
+                }
+        }
+    }
+}
+
+public data RootTypeSpec [copy] {
+    requested_access: u8;
+    // Exclusive branch candidates
+    has_agg_home: bool;
+    agg_home_is_linear: bool;
+    agg_home_type: u64;
+    has_join: bool;
+    join_type: u64;
+    join_access: u8;
+    join_permits: bool;
+    has_block_home: bool;
+    block_home_type: u64;
+    block_home_permits: bool;
+    has_arrival_param: bool;
+    arrival_param_type: u64;
+    arrival_is_input_param: bool;
+    arrival_is_descriptor_join: bool;
+    arrival_permits: bool;
+    // Shared/reading branch candidates
+    has_established_view: bool;
+    established_view_type: u64;
+    has_primitive_local: bool;
+    primitive_local_type: u64;
+    has_sig_param: bool;
+    sig_param_type: u64;
+    sig_param_access: u8;
+}
+
+// Mirrors `address_join_input.rs::root_type` (lines 274-371).
+public machine resolve_root_type(
+    spec: RootTypeSpec
+) -> OptTypeId
+    reaches none
+{
+    match is_exclusive_borrow(spec.requested_access) {
+        true ->
+            match spec.has_agg_home {
+                true ->
+                    match !spec.agg_home_is_linear {
+                        true -> OptTypeId { found: true, type_id: spec.agg_home_type },
+                        false -> OptTypeId { found: false, type_id: 0u64 }
+                    },
+                false ->
+                    match spec.has_join {
+                        true ->
+                            match spec.join_permits {
+                                true -> OptTypeId { found: true, type_id: spec.join_type },
+                                false -> OptTypeId { found: false, type_id: 0u64 }
+                            },
+                        false ->
+                            match spec.has_block_home {
+                                true ->
+                                    match spec.block_home_permits {
+                                        true -> OptTypeId { found: true, type_id: spec.block_home_type },
+                                        false -> OptTypeId { found: false, type_id: 0u64 }
+                                    },
+                                false ->
+                                    match spec.has_arrival_param && (spec.arrival_is_input_param || spec.arrival_is_descriptor_join) && spec.arrival_permits {
+                                        true -> OptTypeId { found: true, type_id: spec.arrival_param_type },
+                                        false -> OptTypeId { found: false, type_id: 0u64 }
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match spec.has_established_view {
+                true -> OptTypeId { found: true, type_id: spec.established_view_type },
+                false ->
+                    match spec.has_agg_home {
+                        true -> OptTypeId { found: true, type_id: spec.agg_home_type },
+                        false ->
+                            match spec.has_primitive_local {
+                                true -> OptTypeId { found: true, type_id: spec.primitive_local_type },
+                                false ->
+                                    match spec.has_block_home {
+                                        true -> OptTypeId { found: true, type_id: spec.block_home_type },
+                                        false ->
+                                            match spec.has_join {
+                                                true ->
+                                                    match spec.join_access != ACCESS_WRITE_ONLY_BORROW {
+                                                        true -> OptTypeId { found: true, type_id: spec.join_type },
+                                                        false -> OptTypeId { found: false, type_id: 0u64 }
+                                                    },
+                                                false ->
+                                                    match spec.has_sig_param && spec.sig_param_access != ACCESS_WRITE_ONLY_BORROW {
+                                                        true -> OptTypeId { found: true, type_id: spec.sig_param_type },
+                                                        false -> OptTypeId { found: false, type_id: 0u64 }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data SigParamRow [copy] {
+    place_id: u64;
+    structural_type: u64;
+    access: u8;
+}
+
+// Mirrors `address_join_input.rs::loan_declaration` (lines 373-391).
+public machine find_loan_declaration(
+    entry_block: u64,
+    sig_params: @[SigParamRow],
+    arrivals: @[ArrivalParamRow],
+    place: u64,
+    requested_access: u8
+) -> OptLoanDecl
+    reaches none
+{
+    let p_idx: u64 = find_sig(sig_params, place, 0u64);
+    match p_idx < sig_params.length {
+        true -> {
+            let p: SigParamRow = sig_params[p_idx];
+            OptLoanDecl {
+                found: true,
+                from_join: false,
+                place_id: p.place_id,
+                structural_type: p.structural_type,
+                access: p.access
+            }
+        },
+        false ->
+            match !is_exclusive_borrow(requested_access) {
+                true -> OptLoanDecl {
+                        found: false,
+                        from_join: false,
+                        place_id: 0u64,
+                        structural_type: 0u64,
+                        access: 0u8
+                    },
+                false -> {
+                    let j: OptAddressJoin = find_address_join(entry_block, arrivals, place);
+                    match j.found {
+                        true -> OptLoanDecl {
+                                found: true,
+                                from_join: true,
+                                place_id: j.place_id,
+                                structural_type: j.structural_type,
+                                access: j.access
+                            },
+                        false -> OptLoanDecl {
+                                found: false,
+                                from_join: false,
+                                place_id: 0u64,
+                                structural_type: 0u64,
+                                access: 0u8
+                            }
+                    }
+                }
+            }
+    }
+
+    machine find_sig(
+        ps: @[SigParamRow],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= ps.length
+        ensures result <= ps.length
+        terminates by ps.length - idx
+        reaches none
+    {
+        match idx >= ps.length {
+            true -> ps.length,
+            false ->
+                match ps[idx].place_id == target {
+                    true -> idx,
+                    false -> find_sig(ps, target, idx + 1u64)
+                }
+        }
+    }
+}
+
+public data AddressJoinProjectionSpec [copy] {
+    target_block: u64;
+    param_place: u64;
+    param_type: u64;
+    param_access: u8;
+    arg_place: u64;
+    arg_access: u8;
+    arg_path_empty: bool;
+    arg_path_is_address_projection: bool;
+    arg_path_last_is_referent: bool;
+    is_owner_loan: bool;
+    owner_home_matches: bool;
+    owner_home_type: u64;
+    has_root_type: bool;
+    resolved_root_type: u64;
+    has_supplied_access: bool;
+    supplied_type: u64;
+    projection_accessible: bool;
+    borrowed_referent_matches_param: bool;
+    geometry_ok: bool;
+    runtime_indices_match: bool;
+    geometry_selected_type: u64;
+    geometry_byte_offset: u32;
+    lent_byte_size: u32;
+    is_scalar: bool;
+    borrowed_scalar_source_present: bool;
+    has_scalar_codec: bool;
+    scalar_codec_byte_size: u32;
+    scalar_codec_encoded: u64;
+}
+
+public data AddressJoinProjectionResult [copy] {
+    transport_kind: u8;
+    base: AddressBaseResult;
+    byte_offset: u32;
+    byte_count: u32;
+    encoded_codec: u64;
+    remaining_pointer_slot_start: u64;
+    remaining_pointer_slot_end: u64;
+}
+
+// Mirrors `address_join_input.rs::projection` (lines 44-214).
+public machine compute_address_join_projection(
+    entry_block: u64,
+    arrivals: @[ArrivalParamRow],
+    spec: AddressJoinProjectionSpec,
+    pointer_slots: @[PointerSlotRow],
+    pointers: @[PointerBindingRow],
+    local_slots: @[LocalStorageSlotRow],
+    element_views: @[ViewHomeRow],
+    byte_views: @[ViewHomeRow]
+) -> AddressJoinProjectionResult
+    reaches none
+{
+    let empty_base: AddressBaseResult = AddressBaseResult { .. };
+    let fail: AddressJoinProjectionResult = AddressJoinProjectionResult {
+        transport_kind: TRANSPORT_NONE,
+        base: empty_base,
+        byte_offset: 0u32,
+        byte_count: 0u32,
+        encoded_codec: 0u64,
+        remaining_pointer_slot_start: 0u64,
+        remaining_pointer_slot_end: 0u64
+    };
+    let join: OptAddressJoin = find_address_join(entry_block, arrivals, spec.param_place);
+    match spec.arg_access != spec.param_access || !spec.arg_path_is_address_projection || !join.found || join.block_id != spec.target_block {
+        true -> fail,
+        false -> {
+            let root_found: bool = spec.has_root_type || (spec.arg_path_empty && spec.is_owner_loan && spec.owner_home_matches);
+            let root: u64 = match spec.has_root_type {
+                true -> spec.resolved_root_type,
+                false -> spec.owner_home_type
+            };
+            let pre_ok: bool = root_found && spec.has_supplied_access && spec.supplied_type == root && spec.projection_accessible && spec.borrowed_referent_matches_param
+                && spec.geometry_ok && spec.runtime_indices_match && spec.geometry_selected_type == spec.param_type;
+            match !pre_ok {
+                true -> fail,
+                false -> {
+                    let last_is_scalar_desc: bool = pointer_slots.length > 0u64 && pointer_slots[pointer_slots.length - 1u64].scalar_descriptor;
+                    match last_is_scalar_desc && !spec.arg_path_last_is_referent {
+                        true -> fail,
+                        false -> {
+                            let active_end: u64 = match last_is_scalar_desc {
+                                true -> pointer_slots.length - 1u64,
+                                false -> pointer_slots.length
+                            };
+                            let byte_offset: u32 = match last_is_scalar_desc {
+                                true -> pointer_slots[active_end].byte_offset,
+                                false -> spec.geometry_byte_offset
+                            };
+                            let descriptor: bool = last_is_scalar_desc || (spec.arg_path_empty && spec.borrowed_scalar_source_present);
+                            let storage_offset: u32 = match active_end > 0u64 {
+                                true -> pointer_slots[0u64].byte_offset,
+                                false -> byte_offset
+                            };
+                            let storage_bytes: u32 = match active_end > 0u64 {
+                                true -> 8u32,
+                                false ->
+                                    match descriptor {
+                                        true -> 16u32,
+                                        false ->
+                                            match spec.is_scalar && spec.has_scalar_codec {
+                                                true -> spec.scalar_codec_byte_size,
+                                                false -> spec.lent_byte_size
+                                            }
+                                    }
+                            };
+                            let base: AddressBaseResult = projection_base(
+                                spec.arg_place,
+                                storage_offset,
+                                storage_bytes,
+                                @pointer_slots[..active_end],
+                                pointers,
+                                local_slots,
+                                element_views,
+                                byte_views
+                            );
+                            match base.kind == BASE_KIND_NONE {
+                                true -> fail,
+                                false -> {
+                                    let rem_start: u64 = match base.consumed_first_pointer_slot {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    match spec.is_scalar {
+                                        true ->
+                                            match descriptor {
+                                                true ->
+                                                    AddressJoinProjectionResult {
+                                                        transport_kind: TRANSPORT_SCALAR_REF_DESCRIPTOR,
+                                                        base: base,
+                                                        byte_offset: byte_offset,
+                                                        byte_count: 16u32,
+                                                        encoded_codec: 0u64,
+                                                        remaining_pointer_slot_start: rem_start,
+                                                        remaining_pointer_slot_end: active_end
+                                                    },
+                                                false ->
+                                                    match !spec.has_scalar_codec {
+                                                        true -> fail,
+                                                        false ->
+                                                            AddressJoinProjectionResult {
+                                                                transport_kind: TRANSPORT_SCALAR_REF_CANONICAL,
+                                                                base: base,
+                                                                byte_offset: byte_offset,
+                                                                byte_count: spec.scalar_codec_byte_size,
+                                                                encoded_codec: spec.scalar_codec_encoded,
+                                                                remaining_pointer_slot_start: rem_start,
+                                                                remaining_pointer_slot_end: active_end
+                                                            }
+                                                    }
+                                            },
+                                        false ->
+                                            AddressJoinProjectionResult {
+                                                transport_kind: TRANSPORT_ADDRESS,
+                                                base: base,
+                                                byte_offset: byte_offset,
+                                                byte_count: spec.lent_byte_size,
+                                                encoded_codec: 0u64,
+                                                remaining_pointer_slot_start: rem_start,
+                                                remaining_pointer_slot_end: active_end
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
