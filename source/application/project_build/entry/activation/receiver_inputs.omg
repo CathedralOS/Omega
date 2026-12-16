@@ -4,7 +4,7 @@
 use {build_evaluation_activation}/arguments.omg;
 use {build_evaluation_activation}/proof_policy.omg as policy;
 use {omega_interpreter}/engine.omg;
-use host/binding_sites.omg as bindings;
+use host/selected_requests.omg as selections;
 use host/binding_requests.omg as binding_response;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -21,7 +21,6 @@ use activation/returned_product.omg as product;
 use activation/returned_tests.omg as tests;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use host/installed_requests.omg as installed;
-use host/dependency_requests.omg as dependencies;
 
 public data Invocation [copy] {
     case InvalidPublication;
@@ -303,14 +302,7 @@ machine launch(
                                     // Only the interpreter knows the receiver root, even
                                     // if the first pause belongs to a helper. Consume a
                                     // refused pause before retiring this activation.
-                                    let started: bool = |bindings|::start(
-                                        @companion.roots,
-                                        @mutable session.host.roots,
-                                        session.host.registrations.owner.activation_id,
-                                        fingerprint,
-                                        receiver,
-                                        step
-                                    );
+                                    let started: bool = |selections|::start(companion, @mutable session.host, step, @summary, tables);
                                     let ready: |engine|::RecordStart = match started {
                                         true -> step,
                                         false ->
@@ -322,7 +314,8 @@ machine launch(
                                                 vm
                                             )
                                     };
-                                    let result: |engine|::RecordInvocation = |dependencies|::finish(
+                                    let result: |engine|::RecordInvocation = |selections|::finish(
+                                        companion,
                                         @mutable session.host,
                                         artifact,
                                         @session.calls[..request_count],
