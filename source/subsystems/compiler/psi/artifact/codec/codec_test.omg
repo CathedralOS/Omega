@@ -608,6 +608,10 @@ public trait PublishTests {
         bufs: @mutable PublishTestBufs
     )
         crashes? Trap;
+    machine constructor_limits(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
 }
 
 // Public contract rows extracted from Rust --emit-psi for
@@ -5017,6 +5021,55 @@ public machine test_structural_declaration_limits(
             }
         }
     }
+}
+
+// Exercise each reservation independently. Pairs also consume operation
+// and argument slots, so avoid making this test depend on those budgets.
+public machine test_constructor_reserves_the_last_place_result_and_field_together(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::constructor_limits
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let places: u64 = |canon|::CANONICAL_MAX_STRUCTURAL_PLACES;
+    let results: u64 = |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS;
+    let fields: u64 = |canon|::CANONICAL_MAX_RECORD_FIELD_INITS;
+    // Each of 626 imports needs an inner and outer constructor, and
+    // the import strings have their own places. Include 142 syscalls.
+    require_ok(results >= 1394 && places >= 2670 && fields >= 2044);
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        field_count: 1,
+        ..
+    };
+    bufs.input.structural_type_count = 1;
+    bufs.input.record_field_inits[fields - 1] = |canon|::PublishedRecordFieldInit {
+        field_id: 1,
+        value_tag: |sop_enc|::RECORD_FIELD_SCALAR,
+        scalar_value: 1,
+        ..
+    };
+    bufs.input.record_field_init_count = fields + 1;
+    bufs.input.structural_place_count = places - 1;
+    bufs.input.struct_op_result_count = results - 1;
+    require_ok(|canon|::push_constructor(@mutable bufs.input, 1, 1, 0, fields, 1) == 0);
+    require_ok(bufs.input.structural_place_count == places - 1 && bufs.input.struct_op_result_count == results - 1);
+    bufs.input.record_field_init_count = fields;
+    bufs.input.structural_place_count = places;
+    require_ok(|canon|::push_constructor(@mutable bufs.input, 1, 1, 0, fields - 1, 1) == 0);
+    bufs.input.structural_place_count = places - 1;
+    bufs.input.struct_op_result_count = results;
+    require_ok(|canon|::push_constructor(@mutable bufs.input, 1, 1, 0, fields - 1, 1) == 0);
+    require_ok(bufs.input.op_count == 0 && bufs.input.struct_op_count == 0 && bufs.input.structural_place_count == places - 1);
+    bufs.input.struct_op_result_count = results - 1;
+    require_ok(|canon|::push_constructor(@mutable bufs.input, 1, 1, 0, fields - 1, 1) == places);
+    require_ok(bufs.input.structural_place_count == places && bufs.input.struct_op_result_count == results);
+    require_ok(|canon|::is_operation_result(bufs.input.structural_places[places - 1], 1, 1));
+    require_ok(bufs.input.struct_op_results[results - 1].place_id == places);
+    require_ok(bufs.input.struct_ops[0].result_idx as u64 == results - 1 && bufs.input.struct_ops[0].first_a as u64 == fields - 1);
 }
 
 public machine test_canonical_publish_floor_structural_capacity(

@@ -99,7 +99,9 @@ public const CANONICAL_MAX_RANK_TUPLE_WIDTH: u64 = 8u64;
 public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 32u64;
 
 public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 512u64;
-public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 512u64;
+// These tables span the module. A native import constructs both the
+// locator and its wrapper. The string literals also occupy places.
+public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 4096u64;
 public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 512u64;
 public const CANONICAL_MAX_STRUCT_IDS: u64 = 1024u64;
 public const CANONICAL_MAX_PATH_SEGS: u64 = 512u64;
@@ -107,9 +109,9 @@ public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
 // Each preparation borrows the plan. The corresponding commit also
 // carries its locator or provider option. A single call still takes up to 16.
 public const CANONICAL_MAX_STRUCT_ARGS: u64 = 2048u64;
-public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 192u64;
+public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 4096u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = 512u64;
+public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = 2048u64;
 // Existing host and Build companion tables use this request budget.
 public const CANONICAL_MAX_STRUCT_OPS: u64 = 1024u64;
 // A single selection can emit both a preparation and a commit. Each
@@ -575,7 +577,7 @@ public data CanonicalPublishInput {
     machine_param_order_count: u64;
     machine_param_order: [u8; 512];
     structural_place_count: u64;
-    structural_places: [PublishedStructuralPlace; 512];
+    structural_places: [PublishedStructuralPlace; CANONICAL_MAX_STRUCTURAL_PLACES];
     structural_param_count: u64;
     structural_params: [PublishedStructuralParam; 512];
     struct_id_count: u64;
@@ -587,11 +589,11 @@ public data CanonicalPublishInput {
     struct_arg_count: u64;
     struct_args: [PublishedStructArg; CANONICAL_MAX_STRUCT_ARGS];
     record_field_init_count: u64;
-    record_field_inits: [PublishedRecordFieldInit; 192];
+    record_field_inits: [PublishedRecordFieldInit; CANONICAL_MAX_RECORD_FIELD_INITS];
     cleanup_action_count: u64;
     cleanup_actions: [PublishedCleanupAction; 128];
     struct_op_result_count: u64;
-    struct_op_results: [PublishedStructOpResult; 512];
+    struct_op_results: [PublishedStructOpResult; CANONICAL_MAX_STRUCT_OP_RESULTS];
     struct_op_count: u64;
     struct_ops: [PublishedStructOp; CANONICAL_MAX_STRUCT_OP_ROWS];
     block_ext_count: u64;
@@ -3715,7 +3717,8 @@ public machine push_constructor(
     let index: u64 = storage -| 1;
     transition {
         producer == 0 || storage == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> 0,
-        count > 16 || first > input.record_field_inits.length || first +| count != input.record_field_init_count -> 0,
+        count > 16 || input.record_field_init_count > input.record_field_inits.length || first > input.record_field_init_count || count != input.record_field_init_count - first ->
+            0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[index];
             let tag: u8 = match {
