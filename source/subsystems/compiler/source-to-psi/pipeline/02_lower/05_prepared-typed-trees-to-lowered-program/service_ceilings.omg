@@ -1,3 +1,5 @@
+use service_parents.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // publication/reach.rs publishes authored rows per specialization.
 // Resolve page handles before the driver restores the next module page.
 use {stage05_publication}/reach.omg;
@@ -96,13 +98,17 @@ data Calls {
 }
 
 public machine finish(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) {
     let n: u64 = program.machine_count as u64;
     mutable calls: Calls;
     calls.used = 0;
     transition {
-        !|ir|::is_ok(program) || (!has_services(@program.reach, n) && !has_services(@program.entries, n)) -> {},
+        !|ir|::is_ok(program) -> {},
+        !|service_parents|::close(resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
         n > calls.machines.length || !index_calls(program, @mutable calls, n, 0) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
         !propagate(@mutable calls, n, @mutable program.reach) || !propagate(@mutable calls, n, @mutable program.entries) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),

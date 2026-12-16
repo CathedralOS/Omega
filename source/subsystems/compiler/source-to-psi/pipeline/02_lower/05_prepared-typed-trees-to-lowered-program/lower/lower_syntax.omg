@@ -111,9 +111,11 @@ public machine init_lowered_program(
 // Direct call targets are complete only after all declaration pages
 // and nested machines have been lowered.
 public machine finish_lowered_program(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    |service_ceilings|::finish(program)
+    |service_ceilings|::finish(resolved, typed, program)
 }
 
 machine get_expr_val(
