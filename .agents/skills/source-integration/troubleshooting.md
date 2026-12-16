@@ -211,6 +211,11 @@ Branch on the append result and return the recursive call directly from
 the success arm. A final `fill(...);` in a test helper also leaves an
 implicit return after the call. Check the collector package before starting
 the full source driver and retain both exact-capacity and overflow cases.
+Check every recursive call in the batch before launching comparisons.
+For example, the ABI collector, writer and parameter comparison each
+ended in a boolean conjunction. Only the first refusal surfaced in both
+saved application test plans. Search for the recursive machine name in
+the entire expression, including the last line of a multiline condition.
 
 When a source selection diagnostic says "without direct dependency
 authority", read the selected declaration after the requester in the

@@ -1,6 +1,5 @@
 // Test-only schema and calling policy shared by codec and saved-application tests.
 use {psi_publication_records}/published_entry.omg as publication;
-use publication/entry_signatures.omg as keys;
 use publication/canonical_publish.omg as canon;
 use publication/program_interfaces.omg as interfaces;
 use publication/calling_policy_requests.omg as policies;
@@ -72,53 +71,18 @@ public machine add_calling(
     bind_policy(input, 0, |policies|::Range { first: 0, count: 1 });
 }
 
-// The two saved targets share ProgramStorageEntry. Retain both sets of
-// signature references and publish the shared ABI once. The policy body
-// still comes from this fixture.
+// Only the executable policy is supplied by this two-target fixture.
 public machine add_installed_calling(
     input: @mutable |canon|::CanonicalPublishInput
 ) -> bool {
-    let left: |keys|::Pair = input.interfaces.schemas[0].entry_signatures;
-    let right: |keys|::Pair = input.interfaces.schemas[1].entry_signatures;
-    transition {
-        input.interfaces.schema_count != 2 || input.interfaces.calling.abi_count != 0 -> false,
-        left.first.id == 0 || left.first.id != right.first.id || left.second.id == right.second.id -> false,
-        !same(@input.name_pool[..], left.first.requirement, right.first.requirement) || !same(@input.name_pool[..], left.first.application, right.first.application) ->
-            false,
-        _ -> {
-            let ordered: bool = left.second.id < right.second.id;
-            let earlier: |keys|::Signature = match ordered {
-                true -> left.second,
-                false -> right.second
-            };
-            let later: |keys|::Signature = match ordered {
-                true -> right.second,
-                false -> left.second
-            };
-            transition !right.first.checked_extent || !|canon|::append_entry_abi(input, left.first) || !|canon|::append_entry_abi(input, earlier)
-                    || !|canon|::append_entry_abi(input, later) {
-                true -> false,
-                false -> {
-                    input.interfaces.calling.signature_count = 4;
-                    input.interfaces.calling.signatures[0] = left.first.id;
-                    input.interfaces.calling.signatures[1] = left.second.id;
-                    input.interfaces.calling.signatures[2] = right.first.id;
-                    input.interfaces.calling.signatures[3] = right.second.id;
-                    bind_policy(input, 0, |policies|::Range { first: 0, count: 2 });
-                    bind_policy(input, 1, |policies|::Range { first: 2, count: 2 });
-                    true
-                }
-            }
+    transition input.interfaces.schema_count == 2 && |canon|::publish_entry_abis(input) {
+        false -> false,
+        true -> {
+            bind_policy(input, 0, |policies|::Range { first: 0, count: 2 });
+            bind_policy(input, 1, |policies|::Range { first: 2, count: 2 });
+            true
         }
     }
-}
-
-machine same(
-    pool: @[u8],
-    left: |ssw|::ByteSpan,
-    right: |ssw|::ByteSpan
-) -> bool {
-    left.len != 0 && left.len == right.len && |ssw|::spans_equal_loop(pool, left.start, right.start, left.len)
 }
 
 machine bind_policy(
