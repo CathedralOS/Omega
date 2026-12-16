@@ -361,6 +361,7 @@ aegraph::region_benchmarks::a_use_beyond_the_consumer_region_keeps_the_shared_de
 aegraph::region_benchmarks::paired_inputs_preserve_the_separator_and_pass_verification
 aegraph::rewrites::tests::extension_rewrites_require_encodable_widths
 aegraph::rewrites::tests::nested_shift_rewrites_require_two_valid_counts
+aegraph::rewrites::tests::saturation_requires_valid_mask_and_extension_widths
 aegraph::rewrites::tests::shifted_alu_constants_preserve_operand_order_and_shift_width
 aegraph::rewrites::tests::x86_low_masks_emit_zero_extensions_only_at_supported_widths
 aegraph::tests::aegraph_dp_fuses_multiply_add_into_madd_on_aarch64_and_keeps_valid_on_x86_64

@@ -256,6 +256,15 @@ pub(crate) enum ENode {
 }
 
 impl ENode {
+    /// A full-word low mask is an identity even when it has no instruction encoding.
+    pub(super) const fn valid_projection_width(self) -> bool {
+        match self {
+            Self::AndMask(_, 1..=64) => true,
+            Self::Zext(_, width) | Self::Sext(_, width) => valid_extension_width(width),
+            _ => false,
+        }
+    }
+
     /// Returns the physical register file class of this node's output value.
     #[inline]
     pub(crate) const fn reg_class(&self) -> RegFileClass {
