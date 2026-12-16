@@ -33,6 +33,7 @@ pub(super) fn target_validated_physical_register_model(
     match target.architecture {
         Architecture::X86_64 => Some(validated_x86_64_physical_register_model()),
         Architecture::Aarch64 => Some(validated_aarch64_physical_register_model()),
+        Architecture::Alpha => Some(super::validated_alpha_physical_register_model()),
         Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
@@ -46,7 +47,7 @@ pub(super) fn prepared_target_constraint_catalog(
             .map_err(super::TargetRegisterEnvironmentValidationError::X86_64),
         Architecture::Aarch64 => prepare_aarch64_register_constraint_catalog(physical)
             .map_err(super::TargetRegisterEnvironmentValidationError::Aarch64),
-        Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
             Err(super::TargetRegisterEnvironmentValidationError::UnsupportedSelectedInstructionAbi)
         }
     }
@@ -77,7 +78,7 @@ pub(super) fn conservative_baseline_reservation_profile(
                     | register_model::ReservationReason::Dispatch
                     | register_model::ReservationReason::Metering
             ),
-            Architecture::Wasm32 | Architecture::Wasm64 => true,
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => true,
         })
         .map(|overlay| overlay.name.clone())
         .collect::<Vec<_>>();
@@ -94,7 +95,7 @@ pub(super) fn selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
     match target.architecture {
         Architecture::X86_64 => target_x86_64::x86_64_selected_constraint_keys(target),
         Architecture::Aarch64 => target_aarch64::aarch64_selected_constraint_keys(target),
-        Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => None,
     }
 }
 
@@ -110,7 +111,7 @@ fn float_result_policy_keys_are_declared_for_every_hosted_target() {
                 target_x86_64::X86_64_FLOAT_RESULT_TRAPPING,
                 target_x86_64::X86_64_FLOAT_RESULT_SATURATING,
             ),
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
         };
         let keys = selected_constraint_keys(target).unwrap();
         assert_eq!(keys.float_result_trapping, Some(trapping));

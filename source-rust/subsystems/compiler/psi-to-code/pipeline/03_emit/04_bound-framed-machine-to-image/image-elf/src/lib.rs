@@ -72,6 +72,7 @@ mod constants {
         match architecture {
             target::Architecture::X86_64 => 0x1000,
             target::Architecture::Aarch64
+            | target::Architecture::Alpha
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => 0x1_0000,
         }

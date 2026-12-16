@@ -16,8 +16,8 @@ pub fn x86_64_selected_abi(target: NativeTarget) -> Option<X86_64SelectedAbi> {
         }
         (Architecture::X86_64, ObjectFormat::Coff) => Some(X86_64SelectedAbi::Microsoft),
         (Architecture::Aarch64, _)
-        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent)
-        | (Architecture::Wasm32 | Architecture::Wasm64, _) => None,
+        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape)
+        | (Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha, _) => None,
     }
 }
 

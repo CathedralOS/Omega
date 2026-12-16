@@ -361,7 +361,9 @@ fn image_address_fields(architecture: Architecture) -> Result<ImageAddressFields
                 AARCH64_BYTE_LITERAL_ADDRESS_PAGE_OFFSET_FIELD_OFFSET,
             ),
         }),
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 

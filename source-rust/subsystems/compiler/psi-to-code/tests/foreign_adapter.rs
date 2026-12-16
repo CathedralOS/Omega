@@ -136,7 +136,7 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         ObjectFormat::MachO => (directory.join("libomega_retention_fixture.dylib"), "dylib"),
         ObjectFormat::Elf => (directory.join("libomega_retention_fixture.so"), "so"),
         ObjectFormat::Coff => (directory.join("omega_retention_fixture.dll"), "dll"),
-        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
             unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
         }
     };
@@ -183,7 +183,7 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
             ObjectFormat::Coff => {
                 compile.arg("-shared");
             }
-            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
                 unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
             }
         }
@@ -232,7 +232,7 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
                     .to_vec(),
                 export: function.as_bytes().to_vec(),
             },
-            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
                 unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
             }
         };
@@ -265,7 +265,9 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         let signal = match target.architecture {
             target::Architecture::Aarch64 => 5,
             target::Architecture::X86_64 => 4,
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha => {
                 unreachable!("foreign C shared-library adapter test requires a native host")
             }
         };

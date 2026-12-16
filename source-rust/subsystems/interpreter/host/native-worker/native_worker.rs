@@ -49,6 +49,7 @@ fn dynamic_library_extension(format: target::ObjectFormat) -> &'static str {
         target::ObjectFormat::MachO => "dylib",
         target::ObjectFormat::Coff => "dll",
         target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => "wasm",
+        target::ObjectFormat::AlphaTape => "alpha",
     }
 }
 

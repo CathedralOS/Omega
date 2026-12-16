@@ -171,8 +171,10 @@ mod tests {
                 8usize,
                 12usize,
             ),
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
-                unreachable!("WebAssembly targets do not emit ELF shared components")
+            target::Architecture::Alpha
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => {
+                unreachable!("ELF tests cover only x86-64 and AArch64")
             }
         };
         let mut data = vec![0u8; 32];
@@ -291,8 +293,10 @@ mod tests {
                         byte_width: 4,
                     });
             }
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
-                unreachable!("WebAssembly targets do not emit ELF shared components")
+            target::Architecture::Alpha
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => {
+                unreachable!("ELF tests cover only x86-64 and AArch64")
             }
         }
         (image, callback_sym, get_factory_sym, factory_sym)

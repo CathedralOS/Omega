@@ -50,6 +50,7 @@ diagnostics = { path = "../../../foundation/diagnostics" }
 image-emission = { path = "pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }
 machine-code = { path = "representations/machine-code" }
 native-artifact = { path = "pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
+optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 optimization-core = { path = "representations/optimization-records" }
 register-environment = { path = "targets/register-environment" }
 runtime-abi = { path = "targets/runtime-abi" }
@@ -79,7 +80,6 @@ placement = { package = "selected-form-encoding-to-resolved-layout", path = "pip
 provider-realization = { package = "admitted-native-inputs-to-abstract-operations", path = "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations", features = ["test-support"] }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
-optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }
 legalized-operations = { path = "representations/target-operations/legalized-operations" }
 program-entry-contracts = { path = "representations/program-entry-contracts" }

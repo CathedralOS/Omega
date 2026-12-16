@@ -50,7 +50,7 @@ mod tests {
     #[test]
     fn seed_build_selection_tags_and_issuer_match_the_installed_prelude() {
         let implementation = include_str!(
-            "../../../../../../../bootstrap/omega/compiler/construction/optimizations.epsilon"
+            "../../../../../../../bootstrap/omega/compiler/packages/build/optimizations.epsilon"
         );
         let catalog: Vec<_> = implementation
             .lines()

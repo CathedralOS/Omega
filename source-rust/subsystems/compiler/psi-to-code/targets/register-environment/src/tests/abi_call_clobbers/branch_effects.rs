@@ -122,7 +122,7 @@ fn expected_size(
             Jump => MachineSizeKnowledge::ExactBytes(4),
             other => panic!("{other:?} is not a selected branch rule"),
         },
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
     }
 }
 

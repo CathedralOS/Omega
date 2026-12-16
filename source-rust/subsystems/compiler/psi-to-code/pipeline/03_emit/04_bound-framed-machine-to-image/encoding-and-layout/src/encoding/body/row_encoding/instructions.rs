@@ -134,7 +134,9 @@ pub(super) fn encode_address_routed(
                 Error::ArtifactMismatch
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 
@@ -201,7 +203,9 @@ pub(super) fn encode_scalar(
             .map_err(Error::Aarch64)?;
             intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 

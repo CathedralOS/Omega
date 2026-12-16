@@ -415,6 +415,7 @@ fn evaluate_ordinary_boundary_entry_plan_from_call(
         Architecture::Aarch64 => MachineRegime::Aarch64A64 { exception_level: 0 },
         Architecture::Wasm32 => MachineRegime::Wasm32Linear,
         Architecture::Wasm64 => MachineRegime::Wasm64Linear,
+        Architecture::Alpha => MachineRegime::Alpha,
     };
     validate_boundary_entry_plan(
         BoundaryEntryPlan {

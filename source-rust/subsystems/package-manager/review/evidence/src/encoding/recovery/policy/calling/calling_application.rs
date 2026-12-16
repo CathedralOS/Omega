@@ -206,12 +206,14 @@ pub(in crate::encoding::recovery) fn target(
             11 => PackageReviewRepresentationTargetProfile::Wasm32WasiP2,
             12 => PackageReviewRepresentationTargetProfile::Wasm64Wasi,
             13 => PackageReviewRepresentationTargetProfile::Wasm64Freestanding,
+            14 => PackageReviewRepresentationTargetProfile::AlphaBootstrap,
         }),
         architecture: super::tag!(reader => {
             0 => PackageReviewRepresentationArchitecture::Aarch64,
             1 => PackageReviewRepresentationArchitecture::X86_64,
             2 => PackageReviewRepresentationArchitecture::Wasm32,
             3 => PackageReviewRepresentationArchitecture::Wasm64,
+            4 => PackageReviewRepresentationArchitecture::Alpha,
         }),
         object_format: super::tag!(reader => {
             0 => PackageReviewRepresentationObjectFormat::Elf,
@@ -219,6 +221,7 @@ pub(in crate::encoding::recovery) fn target(
             2 => PackageReviewRepresentationObjectFormat::Coff,
             3 => PackageReviewRepresentationObjectFormat::WasmModule,
             4 => PackageReviewRepresentationObjectFormat::WasmComponent,
+            5 => PackageReviewRepresentationObjectFormat::AlphaTape,
         }),
         pointer_size: reader.u16()?,
         pointer_alignment: reader.u16()?,

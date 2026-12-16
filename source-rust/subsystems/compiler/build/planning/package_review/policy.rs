@@ -396,9 +396,7 @@ pub(super) fn representation_target(
         TargetProfile::Wasm32WasiP2 => Profile::Wasm32WasiP2,
         TargetProfile::Wasm64Wasi => Profile::Wasm64Wasi,
         TargetProfile::Wasm64Freestanding => Profile::Wasm64Freestanding,
-        TargetProfile::AlphaBootstrap => {
-            return Err(unavailable("a native review target for Alpha"));
-        }
+        TargetProfile::AlphaBootstrap => Profile::AlphaBootstrap,
     };
     let native = target.native_target();
     Ok(PackageReviewRepresentationTarget {
@@ -408,6 +406,7 @@ pub(super) fn representation_target(
             target::Architecture::X86_64 => PackageReviewRepresentationArchitecture::X86_64,
             target::Architecture::Wasm32 => PackageReviewRepresentationArchitecture::Wasm32,
             target::Architecture::Wasm64 => PackageReviewRepresentationArchitecture::Wasm64,
+            target::Architecture::Alpha => PackageReviewRepresentationArchitecture::Alpha,
         },
         object_format: match native.object_format {
             target::ObjectFormat::Elf => PackageReviewRepresentationObjectFormat::Elf,
@@ -417,6 +416,7 @@ pub(super) fn representation_target(
             target::ObjectFormat::WasmComponent => {
                 PackageReviewRepresentationObjectFormat::WasmComponent
             }
+            target::ObjectFormat::AlphaTape => PackageReviewRepresentationObjectFormat::AlphaTape,
         },
         pointer_size: u16::try_from(native.pointer_size)
             .map_err(|_| unavailable("target pointer size"))?,
@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn representation_target_maps_native_and_wasm_profiles_and_rejects_alpha_bootstrap() {
+    fn representation_target_maps_native_wasm_and_alpha_profiles() {
         use super::representation_target;
         use review_evidence::record::{
             PackageReviewRepresentationArchitecture as Arch,
@@ -579,6 +579,10 @@ mod tests {
         assert_eq!(wasm32.object_format, Obj::WasmComponent);
         assert_eq!(wasm32.pointer_size, 4);
 
-        assert!(representation_target(TargetProfile::AlphaBootstrap).is_err());
+        let alpha = representation_target(TargetProfile::AlphaBootstrap).unwrap();
+        assert_eq!(alpha.architecture, Arch::Alpha);
+        assert_eq!(alpha.object_format, Obj::AlphaTape);
+        assert_eq!(alpha.pointer_size, 8);
+        assert_eq!(alpha.pointer_alignment, 8);
     }
 }

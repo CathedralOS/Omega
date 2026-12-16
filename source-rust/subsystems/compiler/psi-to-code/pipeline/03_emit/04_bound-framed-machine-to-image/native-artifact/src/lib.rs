@@ -58,10 +58,10 @@ pub use fragment_object_publication::{
 };
 pub use image_emission::NativeForeignAdapterImage;
 pub use native_artifact::{
-    CohortImageInput, DynamicElfNativeArtifact, DynamicElfNativeArtifactIdentity,
-    FinishedNativeImage, NativeArtifact, NativeArtifactIdentity, NativeArtifactValidationError,
-    NativeImageProviders, NativePhysicalEvidenceDerivation, ProgramImageInput,
-    RequestedNativeArtifact, RetainedDynamicElfArtifact, RetainedNativeArtifact,
+    AlphaTape, AlphaTapeIdentity, CohortImageInput, DynamicElfNativeArtifact,
+    DynamicElfNativeArtifactIdentity, FinishedNativeImage, NativeArtifact, NativeArtifactIdentity,
+    NativeArtifactValidationError, NativeImageProviders, NativePhysicalEvidenceDerivation,
+    ProgramImageInput, RequestedNativeArtifact, RetainedDynamicElfArtifact, RetainedNativeArtifact,
     RetainedWasmArtifact, WasmArtifactInput, WasmNativeArtifact, WasmNativeArtifactIdentity,
 };
 pub(crate) use native_artifact::{

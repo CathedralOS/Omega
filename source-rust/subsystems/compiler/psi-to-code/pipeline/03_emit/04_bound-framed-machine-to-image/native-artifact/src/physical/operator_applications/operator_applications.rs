@@ -178,8 +178,8 @@ fn validate_checked_call_relocation(
     let expected_kind = match architecture {
         Architecture::Aarch64 => RelocationKind::Aarch64Branch26,
         Architecture::X86_64 => RelocationKind::X86_64Relative32,
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            return Err("WebAssembly does not support native fragment relocations");
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err("target does not support native fragment relocations");
         }
     };
     if emitted_callee != expected_callee

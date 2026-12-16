@@ -6,6 +6,7 @@ mod fragments;
 mod from_flow;
 mod function;
 mod interference;
+pub mod scalar;
 
 use std::sync::Arc;
 

@@ -882,7 +882,9 @@ fn external_offset_supported(arch: target::Architecture, offset: u64) -> bool {
         target::Architecture::Aarch64 => {
             offset <= 255 || (offset.is_multiple_of(8) && offset <= 32760)
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => false,
     }
 }
 
@@ -892,7 +894,9 @@ fn packed_mem_offset_supported(arch: target::Architecture, offset: u32, width: u
         target::Architecture::Aarch64 => {
             (offset.is_multiple_of(width) && offset / width <= 4095) || offset <= 255
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => false,
     }
 }
 
@@ -1190,7 +1194,9 @@ impl VectorParameterBudget {
         let per_block = match architecture {
             target::Architecture::Aarch64 => 16,
             target::Architecture::X86_64 => 8,
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0,
+            target::Architecture::Alpha
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => 0,
         };
         Self {
             per_block,

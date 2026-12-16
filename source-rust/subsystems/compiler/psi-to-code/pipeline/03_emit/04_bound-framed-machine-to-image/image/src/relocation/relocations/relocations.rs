@@ -195,6 +195,7 @@ const fn architecture_name(architecture: Architecture) -> &'static str {
         Architecture::X86_64 => "x86_64",
         Architecture::Wasm32 => "wasm32",
         Architecture::Wasm64 => "wasm64",
+        Architecture::Alpha => "alpha",
     }
 }
 

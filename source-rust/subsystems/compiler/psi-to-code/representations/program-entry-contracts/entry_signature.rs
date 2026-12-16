@@ -519,6 +519,7 @@ fn hash_optional_calling_convention(
         Some(target::ProgramEntryCallingConvention::SystemVAMD64) => 3,
         Some(target::ProgramEntryCallingConvention::WasmCore) => 4,
         Some(target::ProgramEntryCallingConvention::WasmCanonicalAbi) => 5,
+        Some(target::ProgramEntryCallingConvention::Alpha) => 6,
     });
 }
 

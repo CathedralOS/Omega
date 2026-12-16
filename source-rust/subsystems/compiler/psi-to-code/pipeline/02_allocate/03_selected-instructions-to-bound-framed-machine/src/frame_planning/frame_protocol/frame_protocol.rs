@@ -192,7 +192,7 @@ fn plan_frame_protocol_effects(
                         .filter(|number| *number < 32)
                         .map(R::Aarch64V)
                 }),
-            Architecture::Wasm32 | Architecture::Wasm64 => None,
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
         }
         .ok_or("frame effect has an unsupported preserved register")?;
         let size = u8::try_from(restore.size_bytes).map_err(|_| "frame effect size exceeds u8")?;

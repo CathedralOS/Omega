@@ -163,9 +163,9 @@ pub(crate) fn import_program(
         (ObjectFormat::Coff | ObjectFormat::MachO, Architecture::Aarch64) => (&MACHO_ARM, None),
         (ObjectFormat::Elf, Architecture::X86_64) => (&ELF_X86, Some(&ELF_X86_RESOLVER)),
         (ObjectFormat::Elf, Architecture::Aarch64) => (&ELF_ARM, Some(&ELF_ARM_RESOLVER)),
-        (ObjectFormat::WasmModule | ObjectFormat::WasmComponent, _)
-        | (_, Architecture::Wasm32 | Architecture::Wasm64) => {
-            unreachable!("WebAssembly targets do not use native ELF/Mach-O/PE import stubs")
+        (ObjectFormat::AlphaTape | ObjectFormat::WasmModule | ObjectFormat::WasmComponent, _)
+        | (_, Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64) => {
+            unreachable!("native import stub tests cover only x86-64 and AArch64")
         }
     };
     EncodedImportProgram {

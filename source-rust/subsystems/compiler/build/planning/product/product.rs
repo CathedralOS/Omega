@@ -579,6 +579,16 @@ impl<'a> ProductStage<'a> {
                         let install_name = format!("@rpath/{file}").into_bytes();
                         (file, install_name)
                     }
+                    target::ObjectFormat::AlphaTape => {
+                        return Err(vec![
+                            Diagnostic::error(
+                                "Alpha tapes do not support shared libraries".to_owned(),
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                            ),
+                        ]);
+                    }
                     target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => {
                         let file = format!("{}.wasm", library.name.as_str());
                         let bytes = file.as_bytes().to_vec();

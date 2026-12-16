@@ -23,7 +23,9 @@ pub(super) fn prepared_catalog(
             canonical_machine_effect_catalog(target, constraints, aarch64_machine_effect_catalog)
                 .map_err(MachineEffectStageError::Aarch64Catalog)
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => Err(
             MachineEffectStageError::UnsupportedTargetArchitecture(target.architecture),
         ),
     }

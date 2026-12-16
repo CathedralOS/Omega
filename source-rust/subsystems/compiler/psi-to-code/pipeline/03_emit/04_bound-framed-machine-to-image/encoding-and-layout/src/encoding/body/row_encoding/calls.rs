@@ -62,7 +62,9 @@ pub(super) fn encode_scalar_call(
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?,
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                return Err(Error::ArtifactMismatch);
+            }
         };
         return intern_validated_call_row(
             store,
@@ -164,7 +166,9 @@ pub(super) fn encode_scalar_call(
                 },
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 
@@ -205,7 +209,9 @@ pub(super) fn encode_normalized_foreign_call(
                 .map_err(Error::Aarch64)?;
                 intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Err(Error::ArtifactMismatch)
+            }
         };
     }
     if let Some(binding) = record.call.binding.system_call() {
@@ -239,7 +245,9 @@ pub(super) fn encode_normalized_foreign_call(
                 .map_err(|_| Error::ArtifactMismatch)?;
                 intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Err(Error::ArtifactMismatch)
+            }
         };
     }
     match target.architecture {
@@ -371,7 +379,9 @@ pub(super) fn encode_normalized_foreign_call(
                 callbacks
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(Error::ArtifactMismatch)
+        }
     }
 }
 

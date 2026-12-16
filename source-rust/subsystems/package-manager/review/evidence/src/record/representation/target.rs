@@ -19,6 +19,7 @@ pub enum PackageReviewRepresentationTargetProfile {
     Wasm32WasiP2,
     Wasm64Wasi,
     Wasm64Freestanding,
+    AlphaBootstrap,
 }
 
 impl PackageReviewRepresentationTargetProfile {
@@ -38,6 +39,7 @@ impl PackageReviewRepresentationTargetProfile {
             Self::Wasm32WasiP2 => target::TargetProfile::Wasm32WasiP2,
             Self::Wasm64Wasi => target::TargetProfile::Wasm64Wasi,
             Self::Wasm64Freestanding => target::TargetProfile::Wasm64Freestanding,
+            Self::AlphaBootstrap => target::TargetProfile::AlphaBootstrap,
         }
     }
 }
@@ -48,6 +50,7 @@ pub enum PackageReviewRepresentationArchitecture {
     X86_64,
     Wasm32,
     Wasm64,
+    Alpha,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,6 +60,7 @@ pub enum PackageReviewRepresentationObjectFormat {
     Coff,
     WasmModule,
     WasmComponent,
+    AlphaTape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

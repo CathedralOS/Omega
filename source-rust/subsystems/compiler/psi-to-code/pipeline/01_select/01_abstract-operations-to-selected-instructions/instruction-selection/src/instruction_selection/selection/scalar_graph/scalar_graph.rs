@@ -1834,7 +1834,9 @@ impl Builder<'_> {
         match self.environment.target().architecture {
             target::Architecture::Aarch64 => 63,
             target::Architecture::X86_64 => 3,
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0,
+            target::Architecture::Alpha
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => 0,
         }
     }
 

@@ -2,6 +2,8 @@
 //! File publication installs finished Psi, native and component files and returns the
 //! receipts for the exact installed products. Receipts are issued after staging.
 
+mod alpha;
+use alpha::publish_alpha_tape;
 mod components_wasm;
 mod output;
 pub mod output_directory;

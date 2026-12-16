@@ -194,9 +194,11 @@ pub fn emit_foreign_shared_library_container(
                     (image, diagnostic)
                 })
         }
-        target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => Err((
+        target::ObjectFormat::AlphaTape
+        | target::ObjectFormat::WasmModule
+        | target::ObjectFormat::WasmComponent => Err((
             image,
-            Diagnostic::error("WebAssembly foreign shared library emission is not supported")
+            Diagnostic::error("target does not support foreign shared library emission")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed),
         )),
     }
@@ -248,9 +250,11 @@ pub(crate) fn emit_shared_function_container(
             let (image, _, diagnostic) = error.into_parts();
             (image, diagnostic)
         }),
-        target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => Err((
+        target::ObjectFormat::AlphaTape
+        | target::ObjectFormat::WasmModule
+        | target::ObjectFormat::WasmComponent => Err((
             image,
-            Diagnostic::error("WebAssembly shared component emission is not supported")
+            Diagnostic::error("target does not support shared component emission")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed),
         )),
     }

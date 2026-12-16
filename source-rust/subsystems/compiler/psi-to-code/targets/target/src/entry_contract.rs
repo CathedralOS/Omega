@@ -13,7 +13,7 @@ pub const LINUX_X86_64_I32_TYPE_IDENTITY: &str = "named(name(i32))";
 pub const LINUX_ARM64_U64_TYPE_IDENTITY: &str = "named(name(u64))";
 pub const LINUX_ARM64_I32_TYPE_IDENTITY: &str = "named(name(i32))";
 pub const WASM32_WASI_P2_I32_TYPE_IDENTITY: &str = "named(name(i32))";
-pub const WASM_UNIT_RESULT_TYPE_IDENTITY: &str = "";
+pub const UNIT_RESULT_TYPE_IDENTITY: &str = "";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProgramEntryPhysicalContractPackageSourceDigest {
@@ -70,6 +70,7 @@ mod tests {
             Package::Wasm32WasiP2,
             Package::Wasm64Wasi,
             Package::Wasm64Freestanding,
+            Package::AlphaBootstrap,
         ] {
             let installed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../../../../source/library/system")

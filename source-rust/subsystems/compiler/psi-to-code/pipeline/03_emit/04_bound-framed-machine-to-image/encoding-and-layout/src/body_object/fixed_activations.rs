@@ -289,7 +289,9 @@ pub fn resolved_text<'a>(
                 field.opcode_section_offset == field.field_section_offset
                     && field.next_instruction_section_offset == field.field_section_offset
             }
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+            target::Architecture::Alpha
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => false,
         };
         if field.field_byte_width != 4
             || field.addend != 0
@@ -365,9 +367,11 @@ fn resolve_call(
             }
             write_aarch64_branch26(text, field, end, target, 0x9400_0000)
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
-            "WebAssembly does not use machine call fields",
-        )),
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => {
+            Err(Error::Mismatch("target does not use machine call fields"))
+        }
     }
 }
 
@@ -400,9 +404,11 @@ fn resolve_branch(
             }
             write_aarch64_branch26(text, field, end, target, 0x1400_0000)
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
-            "WebAssembly does not use machine branch fields",
-        )),
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => {
+            Err(Error::Mismatch("target does not use machine branch fields"))
+        }
     }
 }
 
@@ -439,8 +445,10 @@ fn retarget_call(
             }
             write_aarch64_branch26(text, field, end, target, 0x9400_0000)
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
-            "WebAssembly does not use machine call retargeting",
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => Err(Error::Mismatch(
+            "target does not use machine call retargeting",
         )),
     }
 }

@@ -99,7 +99,7 @@ fn process_exit_argument_destination(architecture: Architecture) -> Option<Machi
     match architecture {
         Architecture::X86_64 => Some(MachineRegister::X86Rdi),
         Architecture::Aarch64 => Some(MachineRegister::Aarch64X(0)),
-        Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 

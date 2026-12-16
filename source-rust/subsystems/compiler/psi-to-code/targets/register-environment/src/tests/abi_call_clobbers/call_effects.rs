@@ -249,7 +249,9 @@ fn every_selected_call_rule_binds_the_declared_abi_call_contract() {
                     (Architecture::Aarch64, _) | (Architecture::X86_64, true) => {
                         assert_storage_free(encoded, *key);
                     }
-                    (Architecture::Wasm32 | Architecture::Wasm64, _) => unreachable!(),
+                    (Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha, _) => {
+                        unreachable!()
+                    }
                 }
             }
         }

@@ -64,9 +64,7 @@ pub enum X86InterruptDeliveryProfile {
 
 impl X86InterruptDeliveryAssumption {
     pub fn validate_description(&self) -> Result<(), &'static str> {
-        if matches!(self.profile, target::TargetProfile::AlphaBootstrap)
-            || self.profile.native_target().architecture != target::Architecture::X86_64
-        {
+        if self.profile.native_target().architecture != target::Architecture::X86_64 {
             return Err("interrupt delivery assumption requires an x86-64 target");
         }
         validate_description(

@@ -136,6 +136,7 @@ public data MachineRegister [copy] {
     case X86Xmm(index: u64);
     case Aarch64X(index: u64);
     case Aarch64V(index: u64);
+    case Alpha(index: u64);
 }
 
 public data IndirectPointerLocation {
@@ -195,6 +196,7 @@ public data MachineRegime {
     case Aarch64A64(exception_level: u64);
     case Wasm32Linear;
     case Wasm64Linear;
+    case Alpha;
 }
 
 public data MachineStateSet {

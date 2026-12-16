@@ -11,6 +11,9 @@ mod physical_publication_tests;
 #[path = "verification/stage_validators.rs"]
 pub mod stage_validators;
 
+#[path = "targets/isa-alpha/mod.rs"]
+mod isa_alpha;
+
 #[path = "targets/wasm/src/lib.rs"]
 pub mod wasm;
 

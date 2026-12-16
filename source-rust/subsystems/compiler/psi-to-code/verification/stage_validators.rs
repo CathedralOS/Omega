@@ -58,7 +58,9 @@ impl StageValidator {
         let object = match artifact {
             RequestedNativeArtifact::Direct(native) => native.object(),
             RequestedNativeArtifact::DynamicElf(native) => native.object(),
-            RequestedNativeArtifact::Wasm(_) => return Ok(false),
+            RequestedNativeArtifact::Wasm(_) | RequestedNativeArtifact::Alpha(_) => {
+                return Ok(false);
+            }
         };
         match self {
             Self::TargetOperationCorrespondence => {

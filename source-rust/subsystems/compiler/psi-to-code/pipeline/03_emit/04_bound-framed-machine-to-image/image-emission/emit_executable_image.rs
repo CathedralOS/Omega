@@ -222,6 +222,12 @@ pub(crate) fn emit_direct_executable_image_signed(
         ObjectFormat::Coff => {
             image_pe::emit_pe_executable(image, subsystem, pe_stack_reserve(artifact)?)
         }
+        ObjectFormat::AlphaTape => {
+            return Err(Diagnostic::error(
+                "Alpha tape emission does not accept a native object image",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
+        }
         ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
             return Err(
                 Diagnostic::error("WebAssembly image emission is not yet implemented")
@@ -272,7 +278,9 @@ fn validate_foreign_export_section(
             matches!(section, b"__DATA,__data" | b"__DATA_CONST,__const")
                 || (!has_relocations && matches!(section, b"__TEXT,__const"))
         }
-        (ObjectFormat::WasmModule | ObjectFormat::WasmComponent, _) => false,
+        (ObjectFormat::AlphaTape | ObjectFormat::WasmModule | ObjectFormat::WasmComponent, _) => {
+            false
+        }
     };
     if !supported {
         let rendered = String::from_utf8_lossy(section);
@@ -479,6 +487,7 @@ fn emit_foreign_shared_library_image(
         ObjectFormat::MachO => "macho-dylib",
         ObjectFormat::WasmModule => "wasm-module",
         ObjectFormat::WasmComponent => "wasm-component",
+        ObjectFormat::AlphaTape => "alpha-tape",
     };
     let final_image = container.image();
     let final_text_bytes = container.final_text_bytes().to_vec();

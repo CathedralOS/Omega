@@ -8,7 +8,9 @@ pub fn execution_owner(physical: &ValidatedPhysicalRegisterModel) -> Option<&Reg
     let name = match physical.model().architecture {
         target::Architecture::Aarch64 => "x19",
         target::Architecture::X86_64 => "r12",
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return None,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => return None,
     };
     physical.model().view_named(name)
 }

@@ -389,7 +389,7 @@ impl MatrixClass {
             Architecture::Aarch64 => {
                 vec![Self::Gpr64, Self::Float32, Self::Float64, Self::Vector128]
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => Vec::new(),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => Vec::new(),
         }
     }
 

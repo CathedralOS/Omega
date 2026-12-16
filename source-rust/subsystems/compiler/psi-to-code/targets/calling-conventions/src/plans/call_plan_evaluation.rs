@@ -101,6 +101,7 @@ fn evaluate_policy_call_plan(
 ) -> Result<CallPlan, PlanDiagnostic> {
     match policy {
         CallingPolicy::MicrosoftX64 => evaluate_microsoft_x64(signature),
+        CallingPolicy::Alpha => evaluate_alpha_call(signature),
         CallingPolicy::SystemVAMD64 => evaluate_system_v_amd64(signature, system_v_arguments),
         CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => {
             evaluate_aapcs64(policy, signature, &AARCH64_INTEGER_INPUTS[..8])
@@ -1089,6 +1090,47 @@ fn reserve_indirect_copies(
         }
     }
     Ok(())
+}
+
+fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
+    fn word(shape: ValueShape, number: u8) -> Result<ValuePlacement, PlanDiagnostic> {
+        if shape.class != ValueClass::Integer || shape.byte_size > 8 {
+            return Err(PlanDiagnostic(
+                "Alpha calls require integer values fitting one 64-bit register".into(),
+            ));
+        }
+        Ok(ValuePlacement {
+            shape,
+            locations: vec![ValueLocation::register(
+                MachineRegister::Alpha(number),
+                0,
+                shape.byte_size,
+            )],
+        })
+    }
+
+    if signature.parameters.len() > crate::ALPHA_ARGUMENT_REGISTERS.len() {
+        return Err(PlanDiagnostic(
+            "Alpha call exceeds the argument register bank".into(),
+        ));
+    }
+    let parameters = signature
+        .parameters
+        .iter()
+        .copied()
+        .zip(crate::ALPHA_ARGUMENT_REGISTERS)
+        .map(|(shape, number)| word(shape, number))
+        .collect::<Result<_, _>>()?;
+    Ok(CallPlan {
+        policy: CallingPolicy::Alpha,
+        parameters,
+        result: signature.result.map(|shape| word(shape, 0)).transpose()?,
+        callback_materializations: Vec::new(),
+        ordinary_clobbers: CallingPolicy::Alpha.ordinary_clobbers(),
+        stack_alignment: 16,
+        shadow_bytes: 0,
+        entry_control: EntryControl::CallReturn,
+    })
 }
 
 fn evaluate_wasm_call(

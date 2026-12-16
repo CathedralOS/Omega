@@ -77,7 +77,7 @@ fn every_row_with_a_provable_entry_checks() {
     assert!(success, "{text}");
 }
 
-/// An inactive entry has a source contract even when its backend is unavailable.
+/// An inactive Alpha entry still owes its source contract.
 #[test]
 fn an_alpha_entry_owes_its_precondition_during_linux_checking() {
     let build = "use main.omg as app;

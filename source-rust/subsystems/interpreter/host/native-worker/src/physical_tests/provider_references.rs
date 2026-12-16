@@ -47,7 +47,7 @@ impl Fixture {
             ObjectFormat::Elf => "so",
             ObjectFormat::MachO => "dylib",
             ObjectFormat::Coff => "dll",
-            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
                 unreachable!("physical native worker tests target hosted native platforms")
             }
         };
@@ -112,7 +112,7 @@ impl Fixture {
                     .to_vec(),
                 export: symbol.as_bytes().to_vec(),
             },
-            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
                 unreachable!("physical native worker tests target hosted native platforms")
             }
         };

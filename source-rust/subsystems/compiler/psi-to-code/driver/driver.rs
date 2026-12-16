@@ -202,6 +202,7 @@ pub(crate) fn compile(
                     &artifact.image().output().bytes[..]
                 }
                 RequestedNativeArtifact::Wasm(artifact) => artifact.wasm_bytes(),
+                RequestedNativeArtifact::Alpha(artifact) => artifact.bytes(),
             };
             eprintln!(
                 "probe end {mode} {} {}",

@@ -345,7 +345,7 @@ fn expected_size(
             SaturatingMultiply(_) => MachineSizeKnowledge::ExactBytes(16),
             _ => MachineSizeKnowledge::ExactBytes(4),
         },
-        Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+        Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
     }
 }
 

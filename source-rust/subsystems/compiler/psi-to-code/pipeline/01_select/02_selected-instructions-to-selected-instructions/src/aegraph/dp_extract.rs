@@ -184,7 +184,7 @@ impl IsaCostTable {
         match arch {
             Architecture::Aarch64 => Self::AARCH64_M4_NEOVERSE,
             Architecture::X86_64 => Self::X86_64_ZEN4_SKYLAKE,
-            Architecture::Wasm32 | Architecture::Wasm64 => Self::GENERIC,
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => Self::GENERIC,
         }
     }
 }
@@ -312,7 +312,10 @@ impl TargetCostModel {
                     t.vec_narrow.latency.saturating_mul(2),
                     t.vec_narrow.recip_throughput_q4.saturating_mul(2),
                 ),
-                Architecture::X86_64 | Architecture::Wasm32 | Architecture::Wasm64 => t.vec_narrow,
+                Architecture::X86_64
+                | Architecture::Alpha
+                | Architecture::Wasm32
+                | Architecture::Wasm64 => t.vec_narrow,
             },
             ENode::VecAddF32x4(..)
             | ENode::VecSubF32x4(..)
@@ -345,7 +348,7 @@ impl TargetCostModel {
                     2
                 }
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => 1,
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => 1,
         }
     }
 }

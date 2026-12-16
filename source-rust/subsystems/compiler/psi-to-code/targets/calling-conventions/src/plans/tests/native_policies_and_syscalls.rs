@@ -17,6 +17,10 @@ use target::Architecture;
 fn native_for_target_maps_each_declared_pair_to_its_policy() {
     for (target, policy) in [
         (
+            target::NativeTarget::alpha_bootstrap(),
+            CallingPolicy::Alpha,
+        ),
+        (
             target::NativeTarget::windows_x64(),
             CallingPolicy::MicrosoftX64,
         ),
@@ -69,6 +73,7 @@ fn native_syscall_for_target_maps_each_supported_target_to_its_row() {
         (target::NativeTarget::wasm32_wasi_p2(), None),
         (target::NativeTarget::wasm64_wasi(), None),
         (target::NativeTarget::wasm64_freestanding(), None),
+        (target::NativeTarget::alpha_bootstrap(), None),
     ] {
         assert_eq!(CallingPolicy::native_syscall_for_target(target), policy);
         if let Some(policy) = policy {
@@ -92,8 +97,8 @@ fn syscall_matrix_rows_evaluate_and_reject_architecture_drift() {
         let foreign = match target.architecture {
             Architecture::X86_64 => MachineRegister::Aarch64X(0),
             Architecture::Aarch64 => MachineRegister::X86Rax,
-            Architecture::Wasm32 | Architecture::Wasm64 => {
-                unreachable!("wasm targets declare no Linux syscall row")
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => {
+                unreachable!("target declares no Linux syscall row")
             }
         };
         let mut drifted = plan.clone();
@@ -411,4 +416,41 @@ fn private_aarch64_borrowed_descriptors_use_one_integer_input_each() {
             }
         }
     }
+}
+
+#[test]
+fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
+    let plan = evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(112)).unwrap();
+    assert_eq!(plan.parameters.len(), 112);
+    for (parameter, number) in plan.parameters.iter().zip(16..128) {
+        assert_eq!(
+            parameter.locations,
+            [ValueLocation::register(
+                MachineRegister::Alpha(number),
+                0,
+                8
+            )]
+        );
+    }
+    assert_eq!(
+        plan.result.unwrap().locations,
+        [ValueLocation::register(MachineRegister::Alpha(0), 0, 8)]
+    );
+    assert!(evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(113)).is_err());
+    let wide = call_signature(vec![ValueShape::integer(16, 8)], None);
+    assert!(evaluate_call_plan(CallingPolicy::Alpha, &wide).is_err());
+}
+
+#[test]
+fn alpha_tape_arrival_has_no_inputs_result_or_caller() {
+    let entry = crate::process_entry::exact_hosted_physical_boundary_entry_plan(
+        target::ProgramEntryPhysicalContractPackage::AlphaBootstrap,
+    )
+    .unwrap();
+    let plan = entry.plan();
+    assert_eq!(plan.state.initial_regime, crate::MachineRegime::Alpha);
+    assert!(plan.call.parameters.is_empty());
+    assert_eq!(plan.call.result, None);
+    assert_eq!(plan.call.ordinary_clobbers, RegisterSet::default());
+    assert_eq!(plan.call.stack_alignment, 16);
 }

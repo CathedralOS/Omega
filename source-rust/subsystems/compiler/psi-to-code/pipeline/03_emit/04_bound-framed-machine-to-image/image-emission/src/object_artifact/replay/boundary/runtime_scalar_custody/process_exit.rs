@@ -13,7 +13,7 @@ pub(crate) fn decode(target: NativeTarget, bytes: &[u8]) -> Option<MachineRegist
                 target, bytes,
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 

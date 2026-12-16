@@ -51,6 +51,7 @@ impl HelperAbi {
             }),
             CallingPolicy::LinuxSyscallX86_64
             | CallingPolicy::LinuxSyscallAarch64
+            | CallingPolicy::Alpha
             | CallingPolicy::Wasm32Core
             | CallingPolicy::Wasm64Core
             | CallingPolicy::WasmCanonicalAbi => Err("unsupported fixed activation calling policy"),
@@ -107,8 +108,10 @@ pub fn plan_call(
             R::Aarch64X(9),
             R::Aarch64X(10),
         ),
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
-            return Err("fixed activation wrapper is not supported on WebAssembly");
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => {
+            return Err("fixed activation wrapper is not supported on this target");
         }
     };
     let wrap = Wrapper {

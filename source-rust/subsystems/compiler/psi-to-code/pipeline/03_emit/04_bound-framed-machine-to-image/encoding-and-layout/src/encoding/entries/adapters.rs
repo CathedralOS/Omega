@@ -15,17 +15,19 @@ use selected_instructions::{
 use target::Architecture;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NativeAdapterArch {
+pub(super) enum NativeAdapterArch {
     X86_64,
     Aarch64,
 }
 
 impl NativeAdapterArch {
-    const fn from_architecture(architecture: Architecture) -> Result<Self, Error> {
+    pub(super) const fn from_architecture(architecture: Architecture) -> Result<Self, Error> {
         match architecture {
             Architecture::X86_64 => Ok(Self::X86_64),
             Architecture::Aarch64 => Ok(Self::Aarch64),
-            Architecture::Wasm32 | Architecture::Wasm64 => Err(AdapterEncodingError),
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Err(AdapterEncodingError)
+            }
         }
     }
 
@@ -111,7 +113,8 @@ fn x86_64_view_slot(register: MachineRegister) -> Option<usize> {
         MachineRegister::X86Xmm(number) if number < 16 => Some(16 + number as usize),
         MachineRegister::X86Xmm(_)
         | MachineRegister::Aarch64X(_)
-        | MachineRegister::Aarch64V(_) => None,
+        | MachineRegister::Aarch64V(_)
+        | MachineRegister::Alpha(_) => None,
     }
 }
 
@@ -139,7 +142,8 @@ fn aarch64_view_slot(register: MachineRegister, size: u8) -> Option<usize> {
         | MachineRegister::X86R15
         | MachineRegister::X86Xmm(_)
         | MachineRegister::Aarch64X(_)
-        | MachineRegister::Aarch64V(_) => None,
+        | MachineRegister::Aarch64V(_)
+        | MachineRegister::Alpha(_) => None,
     }
 }
 
@@ -610,7 +614,7 @@ mod tests {
             Architecture::Aarch64 => {
                 isa_aarch64::decode_aarch64_generated_entry(&bytes, Some(call as u32))
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                 unreachable!("native-only adapter decoder test")
             }
         }
@@ -625,7 +629,7 @@ mod tests {
             let (register, scratch, vector) = match architecture {
                 Architecture::X86_64 => (R::X86Rax, R::X86R11, R::X86Xmm(13)),
                 Architecture::Aarch64 => (R::Aarch64X(0), R::Aarch64X(17), R::Aarch64V(29)),
-                Architecture::Wasm32 | Architecture::Wasm64 => {
+                Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                     unreachable!("native-only adapter decoder test")
                 }
             };
@@ -794,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn adapter_encoder_pins_all_hosted_target_granules_and_rejects_cross_arch_or_wasm() {
+    fn adapter_encoder_pins_all_hosted_target_granules_and_rejects_unsupported_architectures() {
         for target in target::NativeTarget::hosted_targets() {
             let granule = target.stack_commit_granule_bytes().unwrap();
             let large_frame = u32::try_from(granule * 2).unwrap();
@@ -832,10 +836,13 @@ mod tests {
             };
             assert_eq!(encode_instructions(&program), Err(AdapterEncodingError));
         }
-        // Wasm architectures must be rejected.
-        for wasm in [Architecture::Wasm32, Architecture::Wasm64] {
+        for architecture in [
+            Architecture::Alpha,
+            Architecture::Wasm32,
+            Architecture::Wasm64,
+        ] {
             let program = AdapterInstructions {
-                architecture: wasm,
+                architecture,
                 operations: vec![Op::Call, Op::Return],
             };
             assert_eq!(encode_instructions(&program), Err(AdapterEncodingError));

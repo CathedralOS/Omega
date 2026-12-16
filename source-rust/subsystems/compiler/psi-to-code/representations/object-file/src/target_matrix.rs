@@ -52,6 +52,10 @@ pub const fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
             "__DATA,__bss",
             16,
         ),
+        // These names are internal to the section plan. A tape starts at byte 0
+        // and carries no object-file header, section table or symbol table.
+        (Architecture::Alpha, ObjectFormat::AlphaTape) => row("main", ".text", ".data", ".bss", 1),
+        (Architecture::Alpha, _) | (_, ObjectFormat::AlphaTape) => panic!("invalid Alpha target"),
         (Architecture::Wasm32 | Architecture::Wasm64, _)
         | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => {
             row("_start", ".text", ".data", ".bss", 1)
@@ -67,6 +71,10 @@ mod tests {
     #[test]
     fn object_target_policy_declares_one_row_per_supported_pair() {
         for (target, expected) in [
+            (
+                NativeTarget::alpha_bootstrap(),
+                row("main", ".text", ".data", ".bss", 1),
+            ),
             (
                 NativeTarget::linux_arm64(),
                 row("main", ".text", ".data", ".bss", 4),

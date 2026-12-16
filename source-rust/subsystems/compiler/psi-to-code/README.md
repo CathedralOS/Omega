@@ -8,7 +8,7 @@ The Rust compiler checks grants for raw-address borrows and mutability upgrades 
 
 Start at the [driver](driver/driver.rs). It admits the program and providers and checks producer authorization before choosing the [machine model](targets/target/src/machine_model.rs). The Psi interpreter takes its runtime provisions before that choice.
 
-- [Register machines](driver/register/mod.rs) select instructions and assign physical registers. The [body driver](driver/register/compile_body.rs) connects the numbered stages to the [image driver](driver/image/image.rs) for x86-64 and AArch64.
+- [Register machines](driver/register/mod.rs) select instructions and assign physical registers. The [body driver](driver/register/compile_body.rs) connects the numbered stages to the [image driver](driver/image/image.rs) for x86-64 and AArch64. The [Alpha driver](driver/register/alpha.rs) sends selected instructions through the same register assignment machinery and emits a [raw bootstrap tape](targets/isa-alpha/README.md).
 - [Stack machines](driver/stack.rs) lower admitted operations to [WebAssembly](targets/wasm/src/lib.rs). This path structures control flow and places operands on the stack or in locals.
 
 ## Follow a compilation

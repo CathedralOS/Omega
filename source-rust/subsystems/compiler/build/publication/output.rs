@@ -6,7 +6,8 @@ use crate::{
     TerminalRuntimeProvisions, WasmPublicationReceipt,
 };
 use native_artifact::{
-    DynamicElfNativeArtifactIdentity, NativeArtifactIdentity, WasmNativeArtifactIdentity,
+    AlphaTape, AlphaTapeIdentity, DynamicElfNativeArtifactIdentity, NativeArtifactIdentity,
+    WasmNativeArtifactIdentity,
 };
 use std::path::Path;
 use target::NativeApplicationMetadata;
@@ -17,6 +18,7 @@ use terminal_codec::CanonicalTerminalArtifact;
 pub enum RetainedNativeProgramIdentity {
     Direct(NativeArtifactIdentity),
     DynamicElf(DynamicElfNativeArtifactIdentity),
+    Alpha(AlphaTapeIdentity),
     Wasm(WasmNativeArtifactIdentity),
 }
 
@@ -25,6 +27,7 @@ impl std::fmt::Display for RetainedNativeProgramIdentity {
         match self {
             Self::Direct(identity) => std::fmt::Display::fmt(identity, formatter),
             Self::DynamicElf(identity) => std::fmt::Display::fmt(identity, formatter),
+            Self::Alpha(identity) => std::fmt::Display::fmt(identity, formatter),
             Self::Wasm(identity) => std::fmt::Display::fmt(identity, formatter),
         }
     }
@@ -312,6 +315,8 @@ enum CompileProduct {
     NativeExecutable(Box<PublishedNativeProduct<ExecutablePublicationReceipt>>),
     RetainedDynamicElfArtifact(Box<NativeProduct<RetainedDynamicElfArtifact>>),
     DynamicElfExecutable(Box<PublishedNativeProduct<DynamicElfPublicationReceipt, ()>>),
+    RetainedAlphaTape(Box<NativeProduct<AlphaTape>>),
+    PublishedAlphaTape(Box<PublishedNativeProduct<std::path::PathBuf, ()>>),
     RetainedWasmArtifact(Box<NativeProduct<RetainedWasmArtifact>>),
     WasmExecutable(Box<PublishedNativeProduct<WasmPublicationReceipt, ()>>),
 }
@@ -324,10 +329,12 @@ impl CompileProduct {
             }
             Self::RetainedNativeArtifact(_)
             | Self::RetainedDynamicElfArtifact(_)
+            | Self::RetainedAlphaTape(_)
             | Self::RetainedWasmArtifact(_) => CompileOutputKind::RetainedNativeArtifact,
-            Self::NativeExecutable(_) | Self::DynamicElfExecutable(_) | Self::WasmExecutable(_) => {
-                CompileOutputKind::NativeExecutable
-            }
+            Self::NativeExecutable(_)
+            | Self::DynamicElfExecutable(_)
+            | Self::PublishedAlphaTape(_)
+            | Self::WasmExecutable(_) => CompileOutputKind::NativeExecutable,
         }
     }
 
@@ -337,6 +344,8 @@ impl CompileProduct {
             Self::NativeExecutable(product) => Some(&product.application),
             Self::RetainedDynamicElfArtifact(product) => Some(&product.application),
             Self::DynamicElfExecutable(product) => Some(&product.application),
+            Self::RetainedAlphaTape(product) => Some(&product.application),
+            Self::PublishedAlphaTape(product) => Some(&product.application),
             Self::RetainedWasmArtifact(product) => Some(&product.application),
             Self::WasmExecutable(product) => Some(&product.application),
             _ => None,
@@ -385,6 +394,13 @@ impl CompletedProduct {
             native_artifact::RequestedNativeArtifact::DynamicElf(artifact) => {
                 CompileProduct::RetainedDynamicElfArtifact(Box::new(NativeProduct {
                     artifact: artifact.into_retained(),
+                    runtime_provisions,
+                    application,
+                }))
+            }
+            native_artifact::RequestedNativeArtifact::Alpha(artifact) => {
+                CompileProduct::RetainedAlphaTape(Box::new(NativeProduct {
+                    artifact,
                     runtime_provisions,
                     application,
                 }))
@@ -446,6 +462,10 @@ impl CompletedProduct {
                 artifact: product.artifact.psi_artifact(),
                 identity: RetainedNativeProgramIdentity::DynamicElf(product.artifact.identity()),
             }),
+            CompileProduct::RetainedAlphaTape(product) => Some(RetainedNativeProgram {
+                artifact: product.artifact.psi_artifact(),
+                identity: RetainedNativeProgramIdentity::Alpha(product.artifact.identity()),
+            }),
             CompileProduct::RetainedWasmArtifact(product) => Some(RetainedNativeProgram {
                 artifact: product.artifact.psi_artifact(),
                 identity: RetainedNativeProgramIdentity::Wasm(product.artifact.identity()),
@@ -457,6 +477,13 @@ impl CompletedProduct {
     pub const fn retained_dynamic_elf_artifact(&self) -> Option<&RetainedDynamicElfArtifact> {
         match &self.product {
             CompileProduct::RetainedDynamicElfArtifact(product) => Some(&product.artifact),
+            _ => None,
+        }
+    }
+
+    pub const fn retained_alpha_tape(&self) -> Option<&AlphaTape> {
+        match &self.product {
+            CompileProduct::RetainedAlphaTape(product) => Some(&product.artifact),
             _ => None,
         }
     }
@@ -546,6 +573,8 @@ impl CompletedProduct {
             CompileProduct::RetainedDynamicElfArtifact(product) => {
                 product.runtime_provisions.as_ref()
             }
+            CompileProduct::RetainedAlphaTape(product) => product.runtime_provisions.as_ref(),
+            CompileProduct::PublishedAlphaTape(product) => product.runtime_provisions.as_ref(),
             CompileProduct::RetainedWasmArtifact(product) => product.runtime_provisions.as_ref(),
             CompileProduct::NativeExecutable(product) => product.runtime_provisions.as_ref(),
             CompileProduct::DynamicElfExecutable(product) => product.runtime_provisions.as_ref(),
@@ -611,9 +640,11 @@ impl CompletedProduct {
             CompileProduct::RetainedDynamicElfArtifact(product) => {
                 std::sync::Arc::clone(product.artifact.shared_psi_artifact())
             }
+            CompileProduct::RetainedAlphaTape(product) => product.artifact.psi_arc(),
             CompileProduct::RetainedWasmArtifact(product) => product.artifact.psi_arc(),
             CompileProduct::NativeExecutable(_)
             | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedAlphaTape(_)
             | CompileProduct::WasmExecutable(_) => {
                 return None;
             }
@@ -650,6 +681,13 @@ impl CompletedProduct {
                     .as_ref()
                     .map(|runtime| runtime.execution().clone()),
             }),
+            CompileProduct::RetainedAlphaTape(product) => Some(RetainedPsiProgram {
+                artifact: product.artifact.psi_arc(),
+                execution_provisions: product
+                    .runtime_provisions
+                    .as_ref()
+                    .map(|runtime| runtime.execution().clone()),
+            }),
             CompileProduct::RetainedWasmArtifact(product) => Some(RetainedPsiProgram {
                 artifact: product.artifact.psi_arc(),
                 execution_provisions: product
@@ -659,6 +697,7 @@ impl CompletedProduct {
             }),
             CompileProduct::NativeExecutable(_)
             | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedAlphaTape(_)
             | CompileProduct::WasmExecutable(_) => None,
         }
     }
@@ -698,6 +737,7 @@ impl CompletedProduct {
                 Some(product.executable.output_path())
             }
             CompileProduct::DynamicElfExecutable(product) => Some(product.executable.output_path()),
+            CompileProduct::PublishedAlphaTape(product) => Some(&product.executable),
             CompileProduct::WasmExecutable(product) => Some(product.executable.output_path()),
             _ => None,
         }
@@ -874,6 +914,15 @@ impl CompletedProduct {
         terminal_codec::admit_psi_publication(root.psi_artifact().semantic_module())?;
         for component in components {
             terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;
+        }
+        if !components.is_empty() && self.retained_alpha_tape().is_some() {
+            return Err("Alpha tapes cannot include linked components".into());
+        }
+        if let CompileProduct::RetainedAlphaTape(product) = self.product {
+            let path = crate::publish_alpha_tape(&product.artifact, build_dir)?;
+            self.product = CompileProduct::PublishedAlphaTape(product.published(path, ()));
+            self.wrote_output = true;
+            return Ok(self);
         }
         if let Some(artifact) = self.retained_wasm_artifact() {
             let (receipt, companions) = crate::publish_wasm(artifact, components, build_dir)?;

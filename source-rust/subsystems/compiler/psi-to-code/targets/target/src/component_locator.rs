@@ -80,6 +80,7 @@ impl NormalizedComponentLocator {
             crate::ObjectFormat::MachO => "dylib",
             crate::ObjectFormat::Coff => "dll",
             crate::ObjectFormat::WasmModule | crate::ObjectFormat::WasmComponent => "wasm",
+            crate::ObjectFormat::AlphaTape => "alpha",
         };
         const PREFIX: &str = "libomega-component-";
         let mut filename = String::with_capacity(PREFIX.len() + 64 + 1 + extension.len());

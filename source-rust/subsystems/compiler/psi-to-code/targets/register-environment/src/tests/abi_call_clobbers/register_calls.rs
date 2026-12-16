@@ -39,7 +39,7 @@ fn every_register_call_arity_retains_exact_target_abi() {
                 case.target.object_format == ObjectFormat::Coff,
             ),
             Architecture::Aarch64 => target_aarch64::aarch64_float_scalar_call_keys(darwin),
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
         };
         let (floating_keys, vector_keys) = scalar_results.split_at(expected_floating_keys.len());
         assert_eq!(floating_keys, expected_floating_keys);
@@ -51,7 +51,7 @@ fn every_register_call_arity_retains_exact_target_abi() {
             let selected_uses: &[&str] = match case.target.architecture {
                 Architecture::X86_64 => &["rsp", "rip"],
                 Architecture::Aarch64 => &["sp", "pc"],
-                Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+                Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => unreachable!(),
             };
             assert_eq!(
                 row.implicit_uses,

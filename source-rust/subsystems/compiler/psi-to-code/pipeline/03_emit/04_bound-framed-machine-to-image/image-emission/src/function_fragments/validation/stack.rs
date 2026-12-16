@@ -23,7 +23,10 @@ pub(super) fn validate(
     }
     let return_bytes = match architecture {
         Architecture::X86_64 => 8u64,
-        Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => 0,
+        Architecture::Aarch64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => 0,
     };
     let alignment_u64 = u64::from(alignment);
     let non_tail_live = frame_bytes.checked_add(return_bytes);

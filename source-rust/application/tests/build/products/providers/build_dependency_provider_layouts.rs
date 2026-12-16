@@ -158,12 +158,12 @@ fn an_entryless_library_demands_only_the_selected_targets_layouts() {
             r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Package { name: "layout_reach" };
-        Build::select_provider::<|app|::Reading, |app|::ConstantReading>(builder, alpha_bootstrap);
+        Build::select_provider::<|app|::Reading, |app|::ConstantReading>(builder, cross_platform_cli);
     }"#,
         )],
     );
 
-    // Alpha has no C record geometry. Its selected provider can still return
+    // The portable CLI profile has no C record geometry. Its selected provider can still return
     // a constant while an unrelated declaration in the same library mentions CLayout.
     for (formal, representation, refusal) in [
         ("", "|c_layout|::CLayout<Packet>", None),
@@ -171,7 +171,7 @@ machine build(builder: @mutable BuildPlan) {
             "pair: @PacketPair",
             "|c_layout|::CLayout<Packet>",
             Some(
-                "layout policy for `Packet` on `alpha_bootstrap`: target has no complete layout facts",
+                "layout policy for `Packet` on `cross_platform_cli`: target has no complete layout facts",
             ),
         ),
         (

@@ -8,7 +8,7 @@ pub(super) fn check_placed_section(
     let (section_alignment, insn_alignment) = match fragments.target.architecture {
         Architecture::X86_64 => (X86_64_FUNCTION_ALIGNMENT, 1_u64),
         Architecture::Aarch64 => (4_u64, 4_u64),
-        Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
         }
     };

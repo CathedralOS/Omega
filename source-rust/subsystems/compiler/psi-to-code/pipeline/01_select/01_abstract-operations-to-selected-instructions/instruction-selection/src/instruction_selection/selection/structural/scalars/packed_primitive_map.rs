@@ -786,7 +786,9 @@ pub(super) fn packed_register_path_supported(
                 .is_ok()
             })
         }
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => false,
     }
 }
 

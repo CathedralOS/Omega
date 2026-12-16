@@ -462,7 +462,9 @@ pub(crate) fn strength_reduce_constant_multiplies(
     let (max_add_shift, max_mask_width): (u8, u8) = match arch {
         target::Architecture::Aarch64 => (63, 63),
         target::Architecture::X86_64 => (3, 31),
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return false,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => return false,
     };
     let Some(add_row) = environment.constraint(keys.add_i64) else {
         return false;
@@ -2612,7 +2614,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     let max_add_shift: u8 = match arch {
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 3,
-        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return false,
+        target::Architecture::Alpha
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => return false,
     };
     let Some(add_row) = environment.constraint(keys.add_i64) else {
         return false;

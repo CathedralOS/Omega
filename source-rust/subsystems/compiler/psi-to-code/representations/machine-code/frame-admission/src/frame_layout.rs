@@ -220,7 +220,7 @@ pub const fn frame_unwind_policy(target: NativeTarget) -> Option<FrameUnwindPoli
             | FrameAbiPreservationConvention::MicrosoftX64
             | FrameAbiPreservationConvention::Aapcs64
             | FrameAbiPreservationConvention::DarwinAapcs64,
-            ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
+            ObjectFormat::AlphaTape | ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
         ) => return None,
     };
     let (stack_pointer_view, continuation) = match abi {
@@ -278,7 +278,7 @@ pub fn call_site_stack_contract(
             | FrameAbiPreservationConvention::MicrosoftX64,
         )
         | (
-            Architecture::Wasm32 | Architecture::Wasm64,
+            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64,
             FrameAbiPreservationConvention::SystemVAMD64
             | FrameAbiPreservationConvention::MicrosoftX64
             | FrameAbiPreservationConvention::Aapcs64
@@ -1537,8 +1537,9 @@ mod tests {
     }
 
     #[test]
-    fn wasm_and_mismatched_target_pairs_fail_closed() {
+    fn unsupported_and_mismatched_target_pairs_fail_closed() {
         for target in [
+            NativeTarget::alpha_bootstrap(),
             NativeTarget::wasm32_wasi(),
             NativeTarget::wasm32_freestanding(),
             NativeTarget::wasm32_wasi_p2(),

@@ -696,7 +696,7 @@ fn operation_effects(architecture: Architecture, operations: &[Operation]) -> St
                     add_state(&mut clobbered, S::StackPointer);
                 }
                 Architecture::Aarch64 => writes.push(R::Aarch64X(30)),
-                Architecture::Wasm32 | Architecture::Wasm64 => {}
+                Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {}
             },
             Operation::X86Fixed(template) => x86_template_effects(
                 *template,
