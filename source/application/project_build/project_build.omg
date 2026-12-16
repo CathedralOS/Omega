@@ -9,6 +9,7 @@ use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
+use project_build/bundled_query.omg as dispatch;
 use {pm_bundled_build_store}/member.omg;
 use project_build/check_subject.omg as subject;
 use {cli_options}/subcommands.omg as tokens;
@@ -77,6 +78,7 @@ public data Project {
 // preparing stage's parsed pages, checked program and receiver intact
 // while a child uses its own compiler and interpreter. Siblings reuse it.
 public data ChildWorkspace {
+    query: |dispatch|::Workspace;
     cursor: |acquisition|::Cursor;
     inputs: |build_sources|::Workspace;
     frontend_workspace: |frontend|::Stage06Workspace;
@@ -1380,6 +1382,48 @@ machine evaluate_selected(
     }
 }
 
+// collect_one places the selected bundle at index zero and preserves its
+// registration slot. Only that bundle can answer this activation's pause.
+machine evaluate_and_resume(
+    selected: |acquisition|::Result,
+    slot: u64,
+    target: u8,
+    library: @|bundled|::Workspace,
+    child: @mutable ChildWorkspace
+) -> BuildInputResult
+    terminates?
+    crashes? Trap
+{
+    let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
+    let size: u64 = child.execution.published_length;
+    let entry: u64 = child.execution.published_entry;
+    transition outcome {
+        BuildInputResult::Activation { result } -> {
+            transition {
+                !(result in |initial|::Invocation::Query) || !(selected in |acquisition|::Result::Bundled) -> outcome,
+                entry == 0 || size == 0 || size > child.artifact.length -> BuildInputResult::InvalidSelection,
+                _ ->
+                    BuildInputResult::Activation {
+                        result: |dispatch|::answer(
+                            result,
+                            entry,
+                            @child.artifact[..size],
+                            @child.publication,
+                            @child.frontend_workspace.parsed.roots,
+                            @child.inputs,
+                            library,
+                            0,
+                            slot,
+                            @mutable child.execution,
+                            @mutable child.query
+                        )
+                    }
+            }
+        },
+        _ -> outcome
+    }
+}
+
 machine capture_error(
     result: |acquisition|::Result
 ) -> @[u8] {
@@ -1451,7 +1495,7 @@ machine visit_children(
                     transition selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> fail_child(command, name, capture_error(selected)),
                         true -> {
-                            let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
+                            let outcome: BuildInputResult = evaluate_and_resume(selected, slot, target, library, child);
                             transition needs_children(outcome) {
                                 false -> {
                                     report_build_input_error(command, name, outcome, @child.inputs, @child.execution.product_text[..]);
