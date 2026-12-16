@@ -1456,7 +1456,7 @@ machine emit_place(
                             let next: MachineBlockState = match from_local {
                                 true -> {
                                     let root: |projection|::Projection = |projection|::Projection { .. };
-                                    transition {
+                                    match {
                                         !fresh || program.insts[source].type_id != local.type_id || original.access != |declaration|::ACCESS_OWNED || verdict.moved_into_argument[source] != 0 ->
                                             invalid,
                                         _ ->
