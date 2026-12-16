@@ -96,11 +96,18 @@ machine read_tick(
 machine decode(
     encoded: @[u8]
 ) -> |body|::ScalarBodyResult {
+    decode_row(1, encoded)
+}
+
+machine decode_row(
+    id: u64,
+    encoded: @[u8]
+) -> |body|::ScalarBodyResult {
     mutable table: |body|::ScalarBlocks;
     mutable types: [u32; 1];
     mutable parameters: [|body|::ScalarValue; 1];
     mutable operations: [|body|::ScalarOperation; 2];
-    read_tick(encoded, 1, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable table)
+    read_tick(encoded, id, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable table)
 }
 
 public machine test_unit_result_matches_the_terminator()
@@ -814,6 +821,184 @@ public machine test_rust_folded_mutual_call()
             heads
         )
     }
+}
+
+public machine test_rust_ensures_result_bound()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust PSIART for guard(x: u8) -> u8 ensures result <= 4u8 { 4u8 }.
+    // SHA-256 f7f7f170f64844ba67d6570582da56678fcb86d23baaf82e046f2ec32e84da8c.
+    // Checked declaration 57675..57738, machine 99509..99918.
+    mutable encoded: [u8; 472];
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        0,
+        "\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x6b\xf8\xdf\x47\x6c\x96\x4a\xff\x0f\x9f\x1e\xad\x1c\x0c\xb9\xcc\x86\xb0\x5e\x82\x69\x95\x91\xae\x57\xec\xdd\x95\xdd\x94\x5a\x2c\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        63,
+        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        137,
+        "\0\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\x04"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        211,
+        "\0\0\0\0\0\0\0\x01\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x6b\xf8\xdf\x47\x6c\x96\x4a\xff\x0f\x9f\x1e\xad\x1c\x0c\xb9\xcc\x86\xb0\x5e\x82\x69\x95\x91\xae\x57\xec\xdd\x95\xdd\x94\x5a\x2c\0\0\0\0\x01\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        285,
+        "\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        359,
+        "\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        433,
+        "\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
+    require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
+    require_true(decoded.result_bound.upper && decoded.result_bound.limit == 4 && !decoded.result_bound.strict);
+    // Changing only the returned constant invalidates the proof.
+    encoded[171] = 5;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[171] = 4;
+    // The declared result cannot also name a formal parameter.
+    encoded[287] = 2;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[287] = 1;
+    // Require the obligation, the declared result ID and the same carrier.
+    encoded[413] = 0;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[413] = 1;
+    encoded[431] = 1;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[431] = 2;
+    encoded[449] = 16;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[449] = 8;
+    encoded[453] = 1;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[453] = 0;
+    encoded[460] = 1;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[460] = 0;
+    // A strict limit of four fails, while five is sufficient.
+    encoded[425] = 5;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[452] = 5;
+    require_true(decode_row(2, @encoded[..]).ok);
+    require_true(!decode_row(2, @encoded[..471]).ok);
+    encoded[468] = 1;
+    require_true(!decode_row(2, @encoded[..]).ok);
+}
+
+public machine test_rust_minimum_result_bound()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust PSIART for guard(x: u8) -> u8 ensures result >= 0u8 { x }.
+    // SHA-256 b2495fd0c6fba75818ca7eb9593228c2ed26b866edacc0cf531c4847de996c54.
+    // Checked declaration 57675..57738, machine 99509..99868.
+    mutable encoded: [u8; 422];
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        0,
+        "\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\xd2\x6e\x0a\x60\x1e\xca\x1a\x99\x53\xd6\x3b\x69\xf0\xf6\x2a\xa9\xfa\xa1\xee\x45\x64\x2d\xa7\x86\x12\x0d\xcf\x64\x51\xa4\x20\x17\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        63,
+        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        137,
+        "\0\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\xd2\x6e\x0a\x60\x1e\xca\x1a\x99\x53\xd6\x3b\x69\xf0\xf6"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        211,
+        "\x2a\xa9\xfa\xa1\xee\x45\x64\x2d\xa7\x86\x12\x0d\xcf\x64\x51\xa4\x20\x17\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        285,
+        "\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        359,
+        "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x08\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0"
+    ).ok);
+    let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
+    require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
+    require_true(!decoded.result_bound.upper && decoded.result_bound.limit == 0 && !decoded.result_bound.strict);
+    // The bare formal does not establish a nonzero minimum.
+    encoded[385] = 1;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[385] = 0;
+    encoded[375] = 5;
+    require_true(!decode_row(2, @encoded[..]).ok);
+}
+
+public machine test_rust_identity_result_bound()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust PSIART for guard(x: u8) -> u8 ensures result <= 255u8 { x }.
+    // SHA-256 b525c74c02b80dae02cda858f51186f5c25efa2e67393c3bbfb866fb316c9442.
+    // Checked declaration 57675..57738, machine 99509..99868.
+    mutable encoded: [u8; 422];
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        0,
+        "\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x84\x44\x33\x43\xee\xab\x67\xa0\x22\x73\xb3\x1c\x10\xdb\xe6\x33\x69\xc5\xab\xfa\x0e\xa7\xfe\xa4\x4e\xf0\x39\xa7\x44\x1e\xb8\x5f\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        63,
+        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        137,
+        "\0\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x84\x44\x33\x43\xee\xab\x67\xa0\x22\x73\xb3\x1c\x10\xdb"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        211,
+        "\xe6\x33\x69\xc5\xab\xfa\x0e\xa7\xfe\xa4\x4e\xf0\x39\xa7\x44\x1e\xb8\x5f\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        285,
+        "\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        359,
+        "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\xff\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
+    require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
+    require_true(decoded.result_bound.upper && decoded.result_bound.limit == 255 && !decoded.result_bound.strict);
+    // Both a narrower inclusive limit and a strict limit reject 255.
+    encoded[402] = 254;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[402] = 255;
+    encoded[375] = 5;
+    require_true(!decode_row(2, @encoded[..]).ok);
 }
 
 public machine test_checked_rust_machine()
