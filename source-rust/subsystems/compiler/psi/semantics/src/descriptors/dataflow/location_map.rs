@@ -9,6 +9,9 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+mod directory;
+use directory::Directory;
+
 use semantic_vocabulary::PlaceId;
 
 use crate::descriptors::descriptor_lifetimes::{
@@ -367,7 +370,7 @@ impl<'a, Value> Iterator for PageRowsIter<'a, Value> {
 pub(crate) struct LocationMap<Value> {
     // Sorted page coordinates preserve ordinary location ordering. Keeping
     // only actual pages also bounds storage for sparse, untrusted root IDs.
-    pages: Vec<Page<Value>>,
+    pages: Directory<Value>,
 }
 
 impl<Value: PartialEq> PartialEq for LocationMap<Value> {
@@ -376,7 +379,7 @@ impl<Value: PartialEq> PartialEq for LocationMap<Value> {
             && self
                 .pages
                 .iter()
-                .zip(&other.pages)
+                .zip(other.pages.iter())
                 .all(|((ln, lp), (rn, rp))| ln == rn && (Arc::ptr_eq(lp, rp) || lp == rp))
     }
 }
@@ -385,7 +388,9 @@ impl<Value: Eq> Eq for LocationMap<Value> {}
 
 impl<Value> Default for LocationMap<Value> {
     fn default() -> Self {
-        Self { pages: Vec::new() }
+        Self {
+            pages: Directory::Leaf(Vec::new()),
+        }
     }
 }
 
@@ -400,7 +405,7 @@ impl<Value> LocationMap<Value> {
 
     fn page_for_root(&self, root: PlaceId) -> Result<usize, usize> {
         let page = (root.get() - 1) / ROOTS_PER_PAGE;
-        self.pages.binary_search_by_key(&page, |(page, _)| *page)
+        self.pages.search(page)
     }
 
     fn page(&self, location: &DescriptorLocation) -> Result<usize, usize> {
@@ -1092,7 +1097,9 @@ impl<Value> LocationMap<Value> {
             };
             pages.push((page_num, Arc::new(page_data)));
         }
-        Self { pages }
+        Self {
+            pages: pages.into(),
+        }
     }
 }
 
@@ -1295,7 +1302,6 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             };
         let mut drop_pages: Vec<usize> = Vec::new();
         let mut root_cursor = 0usize;
-        let mut page_cursor = 0usize;
         while root_cursor < sorted_roots.len() {
             let page_num = (sorted_roots[root_cursor].get() - 1) / ROOTS_PER_PAGE;
             let mut root_end = root_cursor + 1;
@@ -1306,18 +1312,8 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             }
             let page_roots = &sorted_roots[root_cursor..root_end];
             root_cursor = root_end;
-            let rel = self.pages[page_cursor..]
-                .binary_search_by_key(&page_num, |(existing_num, _)| *existing_num);
-            let index = match rel {
-                Ok(offset) => {
-                    let index = page_cursor + offset;
-                    page_cursor = index + 1;
-                    index
-                }
-                Err(offset) => {
-                    page_cursor += offset;
-                    continue;
-                }
+            let Ok(index) = self.pages.search(page_num) else {
+                continue;
             };
             let page = &mut self.pages[index].1;
             let mut keep_row = |location: &DescriptorLocation, value: &Value| {
@@ -1493,7 +1489,9 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
                 }
             }
         }
-        Self { pages }
+        Self {
+            pages: pages.into(),
+        }
     }
 
     /// Merge a strictly sorted, deduplicated batch of entries into `self` in
@@ -1528,23 +1526,14 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         };
         let page_number =
             |location: &DescriptorLocation| (location.root.get() - 1) / ROOTS_PER_PAGE;
-        let mut page_cursor = 0;
-        let mut apply_page = |number, rows| {
-            let position = self.pages[page_cursor..].binary_search_by_key(&number, |page| page.0);
-            match position {
-                Ok(offset) => {
-                    page_cursor += offset;
-                    update_existing(&mut self.pages[page_cursor].1, rows);
-                }
-                Err(offset) => {
-                    page_cursor += offset;
-                    self.pages.insert(
-                        page_cursor,
-                        (number, Arc::new(PageData::from_sorted_rows(rows))),
-                    );
-                }
+        let mut apply_page = |number, rows| match self.pages.search(number) {
+            Ok(index) => {
+                update_existing(&mut self.pages[index].1, rows);
             }
-            page_cursor += 1;
+            Err(index) => {
+                self.pages
+                    .insert(index, (number, Arc::new(PageData::from_sorted_rows(rows))));
+            }
         };
 
         // A batch within one page already owns the exact rows that page needs.
@@ -2134,7 +2123,7 @@ impl<Value: Clone + PartialEq, const COUNT: usize> From<[(DescriptorLocation, Va
 }
 
 pub(crate) struct Iter<'map, Value> {
-    pages: std::slice::Iter<'map, Page<Value>>,
+    pages: directory::Pages<'map, Value>,
     current: PageRowsIter<'map, Value>,
 }
 
@@ -2201,7 +2190,7 @@ impl<Value: Clone> IntoIterator for LocationMap<Value> {
 
     fn into_iter(self) -> Self::IntoIter {
         IntoIter {
-            pages: self.pages.into_iter(),
+            pages: self.pages.into_pages().into_iter(),
             chunks: None,
             current: None,
         }
@@ -2225,6 +2214,47 @@ mod tests {
             StructuralFieldId::new(f).unwrap(),
         ));
         loc
+    }
+
+    #[test]
+    fn historical_maps_share_untouched_directory_branches() {
+        let before: LocationMap<_> = (1..=4096).map(|id| (root(id), id)).collect();
+        let mut after = before.clone();
+        after.insert(root(1), 17);
+        assert_eq!(before.get(&root(1)), Some(&1));
+        assert_eq!(after.get(&root(1)), Some(&17));
+        // An edit on the first page must not even copy distant page handles.
+        let last = before.pages.len() - 1;
+        assert!(std::ptr::eq(&before.pages[last], &after.pages[last]));
+        assert_eq!(after.get(&root(4096)), Some(&4096));
+    }
+
+    #[test]
+    fn sparse_directory_preserves_order_through_growth_and_removal() {
+        let mut map = LocationMap::new();
+        let mut keys = Vec::new();
+        for step in 0..192u64 {
+            let id = 1 + 4 * ((step * 73) % 192);
+            for key in [id, u64::MAX - id] {
+                assert_eq!(map.insert(root(key), key), None);
+                keys.push(key);
+            }
+        }
+        let saved = map.clone();
+        for key in keys.iter().copied().step_by(2) {
+            assert_eq!(map.remove(&root(key)), Some(key));
+            assert_eq!(saved.get(&root(key)), Some(&key));
+        }
+        keys.sort_unstable();
+        let sorted: Vec<_> = keys.into_iter().map(|key| (root(key), key)).collect();
+        assert_eq!(saved.clone().into_iter().collect::<Vec<_>>(), sorted);
+        let mut retained = saved;
+        retained.retain(|location, _| location.root.get() > 1024);
+        assert_eq!(map, retained);
+        for (key, value) in retained {
+            assert_eq!(map.remove(&key), Some(value));
+        }
+        assert!(map.is_empty());
     }
 
     #[test]
