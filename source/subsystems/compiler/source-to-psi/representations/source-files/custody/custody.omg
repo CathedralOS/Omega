@@ -99,7 +99,7 @@ public const CUSTODY_ERR_NO_TOOLCHAIN_NAMESPACE: u8 = 10u8;
 public const CUSTODY_ERR_NOT_TOOLCHAIN: u8 = 11u8;
 public const CUSTODY_ERR_ENCODE: u8 = 12u8;
 
-const MAX_BYTES_LEN: u64 = 1048576u64;
+public const MAX_BYTES_LEN: u64 = 1048576u64;
 
 // --- Records ----------------------------------------------------------------
 
@@ -817,7 +817,7 @@ public machine is_virtual_toolchain_path(
 }
 
 // Returns the final path component (`file_name`) as a TextSpan relative to `s`.
-machine path_file_name(
+public machine path_file_name(
     s: @[u8]
 ) -> TextSpan {
     let trimmed_len: u64 = trim_trailing_seps(s, s.length);

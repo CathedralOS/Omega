@@ -1,0 +1,255 @@
+// Project the retained base Build files of a leaf package into the same
+// canonical rows used for PackageSourceConsumptionCommitment. The caller
+// supplies the checked package roster. This does not prove closure or admit
+// a provider. Dependencies and generated overlays require their own joins.
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {wire}/hashes/digest_encoder.omg as dde;
+use source_provenance.omg as sp;
+use source_consumption.omg as sc;
+
+data Projected [copy] {
+    status: u8;
+    count: u64;
+    used: u64;
+    authored: bool;
+}
+
+data Candidate [copy] {
+    status: u8;
+    unit: |sp|::ConsumedSourceUnitRow;
+}
+
+public machine leaf_build_commitment(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    root: |provenance|::PackageKeyIdentity,
+    roster: @[|entries|::PackageBuildEntryRow],
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    units: @mutable [|sp|::ConsumedSourceUnitRow],
+    segments: @mutable [|sp|::SegmentSpan],
+    starts: @mutable [u64],
+    lengths: @mutable [u64]
+) -> |sc|::ConsumptionCommitmentResult {
+    transition {
+        !|provenance|::package_key_is_valid(root) -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+        starts.length != lengths.length -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        _ -> {
+            let rows: Projected = project(enc, root, files, pool, units, segments, starts, lengths, 0, Projected { .. });
+            transition {
+                rows.status != |sc|::CONSUMPTION_OK -> |sc|::ConsumptionCommitmentResult { status: rows.status, .. },
+                !rows.authored -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_EMPTY, .. },
+                rows.count > units.length || rows.used > segments.length -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+                _ -> {
+                    let packages: [|sc|::PackageEntryDigestRow; 1] = [|sc|::PackageEntryDigestRow { package_digest: root.digest, build_entries: |entries|::EntryRange { start: 0, count: roster.length } }];
+                    let dependencies: [|sc|::DependencyEdgeRow; 0] = [];
+                    |sc|::derive_source_consumption_commitment(
+                        enc,
+                        root.digest,
+                        |sc|::CONSUMPTION_ROLE_PACKAGE,
+                        @packages[..],
+                        roster,
+                        @dependencies[..],
+                        @units[..rows.count],
+                        pool,
+                        @segments[..rows.used]
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine project(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    root: |provenance|::PackageKeyIdentity,
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    units: @mutable [|sp|::ConsumedSourceUnitRow],
+    segments: @mutable [|sp|::SegmentSpan],
+    starts: @mutable [u64],
+    lengths: @mutable [u64],
+    index: u64,
+    rows: Projected
+) -> Projected
+    requires index <= files.length && starts.length == lengths.length
+    terminates by files.length - index
+{
+    transition {
+        index == files.length -> rows,
+        rows.count > units.length || rows.used > segments.length -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        _ -> {
+            let candidate: Candidate = from_file(enc, root, files[index], pool, segments, rows.used, starts, lengths);
+            let unit: |sp|::ConsumedSourceUnitRow = candidate.unit;
+            transition {
+                candidate.status != |sc|::CONSUMPTION_OK -> Projected { status: candidate.status, .. },
+                !|sp|::validate_consumed_source_unit(unit, pool, @segments[..]) -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+                _ -> {
+                    let pos: u64 = locate(unit, @units[..rows.count], pool, @segments[..], rows.count);
+                    transition {
+                        pos > rows.count -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+                        pos < rows.count && |sc|::same_source_coordinate(unit, units[pos], pool, @segments[..]) ->
+                            match |sc|::compare_consumed_units(unit, units[pos], pool, @segments[..]) == 0i8 {
+                                true -> project(enc, root, files, pool, units, segments, starts, lengths, index + 1, rows),
+                                _ -> Projected { status: |sc|::CONSUMPTION_ERR_DUPLICATE_COORDINATE, .. }
+                            },
+                        rows.count == units.length -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+                        _ -> {
+                            insert(units, unit, pos, rows.count);
+                            let next: Projected = Projected {
+                                count: rows.count + 1,
+                                used: rows.used +| unit.seg_len,
+                                authored: rows.authored || unit.has_package,
+                                ..
+                            };
+                            project(enc, root, files, pool, units, segments, starts, lengths, index + 1, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Captures in canonical order append in constant time. No rows move on
+// a duplicate or conflict. Inactive segment space is scratch for one path.
+machine locate(
+    unit: |sp|::ConsumedSourceUnitRow,
+    units: @[|sp|::ConsumedSourceUnitRow],
+    pool: @[u8],
+    segments: @[|sp|::SegmentSpan],
+    end: u64
+) -> u64
+    requires end <= units.length
+    terminates by end
+{
+    transition {
+        end == 0 -> 0,
+        |sc|::compare_source_coordinates(units[end - 1], unit, pool, segments) < 0i8 -> end,
+        _ -> locate(unit, units, pool, segments, end - 1)
+    }
+}
+
+machine insert(
+    units: @mutable [|sp|::ConsumedSourceUnitRow],
+    unit: |sp|::ConsumedSourceUnitRow,
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end < units.length
+    terminates by end
+{
+    transition {
+        end == pos -> {
+            units[pos] = unit;
+        },
+        _ -> {
+            units[end] = units[end - 1];
+            insert(units, unit, pos, end - 1)
+        }
+    }
+}
+
+machine from_file(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    root: |provenance|::PackageKeyIdentity,
+    file: |custody|::SourceFile,
+    pool: @[u8],
+    segments: @mutable [|sp|::SegmentSpan],
+    used: u64,
+    starts: @mutable [u64],
+    lengths: @mutable [u64]
+) -> Candidate
+    requires used <= segments.length && starts.length == lengths.length
+{
+    let p: |custody|::TextSpan = file.path;
+    let r: |custody|::TextSpan = file.package_root;
+    let s: |custody|::TextSpan = file.source;
+    let user: bool = file.origin == |custody|::SOURCE_ORIGIN_USER;
+    transition {
+        file.resolution_stratum != |custody|::STRATUM_BASE || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
+            Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+        user && (!file.has_package_identity || !|provenance|::package_key_eq(file.package_identity, root)) ->
+            Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+        !user && !|custody|::source_origin_is_toolchain(file.origin) -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+        p.start > pool.length || p.len > pool.length - p.start || p.len > |custody|::MAX_BYTES_LEN ->
+            Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        r.start > pool.length || r.len > pool.length - r.start || r.len > |custody|::MAX_BYTES_LEN ->
+            Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        s.start > pool.length || s.len > pool.length - s.start -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        _ -> {
+            let path: @[u8] = @pool[p.start..p.start + p.len];
+            let base: @[u8] = @pool[r.start..r.start + r.len];
+            let synthetic: bool = !user && |custody|::is_virtual_toolchain_path(path);
+            let strip: |custody|::StripResult = match synthetic {
+                true -> |custody|::StripResult { ok: true, offset: 0 },
+                _ -> |custody|::strip_path_prefix(path, base)
+            };
+            let ns: |custody|::TextSpan = |custody|::path_file_name(base);
+            transition {
+                synthetic && file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+                !synthetic && !user && ns.len == 0 -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+                !strip.ok || strip.offset >= path.length -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
+                _ -> {
+                    let relative: @[u8] = @path[strip.offset..];
+                    let comps: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, starts, lengths);
+                    transition {
+                        comps.status != |custody|::CUSTODY_OK || comps.count > starts.length || comps.count > segments.length - used ->
+                            Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+                        _ -> {
+                            retain_segments(segments, used, p.start +| strip.offset, @starts[..comps.count], @lengths[..comps.count], 0);
+                            mutable row: |sp|::ConsumedSourceUnitRow;
+                            row.kind = match user {
+                                true -> |sp|::UNIT_KIND_PACKAGE_AUTHORED,
+                                _ ->
+                                    match synthetic {
+                                        true -> |sp|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
+                                        _ ->
+                                            match file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT {
+                                                true -> |sp|::UNIT_KIND_TOOLCHAIN_CONTRACT,
+                                                _ -> |sp|::UNIT_KIND_TOOLCHAIN_OWNED
+                                            }
+                                    }
+                            };
+                            row.has_package = user;
+                            row.package_digest = match user {
+                                true -> root.digest,
+                                _ -> |provenance|::package_key_zero().digest
+                            };
+                            row.has_namespace = !user && !synthetic;
+                            row.ns_start = r.start +| ns.start;
+                            row.ns_len = ns.len;
+                            row.seg_start = used;
+                            row.seg_len = comps.count;
+                            row.byte_count = s.len;
+                            row.content_digest = |sp|::source_content_digest(enc, @pool[s.start..s.start + s.len]);
+                            Candidate { unit: row, .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_segments(
+    segments: @mutable [|sp|::SegmentSpan],
+    used: u64,
+    base: u64,
+    starts: @[u64],
+    lengths: @[u64],
+    index: u64
+)
+    requires index <= starts.length && starts.length == lengths.length
+    requires used <= segments.length && starts.length <= segments.length - used
+    terminates by starts.length - index
+{
+    transition index < starts.length {
+        true -> {
+            segments[used + index] = |sp|::SegmentSpan { start: base +| starts[index], len: lengths[index] };
+            retain_segments(segments, used, base, starts, lengths, index + 1)
+        },
+        _ -> {}
+    }
+}
