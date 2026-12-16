@@ -162,7 +162,7 @@ pub(crate) fn elaborate_source_with_address_type_and_demand_for<'source>(
     {
         let (_, res) = worker_budget::join(
             || {
-                shared_for_warm.prebuild_calling_catalog(typed, compilation.purpose);
+                shared_for_warm.prebuild_boundary_signatures(typed);
             },
             read_all_bodies,
         );

@@ -7,8 +7,9 @@ use crate::read::unavailable;
 
 use std::sync::Arc;
 
-use crate::source_state::service_declarations::ProviderSchemaDeclaration;
+use crate::source_state::service_declarations::PreparedServiceCatalog;
 use crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext;
+use crate::source_state::service_declarations::signatures::PreparedBoundarySignatures;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use application_identity::callback_declarations::BoundaryTelescope;
 use semantic_vocabulary::{CallingAbiIdentity, CallingSignatureId, MachineId, StructuralTypeId};
@@ -47,31 +48,52 @@ impl Program<'_> {
         self.calling_policy_bodies.insert(body);
     }
 
+    fn any_wanted_boundary_has_calling_policy(&self) -> bool {
+        let typed = self.typed;
+        let vocabularies =
+            crate::source_state::calling_vocabulary::standard_calling_vocabularies(typed);
+        if vocabularies.is_empty() {
+            return false;
+        }
+        let has_calling = |owner: &crate::source_state::trait_definition::TraitDefinition| {
+            owner.is_boundary
+                && !self.contains_calling_policy_boundary(owner.symbol)
+                && typed.trait_requirements(owner).iter().any(|requirement| {
+                    vocabularies
+                        .iter()
+                        .any(|(calling, _)| requirement.symbol == calling.symbol)
+                })
+        };
+        if self.declaration_metadata.iter().any(|symbol| {
+            typed
+                .trait_definition_by_symbol(*symbol)
+                .is_some_and(has_calling)
+        }) {
+            return true;
+        }
+        self.boundaries.rows.iter().any(|(_, boundary)| {
+            typed
+                .trait_machine_signature(boundary.source)
+                .is_some_and(|(owner, _)| has_calling(owner))
+        })
+    }
+
     /// Loads selected calling-policy bodies alongside the product's other roots
     /// so target evaluation can supply ABI layout later.
     pub(crate) fn prepare_calling_policy_roots(&mut self, entry: MachineId) -> Checked<()> {
         if self.declaration_metadata.is_empty() && self.boundaries.rows.is_empty() {
             return Ok(());
         }
+        if !self.any_wanted_boundary_has_calling_policy() {
+            return Ok(());
+        }
         let typed = self.typed;
-        // Builds often discover their first boundary while reading the bodies.
-        // Once demanded, prepare signatures and service records concurrently
-        // outside the catalog lock, before binding the same checked view.
         if self.purpose == source_provenance::DependencyScope::Build
             && worker_budget::current_workers() > 1
         {
-            self.shared.prebuild_calling_catalog(typed, self.purpose);
+            self.shared.prebuild_boundary_signatures(typed);
         }
-        let catalog = self
-            .shared
-            .calling_catalog(typed, self.purpose)
-            .as_ref()
-            .map(Arc::clone)
-            .map_err(|reason| foreign(entry, reason.clone()))?;
-        let services = catalog
-            .bind(ProviderPlanningContext::new(typed, self.purpose))
-            .map_err(|error| foreign(entry, format!("calling policy catalog: {error:?}")))?;
-        let signatures = services.signatures();
+        let signatures = Arc::clone(self.shared.boundary_signatures(typed));
         for request in signatures.calling().requests() {
             if self.contains_calling_policy_boundary(request.boundary) {
                 continue;
@@ -160,17 +182,24 @@ impl Program<'_> {
         }
         let typed = self.typed;
         let context = ProviderPlanningContext::new(typed, self.purpose);
-        // Every read of this typed program and purpose shares one catalog.
-        let catalog = self
-            .shared
-            .calling_catalog(typed, self.purpose)
-            .as_ref()
-            .map(Arc::clone)
-            .map_err(|reason| foreign(entry, reason.clone()))?;
-        let services = catalog
-            .bind(context)
-            .map_err(|error| foreign(entry, format!("calling metadata catalog: {error:?}")))?;
-        let signatures = services.signatures();
+        let signatures = if boundaries.is_empty() {
+            if let Some(existing) = self.shared.boundary_signatures_if_prepared() {
+                Arc::clone(existing)
+            } else {
+                let boundary_sources: Vec<SymbolHandle> = self
+                    .boundaries
+                    .rows
+                    .iter()
+                    .map(|(_, boundary)| boundary.source)
+                    .collect();
+                Arc::new(PreparedBoundarySignatures::prepare_for_boundaries(
+                    typed,
+                    &boundary_sources,
+                ))
+            }
+        } else {
+            Arc::clone(self.shared.boundary_signatures(typed))
+        };
         let mut ids = Vec::<CallingSignatureId>::new();
         let mut add = |id| {
             if !ids.contains(&id) {
@@ -191,14 +220,15 @@ impl Program<'_> {
                     .map_err(|reason| unavailable(entry, reason.clone()))?);
                 continue;
             }
-            let surface = services
-                .declaration(ProviderSchemaDeclaration::BoundaryTrait(*symbol))
-                .ok_or_else(|| {
-                    foreign(entry, "metadata declaration has no exact boundary schema")
-                })?;
-            for requirement in surface.exact_requirements().map_err(|error| {
-                foreign(entry, format!("calling metadata requirements: {error:?}"))
-            })? {
+            let requirements =
+                PreparedServiceCatalog::boundary_trait_exact_requirements(context, *symbol)
+                    .ok_or_else(|| {
+                        foreign(entry, "metadata declaration has no exact boundary schema")
+                    })?
+                    .map_err(|error| {
+                        foreign(entry, format!("calling metadata requirements: {error:?}"))
+                    })?;
+            for requirement in requirements {
                 let application = signatures.abi_for_boundary(requirement).ok_or_else(|| {
                     foreign(
                         entry,
@@ -1332,9 +1362,10 @@ mod tests {
     }
 
     #[test]
-    fn readings_of_one_program_share_one_calling_catalog_per_purpose() {
-        // Conformance wrappers read the same typed program; the second read
-        // must reuse the cached catalog instead of building a new one.
+    fn readings_of_one_program_share_boundary_signatures_without_full_catalog() {
+        // Conformance wrappers and ABI reads on the same typed program share
+        // one PreparedBoundarySignatures across purposes without assembling a
+        // full PreparedServiceCatalog.
         let (typed, row, _) = fixture();
         let shared = crate::shared_reading(&typed);
         let entry = MachineId::new(1).unwrap();
@@ -1349,7 +1380,7 @@ mod tests {
             if purpose == DependencyScope::Build {
                 program.declaration_metadata.extend(boundary);
                 program.prepare_calling_policy_roots(entry).unwrap();
-                assert_eq!(shared.prepared_calling_catalogs(), 2);
+                assert_eq!(shared.prepared_calling_catalogs(), 0);
             }
             program.begin_declaration_storage(entry, 0).unwrap();
             let refused = match program.prepare_calling_abis(entry, &boundary) {
@@ -1363,24 +1394,32 @@ mod tests {
                 }
             };
             refusals.push(refused);
-            let expected = match purpose {
-                DependencyScope::Product => 1,
-                DependencyScope::Build => 2,
-            };
-            assert_eq!(shared.prepared_calling_catalogs(), expected);
+            assert!(shared.has_prepared_boundary_signatures());
+            assert_eq!(shared.prepared_calling_catalogs(), 0);
         }
-        let product = shared.calling_catalog(&typed, DependencyScope::Product);
-        let again = shared.calling_catalog(&typed, DependencyScope::Product);
-        assert!(Arc::ptr_eq(
-            product.as_ref().unwrap(),
-            again.as_ref().unwrap()
-        ));
-        // Reusing the catalog produces the same refusal.
+        let first = shared.boundary_signatures(&typed);
+        let again = shared.boundary_signatures(&typed);
+        assert!(Arc::ptr_eq(first, again));
+        // Reusing the shared signatures produces the same refusal.
         assert_eq!(refusals[0], refusals[1]);
+        assert_eq!(refusals[1], refusals[2]);
         assert_eq!(
             refusals[0],
             "metadata declaration has no exact boundary schema"
         );
+    }
+
+    #[test]
+    fn calling_policy_roots_skips_boundary_signatures_without_calling_vocabulary() {
+        let (typed, row, _) = fixture();
+        let shared = crate::shared_reading(&typed);
+        let entry = MachineId::new(1).unwrap();
+        let mut program =
+            Program::with_captures(&typed, false, DependencyScope::Build, shared.clone());
+        program.declaration_metadata.push(row.projections[0].source);
+        program.prepare_calling_policy_roots(entry).unwrap();
+        assert!(!shared.has_prepared_boundary_signatures());
+        assert_eq!(shared.prepared_calling_catalogs(), 0);
     }
 
     /// A conformance wrapper may summarize ordinary callees, but a selected

@@ -51,6 +51,7 @@ pub(crate) fn shared_reading_with_cpu_policies(
         },
         captures: crate::source_state::NamedConformanceCaptureIndex::new(typed),
         exact_toolchain_sources: Default::default(),
+        boundary_signatures: Default::default(),
         calling_catalogs: Default::default(),
         service_declaration_commitments: Default::default(),
         sealed_collections: Default::default(),
@@ -370,10 +371,18 @@ pub(crate) struct SharedProgram {
     pub(crate) captures: crate::source_state::NamedConformanceCaptureIndex,
     exact_toolchain_sources:
         std::sync::OnceLock<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>,
-    /// The service catalog that supplies boundary calling ABIs, one slot per
+    /// Prepared boundary signatures and calling-policy requests, independent of
+    /// dependency purpose (`Product` vs `Build`), shared across all readings of
+    /// the typed program without assembling full service catalog records.
+    boundary_signatures: std::sync::OnceLock<
+        std::sync::Arc<
+            crate::source_state::service_declarations::signatures::PreparedBoundarySignatures,
+        >,
+    >,
+    /// The service catalog that supplies boundary service schemas, one slot per
     /// dependency purpose (`Product`, `Build`). The catalog depends only on
     /// the typed program and that purpose, so the first reading that asks for
-    /// boundary metadata prepares it and every later reading of the same
+    /// full service metadata prepares it and every later reading of the same
     /// program and purpose borrows the same one.
     calling_catalogs: [std::sync::OnceLock<CallingCatalog>; 2],
     /// Commitment digests for boundary service traits, computed once per
@@ -563,34 +572,83 @@ impl SharedProgram {
             )
     }
 
-    /// Pre-warms `calling_catalog` outside `OnceLock` using parallel catalog
-    /// preparation before storing into the slot.
-    pub(crate) fn prebuild_calling_catalog(
+    /// Pre-builds `boundary_signatures` outside `OnceLock` using parallel
+    /// signature preparation before storing into the shared slot.
+    pub(crate) fn prebuild_boundary_signatures(&self, typed: &TypedTrees) {
+        if self.boundary_signatures.get().is_some() {
+            return;
+        }
+        let prepared = std::sync::Arc::new(
+            crate::source_state::service_declarations::signatures::PreparedBoundarySignatures::prepare_parallel(typed),
+        );
+        let _ = self.boundary_signatures.set(prepared);
+    }
+
+    pub(crate) fn boundary_signatures(
+        &self,
+        typed: &TypedTrees,
+    ) -> &std::sync::Arc<
+        crate::source_state::service_declarations::signatures::PreparedBoundarySignatures,
+    > {
+        self.boundary_signatures.get_or_init(|| {
+            // Prepare sequentially under `OnceLock::get_or_init`: invoking
+            // `worker_budget` here would let cooperative helping steal a
+            // sibling task onto the initializing thread and self-deadlock.
+            std::sync::Arc::new(
+                crate::source_state::service_declarations::signatures::PreparedBoundarySignatures::prepare_sequential(typed),
+            )
+        })
+    }
+
+    pub(crate) fn boundary_signatures_if_prepared(
+        &self,
+    ) -> Option<
+        &std::sync::Arc<
+            crate::source_state::service_declarations::signatures::PreparedBoundarySignatures,
+        >,
+    > {
+        self.boundary_signatures.get()
+    }
+
+    /// Returns a service catalog covering `scopes` for `purpose`.
+    /// Reuses an already-prepared full catalog for that purpose; otherwise
+    /// projects only the demanded service scopes without scanning the whole
+    /// program for unrelated boundary traits or application occurrences.
+    pub(crate) fn service_catalog_for_scopes(
         &self,
         typed: &TypedTrees,
         purpose: source_provenance::DependencyScope,
-    ) {
+        scopes: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
+    ) -> CallingCatalog {
         let slot = match purpose {
             source_provenance::DependencyScope::Product => 0,
             source_provenance::DependencyScope::Build => 1,
         };
-        if self.calling_catalogs[slot].get().is_some() {
-            return;
+        if let Some(existing) = self.calling_catalogs[slot].get() {
+            return existing.clone();
         }
-        let prepared: CallingCatalog = (|| {
-            let context = crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext::new(
+        let context =
+            crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext::new(
                 typed, purpose,
             );
-            let sources = self.exact_toolchain_sources(typed).map_err(str::to_owned)?;
-            Ok(std::sync::Arc::new(
-                crate::source_state::service_declarations::PreparedServiceCatalog::prepare(
-                    context, sources,
-                ),
-            ))
-        })();
-        let _ = self.calling_catalogs[slot].set(prepared);
+        let sources = self.exact_toolchain_sources(typed).map_err(str::to_owned)?;
+        let signatures = self
+            .boundary_signatures
+            .get()
+            .cloned()
+            .unwrap_or_else(|| {
+                std::sync::Arc::new(
+                    crate::source_state::service_declarations::signatures::PreparedBoundarySignatures::empty(),
+                )
+            });
+        Ok(std::sync::Arc::new(
+            crate::source_state::service_declarations::PreparedServiceCatalog::prepare_for_service_scopes(
+                context, sources, scopes, signatures,
+            ),
+        ))
     }
 
+    #[cfg(test)]
     pub(crate) fn calling_catalog(
         &self,
         typed: &TypedTrees,
@@ -609,12 +667,13 @@ impl SharedProgram {
             // against its admitted source registry before constructing the
             // compilation.
             let sources = self.exact_toolchain_sources(typed).map_err(str::to_owned)?;
+            let signatures = std::sync::Arc::clone(self.boundary_signatures(typed));
             // Prepare sequentially under `OnceLock::get_or_init`: invoking
             // `worker_budget::join` here would let cooperative helping steal a
             // sibling task onto the initializing thread and self-deadlock.
             Ok(std::sync::Arc::new(
-                crate::source_state::service_declarations::PreparedServiceCatalog::prepare_sequential(
-                    context, sources,
+                crate::source_state::service_declarations::PreparedServiceCatalog::prepare_with_signatures(
+                    context, sources, signatures, false,
                 ),
             ))
         })
@@ -751,14 +810,19 @@ impl SharedProgram {
         }
     }
 
-    /// How many purposes have prepared a calling catalog, for tests that pin
-    /// one preparation per program and purpose.
+    /// How many purposes have prepared a full calling catalog.
     #[cfg(test)]
     pub(crate) fn prepared_calling_catalogs(&self) -> usize {
         self.calling_catalogs
             .iter()
             .filter(|slot| slot.get().is_some())
             .count()
+    }
+
+    /// Whether shared boundary signatures have been prepared for this program.
+    #[cfg(test)]
+    pub(crate) fn has_prepared_boundary_signatures(&self) -> bool {
+        self.boundary_signatures.get().is_some()
     }
 }
 

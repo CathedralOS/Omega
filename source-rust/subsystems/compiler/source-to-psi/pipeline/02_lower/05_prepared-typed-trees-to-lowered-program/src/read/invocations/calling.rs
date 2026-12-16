@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use crate::source_state::TypedTrees;
-use crate::source_state::service_declarations::signatures::PreparedBoundaryAbiSignature;
-use crate::source_state::service_declarations::{
-    PreparedServiceCatalog, provider_declarations::ProviderPlanningContext,
+use crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext;
+use crate::source_state::service_declarations::signatures::{
+    PreparedBoundaryAbiSignature, PreparedBoundarySignatures,
 };
 use crate::source_state::trait_definition::{
     AppliedTraitScope, TraitApplicationArguments, TraitApplicationEnvironment,
@@ -25,7 +25,7 @@ pub(crate) use lowered_source_publication::CallingPolicySelections;
 #[derive(Default)]
 pub(crate) struct SourceCallingPolicies {
     pub(crate) requests: Vec<SourceCallingRequest>,
-    catalog: Option<Arc<PreparedServiceCatalog>>,
+    signatures_catalog: Option<Arc<PreparedBoundarySignatures>>,
     pub(crate) signatures: Vec<SourceCallingSignature>,
     pub(crate) entries: Vec<SourceProgramEntryContract>,
     completed_applications: Vec<(SymbolHandle, SymbolHandle, String)>,
@@ -99,21 +99,14 @@ impl SourceCallingPolicies {
 
     pub(crate) fn signatures<'source>(
         &'source self,
-        typed: &'source TypedTrees,
+        _typed: &'source TypedTrees,
         context: MachineId,
     ) -> Checked<impl ExactSizeIterator<Item = Checked<&'source PreparedBoundaryAbiSignature>>>
     {
-        let rows = match &self.catalog {
-            Some(catalog) => catalog
-                .bind(ProviderPlanningContext::new(
-                    typed,
-                    source_provenance::DependencyScope::Product,
-                ))
-                .map_err(|diagnostic| foreign(context, diagnostic.message))?
-                .signatures()
-                .abi_signatures(),
-            None => &[],
-        };
+        let rows = self
+            .signatures_catalog
+            .as_deref()
+            .map_or(&[][..], PreparedBoundarySignatures::abi_signatures);
         Ok(self.signatures.iter().map(move |signature| {
             rows.get(signature.row)
                 .filter(|row| row.id == signature.id)
@@ -346,8 +339,6 @@ impl Program<'_> {
         {
             return Ok(false);
         }
-        let context_source =
-            ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
         let mut environments = Vec::with_capacity(
             applications.len() + entries.len() + self.boundary_parent_contracts.len(),
         );
@@ -367,23 +358,14 @@ impl Program<'_> {
                 .map(|environment| (environment.clone(), false)),
         );
         let before = prepared.completed_applications.len();
-        let prepared_catalog = match &prepared.catalog {
-            Some(catalog) => Arc::clone(catalog),
+        let catalog = match &prepared.signatures_catalog {
+            Some(signatures) => Arc::clone(signatures),
             None => {
-                let catalog = self
-                    .shared
-                    .calling_catalog(typed, source_provenance::DependencyScope::Product)
-                    .as_ref()
-                    .map(Arc::clone)
-                    .map_err(|reason| foreign(context, reason.clone()))?;
-                prepared.catalog = Some(Arc::clone(&catalog));
-                catalog
+                let signatures = Arc::clone(self.shared.boundary_signatures(typed));
+                prepared.signatures_catalog = Some(Arc::clone(&signatures));
+                signatures
             }
         };
-        let bound_catalog = prepared_catalog
-            .bind(context_source)
-            .map_err(|diagnostic| foreign(context, diagnostic.message))?;
-        let catalog = bound_catalog.signatures();
         let calling = catalog.calling();
         let mut calling_vocabulary = None;
         for (environment, nominated) in &environments {
@@ -1488,22 +1470,24 @@ mod header_reading_tests {
             let refusal = program
                 .prepare_calling_policies(context, Some(selected), &mut policies)
                 .expect_err("the fixture has no Calling relationship to authorize");
-            // Check before asking for the cache directly: the production policy
-            // reader must have populated its existing Product slot itself.
-            assert_eq!(shared.prepared_calling_catalogs(), 1);
-            let product = shared
-                .calling_catalog(&typed, source_provenance::DependencyScope::Product)
-                .as_ref()
-                .unwrap();
-            assert!(Arc::ptr_eq(policies.catalog.as_ref().unwrap(), product));
+            // Check before asking for shared signatures directly: the policy
+            // reader must populate shared boundary signatures without building
+            // full service catalogs.
+            assert!(shared.has_prepared_boundary_signatures());
+            assert_eq!(shared.prepared_calling_catalogs(), 0);
+            let shared_signatures = shared.boundary_signatures(&typed);
+            assert!(Arc::ptr_eq(
+                policies.signatures_catalog.as_ref().unwrap(),
+                shared_signatures
+            ));
             if let Some(prior) = &prior {
                 assert_eq!(&refusal.detail, prior);
             } else {
                 prior = Some(refusal.detail);
             }
         }
-        // The other consumer still owns its actual dependency purpose. A Build
-        // request cannot reuse a Product binding even though its source is equal.
+        // Full service catalogs still own their actual dependency purpose. A
+        // Build request cannot reuse a Product binding even on the same source.
         let product = shared
             .calling_catalog(&typed, source_provenance::DependencyScope::Product)
             .as_ref()
@@ -1531,17 +1515,10 @@ mod header_reading_tests {
         ] {
             let mut reader = Program::with_captures(&typed, false, purpose, Arc::clone(&shared));
             reader.begin_declaration_storage(context, 0).unwrap();
-            // This is the existing ABI consumer, rather than a second direct
-            // cache query. Its own exact schema checks remain independent.
+            // ABI preparation uses shared boundary signatures and per-trait
+            // declaration checks without assembling a full Build catalog.
             let _ = reader.prepare_calling_abis(context, &[owner]);
-            assert_eq!(
-                shared.prepared_calling_catalogs(),
-                if purpose == source_provenance::DependencyScope::Product {
-                    1
-                } else {
-                    2
-                }
-            );
+            assert_eq!(shared.prepared_calling_catalogs(), 1);
         }
     }
 
