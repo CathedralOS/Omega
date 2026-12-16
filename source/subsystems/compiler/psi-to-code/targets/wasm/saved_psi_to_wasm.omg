@@ -78,9 +78,10 @@ public data SavedPsiToWasmWorkspace {
     operations: [|scalar_body|::ScalarOperation; 256];
     arguments: [u64; 256];
     machine_func_map: |wasm_ids|::FlatIdMapTable;
-    func_types: [|module_codec|::WasmFuncTypeSpan; 16];
+    // One additional function and type for the process entry wrapper.
+    func_types: [|module_codec|::WasmFuncTypeSpan; MAX_FUNCTIONS + 1];
     val_type_pool: [u8; 128];
-    functions: [|module_codec|::WasmFunctionMeta; 16];
+    functions: [|module_codec|::WasmFunctionMeta; MAX_FUNCTIONS + 1];
     locals_pool: [u8; 512];
     ops_pool: [|atomics|::WasmOp; 2048];
     exports: [|module_codec|::WasmExportDesc; 4];
@@ -101,12 +102,17 @@ public data SavedPsiToWasmWorkspace {
     ctrl_frames: [|validator|::ControlFrame; 32];
     section_scratch: [u8; 4096];
     body_scratch: [u8; 4096];
-    core_module_scratch: [u8; 8192];
     kebab_export_bytes: [u8; 128];
     kebab_scratch: [u8; 128];
 }
 
+public data CoreEntry [copy] {
+    case Function;
+    case Freestanding;
+}
+
 public data CompiledWasmModule [copy] {
+    source_op_count: u64;
     status: u8;
     entry_machine_id: u64;
     entry_func_index: u32;
@@ -230,6 +236,7 @@ machine failed_module(
         entry_machine_id: 0u64,
         entry_func_index: 0u32,
         function_count: 0u64,
+        source_op_count: 0,
         lowered_op_count: 0u64,
         section_count: 0u64,
         wasm_byte_length: 0u64,
@@ -2185,9 +2192,11 @@ machine validate_function_wasm_ops(
                         };
                         |validator|::stack_mark_unreachable(@mutable state.ctrl_frames[..], after_ret_val)
                     },
+                    // A call transforms the stack. Continue checking the
+                    // instructions that consume its result.
                     |atomics|::OP_CALL -> {
                         let callee_idx: u64 = instruction.imm_u32 as u64;
-                        transition callee_idx >= fn_count {
+                        match callee_idx >= fn_count {
                             true ->
                                 |validator|::StackCheckerState {
                                     status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
@@ -2198,7 +2207,7 @@ machine validate_function_wasm_ops(
                                 let callee_function_type: |module_codec|::WasmFuncTypeSpan = state.func_types[callee_idx];
                                 let callee_param_start: u64 = callee_function_type.param_start;
                                 let callee_param_count: u64 = callee_function_type.param_count;
-                                transition callee_param_start > MAX_VAL_TYPES {
+                                match callee_param_start > MAX_VAL_TYPES {
                                     true ->
                                         |validator|::StackCheckerState {
                                             status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
@@ -2206,7 +2215,7 @@ machine validate_function_wasm_ops(
                                             ctrl_depth: checker_state.ctrl_depth
                                         },
                                     false -> {
-                                        transition callee_param_count > MAX_VAL_TYPES - callee_param_start {
+                                        match callee_param_count > MAX_VAL_TYPES - callee_param_start {
                                             true ->
                                                 |validator|::StackCheckerState {
                                                     status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,
@@ -2301,6 +2310,7 @@ machine validate_function_wasm_ops(
                     |atomics|::OP_I32_SHL -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_SHR_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_SHR_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I64_NE -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_EQ -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_LT_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_LT_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
@@ -3235,10 +3245,77 @@ public machine validate_component_wasm_binary(
     |comp_val|::validate_component_binary(component_bytes, byte_length, @empty_buf[0u64..0u64], @empty_spans[0u64..0u64], true)
 }
 
-// End-to-end canonical `.psi` (`PSIART` v3/v4 / `PSITERM\0`) -> core WebAssembly
-// (`wasm32`) binary module compiler exporting the entry machine under
-// `export_name_bytes`.
-public machine compile_saved_psi_to_wasm_module_with_export_name(
+// Match the freestanding branch of targets/wasm/src/emit.rs. Keep the
+// actual entry function intact so other machines can call it normally.
+machine lower_start(
+    entry: u64,
+    count: u64,
+    start: u64,
+    state: @mutable SavedPsiToWasmWorkspace
+) -> LowerFunctionResult
+    requires count <= MAX_FUNCTIONS && entry < count
+{
+    let sig: |module_codec|::WasmFuncTypeSpan = state.func_types[entry];
+    let policy: u64 = |emit_wrap|::decide_entry_wrapper_policy(false, true, false, sig.result_count != 0, false);
+    let result_type: u8 = match sig.result_count == 1 && sig.result_start < MAX_VAL_TYPES {
+        true -> state.val_type_pool[sig.result_start],
+        false -> 0
+    };
+    let wide: bool = result_type == |atomics|::VALTYPE_I64;
+    let check_result: bool = policy == |emit_wrap|::ENTRY_WRAPPER_START_TRAP_NONZERO;
+    let length: u64 = match {
+        !check_result -> 1,
+        wide -> 6,
+        _ -> 4
+    };
+    transition {
+        sig.param_count != 0 || (check_result && !wide && result_type != |atomics|::VALTYPE_I32) ->
+            LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, .. },
+        start >= MAX_OPS_POOL || length > MAX_OPS_POOL - start || (check_result && length < 4) ->
+            LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+        _ -> {
+            state.ops_pool[start] = |atomics|::wasm_op_u32(|atomics|::OP_CALL, entry as u32);
+            match check_result {
+                true -> {
+                    match wide && start < MAX_OPS_POOL - 2 {
+                        true -> {
+                            state.ops_pool[start + 1] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0);
+                            state.ops_pool[start + 2] = |atomics|::wasm_op_simple(|atomics|::OP_I64_NE);
+                        },
+                        false -> {}
+                    };
+                    let end: u64 = start + length;
+                    state.ops_pool[end - 3] = |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY);
+                    state.ops_pool[end - 2] = |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE);
+                    state.ops_pool[end - 1] = |atomics|::wasm_op_simple(|atomics|::OP_END);
+                },
+                false -> {}
+            };
+            let empty: |module_codec|::WasmFuncTypeSpan = |module_codec|::WasmFuncTypeSpan { .. };
+            state.func_types[count] = empty;
+            state.functions[count] = |module_codec|::WasmFunctionMeta {
+                type_index: count as u32,
+                ops_start: start,
+                ops_count: length,
+                ..
+            };
+            let checked: u8 = validate_function_wasm_ops(empty, 0, 0, start, length, count, state);
+            LowerFunctionResult {
+                status: match checked == |validator|::VALIDATE_OK {
+                    true -> WASM_COMPILE_OK,
+                    false -> WASM_COMPILE_ERR_STACK_VALIDATION_FAILED
+                },
+                next_ops_cursor: start + length,
+                ops_count: length,
+                validator_status: checked,
+                ..
+            }
+        }
+    }
+}
+
+machine compile_core_module(
+    mode: CoreEntry,
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     export_name_bytes: @[u8],
@@ -3248,9 +3325,14 @@ public machine compile_saved_psi_to_wasm_module_with_export_name(
     transition export_name_bytes.length == 0u64 || export_name_bytes.length > 256u64 {
         true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
         false -> {
-            match |scalar_inspection|::read_with_arguments(
+            let target_name: @[u8] = match mode {
+                CoreEntry::Function -> "",
+                CoreEntry::Freestanding -> "wasm32_freestanding"
+            };
+            match |scalar_inspection|::read_program(
                     artifact_bytes,
                     load_limits,
+                    target_name,
                     @mutable workspace.parameters[..],
                     @mutable workspace.operations[..],
                     @mutable workspace.arguments[..]
@@ -3263,7 +3345,7 @@ public machine compile_saved_psi_to_wasm_module_with_export_name(
                     match summary.entry {
                         |semantic_prefix|::CallableEntry::Machine { id } -> {
                             let entry_lookup: MachineLookup = find_entry_machine(@summary, id);
-                            transition !entry_lookup.found || entry_lookup.machine_index >= MAX_FUNCTIONS {
+                            transition !entry_lookup.found || entry_lookup.machine_index >= summary.count || entry_lookup.machine_index >= MAX_FUNCTIONS {
                                 true -> failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
                                 false -> {
                                     let sig_status: u8 = plan_module_signatures(@summary, workspace);
@@ -3275,8 +3357,17 @@ public machine compile_saved_psi_to_wasm_module_with_export_name(
                                             },
                                         false -> {
                                             let lower_all: LowerFunctionResult = lower_all_machines_loop(@summary, summary.count, 0u64, 0u64, 0u64, workspace);
-                                            transition lower_all.status != WASM_COMPILE_OK {
-                                                true -> failed_module(lower_all.status, lower_all.validator_status),
+                                            let process_entry: bool = mode in CoreEntry::Freestanding;
+                                            let lowered: LowerFunctionResult = match lower_all.status == WASM_COMPILE_OK && process_entry && entry_lookup.machine_index < summary.count {
+                                                true -> lower_start(entry_lookup.machine_index, summary.count, lower_all.next_ops_cursor, workspace),
+                                                false -> lower_all
+                                            };
+                                            let emitted_count: u64 = match process_entry {
+                                                true -> summary.count + 1,
+                                                false -> summary.count
+                                            };
+                                            transition lowered.status != WASM_COMPILE_OK {
+                                                true -> failed_module(lowered.status, lowered.validator_status),
                                                 false -> {
                                                     let name_copy: |leb|::EncodeResult = copy_bytes_bounded(
                                                         @mutable workspace.name_pool[..],
@@ -3292,10 +3383,13 @@ public machine compile_saved_psi_to_wasm_module_with_export_name(
                                                                 name_start: 0u64,
                                                                 name_len: export_name_bytes.length,
                                                                 kind: |module_codec|::EXPORT_KIND_FUNC,
-                                                                item_index: entry_func_index
+                                                                item_index: match process_entry {
+                                                                    true -> summary.count as u32,
+                                                                    false -> entry_func_index
+                                                                }
                                                             };
                                                             let encode_res: |leb|::EncodeResult = encode_core_module_sections(
-                                                                summary.count,
+                                                                emitted_count,
                                                                 workspace,
                                                                 wasm_output
                                                             );
@@ -3320,8 +3414,9 @@ public machine compile_saved_psi_to_wasm_module_with_export_name(
                                                                                 status: WASM_COMPILE_OK,
                                                                                 entry_machine_id: id,
                                                                                 entry_func_index: entry_func_index,
-                                                                                function_count: summary.count,
-                                                                                lowered_op_count: lower_all.ops_count,
+                                                                                function_count: emitted_count,
+                                                                                lowered_op_count: lowered.next_ops_cursor,
+                                                                                source_op_count: summary.machines[summary.count - 1].first_operation +| summary.machines[summary.count - 1].body.operation_count,
                                                                                 section_count: scan_res.section_count,
                                                                                 wasm_byte_length: encode_res.next_cursor,
                                                                                 validator_status: scan_res.status,
@@ -3465,15 +3560,18 @@ public machine compile_saved_psi_to_wasm_module_with_export_name(
     }
 }
 
-// Convenience wrapper exporting the entry machine as `"main"`.
 public machine compile_saved_psi_to_wasm_module(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
+    mode: CoreEntry,
     workspace: @mutable SavedPsiToWasmWorkspace,
     wasm_output: @mutable [u8]
 ) -> CompiledWasmModule {
-    let default_export_name: [u8; 4] = [0x6Du8, 0x61u8, 0x69u8, 0x6Eu8]; // "main"
-    compile_saved_psi_to_wasm_module_with_export_name(artifact_bytes, load_limits, @default_export_name[..], workspace, wasm_output)
+    let name: @[u8] = match mode {
+        CoreEntry::Function -> "main",
+        CoreEntry::Freestanding -> "_start"
+    };
+    compile_core_module(mode, artifact_bytes, load_limits, name, workspace, wasm_output)
 }
 
 machine wrap_component_section(
@@ -3698,9 +3796,10 @@ public machine compile_saved_psi_to_wasm_component(
                     transition export_copy_res.status != |leb|::CODEC_OK {
                         true -> failed_component(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |comp_val|::COMP_VAL_OK),
                         false -> {
-                            // 1. Compile saved PSIART v4 -> validated core `.wasm` module into `core_module_scratch`.
+                            // 1. Compile saved PSIART v4 -> validated core `.wasm` module into the private core buffer.
                             mutable core_buffer: [u8; 8192];
-                            let core_res: CompiledWasmModule = compile_saved_psi_to_wasm_module_with_export_name(
+                            let core_res: CompiledWasmModule = compile_core_module(
+                                CoreEntry::Function,
                                 artifact_bytes,
                                 load_limits,
                                 @export_copy[0u64..kebab_len],

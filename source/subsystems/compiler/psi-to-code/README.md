@@ -6,7 +6,8 @@ Follow the [canonical driver](driver/canonical_native_pipeline/canonical_native_
 to see which stages run. [compile_saved_psi](driver/saved_psi_to_native/saved_psi_to_native.omg)
 is the driver entry for a saved program. It routes register targets to that same bridge.
 The [freestanding Wasm path](driver/saved_psi_to_native/saved_psi_wasm.omg)
-exports `_start` for a closed single-block expression and traps on a nonzero result.
+uses the [Wasm module compiler](targets/wasm/saved_psi_to_wasm.omg) for all functions and blocks.
+It exports `_start`, which calls the declared entry and traps on a nonzero result.
 
 | Phase | First decision | Next owner |
 | --- | --- | --- |

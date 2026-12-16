@@ -1,16 +1,12 @@
-// Freestanding Wasm exports _start with no parameters or results. A nonzero
-// return value traps. Compile privately before publishing to the caller.
-use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {backend_wasm}/lowering/atomics_and_memory64.omg as wasm;
+// The target owns Wasm lowering, validation and encoding. Keep the
+// output private until the complete module fits the caller's buffer.
+use {wire}/codec_bytes.omg;
+use {backend_wasm}/saved_psi_to_wasm.omg as wasm;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
-use {psi_artifact_codec}/inspection/scalar_inspection.omg as inspection;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {backend_target}/target_profile.omg as profiles;
 use {emit_native_pipeline}/emit_pipeline.omg as emit;
-use {backend_wasm}/binary/module_codec.omg as codec;
-use {backend_wasm}/binary/leb128.omg as leb;
 
 machine failed(
     code: u32
@@ -29,207 +25,37 @@ machine failed(
 machine compile_freestanding(
     artifact: @[u8],
     limits: |closed_module|::PsiLoadLimits,
-    workspace: @mutable |bridge|::PsiartCanonicalNativeWorkspace,
     output: @mutable [u8]
 ) -> |pipeline|::CanonicalNativeResult {
-    let profile: u8 = |profiles|::PROFILE_WASM32_FREESTANDING;
-    match |inspection|::read_program(
-            artifact,
-            limits,
-            |profiles|::profile_target_name(profile),
-            @mutable workspace.parameters[..],
-            @mutable workspace.operations[..],
-            @mutable workspace.arguments[..]
-        ) {
-        |inspection|::Inspection::RecordRefusal { reason as _ } -> failed(|bridge|::BRIDGE_ERR_INVALID_PSIART),
-        |inspection|::Inspection::MissingEntry { fingerprint as _ } -> failed(|bridge|::BRIDGE_ERR_MISSING_ENTRY),
-        |inspection|::Inspection::UnsupportedShape -> failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE),
-        |inspection|::Inspection::Program { summary } -> {
-            match summary.entry {
-                |prefix|::CallableEntry::Machine { id } -> publish(@summary, id, @workspace.operations[..], output),
-                _ -> failed(|bridge|::BRIDGE_ERR_MISSING_ENTRY)
-            }
-        }
-    }
-}
-
-machine publish(
-    summary: @|inspection|::ScalarProgram,
-    id: u64,
-    operations: @[|scalar|::ScalarOperation],
-    output: @mutable [u8]
-) -> |pipeline|::CanonicalNativeResult {
-    let entry: |inspection|::MachineSummary = summary.machines[0];
-    let first: u64 = entry.body.first_block;
+    mutable workspace: |wasm|::SavedPsiToWasmWorkspace;
+    mutable bytes: [u8; 8192];
+    let compiled: |wasm|::CompiledWasmModule = |wasm|::compile_saved_psi_to_wasm_module(
+        artifact,
+        limits,
+        |wasm|::CoreEntry::Freestanding,
+        @mutable workspace,
+        @mutable bytes[..]
+    );
+    let length: u64 = compiled.wasm_byte_length;
     transition {
-        summary.count != 1 || !entry.body.ok || entry.id != id || entry.body.parameter_count != 0 || entry.body.block_count != 1 || first >= summary.blocks.rows.length || first >= summary.blocks.count ->
+        compiled.status == |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT -> failed(|bridge|::BRIDGE_ERR_INVALID_PSIART),
+        compiled.status == |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE -> failed(|bridge|::BRIDGE_ERR_MISSING_ENTRY),
+        compiled.status == |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION -> failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_OP),
+        compiled.status != |wasm|::WASM_COMPILE_OK || compiled.function_count < 2 || length == 0 || length > bytes.length ->
             failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE),
+        !|codec_bytes|::write_bytes(output, 0, @bytes[..length]).ok -> failed(|emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
         _ -> {
-            let block: |scalar|::ScalarBlock = summary.blocks.rows[first];
-            mutable module_bytes: [u8; 4096];
-            let length: u64 = match block.id == entry.body.entry_block && block.param_count == 0 {
-                true -> encode_wasm(block, operations, @mutable module_bytes[..]),
-                false -> 0
-            };
-            transition {
-                length == 0 || length > module_bytes.length -> failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE),
-                length > output.length -> failed(|emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
-                _ -> {
-                    copy_module(@module_bytes[..length], output, 0);
-                    |pipeline|::CanonicalNativeResult {
-                        admitted: true,
-                        target_profile: |profiles|::PROFILE_WASM32_FREESTANDING,
-                        object_format: |profiles|::FMT_WASM_MODULE,
-                        architecture: |profiles|::ARCH_WASM32,
-                        entry_machine_id: id,
-                        machine_count: 1,
-                        abstract_operation_count: block.op_count,
-                        image_byte_length: length,
-                        program_fingerprint: summary.identity.program_fingerprint,
-                        ..
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine copy_module(
-    bytes: @[u8],
-    output: @mutable [u8],
-    index: u64
-)
-    requires index <= bytes.length && bytes.length <= output.length
-    terminates by bytes.length - index
-{
-    transition index < bytes.length {
-        true -> {
-            output[index] = bytes[index];
-            copy_module(bytes, output, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-// The caller supplies private staging storage. Only the length returned
-// on success can become part of the published module.
-machine encode_wasm(
-    block: |scalar|::ScalarBlock,
-    operations: @[|scalar|::ScalarOperation],
-    bytes: @mutable [u8]
-) -> u64 {
-    transition {
-        block.first_op != 0u64 || block.op_count > 256u64 || block.op_count > operations.length -> 0u64,
-        _ -> {
-            mutable stack: [u64; 256];
-            mutable ops: [|wasm|::WasmOp; 261];
-            let count: u64 = lower(block, operations, @mutable stack[..], @mutable ops[..], 0u64, 0u64);
-            transition count > 0u64 && count <= 261u64 {
-                true -> sections(bytes, @ops[..count]),
-                false -> 0u64
-            }
-        }
-    }
-
-    machine sections(
-        output: @mutable [u8],
-        body: @[|wasm|::WasmOp]
-    ) -> u64 {
-        mutable scratch: [u8; 4096];
-        mutable code: [u8; 4096];
-        let empty: [u8; 1] = [0u8];
-        let types: [|codec|::WasmFuncTypeSpan; 1] = [|codec|::WasmFuncTypeSpan { param_start: 0u64, param_count: 0u64, result_start: 0u64, result_count: 0u64 }];
-        let functions: [|codec|::WasmFunctionMeta; 1] = [|codec|::WasmFunctionMeta { type_index: 0u32, locals_start: 0u64, locals_count: 0u64, ops_start: 0u64, ops_count: body.length, has_name: false, name_start: 0u64, name_len: 0u64 }];
-        let exports: [|codec|::WasmExportDesc; 1] = [|codec|::WasmExportDesc { name_start: 0u64, name_len: 6u64, kind: |codec|::EXPORT_KIND_FUNC, item_index: 0u32 }];
-        let header: |leb|::EncodeResult = |codec|::encode_wasm_header(output, 0u64);
-        let signatures: |leb|::EncodeResult = |codec|::encode_type_section(output, header.next_cursor, @mutable scratch[..], @types[..], 1u64, @empty[..0u64]);
-        let declarations: |leb|::EncodeResult = |codec|::encode_function_section(output, signatures.next_cursor, @mutable scratch[..], @functions[..], 1u64);
-        let names: |leb|::EncodeResult = |codec|::encode_export_section(output, declarations.next_cursor, @mutable scratch[..], @exports[..], 1u64, "_start");
-        let bodies: |leb|::EncodeResult = |codec|::encode_code_section(
-            output,
-            names.next_cursor,
-            @mutable scratch[..],
-            @mutable code[..],
-            @functions[..],
-            1u64,
-            @empty[..0u64],
-            body
-        );
-        match header.status == |leb|::CODEC_OK && signatures.status == |leb|::CODEC_OK && declarations.status == |leb|::CODEC_OK && names.status == |leb|::CODEC_OK
-                && bodies.status == |leb|::CODEC_OK {
-            true -> bodies.next_cursor,
-            false -> 0u64
-        }
-    }
-}
-
-// Lower only stack-shaped u64 expressions. Every operand must be the
-// actual value at the corresponding stack position. No calls, globals,
-// imports, memory, tables or externally supplied instructions.
-machine lower(
-    block: |scalar|::ScalarBlock,
-    operations: @[|scalar|::ScalarOperation],
-    stack: @mutable [u64],
-    ops: @mutable [|wasm|::WasmOp],
-    index: u64,
-    depth: u64
-) -> u64
-    requires index <= block.op_count
-        && block.op_count <= operations.length
-        && ops.length >= 5u64
-        && block.op_count <= ops.length - 5u64
-        && depth <= index
-        && depth <= stack.length
-    terminates by block.op_count - index
-{
-    transition {
-        index == block.op_count ->
-            match block.exit {
-                |scalar|::ScalarExit::ReturnUnit { edge as _ } ->
-                    match depth == 0u64 {
-                        true -> {
-                            ops[index] = |wasm|::wasm_op_simple(|wasm|::OP_RETURN);
-                            index + 1u64
-                        },
-                        false -> 0u64
-                    },
-                |scalar|::ScalarExit::Return { edge as _, value } ->
-                    match depth == 1u64 && stack.length >= 1u64 && stack[0u64] == value {
-                        false -> 0u64,
-                        true -> {
-                            // A freestanding process has no proc_exit import.
-                            ops[index] = |wasm|::wasm_op_i64(|wasm|::OP_I64_CONST, 0u64);
-                            ops[index + 1u64] = |wasm|::wasm_op_simple(|wasm|::OP_I64_NE);
-                            ops[index + 2u64] = |wasm|::wasm_op_block(|wasm|::OP_IF, |wasm|::BLOCK_EMPTY);
-                            ops[index + 3u64] = |wasm|::wasm_op_simple(|wasm|::OP_UNREACHABLE);
-                            ops[index + 4u64] = |wasm|::wasm_op_simple(|wasm|::OP_END);
-                            index + 5u64
-                        }
-                    },
-                _ -> 0u64
-            },
-        _ -> {
-            let op: |scalar|::ScalarOperation = operations[index];
-            let kind: u8 = match op.kind {
-                |scalar|::WRAPPING_INTEGER_ADD -> |wasm|::OP_I64_ADD,
-                |scalar|::WRAPPING_INTEGER_SUBTRACT -> |wasm|::OP_I64_SUB,
-                |scalar|::WRAPPING_INTEGER_MULTIPLY -> |wasm|::OP_I64_MUL,
-                _ -> 0u8
-            };
-            transition {
-                !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64u16)) -> 0u64,
-                op.kind == |scalar|::INTEGER_CONSTANT && depth < stack.length -> {
-                    stack[depth] = op.result.id;
-                    ops[index] = |wasm|::wasm_op_i64(|wasm|::OP_I64_CONST, op.constant);
-                    lower(block, operations, stack, ops, index + 1u64, depth + 1u64)
-                },
-                kind == 0u8 || depth < 2u64 -> 0u64,
-                stack[depth - 2u64] != op.left || stack[depth - 1u64] != op.right -> 0u64,
-                _ -> {
-                    stack[depth - 2u64] = op.result.id;
-                    ops[index] = |wasm|::wasm_op_simple(kind);
-                    lower(block, operations, stack, ops, index + 1u64, depth - 1u64)
-                }
+            |pipeline|::CanonicalNativeResult {
+                admitted: true,
+                target_profile: |profiles|::PROFILE_WASM32_FREESTANDING,
+                object_format: |profiles|::FMT_WASM_MODULE,
+                architecture: |profiles|::ARCH_WASM32,
+                entry_machine_id: compiled.entry_machine_id,
+                machine_count: compiled.function_count - 1,
+                abstract_operation_count: compiled.source_op_count,
+                image_byte_length: length,
+                program_fingerprint: compiled.program_fingerprint,
+                ..
             }
         }
     }

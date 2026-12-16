@@ -9,6 +9,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use components/component_model.omg as comp_model;
 use components/component_validator.omg as comp_val;
 use binary/module_codec.omg;
+use lowering/atomics_and_memory64.omg as atomics;
 use binary/validator_binary.omg as validator;
 use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
 use saved_psi_to_wasm.omg as wasm_compiler;
@@ -796,6 +797,7 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     let compiled: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..published.written],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -872,6 +874,7 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     let compiled_calc: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..published_calc.written],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -914,6 +917,7 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     let compiled_diamond: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..published_diamond.written],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -940,6 +944,7 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     let compiled_call: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..published_call.written],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -953,6 +958,49 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     // Expected `call 1; local.set 2; local.get 2; end` in main function body.
     let expected_call_seq: [u8; 7] = [0x10u8, 0x01u8, 0x21u8, 0x02u8, 0x20u8, 0x02u8, 0x0Bu8];
     require_true(contains_subsequence(@buffers.wasm_output[0u64..call_byte_length], @expected_call_seq[..]));
+}
+
+public machine test_freestanding_entry_wraps_the_selected_function(
+    buffers: @mutable SavedPsiWasmTestBuffers
+)
+    satisfies SavedPsiToWasmTests::run
+    crashes? Trap
+{
+    let published: |canonical_publish|::CanonicalPublishResult = build_multi_machine_call_psiart_v4(buffers);
+    require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
+    let module_result: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
+        @buffers.artifact_bytes[..published.written],
+        |closed_module|::default_load_limits(),
+        |wasm_compiler|::CoreEntry::Freestanding,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.wasm_output[..]
+    );
+    require_true(module_result.status == |wasm_compiler|::WASM_COMPILE_OK && module_result.validator_status == |validator|::VALIDATE_OK);
+    require_true(module_result.entry_func_index == 0 && module_result.function_count == 3);
+    require_true(buffers.compile_workspace.exports[0].item_index == 2 && buffers.compile_workspace.exports[0].name_len == 6);
+    require_true(buffers.compile_workspace.func_types[2].param_count == 0 && buffers.compile_workspace.func_types[2].result_count == 0);
+    require_true(buffers.compile_workspace.functions[2].ops_count == 6);
+    let start: u64 = buffers.compile_workspace.functions[2].ops_start;
+    require_true(start < buffers.compile_workspace.ops_pool.length && buffers.compile_workspace.ops_pool[start].imm_u32 == module_result.entry_func_index);
+
+    // A call produces just one i64. An addition after it still needs
+    // a second operand, even when the function also returns an i64.
+    let signature: |module_codec|::WasmFuncTypeSpan = buffers.compile_workspace.func_types[0];
+    buffers.compile_workspace.ops_pool[0] = |atomics|::wasm_op_u32(|atomics|::OP_CALL, 0);
+    buffers.compile_workspace.ops_pool[1] = |atomics|::wasm_op_simple(|atomics|::OP_I64_ADD);
+    let bad_stack: u8 = |wasm_compiler|::validate_function_wasm_ops(signature, 0, 0, 0, 2, 2, @mutable buffers.compile_workspace);
+    require_true(bad_stack == |validator|::VALIDATE_ERR_STACK_UNDERFLOW);
+
+    let parameterized: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers);
+    require_true(parameterized.ok && parameterized.written > 0 && parameterized.written <= buffers.artifact_bytes.length);
+    let invalid: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
+        @buffers.artifact_bytes[..parameterized.written],
+        |closed_module|::default_load_limits(),
+        |wasm_compiler|::CoreEntry::Freestanding,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.wasm_output[..]
+    );
+    require_true(invalid.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
 }
 
 public machine test_saved_psi_to_wasm_component_and_wit_interface(
@@ -1038,6 +1086,7 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     let refused_module: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[..blocked.written],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1072,6 +1121,7 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     let trunc_res: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..24u64],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1083,6 +1133,7 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     let corrupt_res: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..valid_len],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1093,6 +1144,7 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     let small_core: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..valid_len],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[0u64..12u64]
     );
@@ -1126,6 +1178,7 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     let good_core: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..valid_len],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1167,6 +1220,7 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     let no_entry_res: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..no_entry.written],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1184,6 +1238,7 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     let unsupported_res: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[0u64..unsupported_op.written],
         load_limits,
+        |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );

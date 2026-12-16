@@ -14,7 +14,7 @@ public machine compile_saved_psi(
     image_output: @mutable [u8]
 ) -> |pipeline|::CanonicalNativeResult {
     transition selected_profile == |profiles|::PROFILE_WASM32_FREESTANDING {
-        true -> |stack|::compile_freestanding(artifact_bytes, load_limits, workspace, image_output),
+        true -> |stack|::compile_freestanding(artifact_bytes, load_limits, image_output),
         false -> |bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(artifact_bytes, load_limits, selected_profile, workspace, image_output)
     }
 }
