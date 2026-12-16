@@ -1177,3 +1177,54 @@ fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_para
         typed_valid.refusals()
     );
 }
+
+#[test]
+fn types_generic_atomic_callable_alias_and_inherited_default_and_refuses_mismatched_generic_args() {
+    let valid = "
+        data Counter [copy] { value: u32; }
+        data StepFn<S> = machine(state: @mutable S) -> u32 reaches none;
+        data Stepper<'a, some S> {
+            state: @'a mutable S;
+            step: StepFn<S>;
+        }
+        machine invoke(s: @mutable Stepper) -> u32 { (s.step)(s.state) }
+
+        trait Carrier<T> {
+            machine floor() -> u64 { 7 }
+        }
+        Chosen satisfies Carrier<u64> {}
+
+        data Cell { value: Atomic<u32>; }
+        machine mutate(cell: @Cell, mask: u32) -> u32 {
+            let prior: u32 = cell.value.fetch_and(mask, NoOrdering);
+            let f: u64 = Chosen::floor();
+            prior
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "Atomic<T>, callable alias field, and inherited trait default must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    let invalid = "
+        data Box<T> { value: T; }
+        machine take_u16(b: Box<u16>) -> u16 { b.value }
+        machine main() -> u16 {
+            let b: Box<u8> = Box { value: 1u8 };
+            take_u16(b)
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "Box<u8> passed to Box<u16> must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
