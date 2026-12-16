@@ -10,6 +10,7 @@ pub(crate) mod custody;
 pub mod extents;
 #[path = "memory/materialization/materialization.rs"]
 pub(crate) mod materialization;
+pub mod mem_arena;
 pub(crate) mod primitives;
 #[path = "memory/providers/providers.rs"]
 pub(crate) mod providers;

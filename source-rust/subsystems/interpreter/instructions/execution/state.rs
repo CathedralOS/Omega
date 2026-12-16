@@ -87,6 +87,7 @@ pub struct TerminalExecution<'artifact> {
         crate::storage::storage_addresses::ScalarStorageAddress,
     >,
     pub(crate) guest_address_table: crate::storage_primitives::guest_memory::GuestAddressTable,
+    pub(crate) mem_arena: crate::memory::mem_arena::LeafPsiMemArena,
     pub(crate) next_host_atom_collection_size: usize,
     pub(crate) scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings,
     pub(crate) byte_sequence_values: RuntimeRows<PlaceId, ByteSequenceBinding>,
@@ -124,6 +125,28 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) failed_call_result: Option<SuspendedCallResult>,
     pub(crate) failed_return: Option<FailedReturn>,
     pub(super) _frame_storage: Option<EvaluationStorageLease>,
+}
+
+impl TerminalExecution<'_> {
+    /// Returns the leaf-allocated byte memory arena if this execution has
+    /// touched byte memory (`None` for pure scalar runs).
+    #[inline]
+    pub fn mem_arena(&self) -> Option<&crate::memory::mem_arena::PsiMemArena> {
+        self.mem_arena.get()
+    }
+
+    /// Lazily allocates and returns the leaf-allocated byte memory arena.
+    #[inline]
+    pub fn mem_arena_mut(&mut self) -> &mut crate::memory::mem_arena::PsiMemArena {
+        self.mem_arena.get_or_init()
+    }
+
+    /// Resets only the dirty prefix of the byte memory arena (O(1) no-op if
+    /// never allocated).
+    #[inline]
+    pub fn reset_mem_arena(&mut self) {
+        self.mem_arena.reset();
+    }
 }
 
 pub(crate) struct SuspendedCall {

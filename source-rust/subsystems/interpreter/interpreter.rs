@@ -35,7 +35,7 @@ mod memory;
 
 pub use embedding::call_observations::{ObservedTerminalCall, TerminalCallObservation};
 pub use embedding::suspension::TerminalSuspension;
-pub use memory::{extents, storage_access};
+pub use memory::{extents, mem_arena, storage_access};
 
 pub(crate) use embedding::{call_observations, layout_target, suspension};
 pub(crate) use instructions::{activation, frame_store};
