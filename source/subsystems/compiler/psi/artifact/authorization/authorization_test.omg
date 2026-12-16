@@ -75,8 +75,7 @@ machine make_id32(
                 digest[byte_index] = fill_byte;
                 fill(digest, fill_byte, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -411,4 +410,139 @@ public machine test_selection_questions_fast_paths(
     mutable sorted_dups: [u64; 4] = [3u64, 3u64, 7u64, 7u64];
     let n3: u64 = |sq|::normalize_u64_ids(@mutable sorted_dups[..], 4u64);
     require_true(n3 == 2u64 && sorted_dups[0u64] == 3u64 && sorted_dups[1u64] == 7u64);
+}
+
+public machine test_authorization_fail_closed_tags_and_ids(
+    bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    // 1. Uninitialized HostTrustIssuer (next_token == 0) must fail closed instead of issuing token 0.
+    mutable uninit_issuer: |auth|::HostTrustIssuer;
+    let desc: [u8; 4] = "test";
+    require_true(!|auth|::host_trust_accept(@mutable uninit_issuer, @desc[..], @mutable bufs.trust_a));
+    |auth|::trust_issuer_init(@mutable uninit_issuer);
+    require_true(|auth|::host_trust_accept(@mutable uninit_issuer, @desc[..], @mutable bufs.trust_a));
+
+    // 2. Build a minimal valid selection packet and mutate one tag/ID at a time.
+    let pkg_app: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(31u8) };
+    |sq|::module_view_init(@mutable bufs.module_view, false);
+    |sq|::packet_init(@mutable bufs.packet);
+
+    let d1_s: [u8; 9] = "app::main";
+    let d2_s: [u8; 9] = "app::sub1";
+    let c_s: [u8; 10] = "app::iface";
+    let m_d1: |sq|::TextSpan = |sq|::module_push_bytes(@mutable bufs.module_view, @d1_s[..]);
+    let m_c: |sq|::TextSpan = |sq|::module_push_bytes(@mutable bufs.module_view, @c_s[..]);
+    let p_d1: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @d1_s[..]);
+    let p_d2: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @d2_s[..]);
+    let p_c: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @c_s[..]);
+
+    bufs.module_view.machines[0] = |sq|::EmittedMachineInfo { id: 1u64, entry: 10u64, semantic_declaration: m_d1 };
+    bufs.module_view.machine_count = 1u64;
+    bufs.module_view.calls[0] = |sq|::EmittedCallInfo {
+        machine: 1u64,
+        site_kind: |sq|::SITE_INVOCATION,
+        site_id: 100u64,
+        site_ordinal: 0u32,
+        target_kind: |sq|::CALL_TARGET_SELECTED,
+        target_id: 7u64,
+        contract_identity: m_c
+    };
+    bufs.module_view.call_count = 1u64;
+
+    bufs.packet.decls[0] = |sq|::SelectionDeclaration {
+        id: 1u64,
+        identity: p_d1,
+        has_callable_identity: true,
+        callable_identity: p_c,
+        purpose: |sq|::PURPOSE_PRODUCT,
+        custody: |ds|::custody_package(pkg_app)
+    };
+    bufs.packet.decl_count = 1u64;
+
+    mutable q1: |sq|::SelectionQuestion;
+    q1.id = 1u64;
+    q1.lexical_owner = 1u64;
+    q1.node_kind = |sq|::NODE_EXPRESSION;
+    q1.node_index = 1u32;
+    q1.node_generation = 1u32;
+    q1.purpose = |sq|::PURPOSE_PRODUCT;
+    q1.form = |sq|::FORM_PUBLISHED;
+    q1.role = |sq|::ROLE_EXECUTABLE;
+    q1.ref_kind = |sq|::REF_DECLARATION;
+    q1.ref_decl = 1u64;
+    bufs.packet.questions[0] = q1;
+    bufs.packet.question_count = 1u64;
+
+    mutable j_m1: |sq|::SelectionJoin;
+    j_m1.kind = |sq|::JOIN_MACHINE;
+    j_m1.declaration = 1u64;
+    j_m1.
+    machine = 1u64;
+    j_m1.block_or_head = 10u64;
+
+    mutable j_call: |sq|::SelectionJoin;
+    j_call.kind = |sq|::JOIN_INVOCATION;
+    j_call.question = 1u64;
+    j_call.declaration = 1u64;
+    j_call.
+    machine = 1u64;
+    j_call.site_kind = |sq|::SITE_INVOCATION;
+    j_call.site_id = 100u64;
+    j_call.target_kind = |sq|::CALL_TARGET_SELECTED;
+    j_call.target_id = 7u64;
+
+    bufs.packet.joins[0] = j_m1;
+    bufs.packet.joins[1] = j_call;
+    bufs.packet.join_count = 2u64;
+
+    // Positive baseline.
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_OK);
+
+    // Negative twin: invalid CALL_TARGET tag (99) on both emitted call and join must fail closed.
+    bufs.module_view.calls[0].target_kind = 99u8;
+    bufs.packet.joins[1].target_kind = 99u8;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_BAD_JOIN);
+    bufs.module_view.calls[0].target_kind = |sq|::CALL_TARGET_SELECTED;
+    bufs.packet.joins[1].target_kind = |sq|::CALL_TARGET_SELECTED;
+
+    // Negative twin: unknown join kind (99) must fail closed.
+    mutable j_bad: |sq|::SelectionJoin;
+    j_bad.kind = 99u8;
+    bufs.packet.joins[2] = j_bad;
+    bufs.packet.join_count = 3u64;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_BAD_JOIN);
+
+    // Negative twin: JOIN_STRUCTURE referencing absent declaration must fail closed; valid decl passes.
+    bufs.packet.joins[2].kind = |sq|::JOIN_STRUCTURE;
+    bufs.packet.joins[2].declaration = 999u64;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_BAD_ORIGIN);
+    bufs.packet.joins[2].declaration = 1u64;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_OK);
+    bufs.packet.join_count = 2u64;
+
+    // Negative twin: invalid question form tag (99) must fail closed instead of bypassing published checks.
+    bufs.packet.questions[0].form = 99u8;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_BAD_REF);
+    bufs.packet.questions[0].form = |sq|::FORM_PUBLISHED;
+
+    // Negative twin: duplicate question ID must fail closed.
+    bufs.packet.questions[1] = q1;
+    bufs.packet.question_count = 2u64;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_DUP_SITE);
+    bufs.packet.question_count = 1u64;
+
+    // Negative twin: duplicate declaration ID (even with distinct identity text) must fail closed.
+    bufs.packet.decls[1] = |sq|::SelectionDeclaration {
+        id: 1u64,
+        identity: p_d2,
+        has_callable_identity: false,
+        callable_identity: |sq|::text_span_empty(),
+        purpose: |sq|::PURPOSE_PRODUCT,
+        custody: |ds|::custody_package(pkg_app)
+    };
+    bufs.packet.decl_count = 2u64;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_DUP_DECL);
 }
