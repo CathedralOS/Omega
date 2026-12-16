@@ -1,0 +1,97 @@
+use entry_candidates.omg as installed;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {backend_target}/target_profile.omg as targets;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console.omg as out;
+
+machine number(
+    value: u64,
+    digits: @mutable [u8; 20],
+    end: u64
+) -> u64
+    requires end <= 20
+    ensures result <= 20
+    terminates by end
+{
+    transition end == 0 {
+        true -> 0,
+        false -> {
+            digits[end - 1] = (48 + value % 10) as u8;
+            transition value >= 10 {
+                true -> number(value / 10, digits, end - 1),
+                false -> end - 1
+            }
+        }
+    }
+}
+
+machine show(
+    label: @[u8],
+    value: u64
+)
+    reaches |process|::StandardOutput
+{
+    |out|::Console::write(label);
+    mutable digits: [u8; 20];
+    let start: u64 = number(value, @mutable digits, 20);
+    |out|::Console::write_line(@digits[start..]);
+}
+
+machine start()
+    reaches |process|::StandardOutput
+    crashes? Trap
+{
+    mutable selected: |selection|::EntryContractSelection;
+    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
+    mutable sources: |seed|::EntryContractSeeds;
+    mutable source_bytes: [u8; 204800];
+    mutable workspace: |installed|::InstalledProjection;
+    mutable verdict: |checked|::CheckedProgramVerdict;
+    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
+    let chosen: u8 = |selection|::select_entry_slot(@mutable selected, slot, false);
+    let status: u8 = |seed|::seed_entry_contracts(@selected, @suppliers, 91, 37, @mutable source_bytes[..], 1, @mutable sources);
+    show("selected ", chosen as u64);
+    show("seed ", status as u64);
+    let selection: |vocabulary|::Binding = |installed|::project_installed_entry(
+        slot,
+        @sources,
+        @source_bytes[..],
+        1,
+        @mutable workspace.candidates,
+        @mutable workspace.surface,
+        @mutable workspace.calling_page,
+        @mutable workspace.helpers,
+        @mutable workspace.storage,
+        @mutable workspace.names
+    );
+    show(
+        "bound ",
+        match selection in |vocabulary|::Binding::Bound {
+            true -> 1,
+            false -> 0
+        }
+    );
+    show("provider ", workspace.names.realization.machine as u64);
+    show("helper ", workspace.names.plan.helper as u64);
+    show("machines ", workspace.helpers.policy.lowered.program.machine_count as u64);
+    show("cases ", workspace.helpers.policy.lowered.program.case_count);
+    show("fields ", workspace.helpers.policy.lowered.program.field_count);
+    let ok: bool = |frontend|::check_lowered(@workspace.helpers.policy.lowered.program, @workspace.surface.types, @mutable verdict);
+    show(
+        "admitted ",
+        match ok {
+            true -> 1,
+            false -> 0
+        }
+    );
+    show("checked machines ", verdict.checked_machine_count as u64);
+    show("refusal ", verdict.refusal.kind as u64);
+    show("machine ", verdict.refusal.machine_index as u64);
+    show("block ", verdict.refusal.block_index as u64);
+    show("instruction ", verdict.refusal.inst_index as u64);
+    show("related ", verdict.refusal.related_id as u64);
+}
