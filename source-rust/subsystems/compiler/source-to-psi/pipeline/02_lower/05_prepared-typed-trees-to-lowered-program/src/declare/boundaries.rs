@@ -498,7 +498,11 @@ impl BoundaryNamespace {
                     )
                     .map_err(refusal)?
             } else {
-                Vec::new()
+                side_table_declared_reference_outputs(
+                    &module.types.structural_types,
+                    &header.structural_parameters,
+                )
+                .map_err(refusal)?
             };
             let installation_bound = declarations.is_some_and(|reader| {
                 reader
@@ -575,5 +579,132 @@ impl BoundaryNamespace {
         }
         module.identities = std::mem::take(&mut qualifications.identities).build();
         Ok(())
+    }
+}
+
+fn side_table_declared_reference_outputs(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    parameters: &[terminal_psi::StructuralParameterDeclaration],
+) -> Result<Vec<terminal_psi::BoundaryReferenceOutput>, &'static str> {
+    use terminal_psi::{
+        BoundaryLifetimeDependency, BoundaryReferenceDestination, BoundaryReferenceOutput,
+        StructuralAccess, StructuralPathSegment,
+    };
+    use terminal_semantics::descriptor_lifetimes::descriptor_path;
+    use terminal_semantics::descriptor_results::DescriptorSlotKind;
+
+    let mut declared = Vec::new();
+    for parameter in parameters {
+        for kind in [DescriptorSlotKind::References, DescriptorSlotKind::Views] {
+            let slots = kind
+                .writable_slots(
+                    types,
+                    parameter.place,
+                    parameter.structural_type,
+                    parameter.access,
+                )
+                .ok_or("boundary parameter has an unresolved writable descriptor frontier")?;
+            for slot in slots {
+                let path = descriptor_path(types, parameter.structural_type, &slot.path)
+                    .filter(|path| {
+                        path.iter().all(|segment| {
+                            matches!(
+                                segment,
+                                StructuralPathSegment::Field(_)
+                                    | StructuralPathSegment::Case(_)
+                                    | StructuralPathSegment::FixedIndex(_)
+                            )
+                        })
+                    })
+                    .ok_or("writable descriptor output has no exact storage path")?;
+                let access = terminal_semantics::references::boundary_descriptor_access(
+                    types, parameter, &path,
+                )
+                .ok_or("writable descriptor has no declared access")?;
+                let dependency = if parameter.access == StructuralAccess::MutableBorrow {
+                    BoundaryLifetimeDependency::Stored {
+                        argument_index: parameter.position,
+                        path: path.clone(),
+                        access,
+                    }
+                } else {
+                    BoundaryLifetimeDependency::Referent {
+                        argument_index: parameter.position,
+                        access: parameter.access,
+                    }
+                };
+                declared.push(BoundaryReferenceOutput {
+                    destination: BoundaryReferenceDestination::Parameter(parameter.position),
+                    path,
+                    access,
+                    dependencies: vec![dependency],
+                });
+            }
+        }
+    }
+    if declared.len() > 1 {
+        declared.sort_unstable();
+    }
+    Ok(declared)
+}
+
+#[cfg(test)]
+mod side_table_boundary_output_tests {
+    use super::side_table_declared_reference_outputs;
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use terminal_psi::{
+        BoundaryLifetimeDependency, BoundaryReferenceDestination, ByteSequenceCarrier,
+        StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn mutable_byte_slice_boundary_parameter_gets_covering_reference_output() {
+        let slice_type_id = StructuralTypeId::new(1).expect("type id 1");
+        let types = vec![StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: slice_type_id,
+            identity: TerminalIdentityIndex::ABSENT,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }];
+        let parameters = vec![StructuralParameterDeclaration {
+            position: 0,
+            place: PlaceId::new(1).expect("place 1"),
+            structural_type: slice_type_id,
+            access: StructuralAccess::MutableBorrow,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+
+        let outputs = side_table_declared_reference_outputs(&types, &parameters)
+            .expect("mutable slice boundary parameter must produce a reference output");
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(
+            outputs[0].destination,
+            BoundaryReferenceDestination::Parameter(0)
+        );
+        assert!(outputs[0].path.is_empty());
+        assert_eq!(outputs[0].access, StructuralAccess::MutableBorrow);
+        assert_eq!(
+            outputs[0].dependencies,
+            vec![BoundaryLifetimeDependency::Stored {
+                argument_index: 0,
+                path: Vec::new(),
+                access: StructuralAccess::MutableBorrow,
+            }]
+        );
     }
 }
