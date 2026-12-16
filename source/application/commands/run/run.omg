@@ -537,7 +537,7 @@ machine compile_and_run(
                                 @mutable scratch.execution.artifact_bytes[..],
                                 @mutable scratch.execution.runtime
                             );
-                            blocks? |project|::continue_build(
+                            _ = blocks? |project|::continue_build(
                                 |project|::SourceCommand::Run,
                                 display_path,
                                 outcome,
