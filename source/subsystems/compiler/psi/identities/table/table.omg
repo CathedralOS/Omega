@@ -53,15 +53,15 @@ public machine table_new_for_invocation(
 }
 
 machine bytes_eq_slice_step(
-    buf: [u8; 256],
+    buf: @[u8],
     buf_start: u64,
     needle: @[u8],
     byte_index: u64,
     len: u64
 ) -> bool
     requires byte_index <= len
-    requires buf_start <= 256u64
-    requires len <= 256u64 - buf_start
+    requires buf_start <= buf.length
+    requires len <= buf.length - buf_start
     requires len <= needle.length
     terminates by len - byte_index
 {
@@ -95,7 +95,7 @@ machine table_entry_eq_slice(
                 true -> {
                     transition entry_len <= 256u64 - start {
                         false -> false,
-                        true -> bytes_eq_slice_step(t.text_bytes, start, needle, 0u64, entry_len)
+                        true -> bytes_eq_slice_step(@t.text_bytes[..], start, needle, 0u64, entry_len)
                     }
                 }
             }
@@ -141,13 +141,13 @@ public machine table_index_of(
 }
 
 machine contains_local_step(
-    locals: [u32; 16],
+    locals: @[u32],
     local_index: u64,
     len: u64,
     target: u32
 ) -> bool
     requires local_index <= len
-    requires len <= 16u64
+    requires len <= locals.length
     terminates by len - local_index
 {
     transition local_index == len {
@@ -168,20 +168,20 @@ public machine table_is_invocation_local(
     let loc_len: u64 = t.invocation_local_len;
     transition loc_len <= 16u64 && t.entries_len <= 16u64 && t.text_len <= 256u64 {
         false -> false,
-        true -> contains_local_step(t.invocation_local, 0u64, loc_len, id)
+        true -> contains_local_step(@t.invocation_local[..], 0u64, loc_len, id)
     }
 }
 
 machine copy_bytes_in_step(
-    dst: @mutable [u8; 256],
+    dst: @mutable [u8],
     dst_start: u64,
     src: @[u8],
     byte_index: u64,
     len: u64
 )
     requires byte_index <= len
-    requires dst_start <= 256u64
-    requires len <= 256u64 - dst_start
+    requires dst_start <= dst.length
+    requires len <= dst.length - dst_start
     requires len <= src.length
     terminates by len - byte_index
 {
@@ -216,7 +216,7 @@ public machine table_intern(
                             transition text_len <= 256u64 - cur_pos {
                                 false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
                                 true -> {
-                                    copy_bytes_in_step(@mutable t.text_bytes, cur_pos, text, 0u64, text_len);
+                                    copy_bytes_in_step(@mutable t.text_bytes[..], cur_pos, text, 0u64, text_len);
                                     t.entry_starts[slot] = cur_pos;
                                     t.entry_lens[slot] = text_len;
                                     t.entries_len = slot + 1u64;

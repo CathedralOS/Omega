@@ -1165,15 +1165,15 @@ machine bindings_equal(
                     mutable stack_right: [SymSpan; 32];
                     stack_left[0] = left_span;
                     stack_right[0] = right_span;
-                    pop_loop(ws, @mutable stack_left, @mutable stack_right, 1u64, 1024u64)
+                    pop_loop(ws, @mutable stack_left[..], @mutable stack_right[..], 1u64, 1024u64)
                 }
             }
     }
 
     machine compare_level(
         ws: @WalkWorkspace,
-        stack_left: @mutable [SymSpan; 32],
-        stack_right: @mutable [SymSpan; 32],
+        stack_left: @mutable [SymSpan],
+        stack_right: @mutable [SymSpan],
         left_start: u64,
         right_start: u64,
         span_length: u64,
@@ -1185,8 +1185,9 @@ machine bindings_equal(
             && right_start <= MAX_RT_BINDINGS
             && span_length <= MAX_RT_BINDINGS - right_start
             && element_index <= span_length
-            && stack_len <= 32u64
-        ensures result.stack_len <= 32u64
+            && stack_left.length == stack_right.length
+            && stack_len <= stack_left.length
+        ensures result.stack_len <= stack_left.length
         terminates by span_length - element_index
     {
         transition element_index < span_length {
@@ -1197,7 +1198,7 @@ machine bindings_equal(
                     true ->
                         match left_binding.arg_span.len > 0u32 {
                             true ->
-                                match stack_len < 32u64 {
+                                match stack_len < stack_left.length {
                                     true -> {
                                         stack_left[stack_len] = left_binding.arg_span;
                                         stack_right[stack_len] = right_binding.arg_span;
@@ -1216,12 +1217,12 @@ machine bindings_equal(
 
     machine pop_loop(
         ws: @WalkWorkspace,
-        stack_left: @mutable [SymSpan; 32],
-        stack_right: @mutable [SymSpan; 32],
+        stack_left: @mutable [SymSpan],
+        stack_right: @mutable [SymSpan],
         stack_len: u64,
         remaining_steps: u64
     ) -> bool
-        requires stack_len <= 32u64
+        requires stack_left.length == stack_right.length && stack_len <= stack_left.length
         terminates by remaining_steps
     {
         transition stack_len > 0u64 && remaining_steps > 0u64 {
@@ -1353,10 +1354,10 @@ machine resolve_static_bindings(
                     let next_count: u64 = out_start + arg_length;
                     ws.rt_binding_count = next_count;
                     let root: SymSpan = SymSpan { start: out_start as u32, len: arg_length as u32 };
-                    let pushed: u64 = fill_level(g, ws, arg_start, arg_length, enclosing, out_start, @mutable work_slot, @mutable work_args, 0u64, 0u64);
+                    let pushed: u64 = fill_level(g, ws, arg_start, arg_length, enclosing, out_start, @mutable work_slot[..], @mutable work_args[..], 0u64, 0u64);
                     let remaining_capacity: u64 = MAX_RT_BINDINGS - next_count;
                     let initial_measure: u64 = remaining_capacity * 33u64 + pushed;
-                    drain_work(g, ws, enclosing, @mutable work_slot, @mutable work_args, pushed, remaining_capacity, initial_measure);
+                    drain_work(g, ws, enclosing, @mutable work_slot[..], @mutable work_args[..], pushed, remaining_capacity, initial_measure);
                     root
                 },
                 _ -> {
@@ -1373,8 +1374,8 @@ machine resolve_static_bindings(
         arg_length: u64,
         enclosing: SymSpan,
         out_start: u64,
-        work_slot: @mutable [u64; 32],
-        work_args: @mutable [SymSpan; 32],
+        work_slot: @mutable [u64],
+        work_args: @mutable [SymSpan],
         element_index: u64,
         work_len: u64
     ) -> u64
@@ -1383,8 +1384,9 @@ machine resolve_static_bindings(
             && out_start <= MAX_RT_BINDINGS
             && arg_length <= MAX_RT_BINDINGS - out_start
             && element_index <= arg_length
-            && work_len <= 32u64
-        ensures result <= 32u64
+            && work_slot.length == work_args.length
+            && work_len <= work_slot.length
+        ensures result <= work_slot.length
         terminates by arg_length - element_index
     {
         transition element_index < arg_length {
@@ -1409,7 +1411,7 @@ machine resolve_static_bindings(
                         };
                         match static_binding.arguments.len > 0u32 {
                             true ->
-                                match work_len < 32u64 {
+                                match work_len < work_slot.length {
                                     true -> {
                                         work_slot[work_len] = out_start + element_index;
                                         work_args[work_len] = static_binding.arguments;
@@ -1444,13 +1446,13 @@ machine resolve_static_bindings(
         g: @ProofCallGraph,
         ws: @mutable WalkWorkspace,
         enclosing: SymSpan,
-        work_slot: @mutable [u64; 32],
-        work_args: @mutable [SymSpan; 32],
+        work_slot: @mutable [u64],
+        work_args: @mutable [SymSpan],
         work_len: u64,
         remaining_capacity: u64,
         measure: u64
     )
-        requires work_len <= 32u64 && remaining_capacity <= MAX_RT_BINDINGS
+        requires work_slot.length == work_args.length && work_slot.length <= 1024u64 && work_len <= work_slot.length && remaining_capacity <= MAX_RT_BINDINGS
         terminates by measure
     {
         transition work_len > 0u64 {
@@ -1461,6 +1463,7 @@ machine resolve_static_bindings(
                 let sub_start: u64 = sub_arguments.start as u64;
                 let sub_length: u64 = sub_arguments.len as u64;
                 let out_start: u64 = ws.rt_binding_count;
+                let step_stride: u64 = work_slot.length + 1u64;
                 match target_slot < MAX_RT_BINDINGS && sub_length > 0u64 && sub_length <= remaining_capacity && sub_start <= MAX_BINDINGS && sub_length <= MAX_BINDINGS - sub_start
                         && out_start <= MAX_RT_BINDINGS && sub_length <= MAX_RT_BINDINGS - out_start {
                     true -> {
@@ -1468,7 +1471,7 @@ machine resolve_static_bindings(
                         ws.rt_bindings[target_slot].arg_span = SymSpan { start: out_start as u32, len: sub_length as u32 };
                         let next_work_len: u64 = fill_level(g, ws, sub_start, sub_length, enclosing, out_start, work_slot, work_args, 0u64, top_index);
                         let next_remaining_capacity: u64 = remaining_capacity - sub_length;
-                        let next_measure: u64 = next_remaining_capacity * 33u64 + next_work_len;
+                        let next_measure: u64 = next_remaining_capacity * step_stride + next_work_len;
                         match next_measure < measure {
                             true -> drain_work(g, ws, enclosing, work_slot, work_args, next_work_len, next_remaining_capacity, next_measure),
                             _ -> {
@@ -1478,7 +1481,7 @@ machine resolve_static_bindings(
                     },
                     _ -> {
                         ws.overflow = true;
-                        let next_measure: u64 = remaining_capacity * 33u64 + top_index;
+                        let next_measure: u64 = remaining_capacity * step_stride + top_index;
                         match next_measure < measure {
                             true -> drain_work(g, ws, enclosing, work_slot, work_args, top_index, remaining_capacity, next_measure),
                             _ -> {}

@@ -85,16 +85,16 @@ public machine decimal(
     value: u64
 ) {
     mutable digits: [u8; 20];
-    fill(output, writer, value, @mutable digits, 20);
+    fill(output, writer, value, @mutable digits[..], 20);
 
     machine fill(
         output: @mutable [u8],
         writer: @mutable Writer,
         value: u64,
-        digits: @mutable [u8; 20],
+        digits: @mutable [u8],
         end: u64
     )
-        requires end <= 20
+        requires end <= digits.length
         terminates by end
     {
         transition end > 0 {
@@ -103,7 +103,7 @@ public machine decimal(
                 digits[position] = ((value % 10) + 48) as u8;
                 transition value >= 10 {
                     true -> fill(output, writer, value / 10, digits, position),
-                    _ -> append(output, writer, @digits[position..20])
+                    _ -> append(output, writer, @digits[position..digits.length])
                 }
             },
             _ -> {

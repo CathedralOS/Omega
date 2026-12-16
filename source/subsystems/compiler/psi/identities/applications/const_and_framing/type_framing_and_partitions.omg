@@ -50,7 +50,7 @@ public machine normalize_lifetime_partition(
                         0u32,
                         0u32
                     ];
-                    walk(raw, out, @mutable reps, 0u64, 0u64)
+                    walk(raw, out, @mutable reps[..], 0u64, 0u64)
                 }
             }
     }
@@ -58,20 +58,21 @@ public machine normalize_lifetime_partition(
     machine walk(
         raw: @[u32],
         out: @mutable [u32],
-        reps: @mutable [u32; 32],
+        reps: @mutable [u32],
         rep_len: u64,
         idx: u64
     ) -> bool
         requires raw.length <= out.length
         requires idx <= raw.length
-        requires rep_len <= 32u64
+        requires rep_len <= reps.length
+        requires reps.length <= 4294967295u64
         terminates by raw.length - idx
     {
         transition idx < raw.length {
             false -> true,
             true -> {
                 let ord: u32 = raw[idx];
-                let found: u64 = find_rep(reps, ord, rep_len);
+                let found: u64 = find_rep(@reps[..], ord, rep_len);
                 match found < rep_len {
                     true -> {
                         let class_u32: u32 = found as u32;
@@ -79,7 +80,7 @@ public machine normalize_lifetime_partition(
                         walk(raw, out, reps, rep_len, idx + 1u64)
                     },
                     false ->
-                        match rep_len >= 32u64 {
+                        match rep_len >= reps.length {
                             true -> false,
                             false -> {
                                 reps[rep_len] = ord;
@@ -94,22 +95,22 @@ public machine normalize_lifetime_partition(
     }
 
     machine find_rep(
-        reps: @[u32; 32],
+        reps: @[u32],
         needle: u32,
         len: u64
     ) -> u64
-        requires len <= 32u64
+        requires len <= reps.length
         ensures result <= len
     {
         scan(reps, needle, len, 0u64)
 
         machine scan(
-            reps: @[u32; 32],
+            reps: @[u32],
             needle: u32,
             len: u64,
             pos: u64
         ) -> u64
-            requires len <= 32u64
+            requires len <= reps.length
             requires pos <= len
             ensures result <= len
             terminates by len - pos

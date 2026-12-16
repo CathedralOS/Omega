@@ -424,9 +424,9 @@ machine parse_nominal_body(
     pos: u64,
     cfg: ParseConfig,
     edits: @mutable [EditRec],
-    edit_count: @mutable [u64; 1]
+    edit_count: @mutable [u64]
 ) -> ParseResult
-    requires pos <= text.length
+    requires pos <= text.length && edit_count.length >= 1u64
     ensures result.position <= text.length
 {
     let tok_end: u64 = peek_token_end(text, pos);
@@ -514,11 +514,11 @@ machine parse_declared_region(
     owner_start: u64,
     cfg: ParseConfig,
     regions: @mutable [RegionRec],
-    region_count: @mutable [u64; 1],
+    region_count: @mutable [u64],
     edits: @mutable [EditRec],
-    edit_count: @mutable [u64; 1]
+    edit_count: @mutable [u64]
 ) -> ParseResult
-    requires pos <= text.length
+    requires pos <= text.length && region_count.length >= 1u64 && edit_count.length >= 1u64
     ensures result.position <= text.length
 {
     let tok_end: u64 = peek_token_end(text, pos);
@@ -681,11 +681,13 @@ machine run_type_parser(
     text: @[u8],
     cfg: ParseConfig,
     regions: @mutable [RegionRec],
-    region_count: @mutable [u64; 1],
+    region_count: @mutable [u64],
     edits: @mutable [EditRec],
-    edit_count: @mutable [u64; 1],
-    carrier_span: @mutable [u64; 2]
-) -> ParseResult {
+    edit_count: @mutable [u64],
+    carrier_span: @mutable [u64]
+) -> ParseResult
+    requires region_count.length >= 1u64 && edit_count.length >= 1u64 && carrier_span.length >= 2u64
+{
     match text.length > 1000000000000u64 {
         true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: 0u64 },
         false -> {
@@ -717,10 +719,10 @@ machine run_type_parser(
         frames: @mutable [Frame],
         sp: u64,
         regions: @mutable [RegionRec],
-        region_count: @mutable [u64; 1],
+        region_count: @mutable [u64],
         edits: @mutable [EditRec],
-        edit_count: @mutable [u64; 1],
-        carrier_span: @mutable [u64; 2],
+        edit_count: @mutable [u64],
+        carrier_span: @mutable [u64],
         cur_rank: u64
     ) -> ParseResult
         requires text.length <= 1000000000000u64
@@ -728,6 +730,9 @@ machine run_type_parser(
         requires carrier_rem <= 1u64
         requires frames.length == 128u64
         requires sp <= frames.length
+        requires region_count.length >= 1u64
+        requires edit_count.length >= 1u64
+        requires carrier_span.length >= 2u64
         terminates by cur_rank
     {
         match mode == 0u32 {
@@ -2379,7 +2384,7 @@ public machine validate_source_type_description(
         project_owners: false,
         capture_carrier: false
     };
-    run_type_parser(description, cfg, @mutable regions[..], @mutable region_count, @mutable edits[..], @mutable edit_count, @mutable span)
+    run_type_parser(description, cfg, @mutable regions[..], @mutable region_count[..], @mutable edits[..], @mutable edit_count[..], @mutable span[..])
 }
 
 // Public 1:1 API: single-pass `source_type_carrier` (peels outer `constrained(...)` while validating full grammar).
@@ -2402,10 +2407,10 @@ public machine source_type_carrier(
         description,
         cfg,
         @mutable regions[..],
-        @mutable region_count,
+        @mutable region_count[..],
         @mutable edits[..],
-        @mutable edit_count,
-        @mutable span
+        @mutable edit_count[..],
+        @mutable span[..]
     );
     match res.status != ERR_OK {
         true -> SpanResult { status: res.status, start: 0u64, end: 0u64 },
@@ -2439,10 +2444,10 @@ public machine exact_type_describes(
                 exact,
                 cfg,
                 @mutable regions[..],
-                @mutable region_count,
+                @mutable region_count[..],
                 @mutable edits[..],
-                @mutable edit_count,
-                @mutable span
+                @mutable edit_count[..],
+                @mutable span[..]
             );
             match res.status != ERR_OK {
                 true -> false,
@@ -2491,10 +2496,10 @@ public machine schema_carrier_region_count(
                         declared,
                         cfg,
                         @mutable regions[..],
-                        @mutable region_count,
+                        @mutable region_count[..],
                         @mutable edits[..],
-                        @mutable edit_count,
-                        @mutable span
+                        @mutable edit_count[..],
+                        @mutable span[..]
                     );
                     SchemaCountResult { matched: res.status == ERR_OK, count: 0u32 }
                 }
@@ -2516,10 +2521,10 @@ public machine schema_carrier_region_count(
                 declared,
                 cfg,
                 @mutable regions[..],
-                @mutable region_count,
+                @mutable region_count[..],
                 @mutable edits[..],
-                @mutable edit_count,
-                @mutable span
+                @mutable edit_count[..],
+                @mutable span[..]
             );
             match res.status != ERR_OK {
                 true -> SchemaCountResult { matched: false, count: 0u32 },
