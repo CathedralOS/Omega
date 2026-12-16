@@ -474,8 +474,15 @@ mod definitions;
 mod exports;
 mod expressions;
 pub mod package_openings;
+pub mod side_table;
 pub use callables::finite_family;
 mod proofs;
+pub use side_table::{
+    CallTargetEntry, CoercionEntry, CoercionKind, DenseU32Table, FieldApplicationEntry,
+    FixedArrayExtent, MemberFieldEntry, REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId,
+    TypeKind, TypePool, TypeRefusal, TypeRefusalKind, TypeRow, TypedMetrics, TypedSideTable,
+    TypedSideTableCounts,
+};
 mod storage;
 mod type_records;
 pub use exports::*;

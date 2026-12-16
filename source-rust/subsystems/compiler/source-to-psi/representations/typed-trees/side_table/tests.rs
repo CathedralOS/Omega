@@ -1,0 +1,274 @@
+use super::{
+    CoercionEntry, CoercionKind, DenseU32Table, FieldApplicationEntry, FixedArrayExtent,
+    REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind, TypePool, TypeRefusal,
+    TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
+};
+use source_text::{SourceId, SourceSpan, Span};
+
+#[test]
+fn type_pool_preseeds_canonical_builtins_and_deduplicates_structured_types() {
+    let mut pool = TypePool::new();
+    assert_eq!(pool.len(), 18);
+    assert_eq!(pool.kind(TypeId::UNIT), Some(TypeKind::Unit));
+    assert_eq!(pool.kind(TypeId::BOOL), Some(TypeKind::Bool));
+    assert_eq!(pool.kind(TypeId::NEVER), Some(TypeKind::Never));
+    assert_eq!(pool.kind(TypeId::STR), Some(TypeKind::Str));
+    assert_eq!(pool.kind(TypeId::U8), Some(TypeKind::Int));
+    assert_eq!(pool.kind(TypeId::I64), Some(TypeKind::Int));
+    assert_eq!(pool.kind(TypeId::ADDRESS), Some(TypeKind::Int));
+    assert_eq!(pool.kind(TypeId::USIZE), Some(TypeKind::Int));
+    assert_eq!(pool.kind(TypeId::F64), Some(TypeKind::Float));
+    assert_eq!(pool.kind(TypeId::UNTYPED_INT), Some(TypeKind::UntypedInt));
+    assert_eq!(
+        pool.kind(TypeId::UNTYPED_FLOAT),
+        Some(TypeKind::UntypedFloat)
+    );
+
+    assert!(pool.is_integer(TypeId::U32));
+    assert!(pool.is_integer(TypeId::UNTYPED_INT));
+    assert!(pool.is_float(TypeId::F64));
+    assert!(pool.is_numeric(TypeId::UNTYPED_FLOAT));
+    assert!(!pool.is_numeric(TypeId::BOOL));
+
+    // Reference and slice deduplication.
+    let shared_u32 = pool.intern_reference(TypeId::U32, REFERENCE_ACCESS_SHARED);
+    let shared_u32_again = pool.intern_reference(TypeId::U32, REFERENCE_ACCESS_SHARED);
+    let mutable_u32 = pool.intern_reference(TypeId::U32, REFERENCE_ACCESS_MUTABLE);
+    assert_eq!(shared_u32, shared_u32_again);
+    assert_ne!(shared_u32, mutable_u32);
+
+    let nested_reference = pool.intern_reference(shared_u32, REFERENCE_ACCESS_SHARED);
+    assert_eq!(pool.peel_references(nested_reference), TypeId::U32);
+
+    let slice_u8 = pool.intern_slice(TypeId::U8);
+    assert_eq!(pool.intern_slice(TypeId::U8), slice_u8);
+
+    // Array extent interning and fail-closed Missing rejection.
+    assert_eq!(
+        pool.intern_array(TypeId::U8, FixedArrayExtent::Missing),
+        None
+    );
+    let array_four = pool
+        .intern_array(TypeId::U8, FixedArrayExtent::Literal(4))
+        .expect("literal extent should intern");
+    let array_four_again = pool
+        .intern_array(TypeId::U8, FixedArrayExtent::Literal(4))
+        .expect("duplicate literal extent should reuse id");
+    assert_eq!(array_four, array_four_again);
+    assert_eq!(pool.array_extent(array_four), FixedArrayExtent::Literal(4));
+    assert_eq!(pool.array_extent(TypeId::U8), FixedArrayExtent::Missing);
+
+    // Tuple, generic instance, and machine signature structural deduplication.
+    let tuple_first = pool.intern_tuple(&[TypeId::U32, TypeId::BOOL]);
+    let arguments_len_after_first = pool.arguments.len();
+    let tuple_duplicate = pool.intern_tuple(&[TypeId::U32, TypeId::BOOL]);
+    assert_eq!(tuple_first, tuple_duplicate);
+    assert_eq!(pool.arguments.len(), arguments_len_after_first);
+
+    let generic_first = pool.intern_generic_instance(42, &[TypeId::U64.raw(), TypeId::BOOL.raw()]);
+    let arguments_len_after_generic = pool.arguments.len();
+    let generic_duplicate =
+        pool.intern_generic_instance(42, &[TypeId::U64.raw(), TypeId::BOOL.raw()]);
+    assert_eq!(generic_first, generic_duplicate);
+    assert_eq!(pool.arguments.len(), arguments_len_after_generic);
+
+    let machine_first = pool.intern_machine(&[TypeId::U32, TypeId::BOOL], TypeId::I64);
+    let arguments_len_after_machine = pool.arguments.len();
+    let machine_duplicate = pool.intern_machine(&[TypeId::U32, TypeId::BOOL], TypeId::I64);
+    assert_eq!(machine_first, machine_duplicate);
+    assert_eq!(pool.arguments.len(), arguments_len_after_machine);
+
+    // Const u64 static argument roundtrip.
+    let const_value = 0x0123_4567_89ab_cdef_u64;
+    let const_type = pool.intern_const_u64(const_value);
+    assert_eq!(pool.const_u64_value(const_type), Some(const_value));
+    assert_eq!(pool.const_u64_value(TypeId::U64), None);
+
+    // Type compatibility and unification.
+    assert!(pool.types_compatible(TypeId::U32, TypeId::UNTYPED_INT));
+    assert!(pool.types_compatible(TypeId::F64, TypeId::UNTYPED_FLOAT));
+    assert!(pool.types_compatible(TypeId::BOOL, TypeId::NEVER));
+    assert!(!pool.types_compatible(TypeId::BOOL, TypeId::U32));
+    assert_eq!(
+        pool.unify_types(TypeId::UNTYPED_INT, TypeId::I32),
+        Some(TypeId::I32)
+    );
+    assert_eq!(
+        pool.unify_types(TypeId::NEVER, TypeId::STR),
+        Some(TypeId::STR)
+    );
+    assert_eq!(pool.unify_types(TypeId::BOOL, TypeId::U32), None);
+}
+
+#[test]
+fn dense_slot_tables_presize_roundtrip_and_reject_out_of_bounds_slots() {
+    let counts = TypedSideTableCounts {
+        expression_count: 5,
+        type_reference_count: 3,
+        item_count: 2,
+        statement_count: 4,
+        symbol_count: 6,
+    };
+    let mut table = TypedSideTable::from_counts(counts);
+    assert!(table.is_ok());
+    assert_eq!(table.expr_types.len(), 5);
+    assert_eq!(table.type_ref_types.len(), 3);
+    assert_eq!(table.item_types.len(), 2);
+    assert_eq!(table.local_types.len(), 4);
+    assert_eq!(table.symbol_types.len(), 6);
+    assert_eq!(table.sym_storage_usage.len(), 6);
+    assert_eq!(table.expr_meaning_kinds.len(), 5);
+    assert_eq!(table.expr_result_routes.len(), 5);
+
+    // All slots start at 0 = NONE.
+    assert_eq!(TypeId::new(TypeId::NONE), None);
+    assert_eq!(DenseU32Table::NONE, 0);
+    for slot in 0..5 {
+        assert_eq!(table.expression_type(slot), None);
+    }
+
+    assert!(table.bind_expression_type(0, TypeId::U32));
+    assert!(table.bind_expression_type(4, TypeId::BOOL));
+    assert!(!table.bind_expression_type(5, TypeId::U32));
+    assert_eq!(table.expression_type(0), Some(TypeId::U32));
+    assert_eq!(table.expression_type(1), None);
+    assert_eq!(table.expression_type(4), Some(TypeId::BOOL));
+    assert_eq!(table.expression_type(5), None);
+
+    assert!(table.bind_type_reference_type(2, TypeId::STR));
+    assert!(!table.bind_type_reference_type(3, TypeId::STR));
+    assert_eq!(table.type_reference_type(2), Some(TypeId::STR));
+
+    assert!(table.bind_item_type(1, TypeId::UNIT));
+    assert!(!table.bind_item_type(2, TypeId::UNIT));
+    assert_eq!(table.item_type(1), Some(TypeId::UNIT));
+
+    assert!(table.bind_local_type(3, TypeId::I64));
+    assert!(!table.bind_local_type(4, TypeId::I64));
+    assert_eq!(table.local_type(3), Some(TypeId::I64));
+
+    assert!(table.bind_symbol_type(5, TypeId::F32));
+    assert!(!table.bind_symbol_type(6, TypeId::F32));
+    assert_eq!(table.symbol_type(5), Some(TypeId::F32));
+}
+
+#[test]
+fn sparse_sorted_tables_support_out_of_order_inserts_updates_and_binary_search() {
+    let mut table = TypedSideTable::default();
+    let generic_receiver = table
+        .type_pool
+        .intern_generic_instance(10, &[TypeId::U32.raw()]);
+
+    // Coercions inserted out of order and updated in place.
+    let late_coercion = CoercionEntry {
+        expression_slot: 12,
+        kind: CoercionKind::ArrayToSlice,
+        source_type: TypeId::U8,
+        target_type: TypeId::STR,
+    };
+    let early_coercion = CoercionEntry {
+        expression_slot: 2,
+        kind: CoercionKind::UntypedIntMaterialize,
+        source_type: TypeId::UNTYPED_INT,
+        target_type: TypeId::U64,
+    };
+    let middle_coercion = CoercionEntry {
+        expression_slot: 7,
+        kind: CoercionKind::MutableToSharedReference,
+        source_type: TypeId::U32,
+        target_type: TypeId::U32,
+    };
+    let updated_middle = CoercionEntry {
+        expression_slot: 7,
+        kind: CoercionKind::NeverToExpected,
+        source_type: TypeId::NEVER,
+        target_type: TypeId::BOOL,
+    };
+
+    table.record_coercion(late_coercion);
+    table.record_coercion(early_coercion);
+    table.record_coercion(middle_coercion);
+    table.record_coercion(updated_middle);
+
+    assert_eq!(table.coercions.len(), 3);
+    assert_eq!(table.coercion_for_expression(2), Some(early_coercion));
+    assert_eq!(table.coercion_for_expression(7), Some(updated_middle));
+    assert_eq!(table.coercion_for_expression(12), Some(late_coercion));
+    assert_eq!(table.coercion_for_expression(9), None);
+
+    // Member fields inserted out of order.
+    table.record_member_field(9, 44);
+    table.record_member_field(1, 21);
+    table.record_member_field(9, 45);
+    assert_eq!(table.member_fields.len(), 2);
+    assert_eq!(table.member_field_for_expression(1), Some(21));
+    assert_eq!(table.member_field_for_expression(9), Some(45));
+    assert_eq!(table.member_field_for_expression(3), None);
+
+    // Call targets inserted out of order.
+    table.record_call_target(20, 100);
+    table.record_call_target(4, 99);
+    assert_eq!(table.call_target_for_expression(4), Some(99));
+    assert_eq!(table.call_target_for_expression(20), Some(100));
+    assert_eq!(table.call_target_for_expression(5), None);
+
+    // Instantiated field applications keyed by (receiver_type, field_symbol).
+    let second_field = FieldApplicationEntry {
+        receiver_type: generic_receiver,
+        field_symbol: 18,
+        field_type: TypeId::BOOL,
+    };
+    let first_field = FieldApplicationEntry {
+        receiver_type: generic_receiver,
+        field_symbol: 5,
+        field_type: TypeId::U32,
+    };
+    table.record_field_application(second_field);
+    table.record_field_application(first_field);
+    assert_eq!(
+        table.applied_field_type(generic_receiver, 5),
+        Some(TypeId::U32)
+    );
+    assert_eq!(
+        table.applied_field_type(generic_receiver, 18),
+        Some(TypeId::BOOL)
+    );
+    assert_eq!(table.applied_field_type(generic_receiver, 9), None);
+}
+
+#[test]
+fn type_refusals_and_record_storage_roundtrip() {
+    let mut table = TypedSideTable::from_counts(TypedSideTableCounts {
+        expression_count: 2,
+        type_reference_count: 1,
+        item_count: 1,
+        statement_count: 1,
+        symbol_count: 2,
+    });
+    assert!(table.is_ok());
+    assert!(table.refusals().is_empty());
+
+    assert!(table.bind_expression_type(0, TypeId::U32));
+    table.record_coercion(CoercionEntry {
+        expression_slot: 0,
+        kind: CoercionKind::UntypedIntMaterialize,
+        source_type: TypeId::UNTYPED_INT,
+        target_type: TypeId::U32,
+    });
+
+    let refusal = TypeRefusal {
+        kind: TypeRefusalKind::TypeMismatch,
+        span: SourceSpan::new(SourceId(12), Span::new(8, 24)),
+        expected_type: Some(TypeId::BOOL),
+        found_type: Some(TypeId::U32),
+    };
+    table.record_refusal(refusal);
+    assert!(!table.is_ok());
+    assert_eq!(table.refusals(), &[refusal]);
+
+    let limits = record_storage::RecordLimits::default();
+    let encoded = record_storage::encode(&table, limits).expect("side table should encode");
+    let decoded: TypedSideTable =
+        record_storage::decode(&encoded, limits).expect("side table should decode");
+    assert_eq!(decoded, table);
+}
