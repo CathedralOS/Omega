@@ -248,15 +248,17 @@ impl PlannedProduct {
         if inputs.compilation_purpose()
             == package_compilation::build_declarations::DependencyPurpose::Build
         {
-            package_compilation::derive_package_compilation_subject(
+            package_compilation::derive_package_compilation_subject_from_map(
                 source.handoff_source_files(),
+                &source.parsed.files,
                 inputs,
                 &source.generated_source_custody,
             )
             .map_err(Into::into)
         } else {
-            package_compilation::derive_package_compilation_subject(
+            package_compilation::derive_package_compilation_subject_from_map(
                 source.parsed.files.selected_files(),
+                &source.parsed.files,
                 inputs,
                 &source.generated_source_custody,
             )

@@ -254,10 +254,7 @@ impl super::SourceStorage {
                     })
             })
         {
-            self.admit_installed_root(
-                &super::bundled_build_root()?,
-                super::frontier::InstalledSourceKind::BuildLibrary,
-            )?;
+            self.admit_shared_build_library(&super::bundled_build_root()?)?;
         }
         Ok(())
     }

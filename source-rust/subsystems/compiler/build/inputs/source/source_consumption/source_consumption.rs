@@ -113,6 +113,17 @@ pub(crate) fn derive_consumed_source_units<'source>(
         build_consent::build_output::PackageGeneratedSource,
     )],
 ) -> Result<Vec<ConsumedSourceUnit>, Vec<Diagnostic>> {
+    derive_consumed_source_units_with(sources, None, generated_sources)
+}
+
+fn derive_consumed_source_units_with<'source>(
+    sources: impl IntoIterator<Item = &'source SourceFile>,
+    admitted: Option<&source_compiler::representations::source_inputs::SourceMap>,
+    generated_sources: &[(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )],
+) -> Result<Vec<ConsumedSourceUnit>, Vec<Diagnostic>> {
     let generated_by_id = GeneratedSourceOrder::new(generated_sources);
     if (1..generated_sources.len())
         .any(|position| generated_by_id.at(position - 1).0 == generated_by_id.at(position).0)
@@ -133,11 +144,14 @@ pub(crate) fn derive_consumed_source_units<'source>(
         } else {
             None
         };
-        let unit = consumed_source_unit(source, position.is_some())?;
+        let unit = match admitted.and_then(|map| map.content_digest(source.source_id)) {
+            Some(digest) => consumed_source_unit_with_digest(source, position.is_some(), digest)?,
+            None => consumed_source_unit(source, position.is_some())?,
+        };
         Ok::<_, Vec<Diagnostic>>((position, unit))
     };
     let computed: Vec<(Option<usize>, ConsumedSourceUnit)> =
-        if source_refs.len() >= 16 && worker_budget::current_workers() > 1 {
+        if admitted.is_none() && source_refs.len() >= 16 && worker_budget::current_workers() > 1 {
             source_refs
                 .par_iter()
                 .map(compute_unit)
@@ -357,11 +371,53 @@ pub fn derive_package_compilation_subject<'source>(
     })
 }
 
+/// Derive a package compilation subject while reusing the BLAKE3 content digests
+/// already computed when each source entered `source_map`.
+#[doc(hidden)]
+pub fn derive_package_compilation_subject_from_map<'source>(
+    sources: impl IntoIterator<Item = &'source SourceFile>,
+    source_map: &source_compiler::representations::source_inputs::SourceMap,
+    inputs: &crate::PackageCompilationInputs,
+    generated_sources: &[(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )],
+) -> Result<PackageCompilationSubject, Vec<Diagnostic>> {
+    let consumed_units =
+        derive_consumed_source_units_with(sources, Some(source_map), generated_sources)?;
+    let source_consumption_commitment =
+        derive_source_consumption_commitment(&consumed_units, inputs)?;
+    Ok(PackageCompilationSubject {
+        root: inputs.root(),
+        dependency_closure: inputs.dependency_closure(),
+        source_consumption_commitment,
+        consumed_units,
+    })
+}
+
 fn consumed_source_unit(
     source: &SourceFile,
     generated: bool,
 ) -> Result<ConsumedSourceUnit, Vec<Diagnostic>> {
     source_admission::source_identity::consumed_source_unit(source, generated).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]
+    })
+}
+
+fn consumed_source_unit_with_digest(
+    source: &SourceFile,
+    generated: bool,
+    content_digest: [u8; 32],
+) -> Result<ConsumedSourceUnit, Vec<Diagnostic>> {
+    source_admission::source_identity::consumed_source_unit_with_digest(
+        source,
+        generated,
+        content_digest,
+    )
+    .map_err(|reason| {
         vec![
             Diagnostic::error(reason)
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
