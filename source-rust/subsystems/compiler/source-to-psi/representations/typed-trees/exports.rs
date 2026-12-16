@@ -16,7 +16,7 @@ pub(crate) use definitions::{declaration_reflection, numeric_declarations, opera
 pub(crate) use expressions::access_views_and_commitments;
 pub use expressions::{references, values};
 pub(crate) use proofs::evidence_and_inspection;
-pub use proofs::{contract_structure, deferred_refusals};
+pub use proofs::{contract_expressions, contract_structure, deferred_refusals};
 pub use storage::declaration_projection;
 pub(crate) use storage::{
     declaration_tables_and_index, frozen, selection_exclusions, source_review, symbol_rebinding,
