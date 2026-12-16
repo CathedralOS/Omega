@@ -228,24 +228,20 @@ machine process_one_selection(
 
 machine selected_loop(
     state: @mutable SelectionState,
-    selected: @[u64; 12],
+    selected: @[u64],
     selected_len: u64,
     idx: u64
 ) -> u64
-    requires idx <= 12u64
-    terminates by 12u64 - idx
+    requires idx <= selected.length
+    terminates by selected.length - idx
 {
-    match (idx < selected_len) && (idx < 12u64) {
+    match (idx < selected_len) && (idx < selected.length) {
         false -> 0u64,
         true -> {
             let st: u64 = process_one_selection(state, selected[idx]);
             match st != 0u64 {
                 true -> st,
-                false ->
-                    match idx < 11u64 {
-                        true -> selected_loop(state, selected, selected_len, idx + 1u64),
-                        false -> 0u64
-                    }
+                false -> selected_loop(state, selected, selected_len, idx + 1u64)
             }
         }
     }
@@ -253,7 +249,7 @@ machine selected_loop(
 
 public machine selected_declarations(
     state: @mutable SelectionState,
-    selected: @[u64; 12],
+    selected: @[u64],
     selected_len: u64
 ) -> u64 {
     match selected_len == 0u64 {

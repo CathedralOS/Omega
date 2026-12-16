@@ -314,7 +314,7 @@ public machine test_selected_declarations_and_applied_boundaries()
         0u64,
         0u64
     ];
-    assert_true(|sel|::selected_declarations(@mutable st, @empty_sel, 0u64) == 0u64);
+    assert_true(|sel|::selected_declarations(@mutable st, @empty_sel[..], 0u64) == 0u64);
 
     let batch: [u64; 12] = [
         10u64,
@@ -330,7 +330,7 @@ public machine test_selected_declarations_and_applied_boundaries()
         0u64,
         0u64
     ];
-    assert_true(|sel|::selected_declarations(@mutable st, @batch, 9u64) == 0u64);
+    assert_true(|sel|::selected_declarations(@mutable st, @batch[..], 9u64) == 0u64);
     assert_true(st.boundary_traits_claimed == 1u64);
     assert_true(st.admitted_count == 3u64);
     assert_true(st.native_providers_selected == 1u64);
@@ -353,7 +353,7 @@ public machine test_selected_declarations_and_applied_boundaries()
         0u64,
         0u64
     ];
-    assert_true(|sel|::selected_declarations(@mutable st, @bad_zero, 1u64) == 1u64);
+    assert_true(|sel|::selected_declarations(@mutable st, @bad_zero[..], 1u64) == 1u64);
 
     let bad_kind: [u64; 12] = [
         777u64,
@@ -369,7 +369,7 @@ public machine test_selected_declarations_and_applied_boundaries()
         0u64,
         0u64
     ];
-    assert_true(|sel|::selected_declarations(@mutable st, @bad_kind, 1u64) == 2u64);
+    assert_true(|sel|::selected_declarations(@mutable st, @bad_kind[..], 1u64) == 2u64);
 }
 
 public machine test_family_record_binary_search_and_term_rewrites()
@@ -449,11 +449,11 @@ public machine test_family_record_binary_search_and_term_rewrites()
 
     // Partial substitution missing symbol 20 fails with UnboundName (1).
     mutable dst_bad: |fam|::FamilyTermArena = dst;
-    let r_unbound: |fam|::LowerResult = |fam|::map_names(@src, @mutable dst_bad, @subs, 1u64, n_add);
+    let r_unbound: |fam|::LowerResult = |fam|::map_names(@src, @mutable dst_bad, @subs[..], 1u64, n_add);
     assert_true(r_unbound.status == 1u64);
 
     // Full substitution succeeds and lowers cleanly to EvidenceArena.
-    let r_map: |fam|::LowerResult = |fam|::map_names(@src, @mutable dst, @subs, 2u64, n_add);
+    let r_map: |fam|::LowerResult = |fam|::map_names(@src, @mutable dst, @subs[..], 2u64, n_add);
     assert_true(r_map.status == 0u64);
 
     mutable ev: |fam|::EvidenceArena = |fam|::empty_evidence_arena();

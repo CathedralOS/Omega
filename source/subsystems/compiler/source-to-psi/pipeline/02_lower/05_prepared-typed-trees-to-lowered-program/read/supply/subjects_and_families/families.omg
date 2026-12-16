@@ -240,24 +240,20 @@ public machine push_term(
 }
 
 machine find_sub_loop(
-    subs: @[NameSubstitution; 4],
+    subs: @[NameSubstitution],
     sub_count: u64,
     symbol: u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= subs.length
+    terminates by subs.length - idx
 {
-    match (idx < sub_count) && (idx < 4u64) {
+    match (idx < sub_count) && (idx < subs.length) {
         false -> 16u64,
         true ->
             match subs[idx].symbol == symbol {
                 true -> subs[idx].replacement_node,
-                false ->
-                    match idx < 3u64 {
-                        true -> find_sub_loop(subs, sub_count, symbol, idx + 1u64),
-                        false -> 16u64
-                    }
+                false -> find_sub_loop(subs, sub_count, symbol, idx + 1u64)
             }
     }
 }
@@ -266,15 +262,15 @@ machine find_sub_loop(
 machine map_names_pass(
     src: @FamilyTermArena,
     dst: @mutable FamilyTermArena,
-    mapped: @mutable [u64; 16],
-    subs: @[NameSubstitution; 4],
+    mapped: @mutable [u64],
+    subs: @[NameSubstitution],
     sub_count: u64,
     idx: u64
 ) -> u64
     requires idx <= 16u64
     terminates by 16u64 - idx
 {
-    match (idx < src.count) && (idx < 16u64) {
+    match (idx < src.count) && (idx < 16u64) && (idx < mapped.length) {
         false -> 0u64,
         true -> {
             let node: FamilyTermNode = src.nodes[idx];
@@ -335,7 +331,7 @@ machine map_names_pass(
 public machine map_names(
     src: @FamilyTermArena,
     dst: @mutable FamilyTermArena,
-    subs: @[NameSubstitution; 4],
+    subs: @[NameSubstitution],
     sub_count: u64,
     root: u64
 ) -> LowerResult {
@@ -360,7 +356,7 @@ public machine map_names(
                 0u64,
                 0u64
             ];
-            let st: u64 = map_names_pass(src, dst, @mutable mapped, subs, sub_count, 0u64);
+            let st: u64 = map_names_pass(src, dst, @mutable mapped[..], subs, sub_count, 0u64);
             match st != 0u64 {
                 true -> LowerResult { status: st, root: 0u64 },
                 false -> LowerResult { status: 0u64, root: mapped[root] }
@@ -389,13 +385,13 @@ machine push_evidence(
 machine try_to_evidence_pass(
     src: @FamilyTermArena,
     dst: @mutable EvidenceArena,
-    mapped: @mutable [u64; 16],
+    mapped: @mutable [u64],
     idx: u64
 ) -> u64
     requires idx <= 16u64
     terminates by 16u64 - idx
 {
-    match (idx < src.count) && (idx < 16u64) {
+    match (idx < src.count) && (idx < 16u64) && (idx < mapped.length) {
         false -> 0u64,
         true -> {
             let node: FamilyTermNode = src.nodes[idx];
@@ -508,7 +504,7 @@ public machine try_to_evidence(
                 0u64,
                 0u64
             ];
-            let st: u64 = try_to_evidence_pass(src, dst, @mutable mapped, 0u64);
+            let st: u64 = try_to_evidence_pass(src, dst, @mutable mapped[..], 0u64);
             match st != 0u64 {
                 true -> LowerResult { status: st, root: 0u64 },
                 false -> LowerResult { status: 0u64, root: mapped[root] }
