@@ -186,7 +186,7 @@ public machine test_build_lists_refuse_overflow_after_filtering()
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable files: [|custody|::SourceFile; 17];
     mutable choices: [|build_mod|::BuildProviderChoice; 17];
-    fill(@mutable files, @mutable choices, 0);
+    fill(@mutable files[..], @mutable choices[..], 0);
     files[16].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     require_true(|build_mod|::collect_build_subject_files(@files[..], @|custody|::BUILD_PRELUDE_ROOT[..], @all, 1, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
     require_true(output.count == 16 && output.ids[15] == 16);
@@ -203,14 +203,15 @@ public machine test_build_lists_refuse_overflow_after_filtering()
     require_true(output.count == 0);
 
     machine fill(
-        files: @mutable [|custody|::SourceFile; 17],
-        choices: @mutable [|build_mod|::BuildProviderChoice; 17],
+        files: @mutable [|custody|::SourceFile],
+        choices: @mutable [|build_mod|::BuildProviderChoice],
         index: u64
     )
-        requires index <= 17
-        terminates by 17u64 - index
+        requires files.length == choices.length
+        requires index <= files.length
+        terminates by files.length - index
     {
-        match index < 17 {
+        match index < files.length {
             false -> {},
             true -> {
                 files[index] = source_file(index + 1, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 0, 15);

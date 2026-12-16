@@ -143,7 +143,7 @@ public machine test_stage_source_demand_preserves_the_selection_page()
 {
     let empty: [|stage_mod|::SelectedSourceFileDescriptor; 0] = [];
     mutable ids: [u64; 65];
-    number(@mutable ids, 0);
+    number(@mutable ids[..], 0);
     mutable demand: |stage_mod|::SourceIdSet;
     |stage_mod|::collect_product_subject_files(@ids[..64], @empty[..], false, 0, @mutable demand);
     require_true(!demand.overflowed && demand.count == 64 && demand.source_ids[16] == 17 && demand.source_ids[63] == 64);
@@ -157,13 +157,13 @@ public machine test_stage_source_demand_preserves_the_selection_page()
     require_true(demand.overflowed && demand.count == 0);
 
     machine number(
-        ids: @mutable [u64; 65],
+        ids: @mutable [u64],
         index: u64
     )
-        requires index <= 65
-        terminates by 65 - index
+        requires index <= ids.length
+        terminates by ids.length - index
     {
-        transition index == 65 {
+        transition index == ids.length {
             true -> {},
             false -> {
                 ids[index] = index + 1;

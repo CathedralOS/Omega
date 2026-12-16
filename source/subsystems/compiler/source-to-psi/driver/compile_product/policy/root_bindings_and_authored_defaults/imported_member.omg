@@ -12,9 +12,10 @@ public machine candidates(
     source_id: u64,
     length: u64,
     name: u32,
-    rows: @mutable [|bindings|::MachineBindingCandidate; 2],
+    rows: @mutable [|bindings|::MachineBindingCandidate],
     i: u64
 )
+    requires 2 <= rows.length
     requires i <= |symbols|::MAX_SYMBOLS
     terminates by |symbols|::MAX_SYMBOLS - i
 {

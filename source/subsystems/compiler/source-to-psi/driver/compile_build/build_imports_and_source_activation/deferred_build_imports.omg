@@ -124,11 +124,12 @@ machine lower_bound_link(
 }
 
 machine insert_sorted_unique_import(
-    items: @mutable [u64; 16],
+    items: @mutable [u64],
     current_count: u64,
     value: u64
 ) -> u64
     reaches none
+    requires 16u64 <= items.length
     requires current_count <= 16u64
     ensures result <= 17u64
 {
@@ -147,13 +148,13 @@ machine insert_sorted_unique_import(
     }
 
     machine find_pos(
-        items: @[u64; 16],
+        items: @[u64],
         count: u64,
         scan_index: u64,
         value: u64
     ) -> u64
         reaches none
-        requires count <= 16u64
+        requires count <= items.length
         requires scan_index <= count
         ensures result <= count
         terminates by count - scan_index
@@ -169,12 +170,12 @@ machine insert_sorted_unique_import(
     }
 
     machine shift_right(
-        items: @mutable [u64; 16],
+        items: @mutable [u64],
         write_index: u64,
         stop_index: u64
     )
         reaches none
-        requires write_index < 16u64
+        requires write_index < items.length
         requires stop_index <= write_index
         terminates by write_index - stop_index
     {
@@ -236,7 +237,7 @@ public machine require_deferred_build_imports(
                             true -> report.count,
                             false -> MAX_MISSING_IMPORTS
                         };
-                        let next_count: u64 = insert_sorted_unique_import(@mutable report.import_indices, bounded_count, link.import_index);
+                        let next_count: u64 = insert_sorted_unique_import(@mutable report.import_indices[..], bounded_count, link.import_index);
                         match next_count > MAX_MISSING_IMPORTS {
                             true -> IMPORT_STATUS_CAPACITY_EXCEEDED,
                             false -> {

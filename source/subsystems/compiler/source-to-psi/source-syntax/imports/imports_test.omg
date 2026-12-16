@@ -178,18 +178,19 @@ machine file_check(
     let first: |input|::ParserCursor = |input|::cursor_new(@stream, 12u32);
     mutable members: [|ids|::Identifier; 16];
     mutable items: [|imports|::UseItem; 4];
-    entries(source, @stream, first, @mutable items, 0, @mutable members, 0, generation)
+    entries(source, @stream, first, @mutable items[..], 0, @mutable members[..], 0, generation)
 
     machine entries(
         source: @[u8],
         stream: @|tokens|::CompactTokenStream,
         cursor: |input|::ParserCursor,
-        items: @mutable [|imports|::UseItem; 4],
+        items: @mutable [|imports|::UseItem],
         count: u64,
-        members: @mutable [|ids|::Identifier; 16],
+        members: @mutable [|ids|::Identifier],
         used: u32,
         generation: u32
     ) -> |imports|::FileImportCheck
+        requires 4 <= items.length
         requires count <= 4
         terminates by 4u64 - count
         crashes? Trap
@@ -202,7 +203,7 @@ machine file_check(
             },
             count < 4 -> {
                 let after_use: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-                let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after_use, @mutable members[..], used, 42);
+                let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after_use, members, used, 42);
                 check(parsed.status in |imports|::ImportStatus::Parsed);
                 items[count] = parsed.item;
                 let component_count: u32 = parsed.item.components.count;

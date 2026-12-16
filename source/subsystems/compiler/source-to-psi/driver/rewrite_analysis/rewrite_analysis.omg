@@ -182,8 +182,7 @@ machine sym_shift_right(
     terminates by cur - pos
 {
     transition (cur > pos) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let prev: u64 = cur - 1u64;
             set.items[cur] = set.items[prev];
@@ -273,17 +272,17 @@ public data EffectPropagationStep [copy] {
 }
 
 public machine propagate_call_edge(
-    nodes: @mutable [MachineEffectNode; 8],
+    nodes: @mutable [MachineEffectNode],
     edge: CallEdge
 ) -> bool {
-    transition (edge.caller < 8u64) {
+    transition (edge.caller < nodes.length) {
         false -> false,
         true -> {
             let dst: MachineEffectNode = nodes[edge.caller];
             transition (dst.rewritable) {
                 false -> false,
                 true -> {
-                    transition (edge.unresolved || edge.callee >= 8u64) {
+                    transition (edge.unresolved || edge.callee >= nodes.length) {
                         true -> {
                             let need: bool = (!dst.may_diverge) || (!dst.may_suspend) || (!dst.may_block) || (!dst.all_crashes) || (!dst.all_invokes);
                             transition (need) {
@@ -344,7 +343,7 @@ public machine propagate_call_edge(
 }
 
 machine propagate_all_edges_once(
-    nodes: @mutable [MachineEffectNode; 8],
+    nodes: @mutable [MachineEffectNode],
     edges: @[CallEdge],
     idx: u64,
     any_changed: bool
@@ -363,7 +362,7 @@ machine propagate_all_edges_once(
 }
 
 machine fixpoint_rounds(
-    nodes: @mutable [MachineEffectNode; 8],
+    nodes: @mutable [MachineEffectNode],
     edges: @[CallEdge],
     rounds_left: u64
 )
@@ -371,12 +370,10 @@ machine fixpoint_rounds(
     terminates by rounds_left
 {
     transition (rounds_left == 0u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             transition (propagate_all_edges_once(nodes, edges, 0u64, false)) {
-                false -> {
-                },
+                false -> {},
                 true -> fixpoint_rounds(nodes, edges, rounds_left - 1u64)
             }
         }
@@ -384,7 +381,7 @@ machine fixpoint_rounds(
 }
 
 public machine run_effect_fixpoint(
-    nodes: @mutable [MachineEffectNode; 8],
+    nodes: @mutable [MachineEffectNode],
     edges: @[CallEdge]
 ) {
     fixpoint_rounds(nodes, edges, 16u64);

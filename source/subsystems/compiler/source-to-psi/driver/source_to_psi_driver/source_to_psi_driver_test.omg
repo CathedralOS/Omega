@@ -981,7 +981,7 @@ machine run_compile_phase_fixture(
         @pending_one[..],
         @empty_u64[..],
         @rewrite_edits[..],
-        @effect_nodes,
+        @effect_nodes[..],
         @call_edges[..],
         @incoming_advisories[..],
         @deferred_spans[..],

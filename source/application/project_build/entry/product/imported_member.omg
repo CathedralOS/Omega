@@ -89,7 +89,7 @@ machine prepare(
                 member.length == 0 || name == 0 -> |bindings|::ROOT_BIND_TARGET_NOT_FOUND,
                 _ -> {
                     mutable pair: [|bindings|::MachineBindingCandidate; 2];
-                    |members|::candidates(product, member_file.source_id.index, member_file.source.len, name, @mutable pair, 0);
+                    |members|::candidates(product, member_file.source_id.index, member_file.source.len, name, @mutable pair[..], 0);
                     rows[start] = pair[0];
                     rows[start + 1] = pair[1];
                     requests[i] = |bindings|::RootBindingRequest {

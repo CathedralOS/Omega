@@ -298,7 +298,7 @@ public machine orchestrate_compile_judge_and_handoff(
     all_pending_machines: @[|resolve_and_type|::PendingMachineRow],
     failing_witness_indices: @[u64],
     rewrite_edits: @[|rewrite_analysis|::EditDelta],
-    rewrite_effect_nodes: @[|rewrite_analysis|::MachineEffectNode; 8],
+    rewrite_effect_nodes: @[|rewrite_analysis|::MachineEffectNode],
     rewrite_call_edges: @[|rewrite_analysis|::CallEdge],
     incoming_advisories: @[|advisories|::AdvisoryEntry],
     deferred_advisory_spans: @[u64],
@@ -314,6 +314,7 @@ public machine orchestrate_compile_judge_and_handoff(
     handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
     sorted_handoff_build_paths: @[u64]
 ) -> CompileHandoffOutcome
+    requires 8u64 <= rewrite_effect_nodes.length
     reaches none
 {
     let build_provider_status: u8 = |compile_build|::validate_build_provider_production_inputs(
@@ -465,10 +466,10 @@ public machine orchestrate_compile_judge_and_handoff(
 machine copy_deferred_spans(
     source_spans: @[u64],
     copy_index: u64,
-    destination: @mutable [u64; 16]
+    destination: @mutable [u64]
 )
     reaches none
-    requires copy_index <= source_spans.length && source_spans.length <= 16u64
+    requires copy_index <= source_spans.length && source_spans.length <= destination.length
     terminates by source_spans.length - copy_index
 {
     transition copy_index < source_spans.length {
@@ -487,7 +488,7 @@ machine orchestrate_resolve_judge_and_handoff_tail(
     all_pending_machines: @[|resolve_and_type|::PendingMachineRow],
     failing_witness_indices: @[u64],
     rewrite_edits: @[|rewrite_analysis|::EditDelta],
-    rewrite_effect_nodes: @[|rewrite_analysis|::MachineEffectNode; 8],
+    rewrite_effect_nodes: @[|rewrite_analysis|::MachineEffectNode],
     rewrite_call_edges: @[|rewrite_analysis|::CallEdge],
     incoming_advisories: @[|advisories|::AdvisoryEntry],
     deferred_advisory_spans: @[u64],
@@ -514,6 +515,7 @@ machine orchestrate_resolve_judge_and_handoff_tail(
     demanded_symbol_count: u64,
     resolved_deferred_edge_count: u64
 ) -> CompileHandoffOutcome
+    requires 8u64 <= rewrite_effect_nodes.length
     reaches none
 {
     let body_scope: u64 = |resolve_and_type|::eager_body_scope(summary.resolve_purpose_kind);
@@ -573,7 +575,7 @@ machine orchestrate_resolve_judge_and_handoff_tail(
                                 rewrite_effect_nodes[6u64],
                                 rewrite_effect_nodes[7u64]
                             ];
-                            |rewrite_analysis|::run_effect_fixpoint(@mutable effect_nodes, rewrite_call_edges);
+                            |rewrite_analysis|::run_effect_fixpoint(@mutable effect_nodes[..], rewrite_call_edges);
                             match !key_inserted || !key_present {
                                 true -> failure_outcome(COMPILE_HANDOFF_ERR_REWRITE_ANALYSIS, 2u64),
                                 false -> {
@@ -615,7 +617,7 @@ machine orchestrate_resolve_judge_and_handoff_tail(
                                                         merge_res.next_entry_count
                                                     );
                                                     mutable mutable_deferred_spans: [u64; 16];
-                                                    copy_deferred_spans(deferred_advisory_spans, 0u64, @mutable mutable_deferred_spans);
+                                                    copy_deferred_spans(deferred_advisory_spans, 0u64, @mutable mutable_deferred_spans[..]);
                                                     let remaining_deferred: u64 = |advisories|::filter_uncompiled_deferred_spans(
                                                         @mutable mutable_deferred_spans[..],
                                                         deferred_advisory_spans.length,
