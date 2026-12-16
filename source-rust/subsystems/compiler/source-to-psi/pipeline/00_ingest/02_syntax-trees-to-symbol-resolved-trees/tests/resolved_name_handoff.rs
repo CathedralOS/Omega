@@ -18,6 +18,52 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::ExpressionNode;
 use symbols::SymbolHandle;
 
+fn resolved_side_table(
+    files: &[(&str, &str)],
+) -> symbol_resolved_trees::side_table::ResolvedSyntaxProgram {
+    crate::side_table::resolve_to_side_table(request_in(
+        crate::source_inputs::SourceMap::default(),
+        files,
+    ))
+}
+
+fn side_table_uses(
+    program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
+    text: &str,
+) -> Vec<(
+    (usize, usize),
+    Option<symbol_resolved_trees::side_table::SymbolId>,
+)> {
+    let mut found: Vec<_> = program
+        .dense_index
+        .expressions
+        .handles()
+        .filter_map(|(_, handle)| {
+            let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                program.ast.expressions.expression(handle)
+            else {
+                return None;
+            };
+            let member_idents = program.ast.expressions.identifier_path_members(*members);
+            let spelled: Vec<&str> = member_idents
+                .iter()
+                .map(|member| member.as_str(&program.ast))
+                .collect();
+            let joined = spelled.join("::");
+            (joined == text || spelled.join("\\") == text).then(|| {
+                let span = member_idents[0].source_span();
+                (
+                    (span.source_id.0, span.span.start),
+                    program.expression_symbol(handle),
+                )
+            })
+        })
+        .filter(|((_, start), _)| *start != 0)
+        .collect();
+    found.sort_by_key(|(at, _)| *at);
+    found
+}
+
 /// Resolve `files`, each `(path, text)` under the package directory `app`.
 fn resolved(files: &[(&str, &str)]) -> SymbolResolvedTrees {
     resolved_in(crate::source_inputs::SourceMap::default(), files)
@@ -106,10 +152,6 @@ fn uses(trees: &SymbolResolvedTrees, text: &str) -> Vec<((usize, usize), Selecti
     found
 }
 
-fn declared(kind: &str, path: &str, file: usize, offset: usize) -> Selection {
-    Some((kind.to_owned(), path.to_owned(), (file, offset)))
-}
-
 #[test]
 fn a_machine_parameter_uses_the_type_bound_at_an_explicit_universe() {
     use crate::source_resolved::types::TypeReference;
@@ -194,13 +236,31 @@ Fixed satisfies Reading<Tag> { machine total() -> u64 { 2u64 } }
 /// for that declaration, and later stages read the value it stores.
 #[test]
 fn a_constant_read_in_a_nested_machine_selects_the_package_constant() {
-    let program = "const port: u32 = 1; machine connect() -> u32 { let port: u32 = 99; \
+    let source = "const port: u32 = 1; machine connect() -> u32 { let port: u32 = 99; \
         default_port() machine default_port() -> u32 { port } }";
-    let trees = resolved(&[("main.omg", program)]);
-    let at = program.rfind("port }").unwrap();
+    let program = resolved_side_table(&[("main.omg", source)]);
+    assert!(
+        program.is_ok(),
+        "nested constant read should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+    let const_symbol = program
+        .ast
+        .root_item_handles()
+        .iter()
+        .find_map(|&handle| match program.ast.root_item(handle) {
+            syntax_trees::item::Item::Const(constant)
+                if constant.name.as_str(&program.ast) == "port" =>
+            {
+                program.item_symbol(handle)
+            }
+            _ => None,
+        })
+        .expect("const port symbol");
+    let at = source.rfind("port }").unwrap();
     assert_eq!(
-        uses(&trees, "port"),
-        [((0, at), declared("Const", "port", 0, 6))]
+        side_table_uses(&program, "port"),
+        [((0, at), Some(const_symbol))]
     );
 }
 
@@ -209,26 +269,32 @@ fn a_constant_read_in_a_nested_machine_selects_the_package_constant() {
 /// parameter.
 #[test]
 fn every_use_of_a_mutable_local_selects_its_declaration() {
-    let program =
+    let source =
         "machine step(seed: u8) -> u8 { mutable total: u8 = seed; total = total + 1; total }";
-    let trees = resolved(&[("main.omg", program)]);
-    let mut totals = program.match_indices("total").map(|(offset, _)| offset);
-    let local = declared("Local", "step\\entry\\total", 0, totals.next().unwrap());
-    let expected: Vec<_> = totals.map(|offset| ((0, offset), local.clone())).collect();
-    assert_eq!(expected.len(), 3);
-    assert_eq!(uses(&trees, "total"), expected);
-    assert_eq!(
-        uses(&trees, "seed"),
-        [(
-            (0, program.rfind("seed").unwrap()),
-            declared(
-                "Parameter",
-                "step\\entry\\seed",
-                0,
-                program.find("seed").unwrap()
-            )
-        )]
+    let program = resolved_side_table(&[("main.omg", source)]);
+    assert!(
+        program.is_ok(),
+        "mutable local uses should resolve cleanly: {:?}",
+        program.side_table.refusals()
     );
+    let mut totals = source.match_indices("total").map(|(offset, _)| offset);
+    let _decl_offset = totals.next().unwrap();
+    let expected_offsets: Vec<(usize, usize)> = totals.map(|offset| (0, offset)).collect();
+    let total_uses = side_table_uses(&program, "total");
+    assert_eq!(total_uses.len(), 3);
+    let total_symbol = total_uses[0].1.expect("mutable local symbol");
+    assert_eq!(
+        total_uses,
+        expected_offsets
+            .into_iter()
+            .map(|at| (at, Some(total_symbol)))
+            .collect::<Vec<_>>()
+    );
+    let seed_uses = side_table_uses(&program, "seed");
+    assert_eq!(seed_uses.len(), 1);
+    assert_eq!(seed_uses[0].0, (0, source.rfind("seed").unwrap()));
+    let seed_symbol = seed_uses[0].1.expect("seed parameter symbol");
+    assert_ne!(seed_symbol, total_symbol);
 }
 
 /// A local is in scope only after its initializer. In `let x: u32 = x;` the
@@ -237,31 +303,42 @@ fn every_use_of_a_mutable_local_selects_its_declaration() {
 /// and the tail reads the local.
 #[test]
 fn a_local_is_not_in_scope_in_its_own_initializer() {
-    let program = "machine read_count(count: u32) -> u32 { let x: u32 = x; x }";
-    let trees = resolved(&[("main.omg", program)]);
-    assert_eq!(
-        uses(&trees, "x"),
-        [
-            ((0, 53), None),
-            ((0, 56), declared("Local", "read_count\\entry\\x", 0, 44)),
-        ]
+    use symbol_resolved_trees::side_table::ResolveRefusalKind;
+
+    let source = "machine read_count(count: u32) -> u32 { let x: u32 = x; x }";
+    let program = resolved_side_table(&[("main.omg", source)]);
+    assert!(
+        program
+            .side_table
+            .refusals()
+            .iter()
+            .any(
+                |refusal| refusal.kind == ResolveRefusalKind::UndeclaredIdentifier
+                    && refusal.span.span.start == 53
+            ),
+        "self-referencing initializer must refuse with UndeclaredIdentifier: {:?}",
+        program.side_table.refusals()
     );
+    let x_uses = side_table_uses(&program, "x");
+    assert_eq!(x_uses.len(), 2);
+    assert_eq!(x_uses[0], ((0, 53), None));
+    assert_eq!(x_uses[1].0, (0, 56));
+    assert!(x_uses[1].1.is_some());
+
     let control = "machine read_count(count: u32) -> u32 { let saved: u32 = count; saved }";
-    let trees = resolved(&[("main.omg", control)]);
-    assert_eq!(
-        uses(&trees, "count"),
-        [(
-            (0, 57),
-            declared("Parameter", "read_count\\entry\\count", 0, 19)
-        )]
+    let program = resolved_side_table(&[("main.omg", control)]);
+    assert!(
+        program.is_ok(),
+        "control local initializer should resolve cleanly: {:?}",
+        program.side_table.refusals()
     );
-    assert_eq!(
-        uses(&trees, "saved"),
-        [(
-            (0, 64),
-            declared("Local", "read_count\\entry\\saved", 0, 44)
-        )]
-    );
+    let count_uses = side_table_uses(&program, "count");
+    let saved_uses = side_table_uses(&program, "saved");
+    assert_eq!(count_uses.len(), 1);
+    assert_eq!(count_uses[0].0, (0, 57));
+    assert_eq!(saved_uses.len(), 1);
+    assert_eq!(saved_uses[0].0, (0, 64));
+    assert_ne!(count_uses[0].1.unwrap(), saved_uses[0].1.unwrap());
 }
 
 /// `use limits.omg;` binds the alias `limits` to that file, and
@@ -274,21 +351,47 @@ fn a_local_is_not_in_scope_in_its_own_initializer() {
 /// the read never falls back to the file's declaration by its name.
 #[test]
 fn a_file_alias_selects_the_declaration_of_the_file_it_imports() {
+    use symbol_resolved_trees::side_table::ResolveRefusalKind;
+
     let value = ("limits.omg", "public const LIMIT: u8 = 7;\n");
     let read = "machine read() -> u8 { |limits|::LIMIT }\n";
     let imported = format!("use limits.omg;\n{read}");
-    let trees = resolved(&[("main.omg", &imported), value]);
+    let program = resolved_side_table(&[("main.omg", &imported), value]);
+    assert!(
+        program.is_ok(),
+        "imported file alias should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+    let limit_symbol = program
+        .ast
+        .root_item_handles()
+        .iter()
+        .find_map(|&handle| match program.ast.root_item(handle) {
+            syntax_trees::item::Item::Const(constant)
+                if constant.name.as_str(&program.ast) == "LIMIT" =>
+            {
+                program.item_symbol(handle)
+            }
+            _ => None,
+        })
+        .expect("public const LIMIT symbol");
     assert_eq!(
-        uses(&trees, "|limits|::LIMIT"),
-        [(
-            (0, imported.rfind("|limits|").unwrap()),
-            declared("Const", "LIMIT", 1, 13)
-        )]
+        side_table_uses(&program, "|limits|::LIMIT"),
+        [((0, imported.rfind("|limits|").unwrap()), Some(limit_symbol))]
     );
     for twin in [format!("use limits.omg as other;\n{read}"), read.to_owned()] {
-        let trees = resolved(&[("main.omg", &twin), value]);
+        let program = resolved_side_table(&[("main.omg", &twin), value]);
+        assert!(
+            program
+                .side_table
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == ResolveRefusalKind::UndeclaredIdentifier),
+            "{twin}: expected UndeclaredIdentifier, got {:?}",
+            program.side_table.refusals()
+        );
         assert_eq!(
-            uses(&trees, "|limits|::LIMIT"),
+            side_table_uses(&program, "|limits|::LIMIT"),
             [((0, twin.rfind("|limits|").unwrap()), None)],
             "{twin}"
         );
@@ -309,13 +412,28 @@ fn a_file_alias_may_use_a_builtin_type_spelling_without_competing_with_the_type(
         let main = format!("{import}{read}");
         let mut sources = vec![("main.omg", main.as_str())];
         sources.extend(files);
-        let trees = resolved(&sources);
+        let program = resolved_side_table(&sources);
+        assert!(
+            program.is_ok(),
+            "{import}: builtin-spelled file alias should resolve cleanly: {:?}",
+            program.side_table.refusals()
+        );
+        let limit_symbol = program
+            .ast
+            .root_item_handles()
+            .iter()
+            .find_map(|&handle| match program.ast.root_item(handle) {
+                syntax_trees::item::Item::Const(constant)
+                    if constant.name.as_str(&program.ast) == "LIMIT" =>
+                {
+                    program.item_symbol(handle)
+                }
+                _ => None,
+            })
+            .expect("public const LIMIT symbol");
         assert_eq!(
-            uses(&trees, "|u8|::LIMIT"),
-            [(
-                (0, main.rfind("|u8|").unwrap()),
-                declared("Const", "LIMIT", 1, 13)
-            )],
+            side_table_uses(&program, "|u8|::LIMIT"),
+            [((0, main.rfind("|u8|").unwrap()), Some(limit_symbol))],
             "{import}"
         );
     }

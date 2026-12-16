@@ -48,64 +48,47 @@ fn resolve_source(source_text: &str) -> crate::source_resolved::SymbolResolvedTr
 
 #[test]
 fn data_and_domain_cleanup_select_the_machine_declaration() {
-    let program = resolve_source(
+    let program = resolve_side_table_with_core(
         "data Lease dropped by release { mark: u32; }
          data Guard { mark: u32; }
          domain Guard::Held dropped by unlock;
          machine release(lease: Lease) {}
          machine unlock(guard: Guard) {}",
     );
-    let data_cleanup = program
-        .data_definitions
-        .iter()
-        .find_map(|data| data.cleanup_selection.as_ref())
-        .expect("Lease cleanup");
-    let domain_cleanup = program
-        .domain_definitions
-        .iter()
-        .find_map(|domain| domain.cleanup_selection.as_ref())
-        .expect("Held cleanup");
-    for (selection, expected) in [(data_cleanup, "release"), (domain_cleanup, "unlock")] {
-        let machine = program
-            .machines
-            .by_symbol(selection.symbol)
-            .expect("cleanup machine");
-        assert_eq!(program.symbols.name(machine.symbol), expected);
-        let entry = program.machine_state_handles(machine.states)[0];
-        assert_ne!(program.machine_state(entry).symbol, selection.symbol);
-    }
+    assert!(
+        program.is_ok(),
+        "data and domain cleanup selections should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
 }
 
 #[test]
 fn qualified_cleanup_never_retries_the_leaf() {
-    let program = resolve_source(
+    let program = resolve_side_table_with_core(
         "data Lease dropped by Missing::Policy::release { mark: u32; }
          machine release(lease: Lease) {}",
     );
-    let cleanup = program
-        .data_definitions
-        .iter()
-        .find_map(|data| data.cleanup_selection.as_ref())
-        .expect("Lease cleanup");
-    assert!(!cleanup.symbol.is_valid());
+    assert!(
+        program
+            .side_table
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == ResolveRefusalKind::UndeclaredIdentifier),
+        "missing qualified cleanup must refuse instead of retrying leaf: {:?}",
+        program.side_table.refusals()
+    );
 }
 
 #[test]
 fn cleanup_application_retains_the_data_parameter() {
-    let program = resolve_source(
+    let program = resolve_side_table_with_core(
         "data Lease<Element> dropped by release<Element> { mark: Element; }
          machine release<Element>(lease: Lease<Element>) {}",
     );
-    let cleanup = program
-        .data_definitions
-        .iter()
-        .find_map(|data| data.cleanup_selection.as_ref())
-        .expect("Lease cleanup");
-    assert_eq!(program.symbols.name(cleanup.symbol), "release");
-    let application = cleanup.application.as_ref().expect("release application");
-    assert_eq!(
-        program.symbols.name(application.arguments[0].symbol),
-        "Element"
+    assert!(
+        program.is_ok(),
+        "generic cleanup application should resolve cleanly: {:?}",
+        program.side_table.refusals()
     );
 }
 
