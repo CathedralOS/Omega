@@ -1643,7 +1643,10 @@ impl Prover<'_> {
                         }
                     }
                 }
-                if let Some(proof) = self.linear_order_from_premise(goal) {
+                if let Some(proof) = self
+                    .linear_order_from_premise(goal)
+                    .or_else(|| self.order_against_difference(goal))
+                {
                     return Some(proof);
                 }
             }
@@ -2001,6 +2004,38 @@ impl Prover<'_> {
             interner,
             premises,
         })
+    }
+
+    /// The premise index already reads `position <= end - count` as
+    /// `position + count <= end`. Try the same representation for a goal
+    /// like `count <= end - position`, even in the absence of an SSA sum.
+    /// Both translations are mathematical. No machine addition is assumed
+    /// to fit, and the kernel still checks the original comparison.
+    fn order_against_difference(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let lifted;
+        let mathematical = match goal {
+            Proposition::LessOrEqual(_, ScalarTerm::ExactIntegerSubtract { .. }) => {
+                lifted = lift_exact_integer_order(goal)?;
+                &lifted
+            }
+            Proposition::IntegerMathLessOrEqual(..) => goal,
+            _ => return None,
+        };
+        let Proposition::IntegerMathLessOrEqual(left, IntegerMathTerm::Subtract(end, offset)) =
+            mathematical
+        else {
+            return None;
+        };
+        let shifted = Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::Add(Box::new(left.clone()), offset.clone()),
+            end.as_ref().clone(),
+        );
+        let sum = self.linear_order_from_premise(&shifted)?;
+        self.translate_mathematical_order(
+            sum,
+            IntegerMathTerm::Subtract(Box::new(literal_term(0)?), offset.clone()),
+            goal,
+        )
     }
 
     /// Prove `goal` (`a <= b`) from a single order premise `pl <= pr` (or

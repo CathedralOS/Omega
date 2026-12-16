@@ -1302,3 +1302,95 @@ fn sccp_folds_absorbing_constants_and_reflexive_ops_without_folding_signed_satur
     assert_eq!(count(&selected.artifact, is_sat_sub), 1);
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn optimization_keeps_power_of_two_multiply_traps_even_for_dead_results() {
+    use terminal_psi::TrappingIntegerOperation;
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::SparseConditionalConstantPropagation,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    for returned in ["product", "input"] {
+        let source = format!(
+            "machine entry(input: u64) -> u64 crashes? Trap {{
+            let product: u64 = input *! 8u64;
+            {returned}
+        }}"
+        );
+        for passes in [Default::default(), selection.clone()] {
+            let published = publish(&source, passes).unwrap();
+            let traps = published
+                .artifact
+                .view()
+                .module()
+                .machines
+                .iter()
+                .flat_map(|machine| machine.operations())
+                .filter(|operation| {
+                    matches!(
+                        operation.kind,
+                        OperationKind::TrappingInteger {
+                            operation: TrappingIntegerOperation::Multiply { .. }
+                        }
+                    )
+                })
+                .count();
+            assert_eq!(traps, 1, "{source}");
+        }
+    }
+}
+
+#[test]
+fn copy_propagation_reads_the_mutated_place_after_an_indirect_call() {
+    use semantic_vocabulary::IntegerValue;
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalInstantiation, TerminalProgram,
+        TerminalScalarValue,
+    };
+    let source = "data Change = machine(value: @mutable u64) reaches none;
+        machine assign(value: @mutable u64) reaches none { $value = 42; }
+        machine keep(value: @mutable u64) reaches none {}
+        machine apply(change: Change, original: u64) -> u64 reaches none terminates? {
+            mutable cell: u64 = original;
+            change(@mutable cell);
+            cell
+        }
+        machine entry(write: bool) -> u64 reaches none terminates? {
+            let change: Change = match write { true -> assign, false -> keep };
+            apply(change, 7)
+        }";
+    let selection = PsiOptimizationSelections::new([PsiOptimization::CopyPropagation]).unwrap();
+    for passes in [Default::default(), selection] {
+        let published = publish(source, passes).unwrap();
+        let view = published.artifact.view();
+        assert!(
+            view.module()
+                .machines
+                .iter()
+                .flat_map(|machine| machine.operations())
+                .any(|operation| matches!(operation.kind, OperationKind::CallMachine { .. }))
+        );
+        let program = TerminalProgram::borrow(view).unwrap();
+        for (write, expected) in [(true, 42), (false, 7)] {
+            let arguments = [TerminalScalarValue::Boolean(write)];
+            let mut instance = program
+                .instantiate(TerminalInstantiation {
+                    scalar_arguments: &arguments,
+                    ..Default::default()
+                })
+                .unwrap();
+            let outcome = instance
+                .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+                .unwrap();
+            assert!(
+                matches!(outcome, TerminalExecutionStatus::Complete(
+                TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(value), ..
+                })
+            ) if value == expected),
+                "write={write}, outcome={outcome:?}"
+            );
+        }
+    }
+}
