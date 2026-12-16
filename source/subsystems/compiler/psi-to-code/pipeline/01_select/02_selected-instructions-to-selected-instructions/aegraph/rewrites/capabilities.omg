@@ -456,6 +456,33 @@ public machine wrap_sub_u64(
     wrap_add_u64(a, wrap_neg_u64(b))
 }
 
+public machine wrap_mul_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    wrap_mul_loop(a, b, 0u64, 64u8)
+}
+
+machine wrap_mul_loop(
+    a: u64,
+    b: u64,
+    acc: u64,
+    rem: u8
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u8 || b == 0u64 {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match (b & 1u64) != 0u64 {
+                true -> wrap_add_u64(acc, a),
+                false -> acc
+            };
+            wrap_mul_loop(wrap_add_u64(a, a), b / 2u64, next_acc, rem - 1u8)
+        }
+    }
+}
+
 public machine is_power_of_two_u64(
     x: u64
 ) -> bool {
@@ -508,6 +535,27 @@ machine shr_u64_loop(
     transition rem == 0u8 {
         true -> v,
         false -> shr_u64_loop(v / 2u64, rem - 1u8)
+    }
+}
+
+public machine shr_s_u64(
+    v: u64,
+    shift: u8
+) -> u64 {
+    let s: u8 = shift & 63u8;
+    transition s == 0u8 {
+        true -> v,
+        false -> {
+            let logical: u64 = shr_u64(v, s);
+            transition (v & 9223372036854775808u64) == 0u64 {
+                true -> logical,
+                false -> {
+                    let all_ones: u64 = 18446744073709551615u64;
+                    let fill: u64 = all_ones ^ shr_u64(all_ones, s);
+                    logical | fill
+                }
+            }
+        }
     }
 }
 
