@@ -82,7 +82,7 @@ public data SavedPsiToWasmWorkspace {
     ops_pool: [|atomics|::WasmOp; 2048];
     exports: [|module_codec|::WasmExportDesc; 4];
     name_pool: [u8; 256];
-    bindings: [LocalBinding; MAX_LOCAL_VALUES];
+    bindings: LocalBindings;
     edge_copies: [|stackifier|::CopyPair; MAX_ARGUMENTS];
     stack_vals: [u8; MAX_ARGUMENTS];
     ctrl_frames: [|validator|::ControlFrame; 32];
@@ -140,6 +140,13 @@ data ScalarValTypeMapping [copy] {
 }
 
 // Psi value ids are positive. Zero denotes a missing binding.
+// Preserve WebAssembly local declaration order. Only the ValueId index
+// is sorted, and each function starts with an empty live prefix.
+public data LocalBindings {
+    slots: [LocalBinding; MAX_LOCAL_VALUES];
+    ids: [|wasm_ids|::FlatIdEntry; MAX_LOCAL_VALUES];
+}
+
 public data LocalBinding [copy] {
     value_id: u64;
     local_index: u32;
@@ -393,25 +400,21 @@ machine lookup_value_binding(
 ) -> LocalBinding
     requires binding_count <= MAX_LOCAL_VALUES
 {
-    // Dense declaration-order ids can use the local slot directly.
-    // Sparse ids remain valid, including values declared in later blocks.
-    transition wanted_id > 0 && wanted_id <= binding_count && workspace.bindings[wanted_id - 1].value_id == wanted_id {
-        true -> workspace.bindings[wanted_id - 1],
-        false -> scan(@workspace.bindings[..binding_count], wanted_id, 0)
-    }
-
-    machine scan(
-        bindings: @[LocalBinding],
-        id: u64,
-        index: u64
-    ) -> LocalBinding
-        requires index <= bindings.length
-        terminates by bindings.length - index
-    {
-        transition {
-            index == bindings.length -> LocalBinding { .. },
-            bindings[index].value_id == id -> bindings[index],
-            _ -> scan(bindings, id, index + 1)
+    transition {
+        wanted_id == 0 -> LocalBinding { .. },
+        wanted_id <= binding_count && workspace.bindings.slots[wanted_id - 1].value_id == wanted_id -> workspace.bindings.slots[wanted_id - 1],
+        _ -> {
+            let at: u64 = |wasm_ids|::flat_id_position(@workspace.bindings.ids[..binding_count], wanted_id);
+            transition at < binding_count && workspace.bindings.ids[at].key == wanted_id {
+                false -> LocalBinding { .. },
+                true -> {
+                    let slot: u64 = workspace.bindings.ids[at].value;
+                    transition slot < binding_count {
+                        true -> workspace.bindings.slots[slot],
+                        false -> LocalBinding { .. }
+                    }
+                }
+            }
         }
     }
 }
@@ -756,12 +759,12 @@ machine bind_function_locals(
                 @workspace.parameters[first_param..first_param + params],
                 true,
                 @mutable plan,
-                @mutable workspace.bindings[..],
+                @mutable workspace.bindings,
                 @mutable workspace.locals_pool[..],
                 0
             );
-            bind_blocks(blocks, first_block, first_block + count, @mutable plan, @mutable workspace.bindings[..], @mutable workspace.locals_pool[..]);
-            bind_results(@workspace.operations[first_op..first_op + ops], @mutable plan, @mutable workspace.bindings[..], @mutable workspace.locals_pool[..], 0);
+            bind_blocks(blocks, first_block, first_block + count, @mutable plan, @mutable workspace.bindings, @mutable workspace.locals_pool[..]);
+            bind_results(@workspace.operations[first_op..first_op + ops], @mutable plan, @mutable workspace.bindings, @mutable workspace.locals_pool[..], 0);
             // The dispatcher uses one private i32 after the value locals.
             let cursor: u64 = plan.next_locals_cursor;
             match plan.status == WASM_COMPILE_OK && count > 1 {
@@ -786,7 +789,7 @@ machine bind_function_locals(
         value: |scalar_body|::ScalarValue,
         parameter: bool,
         plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable [LocalBinding],
+        bindings: @mutable LocalBindings,
         locals: @mutable [u8]
     ) {
         let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(value.scalar_type);
@@ -796,11 +799,14 @@ machine bind_function_locals(
             value.id == 0 || !mapped.ok || mapped.is_unit -> {
                 plan.status = WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE;
             },
-            slot >= bindings.length || slot >= MAX_LOCAL_VALUES || (!parameter && cursor >= locals.length) -> {
+            slot >= MAX_LOCAL_VALUES || (!parameter && cursor >= locals.length) -> {
                 plan.status = WASM_COMPILE_ERR_CAPACITY_EXCEEDED;
             },
+            !(|wasm_ids|::insert_id(@mutable bindings.ids[..], slot, value.id, slot) in |wasm_ids|::IdInsertion::Inserted) -> {
+                plan.status = WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE;
+            },
             _ -> {
-                bindings[slot] = LocalBinding {
+                bindings.slots[slot] = LocalBinding {
                     value_id: value.id,
                     local_index: slot as u32,
                     val_type: mapped.val_type,
@@ -822,7 +828,7 @@ machine bind_function_locals(
         values: @[|scalar_body|::ScalarValue],
         incoming: bool,
         plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable [LocalBinding],
+        bindings: @mutable LocalBindings,
         locals: @mutable [u8],
         index: u64
     )
@@ -843,7 +849,7 @@ machine bind_function_locals(
         index: u64,
         end: u64,
         plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable [LocalBinding],
+        bindings: @mutable LocalBindings,
         locals: @mutable [u8]
     )
         requires index <= end && end <= table.rows.length
@@ -871,7 +877,7 @@ machine bind_function_locals(
     machine bind_results(
         ops: @[|scalar_body|::ScalarOperation],
         plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable [LocalBinding],
+        bindings: @mutable LocalBindings,
         locals: @mutable [u8],
         index: u64
     )

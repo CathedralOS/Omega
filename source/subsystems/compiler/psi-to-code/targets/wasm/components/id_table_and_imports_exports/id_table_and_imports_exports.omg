@@ -35,7 +35,7 @@ public data FlatIdEntry [copy] {
 }
 
 public data FlatIdMapTable [copy] {
-    entries: [FlatIdEntry; 32];
+    entries: [FlatIdEntry; MAX_FLAT_ENTRIES];
     entry_count: u64;
 }
 
@@ -79,68 +79,96 @@ public machine flat_id_map_reset(
     table.entry_count = 0u64;
 }
 
-public machine flat_id_map_binary_search(
-    table: @FlatIdMapTable,
-    target_key: u64,
-    found_ref: @mutable bool,
-    position_ref: @mutable u64
-)
+// Only the occupied prefix participates in lookup. Different owners can
+// use the same sorted table with space for their own number of IDs.
+public machine flat_id_position(
+    entries: @[FlatIdEntry],
+    key: u64
+) -> u64
     reaches none
 {
-    let bounded_count: u64 = match table.entry_count <= MAX_FLAT_ENTRIES {
-        true -> table.entry_count,
-        false -> MAX_FLAT_ENTRIES
-    };
-    search_range(table, target_key, 0u64, bounded_count, found_ref, position_ref);
+    search(entries, key, 0, entries.length)
 
-    machine search_range(
-        map: @FlatIdMapTable,
-        key: u64,
-        low_index: u64,
-        high_index: u64,
-        found_flag: @mutable bool,
-        out_pos: @mutable u64
+    machine search(
+        rows: @[FlatIdEntry],
+        wanted: u64,
+        low: u64,
+        high: u64
+    ) -> u64
+        reaches none
+        requires low <= high && high <= rows.length
+        terminates by high - low
+    {
+        transition low == high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2;
+                let next: u64 = mid + 1;
+                transition {
+                    rows[mid].key == wanted -> mid,
+                    rows[mid].key < wanted -> {
+                        transition high - next < high - low {
+                            true -> search(rows, wanted, next, high),
+                            false -> next
+                        }
+                    },
+                    mid - low < high - low -> search(rows, wanted, low, mid),
+                    _ -> mid
+                }
+            }
+        }
+    }
+}
+
+public data IdInsertion [copy] {
+    case Inserted;
+    case Replaced(previous: u64);
+    case Full;
+}
+
+public machine insert_id(
+    entries: @mutable [FlatIdEntry],
+    count: u64,
+    key: u64,
+    value: u64
+) -> IdInsertion
+    reaches none
+    requires count <= entries.length
+{
+    // IDs usually arrive in declaration order.
+    let at: u64 = match {
+        count == 0 || entries[count - 1].key < key -> count,
+        entries[count - 1].key == key -> count - 1,
+        _ -> flat_id_position(@entries[..count], key)
+    };
+    transition {
+        at < count && entries[at].key == key -> {
+            let old: u64 = entries[at].value;
+            entries[at].value = value;
+            IdInsertion::Replaced { previous: old }
+        },
+        count >= entries.length || at > count -> IdInsertion::Full,
+        _ -> {
+            shift_right(entries, at, count);
+            entries[at] = FlatIdEntry { key: key, value: value };
+            IdInsertion::Inserted
+        }
+    }
+
+    machine shift_right(
+        rows: @mutable [FlatIdEntry],
+        first: u64,
+        cursor: u64
     )
         reaches none
-        requires high_index <= MAX_FLAT_ENTRIES
-        requires low_index <= high_index
-        terminates by high_index - low_index
+        requires first <= cursor && cursor < rows.length
+        terminates by cursor - first
     {
-        match low_index < high_index {
+        transition cursor == first {
+            true -> {},
             false -> {
-                $found_flag = false;
-                $out_pos = low_index;
-            },
-            true -> {
-                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let mid_key: u64 = map.entries[midpoint].key;
-                match mid_key == key {
-                    true -> {
-                        $found_flag = true;
-                        $out_pos = midpoint;
-                    },
-                    false ->
-                        match mid_key < key {
-                            true -> {
-                                let next_low: u64 = midpoint + 1u64;
-                                match high_index - next_low < high_index - low_index {
-                                    true -> search_range(map, key, next_low, high_index, found_flag, out_pos),
-                                    false -> {
-                                        $found_flag = false;
-                                        $out_pos = next_low;
-                                    }
-                                }
-                            },
-                            false ->
-                                match midpoint - low_index < high_index - low_index {
-                                    true -> search_range(map, key, low_index, midpoint, found_flag, out_pos),
-                                    false -> {
-                                        $found_flag = false;
-                                        $out_pos = midpoint;
-                                    }
-                                }
-                        }
-                }
+                rows[cursor] = rows[cursor - 1];
+                shift_right(rows, first, cursor - 1)
             }
         }
     }
@@ -154,15 +182,19 @@ public machine flat_id_map_get(
 )
     reaches none
 {
-    mutable pos: u64 = 0u64;
-    flat_id_map_binary_search(table, target_key, found_ref, @mutable pos);
-    match $found_ref && pos < MAX_FLAT_ENTRIES {
+    let count: u64 = match table.entry_count <= table.entries.length {
+        true -> table.entry_count,
+        false -> table.entries.length
+    };
+    let at: u64 = flat_id_position(@table.entries[..count], target_key);
+    transition at < count && table.entries[at].key == target_key {
         true -> {
-            $value_ref = table.entries[pos].value;
+            $found_ref = true;
+            $value_ref = table.entries[at].value;
         },
         false -> {
             $found_ref = false;
-            $value_ref = 0u64;
+            $value_ref = 0;
         }
     }
 }
@@ -176,79 +208,21 @@ public machine flat_id_map_insert(
 )
     reaches none
 {
-    let bounded_count: u64 = match table.entry_count <= MAX_FLAT_ENTRIES {
+    let count: u64 = match table.entry_count <= table.entries.length {
         true -> table.entry_count,
-        false -> MAX_FLAT_ENTRIES
+        false -> table.entries.length
     };
     $replaced_ref = false;
-    $previous_value_ref = 0u64;
-    match bounded_count == 0u64 {
-        true -> {
-            table.entries[0u64] = FlatIdEntry { key: key, value: value };
-            table.entry_count = 1u64;
+    $previous_value_ref = 0;
+    match insert_id(@mutable table.entries[..], count, key, value) {
+        IdInsertion::Inserted -> {
+            table.entry_count = count + 1;
         },
-        false -> {
-            let last_index: u64 = bounded_count - 1u64;
-            let last_key: u64 = table.entries[last_index].key;
-            match key > last_key {
-                true ->
-                    match bounded_count < MAX_FLAT_ENTRIES {
-                        true -> {
-                            table.entries[bounded_count] = FlatIdEntry { key: key, value: value };
-                            table.entry_count = bounded_count + 1u64;
-                        },
-                        false -> {}
-                    },
-                false ->
-                    match key == last_key {
-                        true -> {
-                            $replaced_ref = true;
-                            $previous_value_ref = table.entries[last_index].value;
-                            table.entries[last_index].value = value;
-                        },
-                        false -> {
-                            mutable found: bool = false;
-                            mutable pos: u64 = 0u64;
-                            flat_id_map_binary_search(table, key, @mutable found, @mutable pos);
-                            match found && pos < MAX_FLAT_ENTRIES {
-                                true -> {
-                                    $replaced_ref = true;
-                                    $previous_value_ref = table.entries[pos].value;
-                                    table.entries[pos].value = value;
-                                },
-                                false ->
-                                    match bounded_count < MAX_FLAT_ENTRIES && pos <= bounded_count {
-                                        true -> {
-                                            shift_right(table, pos, bounded_count);
-                                            table.entries[pos] = FlatIdEntry { key: key, value: value };
-                                            table.entry_count = bounded_count + 1u64;
-                                        },
-                                        false -> {}
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
-    machine shift_right(
-        map: @mutable FlatIdMapTable,
-        insert_pos: u64,
-        cursor: u64
-    )
-        reaches none
-        requires insert_pos <= cursor
-        requires cursor < MAX_FLAT_ENTRIES
-        terminates by cursor - insert_pos
-    {
-        match cursor > insert_pos {
-            false -> {},
-            true -> {
-                map.entries[cursor] = map.entries[cursor - 1u64];
-                shift_right(map, insert_pos, cursor - 1u64)
-            }
-        }
+        IdInsertion::Replaced { previous } -> {
+            $replaced_ref = true;
+            $previous_value_ref = previous;
+        },
+        IdInsertion::Full -> {}
     }
 }
 

@@ -538,7 +538,7 @@ machine build_multi_block_diamond_psiart_v4(
         param_count: 17,
         first_op: 5u64,
         op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 22 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 104 }
     };
     buffers.publish_input.blocks.count = 4u64;
 
@@ -558,7 +558,7 @@ machine build_multi_block_diamond_psiart_v4(
         first_block: 0u64,
         block_count: 4u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 22, scalar_type: word_type },
+        result: |scalar_body|::ScalarValue { id: 104, scalar_type: word_type },
         ..
     };
     buffers.publish_input.machine_count = 1u64;
@@ -584,7 +584,8 @@ machine build_multi_block_diamond_psiart_v4(
                     false -> 3
                 };
                 input.blocks.params[index] = |scalar_body|::ScalarValue {
-                    id: index + 6,
+                    // Sparse descending IDs exercise lookup across both incoming edges.
+                    id: 120 - index,
                     scalar_type: match word {
                         true -> |scalar_body|::unsigned_type(64),
                         false -> |scalar_body|::boolean_type()
