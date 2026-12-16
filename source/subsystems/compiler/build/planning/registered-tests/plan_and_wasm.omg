@@ -124,7 +124,7 @@ public machine clamp_cohort_worker_count(
     }
 }
 
-machine supported_test_profile(
+public machine supported_test_profile(
     target: u8
 ) -> bool {
     target_is_linux(target) || target_is_darwin(target) || target_is_windows(target) || target_is_wasm(target) || target == TARGET_PROFILE_UEFI_X64
