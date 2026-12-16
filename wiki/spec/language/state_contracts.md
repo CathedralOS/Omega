@@ -21,7 +21,7 @@ Each declaration sets the subject, scope, and checking boundary:
 | Named domain | Membership obligations on the exact qualified subject, without changing establishment or access routes. |
 | Generic declaration | Obligations on the admitted argument tuple, including static type equations and complete callable contracts. |
 | Machine | Entry obligations proved at every invocation under exact actual-argument substitution. |
-| Inline assembly or local assembly machine | Incoming-edge assertions over the exact modeled machine state. Callable assembly machines keep the ordinary machine contract. |
+| Local assembly machine | Incoming-edge assertions over the exact modeled machine state. Callable assembly machines keep the ordinary machine contract. |
 
 Data and domain predicates keep their logical `self` subject without adding a
 machine receiver, implicit argument, borrow, or authority. Generic constraints
@@ -42,13 +42,11 @@ originating contracts. `const Step: machine` may instead
 [infer its exact type](generics.md#inferred-callable-parameter-types); neither
 form guesses a contract from a call site's shape.
 
-Assembly uses no grouping keyword before its clauses:
-`asm requires ready ...` states one entry requirement, and
-`asm clobbers none { ... }` needs no predicate clause. Body-level `requires`,
-`ensures`, and `clobbers` keep their checking boundaries. Nested `asm machine`
-blocks carry entry and exit assertions under
-[checked assembly](assembly.md#contracts-and-clobbers), while an enclosing
-callable machine's postcondition still holds at normal completion. No assertion
+A callable `asm machine` inside an ordinary machine follows the same call
+contract rules as any other nested machine. Inside assembly, local
+`asm machine` blocks carry entry and exit assertions under
+[checked assembly](assembly.md#contracts-and-clobbers). The compiler derives
+register and flag writes. No assertion
 becomes an admission or overrides the instruction catalog.
 
 ## Machine header delimiters

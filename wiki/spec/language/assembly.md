@@ -4,9 +4,10 @@ Assembly machines use an explicit assembly body language under ordinary checked
 machine contracts, with nested assembly machines naming the basic blocks of one
 checked control-flow graph. Assembly has no weaker, asm-only proof system.
 
-`asm machine` declares an assembly-bodied machine, and `asm { ... }` embeds a
-checked assembly region in ordinary Omega code. The compiler parses both for the
-selected target instead of treating them as opaque text or bytes. Every accepted
+`asm machine` is the only form of checked assembly. Anonymous
+`asm { ... }` statements, including those with contract clauses, and authored
+`clobbers` clauses are retired. The compiler parses assembly for the selected
+target. Every accepted
 instruction has a compiler-owned contract; unknown instructions and raw emitted
 bytes reject. Prebuilt blobs are admitted foreign provider artifacts, not inline
 assembly.
@@ -31,7 +32,15 @@ propositions, ownership, crash, reach, termination, and calling/state plan.
 `asm` selects a body language, not an unchecked provider or distinct
 satisfaction rule.
 
-Within one assembly region, nested assembly machines are local continuations,
+Inside an ordinary Omega machine, a nested `asm machine` is a
+[lexical helper](machines.md#nested-machines-and-identity) with an assembly
+body. Declare it after the executable statements and call it by name. It has
+its own entry, signature, contract and checked exits. Pass runtime operands
+explicitly, including writable destinations. Nesting captures no locals or
+registers. Inlining must preserve the observable effects, order, proof
+obligations and calling constraints of a separately checked call.
+
+Within an assembly body, nested assembly machines are local continuations,
 not fresh ABI entries. Entering one along a local edge neither allocates a frame
 nor repeats argument setup, register initialization, or a prologue. Nesting
 scopes names, not runtime storage or authority. Separately callable entries
@@ -95,15 +104,13 @@ moves, prologues, or hidden setup on that edge. The backend may relax or elide
 an actual `jmp` where semantics allow without weakening `transition`'s
 zero-instruction guarantee.
 
-An inline `asm` region without an explicit transfer finishes at its checked body
-end and resumes ordinary Omega code rather than entering a nested declaration.
-An assembly machine must complete through a checked exit instead of running past
-its body.
+Every path must end in a checked transfer or exit. Reaching the closing
+brace cannot return to the caller.
 
 ## Contracts and clobbers
 
-Root and nested assembly machines may carry `requires`, `ensures`,
-`terminates by`, and optional `clobbers` clauses. A callable machine keeps its
+Root and nested assembly machines may carry `requires`, `ensures` and
+`terminates by` clauses. A callable machine keeps its
 ordinary whole-invocation contract: the checker proves `ensures` at normal
 completion, not at initial CFG entry. Local continuation contracts instead
 govern block entry and exit:
@@ -133,34 +140,14 @@ granting no runtime access. A modeled memory proposition like `[eax] == 1` is a
 proof query; loads and stores separately prove access, provenance, alignment,
 and authority. Ambiguous widths, address spaces, or backings reject.
 
-These clauses are checked assertions, not admissions or extra facts. Inline
-body `ensures` checks normal body exit; a named block's `ensures` checks every
-outgoing edge, including jumps. Neither overrides the instruction catalog.
-
-Inline body contracts use the same clauses:
-
-```omega
-asm
-    requires context.ready
-    clobbers none
-    ensures context.ready
-{
-    lfence; sfence
-}
-```
-
-Here `context` is an explicit in-scope value, not an implicit receiver. An
-authored `clobbers` set must equal the union of registers changed by the
-realized instruction contracts; omitted and invented changes both reject, while
-order and duplicates do not matter. Write `clobbers none` for an empty set.
-Omitting the clause never omits catalog effects.
-
-On a nested block, `clobbers` covers its own instructions up to outgoing edges,
-not reachable successors; the enclosing region covers the full graph and
-one-time setup. Implicit writes, flag effects, and overlapping register views
-still count even when not written as destinations. Declaring a clobber neither
-initializes nor saves a register. Writing then restoring a register still counts
-as a write; proving ABI preservation of its entry value is separate.
+The compiler derives clobbers for every block from the realized instruction
+contracts up to its outgoing edges. The whole machine includes all its blocks
+and one-time register initialization. Count implicit writes, changed flags,
+overlapping register views and any scratch writes introduced by lowering.
+A register written and then restored still counts as written. Inferred writes
+supply no initial values or permission to destroy protected state. The
+compiler must prove preservation at every applicable ABI and interrupt
+boundary or reject the program.
 
 ## Register initialization and calling plans
 
@@ -206,8 +193,7 @@ returning the destination pointer in `rax` must satisfy the same plan.
 Whole-machine assembly does not promise zero generated entry/exit code.
 Exact-control entries must account for their full validated entry, stack,
 restoration, and exit contract; no uncontracted prologue, spill, or epilogue is
-allowed. Using physical registers in an inline region never grants control of
-the enclosing machine's ABI.
+allowed. Using physical registers never grants control of a caller’s ABI.
 
 ## Generics, slices and tracked storage
 
@@ -239,21 +225,11 @@ and [location alignment](counts_and_addresses.md#location-alignment).
 Bodies receive no implicit general-register or scratch-flag inputs from
 surrounding compiled code; inputs come only from declared operands or
 catalog-defined state observations. Within one body, register and flag versions
-flow through explicit edges as part of each block contract; separate `asm`
-statements share no hidden scratch state. Register allocation and incidental
-preservation are never source contracts. Clobbers record changes; they supply no
-initial values.
-
-Separate bodies communicate through ordinary Omega values/places, authorized
-memory effects, or contracted environment state:
-
-```omega
-asm { mov saved, input }
-asm { mov output, saved }
-```
-
-Here `saved` is an ordinary typed place, not a preserved register. Conversely,
-interrupt-mask changes, device writes, and memory updates persist past label or
+flow through explicit edges as part of each block contract; separate calls share no
+hidden scratch state. Communicate through ordinary Omega parameters and
+results, authorized memory effects or contracted environment state.
+Register allocation and incidental preservation are never source contracts.
+Interrupt-mask changes, device writes, and memory updates persist past label or
 body exit. System registers and control flags read or written by catalog
 operations belong to that persistent state, with lifetime and sharing governed
 by the execution environment and held authority. Labels and bodies are not
@@ -331,29 +307,27 @@ keywords and zero `Unsafe`:
 use {omega}/language/core/hardware/x86_64.omg as x86_64;
 
 // Caller-proved precondition (crash-free):
-machine add_i32x8_avx2(left: @[i32; 8], right: @[i32; 8]) -> [i32; 8]
+asm machine add_i32x8_avx2(left: @[i32; 8], right: @[i32; 8], output: @mutable [i32; 8])
 requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
-    mutable output: [i32; 8];
-    asm { vpaddd_i32x8 output, left, right }
-    output
+    vpaddd_i32x8 output, left, right;
+    ret;
 }
 
 // Runtime dispatch in a default build (crash-free):
-machine add_i32x8(left: @[i32; 8], right: @[i32; 8]) -> [i32; 8] {
+machine add_i32x8(left: @[i32; 8], right: @[i32; 8], output: @mutable [i32; 8]) {
     transition |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) {
-        true -> add_i32x8_avx2(left, right),
-        _ -> add_i32x8_scalar(left, right),
+        true -> add_i32x8_avx2(left, right, output),
+        _ -> add_i32x8_scalar(left, right, output),
     }
 }
 
 // Or publish the hardware trap explicitly as a guarded crash route:
-machine add_i32x8_or_trap(left: @[i32; 8], right: @[i32; 8]) -> [i32; 8]
+asm machine add_i32x8_or_trap(left: @[i32; 8], right: @[i32; 8], output: @mutable [i32; 8])
 crashes? Trap !|x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
-    mutable output: [i32; 8];
-    asm { vpaddd_i32x8 output, left, right }
-    output
+    vpaddd_i32x8 output, left, right;
+    ret;
 }
 ```
 
@@ -468,8 +442,7 @@ jumps leaving a body map to explicit checked Omega terminal transfers to visible
 machines. Nesting never grants a raw jump into another body or skips contracts
 and acknowledgements. Both forms preserve arguments, invariants, and live
 obligations. Undeclared targets, uncontracted returns, unwinds, and unmodeled
-exits reject. An assembly machine's return requires its validated exit plan, an
-inline region cannot return past its enclosing machine, and
+exits reject. An assembly machine's return requires its validated exit plan, and
 return-from-interrupt cannot bypass an entry contract. Emission resolves every
 direct transfer to its declared target. Indirect calls and tail calls require
 sealed, requirement-compatible entry references.

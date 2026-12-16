@@ -1,40 +1,27 @@
-# Chapter 22: Inline assembly
+# Chapter 22: Checked assembly
 
-Use inline assembly when you need a specific machine instruction. Omega parses
-and checks every instruction against a built-in contract—unknown instructions
-and raw byte blobs are rejected.
-
-## A block inside a machine
+Use `asm machine` for a whole machine or a helper scoped to its caller.
+Call a nested helper at the point where its instructions are needed.
+Pass arguments explicitly, just as for other nested machines.
 
 ```omega
-asm {
-    out port, value
+machine synchronize() {
+    fence()
+
+    asm machine fence() {
+        lfence;
+        sfence;
+        ret;
+    }
 }
 ```
 
-Operands are ordinary typed places (`port: u16`, `value: u8`); nothing narrows
-implicitly. Separate instructions with `;`, and add `requires`, `clobbers`, or
-`ensures` when needed:
+The compiler checks each instruction, infers register and flag writes and
+verifies preservation. Remove authored `clobbers` lists. When replacing an
+anonymous assembly statement, pass any local operands through the signature
+and use a checked exit. Keep shared register state within one assembly body.
 
-```omega
-asm
-    requires ready
-    clobbers none
-    ensures ready
-{
-    lfence; sfence
-}
-```
-
-A `clobbers` list must be exact. Registers and flags do not survive between
-blocks—pass values through variables:
-
-```omega
-asm { mov saved, input }
-asm { mov output, saved }
-```
-
-## A whole machine in assembly
+## Assembly control flow
 
 `asm machine` gives a machine an assembly body, with nested `asm machine`
 declarations as its basic blocks:
@@ -45,13 +32,14 @@ asm machine drain(count: u32)
 {
     transition -> check;
 
-    asm machine check {
+    asm machine check terminates by ecx -> |nat|::Nat::Descending {
         test ecx, ecx;
         jz done;
         transition -> step;
 
         asm machine step
             requires ecx > 0
+            terminates by ecx -> |nat|::Nat::Descending
         {
             sub ecx, 1;
             jmp check;
