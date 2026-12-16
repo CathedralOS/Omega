@@ -1,3 +1,4 @@
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use product/product_imports.omg as product;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs}/package_construction.omg as bytes;
@@ -120,5 +121,54 @@ machine refused(
     crashes? Trap
 {
     check(|product|::select_local(source, 0, 1, items, members, roots, output) in |product|::Selection::Refused);
+    check(output.count == 0 && output.local_count == 0 && output.used == 0);
+}
+
+public machine test_query_uses_the_exact_spelling_and_issuing_page()
+    satisfies ProductImportTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use old.omg; use src/main.omg as app; |reflect|::parameter(|app|::Ops::run::this)";
+    mutable names: |symbols|::NamePool;
+    mutable output: |authored|::EntryImports;
+    output.entry_length = 3;
+    mutable members: [|ids|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
+    mutable items: [|imports|::UseItem; 2];
+    items[0] = |imports|::UseItem {
+        components: |rel|::page_handle_span(0, 1, 1),
+        alias: name(4, 7),
+        span: span(0, 11),
+        ..
+    };
+    items[1] = |imports|::UseItem {
+        components: |rel|::page_handle_span(1, 3, 1),
+        alias: name(33, 36),
+        span: span(13, 36),
+        ..
+    };
+    mutable operand: |types|::ProductOperands;
+    operand.source_span = span(38, 58);
+    operand.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run::this");
+    operand.subject.written = |rel|::SyntaxSpan { start: 59, end: 80 };
+    let selected: |product|::Selection = |product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output);
+    check(
+        match selected {
+            |product|::Selection::Local { ordinal } -> ordinal == 1,
+            _ -> false
+        }
+    );
+    check(output.count == 1 && output.local_count == 1 && output.used == 12 && output.edges[0].ordinal == 1);
+    check(|bytes|::bytes_equal(@output.paths[..12], "src/main.omg"));
+    check(|product|::select_query(source, 1, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    check(output.count == 0 && output.local_count == 0 && output.used == 0);
+    check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    operand.subject.applied = true;
+    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    operand.subject.applied = false;
+    items[1].root = name(17, 20);
+    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    items[1].root = |ids|::Identifier { .. };
+    operand.subject.name = |symbols|::intern_name(@mutable names, "|old|::Ops::run::this");
+    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
 }
