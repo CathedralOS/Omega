@@ -105,6 +105,48 @@ impl FileImportAdvisories {
         self.observe(stage, DependencyScope::Product, |_| true);
     }
 
+    /// Observe Build import usage directly from frozen `SyntaxTrees` +
+    /// [`prepared_source::side_table::PreparedSideTable`] without touching
+    /// legacy `TypedTrees`.
+    pub fn observe_build_from_side_tables(
+        &mut self,
+        stage: &ParsedStageSources,
+        dense_index: &syntax_trees::DenseSyntaxIndex,
+        prepared: &prepared_source::side_table::PreparedSideTable,
+    ) {
+        let mut prepared_decl_indices: Vec<u32> = prepared
+            .specs
+            .iter()
+            .map(|spec| spec.declaration_index)
+            .collect();
+        prepared_decl_indices.sort_unstable();
+        prepared_decl_indices.dedup();
+
+        let syntax = stage.syntax.trees.as_ref();
+        let mut unreferenced: Vec<_> = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter_map(|handle| {
+                let Item::Machine(machine) = syntax.root_item(handle) else {
+                    return None;
+                };
+                let slot = dense_index.items.slot_index(handle)?;
+                prepared_decl_indices
+                    .binary_search(&slot)
+                    .is_err()
+                    .then(|| span_key(machine.name.source_span()))
+            })
+            .collect();
+        if unreferenced.len() > 1 {
+            unreferenced.sort_unstable();
+            unreferenced.dedup();
+        }
+        self.observe(stage, DependencyScope::Build, |owner| {
+            unreferenced.is_empty() || unreferenced.binary_search(&span_key(owner)).is_err()
+        });
+    }
+
     fn observe(
         &mut self,
         stage: &ParsedStageSources,

@@ -557,11 +557,22 @@ pub struct SideTableCheckedProgram {
 /// translation cliff before returning canonical Terminal Psi ([`Elaboration`]).
 pub fn lower_syntax_to_psi_via_side_tables(
     request: SideTablePipelineRequest,
+    stats: Option<&mut FrontendStageStats>,
+) -> Result<Elaboration, Vec<Diagnostic>> {
+    lower_syntax_to_psi_via_side_tables_with_usage(request, stats, None)
+}
+
+fn lower_syntax_to_psi_via_side_tables_with_usage(
+    request: SideTablePipelineRequest,
     mut stats: Option<&mut FrontendStageStats>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
     if let Some(stage_stats) = stats.as_deref_mut() {
         stage_stats.record_syntax(&request.resolution.syntax);
     }
+
+    let sources_for_usage = request.resolution.sources.clone();
+    let entry_name_for_usage = request.entry_machine_name.clone();
 
     // Stage 02: SyntaxTrees -> ResolvedSyntaxProgram (zero-copy move).
     let resolved_program = resolve_to_side_table(request.resolution);
@@ -679,6 +690,17 @@ pub fn lower_syntax_to_psi_via_side_tables(
 
     if let Some(stage_stats) = stats {
         stage_stats.record_lowered_elaboration(&elaboration);
+    }
+
+    if let (Some(usage), Some(sources)) = (declaration_usage, sources_for_usage.as_deref()) {
+        usage.observe_side_tables(
+            &typed_program.ast,
+            &typed_program.dense_index,
+            &typed_program.resolved,
+            &prepared,
+            sources,
+            entry_name_for_usage.as_deref(),
+        );
     }
 
     // Explicitly drop all frontend AST and side-table memory at the translation cliff.
@@ -866,6 +888,7 @@ pub(crate) fn publish_standalone_stage_via_side_tables(
     parsed: &crate::ParsedStageSources,
     product: &crate::compile_product::ProductSourceInputs<'_>,
     entry_machine_name: Option<&str>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<(crate::PublishedPsi, SideTableCheckedProgram), Vec<Diagnostic>> {
     use artifacts::compile_timings::source as stages;
@@ -878,7 +901,7 @@ pub(crate) fn publish_standalone_stage_via_side_tables(
     let mut stats = FrontendStageStats::default();
 
     let elaboration = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
-        lower_syntax_to_psi_via_side_tables(request, Some(&mut stats))
+        lower_syntax_to_psi_via_side_tables_with_usage(request, Some(&mut stats), declaration_usage)
     })?;
     let compilation = SideTableLoweredCompilation::from_elaboration(elaboration);
     let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
