@@ -81,6 +81,12 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi" })
     );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
+        })
+    );
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
