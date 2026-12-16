@@ -1,0 +1,10 @@
+// Binding tickets and target codes are evaluated u64 values. Do not
+// accept a narrower integer or truncate the high word before dispatch.
+use {omega_interpreter}/instructions/values.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+machine unsigned(
+    value: |values|::ScalarVal
+) -> bool {
+    value.tag == |values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64 && value.hi == 0
+}

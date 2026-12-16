@@ -1,4 +1,5 @@
 use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_declaration_encoding}/tags.omg;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -84,15 +85,63 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     check(host.count == 2);
     let first: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
     let wrong: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 8 };
-    let matching: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 5, boundary_id: 8 };
     check(|tickets|::dispatch(@mutable host, owner, first, |tickets|::Arguments::Original { receiver: receiver }) in |tickets|::Result::Ticket);
     let value: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 11 };
     check(|tickets|::dispatch(@mutable host, owner, wrong, value) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, matching, value) in |tickets|::Result::Service);
+    describe_issued_ticket(@mutable host, @mutable buffers.vm);
     check(host.service_count == 1 && host.services[0].identity_index == 9);
     extend_issued_service(@mutable host, @mutable buffers.vm);
     check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
     check(host.option_count == 0);
+}
+
+machine describe_issued_ticket(
+    host: @mutable |tickets|::Activation,
+    vm: @mutable |storage|::InterpreterState
+)
+    crashes? Trap
+{
+    vm.next_root_id = 3;
+    vm.waiting.serial = 1;
+    vm.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 1,
+        receiver_root: 2,
+        site: |requests|::Site { machine_id: 1, operation_id: 5, boundary_id: 8 },
+        scalar_count: 1,
+        result_place: 11,
+        result_type: 11,
+        ..
+    };
+    vm.tmp_scalars[0] = |values|::i64_val(0, false);
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    vm.tmp_scalars[0] = |values|::u64_val(0);
+    check(|adapter|::describe(host, 2, vm).identity == 0);
+    vm.waiting.summary.identity.program_fingerprint[31] = 1;
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    vm.waiting.summary.identity.program_fingerprint[31] = 0;
+    vm.waiting.call.serial = 2;
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    vm.waiting.call.serial = 1;
+    vm.waiting.call.receiver_root = 3;
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    vm.waiting.call.receiver_root = 2;
+    vm.waiting.call.site.operation_id = 4;
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    vm.waiting.call.site.operation_id = 5;
+    vm.waiting.call.structural_count = 1;
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    vm.waiting.call.structural_count = 0;
+    vm.waiting.call.result_place = 0;
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    vm.waiting.call.result_place = 11;
+    check(host.service_count == 0 && host.consumed == 0);
+    let answer: |requests|::Reply = |adapter|::describe(host, 1, vm);
+    check(answer.serial == 1 && answer.result_type == 11 && answer.identity != 0);
+    check(host.consumed == 1 && host.service_count == 1 && host.services[0].opaque_identity == answer.identity && host.services[0].structural_type == answer.result_type);
+    check(|adapter|::describe(host, 1, vm).identity == 0);
+    check(host.consumed == 1 && host.service_count == 1);
 }
 
 machine extend_issued_service(
@@ -106,11 +155,11 @@ machine extend_issued_service(
     vm.frames[0].place_count = 0;
     vm.next_root_id = 3;
     vm.cell_count = 0;
-    vm.waiting.serial = 1;
+    vm.waiting.serial = 2;
     vm.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
     vm.waiting.call = |requests|::Pending {
         available: true,
-        serial: 1,
+        serial: 2,
         receiver_root: 2,
         site: |requests|::Site { machine_id: 1, operation_id: 6, boundary_id: 8 },
         structural_count: 3,
@@ -145,15 +194,15 @@ machine extend_issued_service(
     vm.tmp_places[2].type_id = 11;
     check(host.option_count == 0);
     let first: |requests|::Reply = |adapter|::extend(host, selected, vm);
-    check(first.serial == 1 && first.identity != 0 && first.result_type == 17);
+    check(first.serial == 2 && first.identity != 0 && first.result_type == 17);
     check(host.option_count == 1 && host.options[0].service_slot == 0);
     check(|storage|::bind_opaque_result(vm, 12, 17, first.identity));
     vm.tmp_places[1] = |storage|::frame_get_place(vm, 12).binding;
-    vm.waiting.serial = 2;
-    vm.waiting.call.serial = 2;
+    vm.waiting.serial = 3;
+    vm.waiting.call.serial = 3;
     vm.waiting.call.result_place = 13;
     let second: |requests|::Reply = |adapter|::extend(host, selected, vm);
-    check(second.serial == 2 && second.identity != 0 && second.identity != first.identity);
+    check(second.serial == 3 && second.identity != 0 && second.identity != first.identity);
     check(host.option_count == 2 && host.options[1].prior == 0);
     vm.tmp_places[1] = vm.tmp_places[2];
     vm.tmp_places[1].type_id = 17;

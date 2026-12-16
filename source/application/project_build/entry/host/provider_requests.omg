@@ -9,7 +9,7 @@ use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_declaration_encoding}/declarations/places.omg;
+use host/binding_arguments.omg as binding;
 
 machine site(
     published: |roots|::Site
@@ -41,12 +41,6 @@ public machine install(
     }
 }
 
-machine unsigned(
-    value: |values|::ScalarVal
-) -> bool {
-    value.tag == |values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64 && value.hi == 0
-}
-
 // The option has its own owned home. It cannot be a loan, a subobject of
 // another value or the active case of the Build receiver.
 public machine arguments(
@@ -60,7 +54,7 @@ public machine arguments(
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.result_place != 0 || call.result_type != 0 -> invalid,
         call.site.boundary_id != row.select.boundary_id || call.site.machine_id != row.select.machine_id || call.site.operation_id != row.select.operation_id ->
             invalid,
-        call.receiver_root == 0 || call.receiver_root > vm.next_root_id || call.scalar_count == 0 || !unsigned(value) -> invalid,
+        call.receiver_root == 0 || call.receiver_root > vm.next_root_id || call.scalar_count == 0 || !|binding|::unsigned(value) -> invalid,
         row.option.storage == 0 ->
             match !row.targeted && !row.option.target && call.scalar_count == 1 && call.structural_count == 0 {
                 true -> |tickets|::Arguments::Unsigned { ticket: value.lo },
@@ -86,7 +80,7 @@ public machine arguments(
                                 |options|::Choice::Mode { code } ->
                                     match {
                                         !row.targeted -> |tickets|::Arguments::Mode { ticket: value.lo, mode: code },
-                                        !unsigned(vm.tmp_scalars[1]) -> invalid,
+                                        !|binding|::unsigned(vm.tmp_scalars[1]) -> invalid,
                                         _ -> |tickets|::Arguments::TargetedMode { ticket: value.lo, code: vm.tmp_scalars[1].lo, mode: code }
                                     },
                                 |options|::Choice::Invalid -> invalid
