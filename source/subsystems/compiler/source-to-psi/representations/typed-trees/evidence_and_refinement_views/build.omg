@@ -1,8 +1,0 @@
-use evidence_and_refinement_views_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "typed_trees_evidence_and_refinement_views" };
-    _ = builder.tests.group::<|tests|::EvidenceAndRefinementViewsTests::run>();
-}

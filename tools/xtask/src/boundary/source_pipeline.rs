@@ -569,6 +569,27 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees",
+        &[
+            "declarations",
+            "lookup_and_source_queries",
+            "source_inputs",
+            "symbol-table",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/representations/typed-trees",
+        &[
+            "boundary_and_numeric_declarations",
+            "native_locators_and_expression_spans",
+            "primitive_operators_and_visibility",
+            "region_scopes_and_projection",
+            "selection_and_scoped_occurrences",
+            "static_operand_binding",
+            "type_system_indices",
+        ],
+    ),
+    (
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
         &[
             "assembly",
