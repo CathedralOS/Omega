@@ -1181,12 +1181,15 @@ public machine resolve_imported_with_entry(
 public data ImportBindResult [copy] {
     case Complete(count: u64);
     case Unmatched(import_ordinal: u64);
+    case Ambiguous(import_ordinal: u64);
     case Capacity;
 }
 
 // Automatically matches each `use` import in `roots` against `additional` parsed
-// sibling/bundled files by comparing the import's alias stem against each file's
-// logical path (`<alias>.omg` or `/<alias>.omg`), populating `imports` fail-closed.
+// sibling/bundled files using the parsed `UseItem` root and path components
+// (supporting relative `.omg` / `mod.omg`, explicit `as <alias>`, `{omega}/...`
+// toolchain files, and `{pkg}/...` package roots), failing closed on unmatched
+// or ambiguous imports.
 public machine bind_parsed_imports(
     entry: @[u8],
     entry_source_id: u64,
@@ -1195,42 +1198,151 @@ public machine bind_parsed_imports(
     additional: @[|batch|::ParsedSource],
     imports: @mutable [|selected|::SourceImportBinding]
 ) -> ImportBindResult {
-    transition roots.import_count > imports.length || roots.import_count > roots.imports.length {
+    bind_page_imports(entry, entry_source_id, roots, bytes, additional, imports, 0, 0)
+}
+
+// Automatically matches all `use` imports across `entry` and every transitive
+// `additional` parsed page, populating `imports` fail-closed.
+public machine bind_all_parsed_imports(
+    entry: @[u8],
+    entry_source_id: u64,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    imports: @mutable [|selected|::SourceImportBinding]
+) -> ImportBindResult {
+    let first: ImportBindResult = bind_page_imports(entry, entry_source_id, roots, bytes, additional, imports, 0, 0);
+    transition first {
+        ImportBindResult::Complete { count } -> {
+            transition count <= imports.length {
+                true -> bind_additional_pages(bytes, additional, imports, 0, count),
+                false -> ImportBindResult::Capacity
+            }
+        },
+        _ -> first
+    }
+
+    machine bind_additional_pages(
+        bytes: @[u8],
+        additional: @[|batch|::ParsedSource],
+        imports: @mutable [|selected|::SourceImportBinding],
+        page_index: u64,
+        written: u64
+    ) -> ImportBindResult
+        requires page_index <= additional.length && written <= imports.length
+        terminates by additional.length - page_index
+    {
+        transition page_index == additional.length {
+            true -> ImportBindResult::Complete { count: written },
+            false -> {
+                let start: u64 = additional[page_index].file.source.start;
+                let len: u64 = additional[page_index].file.source.len;
+                let end: u64 = start +| len;
+                transition start <= end && end <= bytes.length && len == end - start {
+                    false -> ImportBindResult::Unmatched { import_ordinal: 0 },
+                    true -> {
+                        let next: ImportBindResult = bind_page_imports(
+                            @bytes[start..end],
+                            additional[page_index].file.source_id.index,
+                            @additional[page_index].parsed.roots,
+                            bytes,
+                            additional,
+                            imports,
+                            0,
+                            written
+                        );
+                        transition next {
+                            ImportBindResult::Complete { count } -> {
+                                transition count <= imports.length {
+                                    true -> bind_additional_pages(bytes, additional, imports, page_index + 1, count),
+                                    false -> ImportBindResult::Capacity
+                                }
+                            },
+                            _ -> next
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data TargetScan [copy] {
+    matched: u64;
+    matches: u64;
+}
+
+machine bind_page_imports(
+    source: @[u8],
+    importer_source_id: u64,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    imports: @mutable [|selected|::SourceImportBinding],
+    ordinal: u64,
+    written: u64
+) -> ImportBindResult
+    requires written <= imports.length
+{
+    transition roots.import_count > roots.imports.length || ordinal > roots.import_count || roots.import_count - ordinal > imports.length - written {
         true -> ImportBindResult::Capacity,
-        false -> bind_loop(entry, entry_source_id, roots, bytes, additional, imports, 0)
+        false -> bind_loop(source, importer_source_id, roots, bytes, additional, imports, ordinal, written)
     }
 
     machine bind_loop(
-        entry: @[u8],
-        entry_source_id: u64,
+        source: @[u8],
+        importer_source_id: u64,
         roots: @|parser|::ParsedRootItems,
         bytes: @[u8],
         additional: @[|batch|::ParsedSource],
         imports: @mutable [|selected|::SourceImportBinding],
-        ordinal: u64
+        ordinal: u64,
+        written: u64
     ) -> ImportBindResult
-        requires ordinal <= roots.import_count && roots.import_count <= imports.length && roots.import_count <= roots.imports.length
+        requires ordinal <= roots.import_count && roots.import_count <= roots.imports.length && written <= imports.length
         terminates by roots.import_count - ordinal
     {
         transition ordinal == roots.import_count {
-            true -> ImportBindResult::Complete { count: roots.import_count },
+            true -> ImportBindResult::Complete { count: written },
             false -> {
-                let alias_ident: |syntax_ids|::Identifier = roots.imports[ordinal].alias;
-                let a_start: u64 = alias_ident.source_span.span.start;
-                let a_end: u64 = alias_ident.source_span.span.end;
-                transition a_start < a_end && a_end <= entry.length {
+                let first: u64 = roots.imports[ordinal].components.start.arena_index as u64;
+                let comp_count: u64 = roots.imports[ordinal].components.count as u64;
+                let used: u64 = roots.used as u64;
+                transition first > 0 && comp_count > 0 && used <= roots.members.length {
                     false -> ImportBindResult::Unmatched { import_ordinal: ordinal },
                     true -> {
-                        let matched: u64 = find_target(@entry[a_start..a_end], bytes, additional, 0);
-                        transition matched < additional.length {
+                        let start_idx: u64 = first - 1;
+                        let end_idx: u64 = start_idx +| comp_count;
+                        transition start_idx < end_idx && end_idx <= used && end_idx <= roots.members.length && comp_count == end_idx - start_idx {
                             false -> ImportBindResult::Unmatched { import_ordinal: ordinal },
                             true -> {
-                                imports[ordinal] = |selected|::SourceImportBinding {
-                                    importer_source_id: entry_source_id,
-                                    import_ordinal: ordinal,
-                                    declaration_source_id: additional[matched].file.source_id.index
-                                };
-                                bind_loop(entry, entry_source_id, roots, bytes, additional, imports, ordinal + 1)
+                                let comps: @[|syntax_ids|::Identifier] = @roots.members[start_idx..end_idx];
+                                let root_ident: |syntax_ids|::Identifier = roots.imports[ordinal].root;
+                                let scan: TargetScan = find_unique_target(
+                                    source,
+                                    importer_source_id,
+                                    root_ident,
+                                    comps,
+                                    bytes,
+                                    additional,
+                                    0,
+                                    additional.length,
+                                    0
+                                );
+                                transition {
+                                    scan.matches == 0 -> ImportBindResult::Unmatched { import_ordinal: ordinal },
+                                    scan.matches > 1 -> ImportBindResult::Ambiguous { import_ordinal: ordinal },
+                                    scan.matched >= additional.length -> ImportBindResult::Unmatched { import_ordinal: ordinal },
+                                    written >= imports.length -> ImportBindResult::Capacity,
+                                    _ -> {
+                                        imports[written] = |selected|::SourceImportBinding {
+                                            importer_source_id: importer_source_id,
+                                            import_ordinal: ordinal,
+                                            declaration_source_id: additional[scan.matched].file.source_id.index
+                                        };
+                                        bind_loop(source, importer_source_id, roots, bytes, additional, imports, ordinal + 1, written + 1)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1239,67 +1351,208 @@ public machine bind_parsed_imports(
         }
     }
 
-    machine find_target(
-        alias: @[u8],
+    machine find_unique_target(
+        source: @[u8],
+        importer_source_id: u64,
+        root_ident: |syntax_ids|::Identifier,
+        comps: @[|syntax_ids|::Identifier],
         bytes: @[u8],
         additional: @[|batch|::ParsedSource],
-        idx: u64
-    ) -> u64
+        idx: u64,
+        found_idx: u64,
+        found_count: u64
+    ) -> TargetScan
         requires idx <= additional.length
         terminates by additional.length - idx
     {
         transition idx == additional.length {
-            true -> additional.length,
+            true -> TargetScan { matched: found_idx, matches: found_count },
             false -> {
-                let p_start: u64 = additional[idx].file.path.start;
-                let p_len: u64 = additional[idx].file.path.len;
-                let p_end: u64 = p_start +| p_len;
-                let ok: bool = match p_start <= p_end && p_end <= bytes.length && p_len == p_end - p_start {
-                    true -> path_matches_alias(@bytes[p_start..p_end], alias),
-                    false -> false
+                let candidate_id: u64 = additional[idx].file.source_id.index;
+                let ok: bool = match candidate_id == importer_source_id {
+                    true -> false,
+                    false -> file_matches_import(source, root_ident, comps, bytes, additional[idx].file)
                 };
-                transition ok {
-                    true -> idx,
-                    false -> find_target(alias, bytes, additional, idx + 1)
+                match ok {
+                    true -> find_unique_target(source, importer_source_id, root_ident, comps, bytes, additional, idx + 1, idx, found_count +| 1),
+                    false -> find_unique_target(source, importer_source_id, root_ident, comps, bytes, additional, idx + 1, found_idx, found_count)
                 }
             }
         }
     }
 
-    machine path_matches_alias(
-        path: @[u8],
-        alias: @[u8]
+    machine file_matches_import(
+        source: @[u8],
+        root_ident: |syntax_ids|::Identifier,
+        comps: @[|syntax_ids|::Identifier],
+        bytes: @[u8],
+        file: |custody|::SourceFile
     ) -> bool {
-        // Match `<alias>.omg` or `.../<alias>.omg` (exact stem match before `.omg`).
-        transition path.length < 4 || alias.length == 0 || path.length - 4 < alias.length {
+        let p_start: u64 = file.path.start;
+        let p_len: u64 = file.path.len;
+        let p_end: u64 = p_start +| p_len;
+        let r_start: u64 = file.package_root.start;
+        let r_len: u64 = file.package_root.len;
+        let r_end: u64 = r_start +| r_len;
+        transition p_start <= p_end && p_end <= bytes.length && p_len == p_end - p_start && r_start <= r_end && r_end <= bytes.length && r_len == r_end - r_start {
+            false -> false,
+            true -> {
+                let file_path: @[u8] = @bytes[p_start..p_end];
+                let pkg_root: @[u8] = @bytes[r_start..r_end];
+                let has_root: bool = root_ident.kind != |syntax_ids|::IDENT_KIND_MISSING;
+                transition has_root {
+                    false -> path_ends_with_components(file_path, source, comps, false, ""),
+                    true -> {
+                        let rs: u64 = root_ident.source_span.span.start;
+                        let re: u64 = root_ident.source_span.span.end;
+                        transition rs < re && re <= source.length {
+                            false -> false,
+                            true -> {
+                                let root_bytes: @[u8] = @source[rs..re];
+                                transition bytes_equal(root_bytes, "omega", 0) {
+                                    true -> {
+                                        transition {
+                                            !|custody|::source_origin_is_toolchain(file.origin) -> false,
+                                            path_ends_with_components(file_path, source, comps, false, "") -> true,
+                                            comps.length >= 2 && ident_equals(source, comps[0], "language") ->
+                                                path_ends_with_components(file_path, source, @comps[1..], false, ""),
+                                            _ -> false
+                                        }
+                                    },
+                                    false -> {
+                                        transition {
+                                            path_ends_with_components(file_path, source, comps, true, root_bytes) -> true,
+                                            pkg_root.length > 0 && segment_ends_at(pkg_root, pkg_root.length, root_bytes) ->
+                                                path_ends_with_components(file_path, source, comps, false, ""),
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine path_ends_with_components(
+        path: @[u8],
+        source: @[u8],
+        comps: @[|syntax_ids|::Identifier],
+        require_root: bool,
+        root_bytes: @[u8]
+    ) -> bool {
+        transition path.length < 4 || comps.length == 0 {
             true -> false,
             false -> {
-                let ext_start: u64 = path.length - 4;
-                let stem_start: u64 = ext_start - alias.length;
-                let boundary_ok: bool = stem_start == 0 || path[stem_start - 1] == 47u8 || path[stem_start - 1] == 92u8;
                 let ext_ok: bool = path[path.length - 4] == 46u8 && path[path.length - 3] == 111u8 && path[path.length - 2] == 109u8 && path[path.length - 1] == 103u8;
-                boundary_ok && ext_ok && stem_matches(path, stem_start, alias, 0)
+                let base_end: u64 = path.length - 4;
+                transition ext_ok {
+                    false -> false,
+                    true -> {
+                        transition {
+                            match_components_backward(path, base_end, source, comps, comps.length, require_root, root_bytes) -> true,
+                            base_end >= 4 && (path[base_end - 4] == 47u8 || path[base_end - 4] == 92u8) && path[base_end - 3] == 109u8 && path[base_end - 2] == 111u8 && path[base_end - 1] == 100u8 ->
+                                match_components_backward(path, base_end - 4, source, comps, comps.length, require_root, root_bytes),
+                            _ -> false
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine stem_matches(
+    machine match_components_backward(
         path: @[u8],
-        stem_start: u64,
-        alias: @[u8],
-        i: u64
+        cursor: u64,
+        source: @[u8],
+        comps: @[|syntax_ids|::Identifier],
+        remaining: u64,
+        require_root: bool,
+        root_bytes: @[u8]
     ) -> bool
-        requires stem_start <= path.length && alias.length <= path.length - stem_start && i <= alias.length
-        terminates by alias.length - i
+        requires cursor <= path.length && remaining <= comps.length
+        terminates by remaining
     {
-        transition i == alias.length {
+        transition remaining == 0 {
             true -> true,
             false -> {
-                transition path[stem_start + i] != alias[i] {
-                    true -> false,
-                    false -> stem_matches(path, stem_start, alias, i + 1)
+                let comp: |syntax_ids|::Identifier = comps[remaining - 1];
+                let cs: u64 = comp.source_span.span.start;
+                let ce: u64 = comp.source_span.span.end;
+                transition cs < ce && ce <= source.length {
+                    false -> false,
+                    true -> {
+                        let clen: u64 = ce - cs;
+                        transition cursor < clen {
+                            true -> false,
+                            false -> {
+                                let seg_start: u64 = cursor - clen;
+                                transition {
+                                    !bytes_equal(@path[seg_start..cursor], @source[cs..ce], 0) -> false,
+                                    remaining == 1 && !require_root -> seg_start == 0 || path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8,
+                                    remaining == 1 && require_root ->
+                                        seg_start > 0 && (path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8) && segment_ends_at(
+                                            path,
+                                            seg_start - 1,
+                                            root_bytes
+                                        ),
+                                    seg_start > 0 && (path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8) ->
+                                        match_components_backward(path, seg_start - 1, source, comps, remaining - 1, require_root, root_bytes),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    machine segment_ends_at(
+        path: @[u8],
+        end: u64,
+        expected: @[u8]
+    ) -> bool
+        requires end <= path.length
+    {
+        transition expected.length == 0 || end < expected.length {
+            true -> false,
+            false -> {
+                let start: u64 = end - expected.length;
+                let boundary: bool = start == 0 || path[start - 1] == 47u8 || path[start - 1] == 92u8;
+                boundary && bytes_equal(@path[start..end], expected, 0)
+            }
+        }
+    }
+
+    machine ident_equals(
+        source: @[u8],
+        ident: |syntax_ids|::Identifier,
+        expected: @[u8]
+    ) -> bool {
+        let s: u64 = ident.source_span.span.start;
+        let e: u64 = ident.source_span.span.end;
+        transition s < e && e <= source.length {
+            false -> false,
+            true -> bytes_equal(@source[s..e], expected, 0)
+        }
+    }
+
+    machine bytes_equal(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= left.length
+        terminates by left.length - index
+    {
+        transition {
+            left.length != right.length -> false,
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> bytes_equal(left, right, index + 1)
         }
     }
 }

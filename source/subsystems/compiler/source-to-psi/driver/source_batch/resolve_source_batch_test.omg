@@ -791,3 +791,151 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
         }
     };
 }
+
+public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modules()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    // Paths packed in `bytes`:
+    //   [0..10]   "helper.omg" (10)
+    //   [10..42]  "core/numeric/numeric_policy.omg" (31 -> [10..41])
+    //   [41..65]  "core/numeric/integer.omg" (24 -> [41..65])
+    //   [65..87]  "system/console/mod.omg" (22 -> [65..87])
+    //   [87..104] "other/console.omg" (17 -> [87..104])
+    //   [104..116] "a/helper.omg" (12 -> [104..116])
+    //   [116..128] "b/helper.omg" (12 -> [116..128])
+    let p_helper: @[u8] = "helper.omg";
+    let p_policy: @[u8] = "core/numeric/numeric_policy.omg";
+    let p_integer: @[u8] = "core/numeric/integer.omg";
+    let p_console: @[u8] = "system/console/mod.omg";
+    let p_other_console: @[u8] = "other/console.omg";
+    let p_a_helper: @[u8] = "a/helper.omg";
+    let p_b_helper: @[u8] = "b/helper.omg";
+
+    let entry_src: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
+    let helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
+    let policy_src: @[u8] = "use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();";
+    let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool { true }";
+    let console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
+
+    let bytes: @[u8] = "helper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omgother/console.omga/helper.omgb/helper.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool { true }public machine tag() -> u64 { 2u64 }";
+
+    let o_policy: u64 = p_helper.length;
+    let o_integer: u64 = o_policy + p_policy.length;
+    let o_console: u64 = o_integer + p_integer.length;
+    let o_other_console: u64 = o_console + p_console.length;
+    let o_a_helper: u64 = o_other_console + p_other_console.length;
+    let o_b_helper: u64 = o_a_helper + p_a_helper.length;
+    let s_entry: u64 = o_b_helper + p_b_helper.length;
+    let s_helper: u64 = s_entry + entry_src.length;
+    let s_policy: u64 = s_helper + helper_src.length;
+    let s_integer: u64 = s_policy + policy_src.length;
+    let s_console: u64 = s_integer + integer_src.length;
+
+    let files: [|custody|::SourceFile; 5] = [
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(0),
+            source: |custody|::TextSpan { start: s_entry, len: entry_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            path: |custody|::TextSpan { start: 0, len: p_helper.length },
+            source: |custody|::TextSpan { start: s_helper, len: helper_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(2),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: o_policy, len: p_policy.length },
+            source: |custody|::TextSpan { start: s_policy, len: policy_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(3),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: o_integer, len: p_integer.length },
+            source: |custody|::TextSpan { start: s_integer, len: integer_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(4),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: o_console, len: p_console.length },
+            source: |custody|::TextSpan { start: s_console, len: console_src.length },
+            ..
+        }
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 5];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 11u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+
+    // Positive: binds explicit `as h`, `{omega}/language/core/numeric/numeric_policy.omg`,
+    // `{system}/console.omg` (via `system/console/mod.omg`), and transitive `numeric/integer.omg`.
+    mutable imports: [|sources|::SourceImportBinding; 6];
+    match |resolve_batch|::bind_all_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+        |resolve_batch|::ImportBindResult::Complete { count } -> {
+            check(count == 4);
+            check(imports[0].importer_source_id == 0 && imports[0].import_ordinal == 0 && imports[0].declaration_source_id == 1);
+            check(imports[1].importer_source_id == 0 && imports[1].import_ordinal == 1 && imports[1].declaration_source_id == 2);
+            check(imports[2].importer_source_id == 0 && imports[2].import_ordinal == 2 && imports[2].declaration_source_id == 4);
+            check(imports[3].importer_source_id == 2 && imports[3].import_ordinal == 0 && imports[3].declaration_source_id == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let roots_sel: |sources|::SourceRoots = |sources|::SourceRoots { .. };
+    mutable entry_binding: |resolve_batch|::ResolvedPage;
+    mutable bindings: [|resolve_batch|::ResolvedPage; 4];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry_src,
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        roots_sel,
+        @imports[..4],
+        @mutable entry_binding,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+
+    // Negative twin 1: `{omega}/...` refuses user-origin spoofing.
+    pages[2].file.origin = |custody|::SOURCE_ORIGIN_USER;
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+        |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> {
+            check(import_ordinal == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    pages[2].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+
+    // Negative twin 2: `{system}/console.omg` refuses `other/console.omg` (wrong root).
+    pages[4].file.path = |custody|::TextSpan { start: o_other_console, len: p_other_console.length };
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
+        |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> {
+            check(import_ordinal == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    pages[4].file.path = |custody|::TextSpan { start: o_console, len: p_console.length };
+
+    // Negative twin 3: ambiguous relative `use helper.omg as h;` refuses when both `a/helper.omg` and `b/helper.omg` exist.
+    pages[1].file.path = |custody|::TextSpan { start: o_a_helper, len: p_a_helper.length };
+    pages[2].file.path = |custody|::TextSpan { start: o_b_helper, len: p_b_helper.length };
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..3], @mutable imports[..]) {
+        |resolve_batch|::ImportBindResult::Ambiguous { import_ordinal } -> {
+            check(import_ordinal == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
