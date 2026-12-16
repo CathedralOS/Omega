@@ -1,5 +1,6 @@
 use production/stored_views.omg as views;
 use production/constructors.omg;
+use production/structural_joins.omg as joins;
 use cleanup.omg;
 use production/boundary_calls.omg;
 use production/call_arguments.omg;
@@ -123,6 +124,8 @@ data MachineBlockState [copy] {
     machine_id: u64;
     next_obligation_id: u64;
     first_op: u64;
+    first_block: u64;
+    has_structural_join: bool;
     error_code: u8;
     next_op_id: u64;
     next_value_id: u64;
@@ -838,7 +841,8 @@ machine mark_value_uses(
                 },
                 false -> {}
             };
-            match index < (program.block_count as u64) && index < program.blocks.length && program.blocks[index].terminator_kind == |lowered_ir|::TERM_RETURN {
+            match index < (program.block_count as u64) && index < program.blocks.length && (program.blocks[index].terminator_kind == |lowered_ir|::TERM_RETURN
+                    || program.blocks[index].terminator_kind == |lowered_ir|::TERM_JUMP) {
                 true -> mark(needed, program.blocks[index].term_val_a),
                 false -> {}
             };
@@ -2006,6 +2010,8 @@ machine publish_selected(
                                                             error_code: CANONICAL_PUB_OK,
                                                             next_op_id: 1u64,
                                                             first_op: workspace.input.op_count,
+                                                            first_block: first_output_block,
+                                                            has_structural_join: false,
                                                             next_value_id: scalars +| 1u64,
                                                             next_edge_id: 1u64,
                                                             crash_mask: 0u8,
@@ -2027,6 +2033,7 @@ machine publish_selected(
                                                         );
                                                         transition {
                                                             final_state.error_code != CANONICAL_PUB_OK -> final_state.error_code,
+
                                                             first_extension > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS ->
                                                                 CANONICAL_PUB_CAPACITY,
                                                             first_order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER || order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER - first_order || first_storage > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS || places > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS - first_storage ->
@@ -2242,7 +2249,19 @@ machine publish_selected(
         terminates by block_count - block_offset
     {
         transition block_offset < block_count {
-            false -> state,
+            false -> {
+                transition state.has_structural_join && !|joins|::finish(
+                        program,
+                        block_start,
+                        block_count,
+                        state.first_block,
+                        @workspace.value_places[..],
+                        @mutable workspace.input
+                    ) {
+                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                    false -> state
+                }
+            },
             true -> {
                 let output_block_slot: u64 = workspace.input.blocks.count;
                 transition output_block_slot >= |scalar_body|::MAX_BLOCKS {
@@ -2344,7 +2363,15 @@ machine publish_selected(
                                         transition target_block == 0u64 {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_CFG),
                                             false -> {
-                                                let has_jump_arg: bool = lowered_block.term_val_a != |lowered_ir|::VALUE_NONE;
+                                                let supplied: bool = lowered_block.term_val_a != |lowered_ir|::VALUE_NONE;
+                                                let structural: bool = supplied && |joins|::argument(
+                                                    program,
+                                                    lowered_block,
+                                                    @workspace.value_places[..],
+                                                    @workspace.storage_types,
+                                                    @mutable workspace.input
+                                                );
+                                                let has_jump_arg: bool = supplied && !structural;
                                                 let jump_value: u64 = match has_jump_arg {
                                                     true -> lookup_remapped_value(@workspace.val_remap, lowered_block.term_val_a),
                                                     false -> 0u64
@@ -2666,6 +2693,27 @@ machine publish_selected(
                                     next_state,
                                     workspace
                                 )
+                            }
+                        }
+                    },
+                    opcode == |lowered_ir|::OP_BLOCK_PARAM && offset == 0 && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA -> {
+                        let block: u64 = (workspace.input.blocks.count -| state.first_block) +| 1;
+                        let place: |projection|::Place = |joins|::parameter(
+                            resolved,
+                            typed,
+                            program,
+                            instruction.type_id,
+                            block,
+                            @mutable workspace.storage_types,
+                            @mutable workspace.input
+                        );
+                        transition place.id == 0 {
+                            true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                            false -> {
+                                workspace.value_places[inst_slot] = place;
+                                mutable next: MachineBlockState = state;
+                                next.has_structural_join = true;
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
                             }
                         }
                     },

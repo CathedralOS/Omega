@@ -3172,6 +3172,31 @@ public machine push_parameter_place(
     }
 }
 
+// The lowered match join carries one structural value at position zero.
+// The block id is local to the machine, while the place id is module-wide.
+public machine push_block_place(
+    input: @mutable CanonicalPublishInput,
+    block_id: u64
+) -> u64 {
+    let place: u64 = input.structural_place_count;
+    transition {
+        block_id == 0 || block_id > |scalar|::MAX_BLOCKS || place >= input.structural_places.length -> 0,
+        _ -> {
+            input.structural_places[place] = PublishedStructuralPlace {
+                place_id: place + 1,
+                kind: |places|::StructuralPlaceWire {
+                    tag: |places|::PLACE_BLOCK_PARAMETER,
+                    id_a: block_id,
+                    ordinal_or_pos: 0,
+                    ..
+                }
+            };
+            input.structural_place_count = place + 1;
+            place + 1
+        }
+    }
+}
+
 // The result named by the contract is distinct from the source place
 // on each return edge and from the fresh place created in each caller.
 public machine push_result_place(

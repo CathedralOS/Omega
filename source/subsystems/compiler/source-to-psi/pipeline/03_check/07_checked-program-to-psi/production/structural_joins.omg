@@ -1,0 +1,201 @@
+// A match can carry one result from each arm. Copyable nominal values use
+// a structural edge argument and a block place, never a scalar value id.
+use production/field_projection.omg as projection;
+use production/storage_types.omg as storage;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+
+public machine parameter(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    ty: u32,
+    block_id: u64,
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> |projection|::Place {
+    let invalid: |projection|::Place = |projection|::Place { .. };
+    transition |storage|::declare(resolved, typed, program, ty, false, map, input) {
+        |storage|::Declaration::Ready { id } -> {
+            transition {
+                id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
+                input.structural_types[id - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
+                _ -> |projection|::Place {
+                        id: |codec|::push_block_place(input, block_id),
+                        storage: id,
+                        access: |tags|::ACCESS_OWNED,
+                        ..
+                    }
+            }
+        },
+        _ -> invalid
+    }
+}
+
+// Check every incoming edge, including missing arguments and branches
+// that would otherwise enter the join without establishing its place.
+machine arrivals(
+    program: @|ir|::LoweredProgram,
+    first: u64,
+    end: u64,
+    target: u64,
+    ty: u32,
+    found: bool
+) -> bool
+    terminates by end
+{
+    transition {
+        end <= first -> found,
+        end > program.blocks.length -> false,
+        _ -> {
+            let row: |ir|::LoweredBlock = program.blocks[end - 1];
+            let yes: bool = row.term_target_true as u64 == target;
+            let source: u64 = row.term_val_a as u64;
+            transition {
+                row.terminator_kind == |ir|::TERM_BRANCH && (yes || row.term_target_false as u64 == target) -> false,
+                row.terminator_kind != |ir|::TERM_JUMP || !yes -> arrivals(program, first, end - 1, target, ty, found),
+                source == 0 || source > program.insts.length || source > program.inst_count as u64 || program.insts[source - 1].type_id != ty -> false,
+                _ -> arrivals(program, first, end - 1, target, ty, true)
+            }
+        }
+    }
+}
+
+public machine argument(
+    program: @|ir|::LoweredProgram,
+    row: |ir|::LoweredBlock,
+    places: @[|projection|::Place],
+    map: @|storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let target: u64 = row.term_target_true as u64;
+    let source: u64 = row.term_val_a as u64;
+    let arg: u64 = input.struct_arg_count;
+    let ext: u64 = input.block_ext_count;
+    transition {
+        source == 0 || source > program.insts.length || source > places.length || target == 0 || target > program.blocks.length -> false,
+        arg >= input.struct_args.length || ext >= input.block_exts.length || input.blocks.count >= input.blocks.rows.length -> false,
+        _ -> {
+            let value: |projection|::Place = places[source - 1];
+            let dest: |ir|::LoweredBlock = program.blocks[target -1];
+            let at: u64 = dest.inst_start as u64;
+            let key: u64 = (program.insts[source - 1].type_id as u64) -| 1;
+            transition {
+                dest.inst_count == 0 || at >= program.insts.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM -> false,
+                program.insts[at].type_id != program.insts[source - 1].type_id -> false,
+                key >= map.ids.length || map.ids[key] != value.storage -> false,
+                |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED || value.storage == 0 -> false,
+                _ -> {
+                    input.struct_args[arg] = |codec|::PublishedStructArg { place_id: value.id, access: value.access, .. };
+                    input.struct_arg_count = arg + 1;
+                    input.block_exts[ext] = |codec|::PublishedBlockExt {
+                        block_slot: input.blocks.count as u32,
+                        has_cleanup_override: true,
+                        first_struct_arg: arg as u32,
+                        struct_arg_count: 1,
+                        ..
+                    };
+                    input.block_ext_count = ext + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Append block parameters after all machine-parameter cleanup has been
+// computed. Preserve an existing return, edge argument or cleanup row.
+public machine finish(
+    program: @|ir|::LoweredProgram,
+    first: u64,
+    count: u64,
+    output: u64,
+    places: @[|projection|::Place],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    transition {
+        first > program.blocks.length || count > program.blocks.length - first -> false,
+        output > input.blocks.rows.length || count > input.blocks.rows.length - output -> false,
+        _ -> visit(program, first, count, output, places, input, 0)
+    }
+
+    machine visit(
+        program: @|ir|::LoweredProgram,
+        first: u64,
+        count: u64,
+        output: u64,
+        places: @[|projection|::Place],
+        input: @mutable |codec|::CanonicalPublishInput,
+        offset: u64
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        let current: u64 = first +| offset;
+        transition {
+            offset >= count -> true,
+            current >= program.blocks.length -> false,
+            _ -> {
+                let row: |ir|::LoweredBlock = program.blocks[current];
+                let at: u64 = row.inst_start as u64;
+                transition {
+                    row.inst_count == 0 || at >= program.insts.length || at >= places.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
+                        visit(program, first, count, output, places, input, offset + 1),
+                    !arrivals(program, first, first +| count, current +| 1, program.insts[at].type_id, false) -> false,
+                    !attach(input, output +| offset, places[at]) -> false,
+                    _ -> visit(program, first, count, output, places, input, offset + 1)
+                }
+            }
+        }
+    }
+}
+
+machine attach(
+    input: @mutable |codec|::CanonicalPublishInput,
+    block_id: u64,
+    place: |projection|::Place
+) -> bool {
+    let at: u64 = input.structural_param_count;
+    let count: u64 = input.block_ext_count;
+    let ext: u64 = find(input, block_id, count);
+    transition {
+        at >= input.structural_params.length || ext >= input.block_exts.length || block_id >= input.blocks.rows.length -> false,
+        _ -> {
+            match ext == count {
+                true -> {
+                    input.block_exts[ext] = |codec|::PublishedBlockExt { block_slot: block_id as u32, .. };
+                    input.block_ext_count = ext + 1;
+                },
+                false -> {}
+            };
+            input.structural_params[at] = |codec|::PublishedStructuralParam {
+                place_id: place.id,
+                structural_type: place.storage,
+                access: place.access,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                ..
+            };
+            input.structural_param_count = at + 1;
+            input.block_exts[ext].first_struct_param = at as u32;
+            input.block_exts[ext].struct_param_count = 1;
+            true
+        }
+    }
+
+    machine find(
+        input: @|codec|::CanonicalPublishInput,
+        block_id: u64,
+        limit: u64
+    ) -> u64
+        terminates by limit
+    {
+        transition {
+            limit == 0 || limit > input.block_exts.length -> input.block_ext_count,
+            input.block_exts[limit - 1].block_slot as u64 == block_id -> limit - 1,
+            _ -> find(input, block_id, limit - 1)
+        }
+    }
+}
