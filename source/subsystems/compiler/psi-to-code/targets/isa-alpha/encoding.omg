@@ -90,6 +90,48 @@ machine jump(
     }
 }
 
+machine test_bit_branch(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|bound|::BoundFramedMachineProgram,
+    func: @|bound|::BoundFunctionEntry,
+    term: @|bound|::BoundTerminatorEntry
+) -> bool {
+    let raw_cond: u64 = term.branch_condition_kind;
+    let taken_idx: u64 = block_index(program, term.taken_target_block, func.blocks_start, func.blocks_len);
+    let fall_idx: u64 = block_index(program, term.fallthrough_target_block, func.blocks_start, func.blocks_len);
+    transition {
+        raw_cond >= 128u64 || taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
+        !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
+        _ -> {
+            let bit_idx: u64 = raw_cond & 63u64;
+            let is_tbnz: bool = (raw_cond & 64u64) != 0u64;
+            match bit_idx < 63u64 {
+                true -> {
+                    let scale: u64 = 1u64 <<% (63u64 - bit_idx);
+                    |tape|::immediate(t, out, 3, scale);
+                    |tape|::pair(t, out, |tape|::MUL, 5, 3);
+                },
+                false -> {}
+            };
+            let addr_one: u64 = match is_tbnz {
+                true -> t.labels[taken_idx],
+                false -> t.labels[fall_idx]
+            };
+            let addr_zero: u64 = match is_tbnz {
+                true -> t.labels[fall_idx],
+                false -> t.labels[taken_idx]
+            };
+            |tape|::immediate(t, out, 3, 0u64);
+            |tape|::pair(t, out, |tape|::JLT, 5, 3);
+            |tape|::word(t, out, addr_one);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, addr_zero);
+            true
+        }
+    }
+}
+
 machine finish(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -124,6 +166,7 @@ machine finish(
                 term.fallthrough_target_block,
                 true
             ) && jump(t, out, program, func, term.taken_target_block, false),
+        |selected|::SEL_TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, term),
         _ -> false
     }
 }
