@@ -2714,3 +2714,170 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
         }
     }
 }
+
+public machine test_boundary_inferred_generics_const_float_struct_and_nominal_data_cast_twins()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let btrait_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bytes");
+    let last_name: u32 = |rside|::intern_name(@mutable resolved.names, "last");
+    let token_name: u32 = |rside|::intern_name(@mutable resolved.names, "Token");
+    let issued_name: u32 = |rside|::intern_name(@mutable resolved.names, "Issued");
+    let c_flt_name: u32 = |rside|::intern_name(@mutable resolved.names, "INPUT");
+    let c_rec_name: u32 = |rside|::intern_name(@mutable resolved.names, "SEVEN");
+    let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "runtime_val");
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+
+    let btrait_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, btrait_name, true, 0u32, 0u64, 5u64);
+    let last_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, btrait_sym, last_name, true, 0u32, 6u64, 10u64);
+    let token_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, token_name, true, 0u32, 11u64, 16u64);
+    let issued_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, issued_name, true, 0u32, 17u64, 23u64);
+    let c_flt_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, c_flt_name, true, 0u32, 24u64, 29u64);
+    let c_rec_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, c_rec_name, true, 1u32, 30u64, 35u64);
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 2u32, 36u64, 40u64);
+    let local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, local_name, false, 0u32, 41u64, 52u64);
+
+    match btrait_sym > 0u32 && (btrait_sym as u64) <= resolved.symbol_is_boundary_trait.length && last_sym > 0u32 && (last_sym as u64) <= resolved.type_parameters.length {
+        false -> require_ok(false),
+        true -> {
+            resolved.symbol_is_boundary_trait[(btrait_sym - 1u32) as u64] = true;
+            // Notice `prepare_machine_spec` is NOT called on `last_sym`, matching `prepare_source_batch.omg`!
+            resolved.type_parameters[(last_sym - 1u32) as u64] = make_span(0u64, 2u64);
+        }
+    };
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let nullary_u8_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U8);
+    let token_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, token_sym, 0u32, 0u32);
+    let inferred_two: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, last_sym, 0u32, 2u32);
+    match last_sym > 0u32 && (last_sym as u64) <= typed.boundary_owner.length && (last_sym as u64) <= typed.sym_types.length && issued_sym > 0u32
+            && (issued_sym as u64) <= typed.domain_predicates.length {
+        false -> require_ok(false),
+        true -> {
+            typed.boundary_owner[(last_sym - 1u32) as u64] = btrait_sym;
+            typed.sym_types[(last_sym - 1u32) as u64] = nullary_u8_sig;
+            typed.domain_predicates[(issued_sym - 1u32) as u64] = |tside|::DomainPredicate { .. };
+        }
+    };
+    let app_id: u32 = |tside|::retain_boundary_application(@mutable typed, last_sym, |tside|::TYPE_NONE, 0u32, nullary_u8_sig, 0u64, 0u64);
+    require_ok(app_id != 0u32);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Expr 0: Float literal (`-0.0f32`)
+    // Expr 1: Integer literal (`7`)
+    // Expr 2: StructLiteral `{ minimum: 7 }`
+    // Expr 3: runtime local name (`runtime_val`)
+    // Expr 4: Boundary call `Bytes::last::<3u64>()` (1 explicit arg, 2 inferred args)
+    // Expr 5: `Token { .. } as +Issued` (pure nominal data domain)
+    // Expr 6: `Token { .. } as -Issued` (domain removal)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Float { .. };
+    tables.expressions.nodes[1] = make_uint_node(7u64);
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(1u64), .. };
+    tables.expressions.field_count = 1u32;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(0u64, 1u64), .. }
+    };
+    tables.expressions.nodes[3] = make_name_node();
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(2u64),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+            ..
+        }
+    };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(2u64),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE,.. }),
+            ..
+        }
+    };
+    tables.expressions.count = 7u64;
+
+    resolved.expr_syms[3] = local_sym;
+    resolved.expr_syms[4] = last_sym;
+    typed.inferred_calls[4] = inferred_two;
+    typed.expr_types[5] = token_ty;
+    typed.expr_types[6] = token_ty;
+    typed.membership_domains[5] = issued_sym;
+    typed.membership_domains[6] = issued_sym;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(4u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(5u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(6u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.count = 3u32;
+    tables.statements.handle_count = 3u32;
+
+    let c_flt_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
+    let c_rec_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(2u64), .. };
+    let main_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 3u64), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+
+    // Positive: const float, const struct, inferred boundary generic call (without prepare_machine_spec),
+    // and pure nominal data domain add/remove casts all prepare cleanly.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_flt_decl, c_flt_sym, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(prepared.expr_const[0].kind == |pside|::CONST_FLOAT && prepared.expr_const[2].kind == |pside|::CONST_STRUCT);
+    match prepared.calls[4].target {
+        |pside|::CallTarget::Boundary { application } -> require_ok(application == app_id),
+        _ -> require_ok(false)
+    };
+
+    // Negative twin 1: boundary generic call without inferred args (1 != 2) fails closed with STATIC_ARITY_MISMATCH.
+    typed.inferred_calls[4] = |tside|::TYPE_NONE;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(
+        @tables,
+        @resolved,
+        @typed,
+        @clauses,
+        |machines|::Machine { statements: make_span(0u64, 1u64), .. },
+        main_sym,
+        @mutable prepared
+    );
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    // Negative twin 2: const struct literal with non-const field fails closed with NON_CONST_EXPR.
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(3u64), .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    // Negative twin 3: predicate-bearing data domain addition (`facts.count > 0`) still fails closed with DOMAIN_APPLICATION.
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(1u64), .. };
+    match issued_sym > 0u32 && (issued_sym as u64) <= typed.domain_predicates.length {
+        false -> require_ok(false),
+        true -> {
+            typed.domain_predicates[(issued_sym - 1u32) as u64].facts = make_span(0u64, 1u64);
+        }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(
+        @tables,
+        @resolved,
+        @typed,
+        @clauses,
+        |machines|::Machine { statements: make_span(1u64, 1u64), .. },
+        main_sym,
+        @mutable prepared
+    );
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
+}

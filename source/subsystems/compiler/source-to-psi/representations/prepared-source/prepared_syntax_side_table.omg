@@ -26,6 +26,8 @@ public const CONST_UINT: u8 = 1u8;
 public const CONST_INT: u8 = 2u8;
 public const CONST_BOOL: u8 = 3u8;
 public const CONST_CASE: u8 = 4u8;
+public const CONST_FLOAT: u8 = 5u8;
+public const CONST_STRUCT: u8 = 6u8;
 
 // Constant evaluation cycle-tracking states.
 public const CONST_STATE_UNVISITED: u8 = 0u8;
@@ -279,6 +281,16 @@ public machine const_case(
     symbol: u32
 ) -> ConstValue {
     ConstValue { kind: CONST_CASE, case_symbol: symbol, .. }
+}
+
+public machine const_float(
+) -> ConstValue {
+    ConstValue { kind: CONST_FLOAT, .. }
+}
+
+public machine const_struct(
+) -> ConstValue {
+    ConstValue { kind: CONST_STRUCT, .. }
 }
 
 public machine is_ok(
