@@ -4,12 +4,18 @@
 //! Shares the `BuildTimeValue` field readers in `returned_plan.rs` without
 //! touching `TypedTrees`.
 
+use diagnostics::{Diagnostic, DriverRefusalKind};
+use prepared_source::side_table::{PreparedSideTable, SpecId};
+use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::item::Item;
-use typed_trees::side_table::TypeId;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use typed_trees::side_table::{TypeId, TypedSideTable};
 
 use super::returned_plan;
 use crate::compile_time_invocations::BuildTimeValue;
-use crate::compile_time_invocations::side_table::SideTableContext;
+use crate::compile_time_invocations::side_table::{
+    SideTableContext, SideTableExecutionRequest, settle_side_table_demands,
+};
 
 /// One policy-governed `Item::Domain` discovered directly from additive side-tables.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +86,56 @@ pub fn discover_domain_access_plans_from_side_tables(
     }
     demands.sort_unstable_by_key(|demand| demand.domain_symbol_id);
     demands
+}
+
+/// Executes and decodes domain access-policy plans for the specified
+/// `(domain_symbol_id, policy_specialization, schema_argument)` bindings directly
+/// through additive side-tables without touching `TypedTrees`.
+///
+/// Fails closed if any requested `domain_symbol_id` does not name a policy-governed
+/// `Item::Domain` or if the policy returns a malformed `AccessPlan`.
+pub fn prepare_domain_access_plans_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    policy_bindings: &[(u32, SpecId, BuildTimeValue)],
+) -> Result<Vec<SideTableDomainAccessPlan>, Vec<Diagnostic>> {
+    if policy_bindings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let context = SideTableContext {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+    };
+    let discovered = discover_domain_access_plans_from_side_tables(&context);
+    let mut requests = Vec::with_capacity(policy_bindings.len());
+    for (domain_symbol_id, policy_specialization, schema_argument) in policy_bindings {
+        if discovered
+            .binary_search_by_key(domain_symbol_id, |demand| demand.domain_symbol_id)
+            .is_err()
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "domain access-plan demand for symbol {domain_symbol_id} has no policy-governed domain declaration"
+                ))
+                .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+            ]);
+        }
+        requests.push(SideTableExecutionRequest::DomainAccessPlan {
+            domain_symbol_id: *domain_symbol_id,
+            policy_specialization: *policy_specialization,
+            schema_argument: schema_argument.clone(),
+            prerequisites: Vec::new(),
+        });
+    }
+    let settled =
+        settle_side_table_demands(syntax, dense_index, resolved, typed, prepared, &requests)?;
+    Ok(settled.evaluated_access_plans)
 }
 
 /// Decodes a returned domain access-plan [`BuildTimeValue`] using the shared

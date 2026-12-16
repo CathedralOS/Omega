@@ -32,7 +32,10 @@ use crate::compile_time_invocations::BuildTimeValue;
 
 pub use super::calls::side_table::execute_side_table_invocation as execute_invocation_from_side_tables;
 pub use super::calls::side_table::lower_side_table_invocation as lower_invocation_from_side_tables;
+pub use super::constants::side_table::prepare_constants_from_side_tables;
 pub use super::domain_access_plans::side_table::decode_returned_access_plan_from_side_tables as decode_access_plan_from_side_tables;
+pub use super::domain_access_plans::side_table::prepare_domain_access_plans_from_side_tables;
+pub use super::fixed_layouts::side_table::prepare_fixed_layouts_from_side_tables;
 pub use super::fixed_layouts::side_table::validate_returned_layout_from_side_tables as validate_layout_from_side_tables;
 
 /// Borrowed frozen frontend syntax and Stage 02–04 additive side-tables.
@@ -175,7 +178,87 @@ pub fn build_time_value_to_prepared_const(
             };
             Some(prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded)))
         }
+        BuildTimeValue::Case { variant, payload } => {
+            if payload.is_empty()
+                && let Some(raw_id) = variant
+                    .strip_prefix("symbol:")
+                    .and_then(|rest| rest.parse::<u32>().ok())
+            {
+                Some(
+                    prepared
+                        .push_const_value(PreparedConstValue::NullaryCase { symbol_id: raw_id }),
+                )
+            } else {
+                let encoded = encode_build_time_value(value);
+                Some(prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded)))
+            }
+        }
+        BuildTimeValue::Struct { .. } | BuildTimeValue::Array(_) => {
+            let encoded = encode_build_time_value(value);
+            Some(prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded)))
+        }
         _ => None,
+    }
+}
+
+fn encode_build_time_value(value: &BuildTimeValue) -> String {
+    use core::fmt::Write;
+    match value {
+        BuildTimeValue::Unit => "unit".to_owned(),
+        BuildTimeValue::Bool(flag) => format!("b:{flag}"),
+        BuildTimeValue::Int(signed_value) => format!("i:{signed_value}"),
+        BuildTimeValue::Text(bytes) => match core::str::from_utf8(bytes) {
+            Ok(text) => format!("string:{text}"),
+            Err(_) => {
+                let mut hex = String::with_capacity("bytes:".len() + bytes.len() * 2);
+                hex.push_str("bytes:");
+                for byte in bytes {
+                    let _ = write!(&mut hex, "{byte:02x}");
+                }
+                hex
+            }
+        },
+        BuildTimeValue::Case { variant, payload } => {
+            let mut encoded = format!("case:{variant}(");
+            for (index, (field_name, field_value)) in payload.iter().enumerate() {
+                if index > 0 {
+                    encoded.push(',');
+                }
+                encoded.push_str(field_name);
+                encoded.push('=');
+                encoded.push_str(&encode_build_time_value(field_value));
+            }
+            encoded.push(')');
+            encoded
+        }
+        BuildTimeValue::Struct { type_name, fields } => {
+            let mut encoded = format!("record:{type_name}{{");
+            for (index, (field_name, field_value)) in fields.iter().enumerate() {
+                if index > 0 {
+                    encoded.push(',');
+                }
+                encoded.push_str(field_name);
+                encoded.push('=');
+                encoded.push_str(&encode_build_time_value(field_value));
+            }
+            encoded.push('}');
+            encoded
+        }
+        BuildTimeValue::Array(elements) => {
+            let mut encoded = String::from("array:[");
+            for (index, element) in elements.iter().enumerate() {
+                if index > 0 {
+                    encoded.push(',');
+                }
+                encoded.push_str(&encode_build_time_value(element));
+            }
+            encoded.push(']');
+            encoded
+        }
+        BuildTimeValue::Float(float_value) => format!("f:{float_value:?}"),
+        BuildTimeValue::UndeterminedNaN(format) => format!("nan:{format:?}"),
+        BuildTimeValue::LayoutTarget(target) => format!("target:{}", target.profile),
+        BuildTimeValue::StaticCallable { .. } => "callable".to_owned(),
     }
 }
 
@@ -729,5 +812,269 @@ machine compute_extent() -> i64 {
             prepared.symbol_const_value(const_symbol_id),
             Some(PreparedConstValue::Int(42))
         );
+    }
+
+    #[test]
+    fn reflects_nested_data_layout_and_refuses_recursive_data_layout() {
+        let mut syntax = SyntaxTrees::new(SourceId(20));
+
+        // data Inner { a: u32, b: u64 } -> size 16, align 8
+        let u32_ref = syntax.type_references.insert_unit();
+        let u64_ref = syntax.type_references.insert_unit();
+        let inner_m1 = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                identity: Some(1),
+                name: Identifier::generated("a"),
+                relevance: language_core::BindingRelevance::default(),
+                type_reference: u32_ref,
+                mathematical_type: None,
+            }));
+        let _inner_m2 = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                identity: Some(2),
+                name: Identifier::generated("b"),
+                relevance: language_core::BindingRelevance::default(),
+                type_reference: u64_ref,
+                mathematical_type: None,
+            }));
+        let inner_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: Identifier::generated("Inner"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::from_parts(inner_m1, 2),
+        }));
+
+        // data Outer { inner: Inner, tail: u8 }
+        let inner_ref = syntax.type_references.insert_unit();
+        let u8_ref = syntax.type_references.insert_unit();
+        let outer_m1 = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                identity: Some(1),
+                name: Identifier::generated("inner"),
+                relevance: language_core::BindingRelevance::default(),
+                type_reference: inner_ref,
+                mathematical_type: None,
+            }));
+        let _outer_m2 = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                identity: Some(2),
+                name: Identifier::generated("tail"),
+                relevance: language_core::BindingRelevance::default(),
+                type_reference: u8_ref,
+                mathematical_type: None,
+            }));
+        let outer_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: Identifier::generated("Outer"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::from_parts(outer_m1, 2),
+        }));
+
+        // data Recursive { next: Recursive } (negative twin)
+        let rec_ref = syntax.type_references.insert_unit();
+        let rec_m1 = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                identity: Some(1),
+                name: Identifier::generated("next"),
+                relevance: language_core::BindingRelevance::default(),
+                type_reference: rec_ref,
+                mathematical_type: None,
+            }));
+        let rec_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: Identifier::generated("Recursive"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::from_parts(rec_m1, 1),
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_inner = SymbolId::from_zero_based(1);
+        let sym_outer = SymbolId::from_zero_based(2);
+        let sym_rec = SymbolId::from_zero_based(3);
+        resolved.bind_item_symbol(&dense, inner_item, sym_inner);
+        resolved.bind_item_symbol(&dense, outer_item, sym_outer);
+        resolved.bind_item_symbol(&dense, rec_item, sym_rec);
+
+        let counts = syntax.table_counts();
+        let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            expression_count: counts.expression_count,
+            type_reference_count: counts.type_reference_count,
+            item_count: counts.item_count,
+            statement_count: counts.statement_count,
+            symbol_count: 8,
+        });
+        let inner_ty = typed.type_pool.intern(
+            typed_trees::side_table::TypeKind::Data,
+            sym_inner.raw(),
+            0,
+            TypeId::NONE,
+        );
+        let rec_ty = typed.type_pool.intern(
+            typed_trees::side_table::TypeKind::Data,
+            sym_rec.raw(),
+            0,
+            TypeId::NONE,
+        );
+        typed.bind_type_reference_type(dense.type_reference_slot(u32_ref).unwrap(), TypeId::U32);
+        typed.bind_type_reference_type(dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
+        typed.bind_type_reference_type(dense.type_reference_slot(inner_ref).unwrap(), inner_ty);
+        typed.bind_type_reference_type(dense.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
+        typed.bind_type_reference_type(dense.type_reference_slot(rec_ref).unwrap(), rec_ty);
+
+        let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+        let context = SideTableContext {
+            syntax: &syntax,
+            dense_index: &dense,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+        };
+        let target = test_target_facts();
+        let (outer_schema, outer_names) =
+            super::super::fixed_layouts::side_table::reflect_data_layout_schema_from_side_tables(
+                &context, outer_item, &target,
+            )
+            .expect("nested record layout reflection should succeed");
+        assert_eq!(outer_names, vec!["inner", "tail"]);
+        assert_eq!(outer_schema.fields[0].byte_size, 16);
+        assert_eq!(outer_schema.fields[0].byte_alignment, 8);
+        assert_eq!(outer_schema.fields[1].byte_size, 1);
+        assert_eq!(outer_schema.fields[1].byte_alignment, 1);
+
+        let rec_err = match super::super::fixed_layouts::side_table::reflect_data_layout_schema_from_side_tables(
+            &context, rec_item, &target,
+        ) {
+            Ok(_) => panic!("recursive data layout must fail closed"),
+            Err(err) => err,
+        };
+        assert!(
+            rec_err.contains("recursive data declaration"),
+            "unexpected recursive error: {rec_err}"
+        );
+    }
+
+    #[test]
+    fn prepare_entrypoints_fail_closed_on_missing_declarations_and_encode_compound_values() {
+        let mut syntax = SyntaxTrees::new(SourceId(21));
+        let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
+            name: Identifier::generated("Unrestricted"),
+            ..Default::default()
+        }));
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_domain = SymbolId::from_zero_based(1);
+        resolved.bind_item_symbol(&dense, domain_item, sym_domain);
+        let counts = syntax.table_counts();
+        let typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            expression_count: counts.expression_count,
+            type_reference_count: counts.type_reference_count,
+            item_count: counts.item_count,
+            statement_count: counts.statement_count,
+            symbol_count: 4,
+        });
+        let mut prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+
+        let layout_err = prepare_fixed_layouts_from_side_tables(
+            &syntax,
+            &dense,
+            &resolved,
+            &typed,
+            &mut prepared,
+            &test_target_facts(),
+            &[(999, SpecId::from_zero_based(0))],
+        )
+        .expect_err("unknown data symbol must fail closed");
+        assert!(
+            layout_err[0]
+                .message
+                .contains("has no closed data declaration")
+        );
+
+        let access_err = prepare_domain_access_plans_from_side_tables(
+            &syntax,
+            &dense,
+            &resolved,
+            &typed,
+            &mut prepared,
+            &[(
+                sym_domain.raw(),
+                SpecId::from_zero_based(0),
+                BuildTimeValue::Unit,
+            )],
+        )
+        .expect_err("domain without access_policy must fail closed");
+        assert!(
+            access_err[0]
+                .message
+                .contains("has no policy-governed domain declaration")
+        );
+
+        // Compound BuildTimeValue round-trip into PreparedSideTable.
+        let case_id = build_time_value_to_prepared_const(
+            &mut prepared,
+            &BuildTimeValue::Case {
+                variant: "symbol:42".to_owned(),
+                payload: Vec::new(),
+            },
+        )
+        .expect("nullary symbol case should encode");
+        assert_eq!(
+            prepared.const_value(case_id),
+            Some(PreparedConstValue::NullaryCase { symbol_id: 42 })
+        );
+        let record_id = build_time_value_to_prepared_const(
+            &mut prepared,
+            &BuildTimeValue::Struct {
+                type_name: "Pair".to_owned(),
+                fields: vec![
+                    ("x".to_owned(), BuildTimeValue::Int(1)),
+                    ("y".to_owned(), BuildTimeValue::Bool(true)),
+                ],
+            },
+        )
+        .expect("struct value should encode");
+        assert!(prepared.const_value(record_id).is_some());
+        let array_id = build_time_value_to_prepared_const(
+            &mut prepared,
+            &BuildTimeValue::Array(vec![BuildTimeValue::Int(7), BuildTimeValue::Int(8)]),
+        )
+        .expect("array value should encode");
+        assert!(prepared.const_value(array_id).is_some());
+
+        // Exercise prepare_constants_from_side_tables on an empty-const unit (clean Ok([])).
+        let constants =
+            prepare_constants_from_side_tables(&syntax, &dense, &resolved, &typed, &mut prepared)
+                .expect("prepare_constants_from_side_tables should succeed");
+        assert!(constants.is_empty());
     }
 }
