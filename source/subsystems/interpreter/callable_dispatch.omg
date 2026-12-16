@@ -21,12 +21,12 @@ machine scalar_payload(
     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
     let contract: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
     let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-    let size: u64 = (count.value as u64) * 8;
+    let size: u64 = (count.value as u64) *| 8;
     transition {
         value.status != |codec|::CODEC_OK || contract.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> false,
-        end > bytes.length || reader.offset > end || size > end - reader.offset -> false,
+        end > bytes.length || reader.offset > end || size > end -| reader.offset -> false,
         _ -> {
-            reader.offset = reader.offset + size;
+            reader.offset = reader.offset +| size;
             empty_lists(@mutable reader, bytes, end, 6)
         }
     }
