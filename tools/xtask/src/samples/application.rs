@@ -117,7 +117,7 @@ fn optional_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-fn equal_bytes(channel: &str, left: &[u8], right: &[u8]) -> Result<(), String> {
+pub(super) fn equal_bytes(channel: &str, left: &[u8], right: &[u8]) -> Result<(), String> {
     if left == right {
         return Ok(());
     }
@@ -655,10 +655,7 @@ pub(super) fn compare(
         Some(code) => format!("pass (native exit {code}, Psi exit {code})"),
         None => format!("pass (native and Psi {})", psi.termination),
     };
-    Ok(super::hosted::Verdict {
-        status,
-        psi: Some(psi),
-    })
+    Ok(super::hosted::Verdict::program(status, psi))
 }
 
 #[cfg(test)]
@@ -673,10 +670,10 @@ mod tests {
         let one = |termination: &str, bytes: &[u8]| {
             fs::write(dir.join("stdout"), bytes).unwrap();
             fs::write(dir.join("termination.tsv"), termination).unwrap();
-            Ok(Verdict {
-                status: "pass".into(),
-                psi: Some(Observation::read(&dir, "psi").unwrap()),
-            })
+            Ok(Verdict::program(
+                "pass".into(),
+                Observation::read(&dir, "psi").unwrap(),
+            ))
         };
         let reference = || one("psi\treturn\n", &[0xff]);
         assert!(hosted::compare(reference(), reference()).is_ok());

@@ -1,11 +1,11 @@
 //! Build the second compiler from the same checkout, then judge both
-//! compilers against each sample before comparing their Psi observations.
+//! compilers against each sample before comparing their check output or Psi observations.
 use super::{SampleCompiler, application, host_target};
 use crate::{execution, producer::Producer};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
     time::Duration,
 };
 
@@ -64,14 +64,34 @@ pub(super) fn build(
 
 pub(super) struct Verdict {
     pub(super) status: String,
-    pub(super) psi: Option<application::Observation>,
+    observation: Observation,
+}
+
+enum Observation {
+    StatusOnly,
+    Check(Output),
+    Psi(application::Observation),
 }
 
 impl Verdict {
     pub(super) fn status(status: impl Into<String>) -> Self {
         Self {
             status: status.into(),
-            psi: None,
+            observation: Observation::StatusOnly,
+        }
+    }
+
+    pub(super) fn check(status: &str, output: Output) -> Self {
+        Self {
+            status: status.into(),
+            observation: Observation::Check(output),
+        }
+    }
+
+    pub(super) fn program(status: String, psi: application::Observation) -> Self {
+        Self {
+            status,
+            observation: Observation::Psi(psi),
         }
     }
 }
@@ -82,12 +102,30 @@ pub(super) fn compare(
 ) -> Result<String, String> {
     match (rust, hosted) {
         (Ok(left), Ok(right)) => {
-            match (&left.psi, &right.psi) {
-                (Some(a), Some(b)) => {
+            if left.status != right.status {
+                return Err(format!("Rust {} vs hosted {}", left.status, right.status));
+            }
+            match (&left.observation, &right.observation) {
+                (Observation::Psi(a), Observation::Psi(b)) => {
                     application::same_psi(a, b).map_err(|e| format!("Rust vs hosted Psi: {e}"))?
                 }
-                (None, None) if left.status == right.status => {}
-                _ => return Err(format!("Rust {} vs hosted {}", left.status, right.status)),
+                (Observation::Check(a), Observation::Check(b)) => {
+                    if a.status != b.status {
+                        return Err(format!(
+                            "check exit differs: Rust {} vs hosted {}",
+                            a.status, b.status
+                        ));
+                    }
+                    application::equal_bytes("check stdout", &a.stdout, &b.stdout)?;
+                    application::equal_bytes("check stderr", &a.stderr, &b.stderr)?;
+                }
+                (Observation::StatusOnly, Observation::StatusOnly) => {}
+                _ => {
+                    return Err(format!(
+                        "Rust and hosted recorded different observations for {}",
+                        left.status
+                    ));
+                }
             }
             Ok(left.status)
         }
