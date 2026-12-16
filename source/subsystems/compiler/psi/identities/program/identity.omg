@@ -57,15 +57,15 @@ public machine fingerprint_format_hex(
     fp: SemanticFingerprint
 ) -> [u8; 64] {
     mutable out: [u8; 64];
-    fill_hex(@fp.bytes[..], @mutable out, 0u64);
+    fill_hex(@fp.bytes[..], @mutable out[..], 0u64);
     out
 
     machine fill_hex(
         bytes: @[u8],
-        out: @mutable [u8; 64],
+        out: @mutable [u8],
         byte_index: u64
     )
-        requires bytes.length == 32u64, byte_index <= 32u64
+        requires bytes.length == 32u64, out.length >= 64u64, byte_index <= 32u64
         terminates by 32u64 - byte_index
     {
         transition byte_index < 32u64 {
@@ -78,8 +78,7 @@ public machine fingerprint_format_hex(
                 out[pos + 1u64] = HEX_LOWER[lo];
                 fill_hex(bytes, out, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
