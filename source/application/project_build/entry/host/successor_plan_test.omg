@@ -5,6 +5,8 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use host/successor_libraries.omg as libraries;
+use host/successor_pages.omg as pages;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use host/bundled_requests.omg as bundled;
 use {build_host_requests}/activation_handles.omg as handles;
 use {pm_bundled_build_store}/catalog.omg;
@@ -337,6 +339,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             check(request("use {system}/time_host.omg;", 6, 22, 8, @mutable imports));
             check(request("use {clock}/build.omg;", 5, 17, 9, @mutable imports));
             check(request("use {clock}/missing.omg;", 5, 19, 10, @mutable imports));
+            check(request("use {clock}/time_host.omg as again;", 5, 21, 11, @mutable imports));
             let selected: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]);
             match selected {
                 |libraries|::Selection::Captured { slot as index, package_key as owner, file,.. } -> {
@@ -348,7 +351,10 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
                     crash Trap;
                 }
             };
-            check(|libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Captured);
+            let second: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @buffers.work, digest, bytes, @inventory[..]);
+            check(second in |libraries|::Selection::Captured);
+            let repeated: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 5, 25, 26, 11, slot, @buffers.work, digest, bytes, @inventory[..]);
+            supplied_pages(selected, repeated, second, bytes);
             check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
@@ -387,6 +393,51 @@ machine request(
     ) -> |ids|::Identifier {
         |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
     }
+}
+
+machine supplied_pages(
+    first: |libraries|::Selection,
+    repeated: |libraries|::Selection,
+    second: |libraries|::Selection,
+    snapshot: @[u8]
+)
+    crashes? Trap
+{
+    mutable files: [|custody|::SourceFile; 28];
+    mutable chosen: |scope|::SourceSelection;
+    mutable prepared: |prelude|::PreparedSources;
+    mutable pool: [u8; 128];
+    check(|codec|::patch_bytes(@mutable pool[..], 0, "old"));
+    prepared.file_count = 26;
+    prepared.byte_count = 3;
+    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.flag_len = 26;
+    chosen.flags[25] = true;
+    files[25].source_id.index = 25;
+    files[25].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[25].resolution_stratum = |custody|::STRATUM_BASE;
+    files[25].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[25].source = |custody|::TextSpan { start: 0, len: 3 };
+    check(|pages|::install(first, snapshot, "lib", @mutable files[..], @mutable pool[..48], @mutable chosen, @mutable prepared) in |pages|::Result::Capacity);
+    check(prepared.file_count == 26 && prepared.byte_count == 3 && prepared.import_count == 0 && chosen.flag_len == 26);
+    check(|pages|::install(first, snapshot, "lib", @mutable files[..], @mutable pool[..49], @mutable chosen, @mutable prepared) in |pages|::Result::Bound);
+    check(prepared.file_count == 27 && prepared.byte_count == 49 && prepared.import_count == 1 && chosen.flag_len == 27);
+    check(chosen.flags[26] && files[26].source_id.index == 26 && files[26].has_package_identity);
+    check(prepared.imports[0].importer_source_id == 25 && prepared.imports[0].import_ordinal == 6 && prepared.imports[0].declaration_source_id == 26);
+    check(|views|::view_bytes_equal(@pool[..], |views|::FieldSpan { offset: 0, length: 49 }, "oldlib/time_host.omgpublic data Clock { n: u64; }"));
+    check(|pages|::install(first, snapshot, "lib", @mutable files[..], @mutable pool[..], @mutable chosen, @mutable prepared) in |pages|::Result::Refused);
+    // The same key and name with different contents may not be shadowed.
+    pool[48] = 0;
+    check(|pages|::install(repeated, snapshot, "lib", @mutable files[..], @mutable pool[..], @mutable chosen, @mutable prepared) in |pages|::Result::Refused);
+    check(prepared.import_count == 1 && prepared.file_count == 27 && prepared.byte_count == 49 && chosen.flag_len == 27 && !chosen.flags[27]);
+    pool[48] = 125;
+    // Another occurrence needs one edge but no new page or byte.
+    check(|pages|::install(repeated, snapshot, "lib", @mutable files[..27], @mutable pool[..49], @mutable chosen, @mutable prepared) in |pages|::Result::Bound);
+    check(prepared.import_count == 2 && prepared.file_count == 27 && prepared.byte_count == 49);
+    check(prepared.imports[1].import_ordinal == 11 && prepared.imports[1].declaration_source_id == 26);
+    check(|pages|::install(second, snapshot, "lib", @mutable files[..], @mutable pool[..], @mutable chosen, @mutable prepared) in |pages|::Result::Bound);
+    check(prepared.import_count == 3 && prepared.file_count == 28 && chosen.flag_len == 28 && chosen.flags[27]);
+    check(prepared.imports[2].import_ordinal == 7 && prepared.imports[2].declaration_source_id == 27);
 }
 
 machine supplied_file(
