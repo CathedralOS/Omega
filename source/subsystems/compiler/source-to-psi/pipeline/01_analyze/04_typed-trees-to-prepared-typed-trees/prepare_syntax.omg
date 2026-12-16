@@ -361,7 +361,7 @@ machine validate_generic_machine_template(
         termination_no_guarantee: |rside|::without_checked_termination(resolved, machine_symbol),
         invokes_span_valid: true,
         plain_satisfies: declaration.satisfies_clause.arena_index == 0u32,
-        plain_service_reach: declaration.service_reaches.count == 0u32,
+        plain_service_reach: !declaration.service_reach_is_installation_bound,
         has_proof_output_calls: false,
         has_evidence_forwardings: false
     };
@@ -1892,7 +1892,33 @@ machine prepare_call_expression(
             let expected_runtime_count: u32 = |pside|::get_sym_param_count(prepared, body_sym);
             let runtime_arity_mismatch: bool = arity_known && call_value.arguments.count != expected_runtime_count;
 
+            let nested_self_call: bool = entered.entered_via_state && target_sym == caller && supplied_static_count == 0u32 && expected_generic_count > 0u32;
+
             match {
+                nested_self_call -> {
+                    match runtime_arity_mismatch {
+                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, body_sym),
+                        false ->
+                            match !permits_call_wait(typed, caller, body_sym, call_value.operational_acknowledgement, false) {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, body_sym),
+                                false -> {
+                                    let row: u64 = prepared.open_count as u64;
+                                    match row < prepared.open_calls.length {
+                                        true -> {
+                                            prepared.open_calls[row] = |pside|::OpenCall {
+                                                caller: caller,
+                                                site: expr_slot as u32,
+                                                target: |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
+                                            };
+                                            prepared.open_count = (row + 1) as u32;
+                                            prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                                        },
+                                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, body_sym)
+                                    };
+                                }
+                            }
+                    };
+                },
                 route_kind == |spec_app|::ROUTE_REFUSE_MISSING_CONTRACT_ARGS || route_kind == |spec_app|::ROUTE_REFUSE_MISSING_PROOF_ARG ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
                 runtime_arity_mismatch -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, body_sym),
@@ -4082,6 +4108,34 @@ machine close_machine(
                 false -> |pside|::CallTarget::Missing
             }
         },
+        count == 0 && resolved.symbol_parent[target -1] == caller -> {
+            let parent_count: u64 = prepared.specs.arg_count[cursor] as u64;
+            let parent_start: u64 = prepared.specs.arg_start[cursor] as u64;
+            transition parent_count > 0 && parent_count <= MAX_SPEC_TYPE_ARGS && parent_start <= prepared.specs.type_args.length && parent_count <= prepared.specs.type_args.length - parent_start
+                    && parent_start + parent_count <= (prepared.specs.type_args_count as u64) {
+                false -> |pside|::CallTarget::Missing,
+                true -> {
+                    mutable closed: [u32; MAX_SPEC_TYPE_ARGS];
+                    mutable structures: [u32; MAX_SPEC_TYPE_ARGS];
+                    let decl_index: u32 = resolved.symbol_decl_index[target -1];
+                    copy_parent_args(@prepared.specs, parent_start, 0, @mutable closed[..parent_count], @mutable structures[..parent_count]);
+                    let key: u64 = application_hash(symbol, @closed[..parent_count], @structures[..parent_count]);
+                    let spec: u32 = |pside|::register_application(
+                        prepared,
+                        symbol,
+                        decl_index,
+                        false,
+                        key,
+                        @closed[..parent_count],
+                        @structures[..parent_count]
+                    );
+                    transition spec != |pside|::SPEC_NONE {
+                        true -> |pside|::CallTarget::Machine { spec: spec },
+                        false -> |pside|::CallTarget::Missing
+                    }
+                }
+            }
+        },
         count == 0 || count > MAX_SPEC_TYPE_ARGS -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             |pside|::CallTarget::Missing
@@ -4101,6 +4155,29 @@ machine close_machine(
                         false -> |pside|::CallTarget::Missing
                     }
                 }
+            }
+        }
+    }
+
+    machine copy_parent_args(
+        specs: @|pside|::SpecializationTable,
+        start: u64,
+        index: u64,
+        closed: @mutable [u32],
+        structures: @mutable [u32]
+    )
+        requires structures.length == closed.length
+            && index <= closed.length
+            && start <= specs.type_args.length
+            && closed.length <= specs.type_args.length - start
+        terminates by closed.length - index
+    {
+        transition index < closed.length {
+            false -> {},
+            true -> {
+                closed[index] = specs.type_args[start + index];
+                structures[index] = specs.structured_types[start + index];
+                copy_parent_args(specs, start, index + 1, closed, structures)
             }
         }
     }
