@@ -568,7 +568,6 @@ pub fn prepare_in_project(
     }
     if let Some(build_source) = assembled.build_source
         && execution.interpreter_providers.is_empty()
-        && execution.prepared_unsafe_atoms.is_empty()
         && let Ok(stage) = assembled.build_stage_source()
     {
         let mut scratch = if timings.is_enabled() {
@@ -583,101 +582,97 @@ pub fn prepare_in_project(
                     &assembled.build_scope_sources,
                     Some(build_source.entry()),
                 );
-            let has_user_rejoinable_consts = interval
-                .rejoinable_const_declarations()
-                .iter()
-                .any(|(source, _, _)| !source.origin.is_toolchain());
-            if assembled.anonymous_owner.is_none() || !has_user_rejoinable_consts {
-                let provisional_usage = if needs_provisional_check {
-                    let check_only_stage = {
-                        let mut catalogue = preparation.catalogue()?;
-                        assembled.check_only_build_stage_source(&mut catalogue)?
-                    };
-                    check_only_stage.and_then(|stage| {
-                        check_provisional_subject_via_side_tables(stage, &mut scratch)
-                    })
-                } else {
-                    Some(source_compiler::DeclarationUsageAdvisories::default())
+            let provisional_usage = if needs_provisional_check {
+                let check_only_stage = {
+                    let mut catalogue = preparation.catalogue()?;
+                    assembled.check_only_build_stage_source(&mut catalogue)?
                 };
-                if let Some(provisional_usage) = provisional_usage
-                    && let Some(entry_item) = interval
-                        .machine_selection_entries()
-                        .into_iter()
-                        .find(|(span, selected, _)| *selected && *span == build_source.entry())
-                        .map(|(_, _, item_handle)| item_handle)
-                    && let Ok(judgment) = interval.judge_and_publish_with_timings(
-                        entry_item,
-                        terminal_codec::TerminalPublication::Invocation,
-                        &mut scratch,
-                    )
-                    && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
-                    && can_admit_side_table_build_without_moving_execution(
-                        &judgment.invocation,
-                        request.root,
-                        &execution,
-                        inputs,
-                        assembled.anonymous_owner.as_ref(),
-                    )
-                {
-                    let preceding_entries = preparations.stages
-                        [preparations.first_stage_in_package..]
-                        .iter()
-                        .map(|(_, stage)| {
-                            stage
-                                .configuration
-                                .executed_entry
-                                .as_ref()
-                                .map(|entry| &entry.declaration)
-                                .ok_or_else(|| {
-                                    refusal(
-                                        "a preparing Build lost its entered declaration".to_owned(),
-                                    )
-                                })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    timings.extend(&scratch);
-                    let mut side_table_usage = judgment.declaration_usage;
-                    side_table_usage.extend(&provisional_usage);
-                    let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
-                        crate::build_execution::SideTableBuildEvaluationRequest {
-                            preceding_entries,
-                            execution_purpose: BuildExecutionPurpose::Source,
-                            root_path: request.root,
-                            invocation: judgment.invocation,
-                            package_inputs: inputs,
-                            anonymous_source: assembled.anonymous_owner.as_ref(),
-                            generated_source_custody: &assembled.generated_source_custody,
-                            source_acquisition: assembled.build_source_acquisition.as_ref(),
-                            needs_owner_check: needs_provisional_check,
-                            execution,
-                            artifact_only: request.artifact_only,
-                            default_source: build_source.is_default(),
-                        },
-                        &mut timings,
-                    )
-                    .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
-                    let file_imports = std::mem::take(&mut preparations.file_imports);
-                    let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
-                    declaration_usage.extend(&side_table_usage);
-                    declaration_usage.extend(evaluation.declaration_usage());
-                    return Ok(PreparedPlanningStage {
-                        preparations,
-                        evaluation,
-                        source: PlanningSource {
-                            file_imports,
-                            declaration_usage,
-                            supplied_libraries,
-                            query_authors: Some(query_authors),
-                            query_inputs: Vec::new(),
-                            query_frontiers: Vec::new(),
-                            deferred: deferred(assembled)?,
-                            preparation,
-                            timings,
-                            original: inputs.cloned(),
-                            profile,
-                        },
-                    });
-                }
+                check_only_stage.and_then(|stage| {
+                    check_provisional_subject_via_side_tables(stage, &mut scratch)
+                })
+            } else {
+                Some(source_compiler::DeclarationUsageAdvisories::default())
+            };
+            if let Some(provisional_usage) = provisional_usage
+                && let Some(entry_item) = interval
+                    .machine_selection_entries()
+                    .into_iter()
+                    .find(|(span, selected, _)| *selected && *span == build_source.entry())
+                    .map(|(_, _, item_handle)| item_handle)
+                && let Ok(judgment) = interval.judge_and_publish_with_timings(
+                    entry_item,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut scratch,
+                )
+                && judgment
+                    .invocation
+                    .evaluated_constants
+                    .iter()
+                    .all(|read| read.value.is_some())
+                && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
+                && can_admit_side_table_build_without_moving_execution(
+                    &judgment.invocation,
+                    request.root,
+                    &execution,
+                    inputs,
+                    assembled.anonymous_owner.as_ref(),
+                )
+            {
+                let preceding_entries = preparations.stages[preparations.first_stage_in_package..]
+                    .iter()
+                    .map(|(_, stage)| {
+                        stage
+                            .configuration
+                            .executed_entry
+                            .as_ref()
+                            .map(|entry| &entry.declaration)
+                            .ok_or_else(|| {
+                                refusal("a preparing Build lost its entered declaration".to_owned())
+                            })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                timings.extend(&scratch);
+                let mut side_table_usage = judgment.declaration_usage;
+                side_table_usage.extend(&provisional_usage);
+                let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
+                    crate::build_execution::SideTableBuildEvaluationRequest {
+                        preceding_entries,
+                        execution_purpose: BuildExecutionPurpose::Source,
+                        root_path: request.root,
+                        invocation: judgment.invocation,
+                        package_inputs: inputs,
+                        anonymous_source: assembled.anonymous_owner.as_ref(),
+                        generated_source_custody: &assembled.generated_source_custody,
+                        source_acquisition: assembled.build_source_acquisition.as_ref(),
+                        needs_owner_check: needs_provisional_check,
+                        execution,
+                        artifact_only: request.artifact_only,
+                        default_source: build_source.is_default(),
+                    },
+                    &mut timings,
+                )
+                .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
+                let file_imports = std::mem::take(&mut preparations.file_imports);
+                let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
+                declaration_usage.extend(&side_table_usage);
+                declaration_usage.extend(evaluation.declaration_usage());
+                return Ok(PreparedPlanningStage {
+                    preparations,
+                    evaluation,
+                    source: PlanningSource {
+                        file_imports,
+                        declaration_usage,
+                        supplied_libraries,
+                        query_authors: Some(query_authors),
+                        query_inputs: Vec::new(),
+                        query_frontiers: Vec::new(),
+                        deferred: deferred(assembled)?,
+                        preparation,
+                        timings,
+                        original: inputs.cloned(),
+                        profile,
+                    },
+                });
             }
         }
     }
@@ -866,65 +861,14 @@ fn resolve(
     prepared.map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))
 }
 
-/// Judge every selected user Build machine in a provisional check-only stage
-/// via additive side-tables. Returns `None` (falling back fail-closed) if any
-/// user Build file declares a conformance (whose uncalled methods are not
-/// lowered by entry-rooted side-table lowering) or if any user Build machine
-/// fails checking.
+/// Judge every user machine and conformance in a provisional check-only stage
+/// via Stage 02–06 additive side-tables (`entry_specialization: None`).
 pub(super) fn check_provisional_subject_via_side_tables(
     stage: source_compiler::BuildStageSource,
     timings: &mut CompileTimings,
 ) -> Option<source_compiler::DeclarationUsageAdvisories> {
-    if stage.build_sources.iter().any(|source_id| {
-        stage.parsed.files.get(*source_id).is_some_and(|file| {
-            file.origin == source_admission::SourceOrigin::User
-                && file.source.contains("conformance")
-        })
-    }) {
-        return None;
-    }
-    let first_interval = stage.clone().prepare_side_table(timings).ok()?;
-    let user_machine_spans: Vec<_> = first_interval
-        .machine_selection_entries()
-        .into_iter()
-        .filter(|(span, selected, _)| {
-            *selected
-                && stage
-                    .build_sources
-                    .binary_search_by_key(&span.source_id.0, |id| id.0)
-                    .is_ok()
-                && stage
-                    .parsed
-                    .files
-                    .get(span.source_id)
-                    .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)
-        })
-        .map(|(span, _, _)| span)
-        .collect();
-    if user_machine_spans.is_empty() {
-        return None;
-    }
-    let mut usage = source_compiler::DeclarationUsageAdvisories::default();
-    let mut first_interval = Some(first_interval);
-    for span in user_machine_spans {
-        let interval = match first_interval.take() {
-            Some(interval) => interval,
-            None => stage.clone().prepare_side_table(timings).ok()?,
-        };
-        let item_handle = interval
-            .machine_selection_entries()
-            .into_iter()
-            .find(|(candidate, selected, _)| *selected && *candidate == span)
-            .map(|(_, _, handle)| handle)?;
-        let judgment = interval
-            .judge_and_publish_with_timings(
-                item_handle,
-                terminal_codec::TerminalPublication::Invocation,
-                timings,
-            )
-            .ok()?;
-        usage.extend(&judgment.declaration_usage);
-    }
+    let interval = stage.prepare_side_table(timings).ok()?;
+    let (_constants, usage) = interval.check_whole_subject_with_timings(timings).ok()?;
     Some(usage)
 }
 
@@ -1878,6 +1822,94 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         assert!(
             messages.contains("the Build library inputs belong to another source activation"),
             "unexpected refusal: {messages}"
+        );
+    }
+
+    #[test]
+    fn side_table_user_const_evaluation_and_whole_subject_check() {
+        let mut timings = CompileTimings::default();
+        let build_with_const = r#"
+const TARGET_LIMIT: u64 = 42u64;
+data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+}
+data BuildPackageRoot { case Current; }
+data BuildDirectories {}
+data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+machine helper() -> u64 { TARGET_LIMIT }
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    let _limit: u64 = helper();
+    plan.product = BuildProduct::Package { name: "const_pkg" };
+}
+"#;
+        let stage = standalone_build_stage(build_with_const, "build");
+        let (whole_constants, _usage) = stage
+            .clone()
+            .prepare_side_table(&mut timings)
+            .expect("prepare side-table interval")
+            .check_whole_subject_with_timings(&mut timings)
+            .expect("whole-subject check admits valid helper + user const");
+        assert_eq!(whole_constants.len(), 1);
+        assert_eq!(whole_constants[0].name, "TARGET_LIMIT");
+        assert!(whole_constants[0].value.is_some());
+
+        let judgment = stage
+            .compile_side_table_with_timings(&mut timings)
+            .expect("compile side-table build with user const");
+        assert_eq!(judgment.invocation.evaluated_constants.len(), 1);
+        assert_eq!(
+            judgment.invocation.evaluated_constants[0].name,
+            "TARGET_LIMIT"
+        );
+        assert!(judgment.invocation.evaluated_constants[0].value.is_some());
+
+        // Positive twin: matching evaluated constants settle cleanly on side tables.
+        let matching = crate::build_execution::BuildConstants {
+            folded_under_providers: false,
+            read: judgment.invocation.evaluated_constants.clone(),
+        };
+        crate::build_execution::settle_rejoined_build_slice_from_side_tables(
+            &matching,
+            &matching,
+            &judgment.invocation,
+            crate::build_execution::BuildSubjectValidation::Checked,
+        )
+        .expect("matching evaluated constants must settle cleanly");
+
+        // Negative twin: mutated constant value must fail closed.
+        let mut mismatched = matching.clone();
+        mismatched.read[0].value =
+            Some(numeric_literals::EvaluatedConstant::from("u:99".to_owned()));
+        let refusal = crate::build_execution::settle_rejoined_build_slice_from_side_tables(
+            &matching,
+            &mismatched,
+            &judgment.invocation,
+            crate::build_execution::BuildSubjectValidation::Checked,
+        )
+        .expect_err("mutated constant value must fail closed");
+        let messages = diagnostics::join_messages(&refusal.into_diagnostics());
+        assert!(
+            messages.contains("retyped Build constant demand or value differs"),
+            "unexpected refusal: {messages}"
+        );
+
+        // Negative twin: whole-subject check refuses an unused invalid helper machine fail-closed.
+        let invalid_subject = r#"
+machine unused_invalid() { let bad: u8 = true; }
+machine build() -> u64 { 0u64 }
+"#;
+        let invalid_interval =
+            standalone_build_stage(invalid_subject, "build").prepare_side_table(&mut timings);
+        let whole_result = invalid_interval
+            .and_then(|interval| interval.check_whole_subject_with_timings(&mut timings));
+        assert!(
+            whole_result.is_err(),
+            "whole-subject check must refuse an unused invalid helper machine fail-closed"
         );
     }
 }
