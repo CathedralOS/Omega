@@ -30,13 +30,22 @@ public machine start(
     fingerprint: [u8; 32],
     machine_id: u32,
     publication: @|frontend|::ApplicationPublicationWorkspace,
+    is_successor: bool,
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace
 ) -> |receiver|::Invocation
     terminates?
 {
-    let count: u64 = arguments.cursor.count;
-    let used: u64 = arguments.cursor.used;
+    // Build arguments belong to the root invocation alone. Neither the
+    // spans nor their packed backing enter a successor receiver.
+    let count: u64 = match is_successor {
+        true -> 0,
+        false -> arguments.cursor.count
+    };
+    let used: u64 = match is_successor {
+        true -> 0,
+        false -> arguments.cursor.used
+    };
     |installed|::clear(@mutable workspace.dependencies);
     transition {
         written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication,
@@ -96,7 +105,7 @@ public machine diagnostic(
                 |product|::Destination::Capacity -> "Build product text exceeds hosted storage",
                 |product|::Destination::WorkspaceNeedsHost -> "Build workspace requires a host request",
                 |product|::Destination::DirectoryNeedsHost -> "Build package root requires a host directory",
-                |product|::Destination::Successor { .. } -> "the hosted compiler cannot yet load a successor Build",
+                |product|::Destination::Successor { .. } -> "Build returned an empty successor path",
                 |product|::Destination::Named { .. } -> "the hosted compiler cannot yet apply the returned project",
                 _ -> "Build returned an invalid product"
             }
