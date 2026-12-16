@@ -69,6 +69,7 @@ machine record_refusal(
     out_program.operation_count = 0u64;
     out_program.facts.count = 0;
     out_program.bindings.count = 0;
+    out_program.arguments.count = 0;
     refusal_code
 }
 
@@ -196,6 +197,24 @@ machine valid_constant(
     }
 }
 
+machine admit_arguments(
+    source: @|abstract_ir|::CallArguments,
+    span: |abstract_ir|::CallArgumentSpan,
+    output: @mutable |abstract_ir|::CallArguments
+) -> bool {
+    let start: u64 = span.start;
+    let count: u64 = span.count;
+    transition {
+        !|abstract_ir|::contains_arguments(source, span) || start != output.count -> false,
+        _ -> {
+            let end: u64 = start + count;
+            |abstract_ir|::copy_call_arguments(@source.values[start..end], @mutable output.values[start..end], 0);
+            output.count = end;
+            true
+        }
+    }
+}
+
 machine lower_operation_entry(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     operation_index: u64,
@@ -318,8 +337,13 @@ machine lower_operation_entry(
                                         true -> record_refusal(out_program, storage_verdict, operation_index),
                                         false -> {
                                             let call_ok: bool = match is_call {
-                                                true -> source_op.call_target_id > 0u64 && source_op.call_arg_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS,
-                                                false -> true
+                                                true ->
+                                                    source_op.call_target_id > 0u64 && admit_arguments(
+                                                        @input.arguments,
+                                                        source_op.arguments,
+                                                        @mutable out_program.arguments
+                                                    ),
+                                                false -> source_op.arguments.count == 0
                                             };
                                             match call_ok {
                                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
@@ -351,8 +375,7 @@ machine lower_operation_entry(
                                                         trapping: source_op.trapping,
                                                         shift: shift,
                                                         call_target_id: source_op.call_target_id,
-                                                        call_arg_count: source_op.call_arg_count,
-                                                        call_arguments: source_op.call_arguments,
+                                                        arguments: source_op.arguments,
                                                         storage_byte_offset: source_op.storage_byte_offset,
                                                         storage_access_bytes: source_op.storage_access_bytes,
                                                         storage_direct_offset_required: source_op.storage_direct_offset_required,
@@ -887,6 +910,7 @@ machine admit_entry(
 ) -> u32 {
     out_program.facts.count = 0;
     out_program.bindings.count = 0;
+    out_program.arguments.count = 0;
     match input.entry {
         |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, out_program),
         |abstract_ir|::EntryInput::Published { entry } -> {
@@ -934,6 +958,8 @@ public machine admit_native_inputs_to_abstract_operations(
                     let count: u64 = out_program.facts.count;
                     transition {
                         functions != |abstract_ir|::ADMIT_OK -> functions,
+                        out_program.arguments.count != input.arguments.count ->
+                            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, input.arguments.count),
                         out_program.bindings.count != input.bindings.count ->
                             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, input.bindings.count),
                         count > out_program.facts.rows.length -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, count),

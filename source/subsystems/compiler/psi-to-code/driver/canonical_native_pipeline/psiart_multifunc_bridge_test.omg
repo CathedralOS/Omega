@@ -415,8 +415,8 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     owned_pair(@mutable bufs.publish_input);
     require_ok(compile_helper(bufs));
     let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
-    require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.call_arg_count == 2);
-    require_ok(call.call_arguments[0] == 1 && call.call_arguments[1] == 2);
+    require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.start == 0 && call.arguments.count == 2);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 1 && bufs.bridge_workspace.input_program.arguments.values[1] == 2);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 2);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[0] == |abstract_ir|::SCALAR_TYPE_U64);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[1] == |abstract_ir|::SCALAR_TYPE_U8);
@@ -427,7 +427,7 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     require_ok(!compile_helper(bufs));
     bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_SHARED_BORROW;
     require_ok(compile_helper(bufs));
-    require_ok(bufs.bridge_workspace.input_program.operations[2].call_arg_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 2);
     require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 1);
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_OWNED;
     require_ok(!compile_helper(bufs));
@@ -457,7 +457,7 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     helper_first(@mutable bufs.publish_input);
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].call_arg_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].arguments.count == 2);
 
     // The same store is writable on the owned input and must fail on
     // a shared input, even with matching access at the call.
@@ -4319,13 +4319,14 @@ public machine test_dense_value_capacity_and_invalid_references(
     satisfies PsiartMultifuncBridgeTests::run
     crashes? Trap
 {
-    mutable params: [|scalar_body|::ScalarValue; 128];
+    mutable params: [|scalar_body|::ScalarValue; |abstract_ir|::MAX_ABSTRACT_VREGS];
     mutable ops: [|scalar_body|::ScalarOperation; 1];
     mutable args: [u64; 1];
     seed(@mutable params[..], 0);
-    args[0] = 3146 + 126 * 256;
-    let fit: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..127], @mutable ops[..0], @mutable args[..]);
-    require_ok(fit && params[126].id == 127 && args[0] == 127);
+    let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
+    args[0] = 3146 + (last - 1) * 256;
+    let fit: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..last], @mutable ops[..0], @mutable args[..]);
+    require_ok(fit && params[last - 1].id == last && args[0] == last);
     seed(@mutable params[..], 0);
     let full: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..], @mutable ops[..0], @mutable args[..0]);
     require_ok(!full);
@@ -4342,7 +4343,7 @@ public machine test_dense_value_capacity_and_invalid_references(
         rows: @mutable [|scalar_body|::ScalarValue],
         i: u64
     )
-        requires i <= rows.length && rows.length <= 128
+        requires i <= rows.length && rows.length <= |abstract_ir|::MAX_ABSTRACT_VREGS
         terminates by rows.length - i
     {
         transition i < rows.length {

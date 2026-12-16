@@ -213,12 +213,13 @@ public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 // Scalar publication admits 128 machines. The shared block and operation
 // tables stay independently bounded, regardless of the number of functions.
 public const MAX_ABSTRACT_FUNCTIONS: u64 = 128u64;
-// Slot zero is the absent value. The allocator solves two 64-bit words per function.
-public const MAX_ABSTRACT_VREGS: u64 = 128u64;
+// Dense, function-local value IDs. Keep room for 1024 definitions plus
+// the absent value. Each target bounds its own register or local table.
+public const MAX_ABSTRACT_VREGS: u64 = 1025u64;
 // Instructions share a flat program table. Value identifiers restart in each function.
 public const MAX_ABSTRACT_OPERATIONS: u64 = 8192u64;
 public const MAX_ABSTRACT_BLOCKS: u64 = 2048u64;
-public const MAX_ABSTRACT_CALL_ARGS: u64 = 8u64;
+public const MAX_ABSTRACT_CALL_ARGS: u64 = |call_defs|::MAX_SCALAR_PARAMETERS;
 
 public data AdmittedCallingPolicyInput [copy] {
     has_declaration: bool;
@@ -335,6 +336,48 @@ public machine valid_comparison(
     }
 }
 
+// Scalar call operands in operation order. A non-call consumes no rows.
+public data CallArgumentSpan [copy] {
+    start: u64;
+    count: u64;
+}
+
+public data CallArguments {
+    count: u64;
+    values: [u64; MAX_ABSTRACT_OPERATIONS];
+}
+
+public machine contains_arguments(
+    table: @CallArguments,
+    span: CallArgumentSpan
+) -> bool
+    ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
+{
+    transition {
+        span.start > table.values.length || span.count > table.values.length - span.start -> false,
+        table.count > table.values.length || span.start > table.count || span.count > table.count - span.start -> false,
+        span.count > MAX_ABSTRACT_CALL_ARGS -> false,
+        _ -> true
+    }
+}
+
+public machine copy_call_arguments(
+    source: @[u64],
+    values: @mutable [u64],
+    i: u64
+)
+    requires i <= source.length && source.length <= values.length
+    terminates by source.length - i
+{
+    transition i < source.length {
+        true -> {
+            values[i] = source[i];
+            copy_call_arguments(source, values, i + 1)
+        },
+        false -> {}
+    }
+}
+
 public data AdmittedOpInput [copy] {
     comparison: ScalarComparison;
     operation_kind: u8;
@@ -354,8 +397,7 @@ public data AdmittedOpInput [copy] {
     trapping: TrappingInteger;
     obligation: u64;
     call_target_id: u64;
-    call_arg_count: u64;
-    call_arguments: [u64; MAX_ABSTRACT_CALL_ARGS];
+    arguments: CallArgumentSpan;
     storage_required_access: u8;
     storage_actual_access: u8;
     storage_multiplicity: u8;
@@ -395,6 +437,7 @@ public data OperationFacts {
 
 public data AdmittedNativeInputProgram {
     bindings: ScalarBindings;
+    arguments: CallArguments;
     evidence: [IntegerEvidence; MAX_ABSTRACT_OPERATIONS];
     target_arch: u8;
     entry_machine_id: u64;
@@ -440,8 +483,7 @@ public data AbstractOperationEntry [copy] {
     shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
     call_target_id: u64;
-    call_arg_count: u64;
-    call_arguments: [u64; MAX_ABSTRACT_CALL_ARGS];
+    arguments: CallArgumentSpan;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool;
@@ -460,6 +502,7 @@ public data AbstractTerminatorEntry [copy] {
 
 public data AbstractOperationProgram {
     bindings: ScalarBindings;
+    arguments: CallArguments;
     facts: OperationFacts;
     admitted: bool;
     refusal_code: u32;
