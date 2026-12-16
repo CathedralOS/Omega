@@ -56,14 +56,14 @@ adds the length when stamping a seed.
 The hosted source path handles standalone files with a zero-argument unit
 `main`. This backend accepts verified scalar blocks and direct calls. It
 supports same-signedness comparisons, wrapping arithmetic (including negation,
-signed/wrapping/unsigned 64-bit division and remainder, and 64-bit left,
-logical-right and arithmetic-right shifts), saturating addition, subtraction,
-multiplication, division and remainder, trapping integer arithmetic, shifts
-and conversions on standard integer widths up to 64 bits, and 1/2/4/8-byte
-little-endian memory loads and stores. Narrow saturating products use the same
-minimum and maximum instructions as narrow sums, while 64-bit saturating and
-trapping products detect overflow via 32-bit half-word splitting. Service
-calls and Abort exits fail emission.
+negated multiply, signed/wrapping/unsigned 64-bit division and remainder,
+bitwise OR/XOR, and 64-bit shifts and immediate right-rotates), saturating
+addition, subtraction, multiplication, division and remainder, trapping integer
+arithmetic, shifts and conversions on standard integer widths up to 64 bits,
+and 1/2/4/8-byte little-endian memory loads and stores. Narrow saturating
+products use the same minimum and maximum instructions as narrow sums, while
+64-bit saturating and trapping products detect overflow via 32-bit half-word
+splitting. Service calls and Abort exits fail emission.
 
 The encoder uses the bound program limits of 128 functions, 2,048 blocks
 and 8,192 instructions. Each function can receive eight register arguments.
