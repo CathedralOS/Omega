@@ -1,0 +1,8 @@
+use isa_alpha_test.omg as iatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_isa_alpha" };
+    _ = builder.tests.group::<|iatest|::IsaAlphaTests::run>();
+}

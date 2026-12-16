@@ -1,0 +1,293 @@
+// Tests for `backend_isa_alpha`, mirroring `targets/isa-alpha/tests.rs` 1:1.
+
+use isa_alpha.omg as ia;
+use selection.omg as sel;
+
+public trait IsaAlphaTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_bytes_eq(
+    actual: @[u8],
+    expected: @[u8],
+    idx: u64
+)
+    requires idx <= actual.length && actual.length == expected.length
+    terminates by actual.length - idx
+    crashes? Trap
+{
+    match idx >= actual.length {
+        true -> {},
+        false -> {
+            require_true(actual[idx] == expected[idx]);
+            assert_bytes_eq(actual, expected, idx + 1u64)
+        }
+    }
+}
+
+public machine test_tape_patches_forward_and_backward_offsets_after_move_elision()
+    satisfies IsaAlphaTests::run
+    crashes? Trap
+{
+    // Mirrors `tests.rs::tape_patches_forward_and_backward_offsets_after_move_elision`.
+    let entry: |ia|::AlphaLabel = |ia|::label_function(1u64);
+    let target: |ia|::AlphaLabel = |ia|::label_block(1u64, 1u64);
+    let insts: [|ia|::AlphaInst; 7] = [
+        |ia|::inst_label(entry),
+        |ia|::inst_branch(|ia|::OP_CALL, |ia|::reg_fixed(0u8), |ia|::reg_fixed(0u8), target),
+        |ia|::inst_rr(|ia|::OP_MOV, |ia|::reg_value(1u64), |ia|::reg_fixed(16u8)),
+        |ia|::inst_rr(|ia|::OP_HALT, |ia|::reg_fixed(0u8), |ia|::reg_fixed(0u8)),
+        |ia|::inst_label(target),
+        |ia|::inst_branch(|ia|::OP_JUMP_ZERO, |ia|::reg_value(1u64), |ia|::reg_fixed(0u8), entry),
+        |ia|::inst_zero(|ia|::OP_TRAP)
+    ];
+    let homes: [|ia|::ValueHome; 1] = [|ia|::ValueHome { value_id: 1u64, reg: 16u8 }];
+    mutable bytes: [u8; 64];
+    mutable offsets: [|ia|::LabelOffset; 8];
+    mutable fixups: [|ia|::TapeFixup; 8];
+    mutable state: |ia|::TapeState = |ia|::tape_state_empty();
+
+    require_true(|ia|::tape_append(@insts[..], @homes[..], @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable state) == |ia|::TAPE_OK);
+    require_true(|ia|::tape_finish(@mutable bytes[..], @offsets[..], @fixups[..], @state) == |ia|::TAPE_OK);
+
+    let expected: [u8; 22] = [
+        0x13u8,
+        11u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0u8,
+        0x0du8,
+        16u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0xffu8
+    ];
+    require_true(state.bytes_len == 22u64);
+    assert_bytes_eq(@bytes[0u64..22u64], @expected[..], 0u64);
+}
+
+public machine test_caller_saves_each_reused_register_once_and_restores_in_reverse_order()
+    satisfies IsaAlphaTests::run
+    crashes? Trap
+{
+    // Mirrors `tests.rs::caller_saves_each_reused_register_once_and_restores_in_reverse_order`.
+    let insts: [|ia|::AlphaInst; 2] = [
+        |ia|::inst_zero(|ia|::OP_SAVE_CALLER),
+        |ia|::inst_zero(|ia|::OP_RESTORE_CALLER)
+    ];
+    let homes: [|ia|::ValueHome; 3] = [
+        |ia|::ValueHome { value_id: 1u64, reg: 22u8 },
+        |ia|::ValueHome { value_id: 2u64, reg: 17u8 },
+        |ia|::ValueHome { value_id: 3u64, reg: 22u8 }
+    ];
+    mutable bytes: [u8; 64];
+    mutable offsets: [|ia|::LabelOffset; 8];
+    mutable fixups: [|ia|::TapeFixup; 8];
+    mutable state: |ia|::TapeState = |ia|::tape_state_empty();
+
+    require_true(|ia|::tape_append(@insts[..], @homes[..], @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable state) == |ia|::TAPE_OK);
+    require_true(|ia|::tape_finish(@mutable bytes[..], @offsets[..], @fixups[..], @state) == |ia|::TAPE_OK);
+
+    let expected: [u8; 24] = [
+        0x0bu8,
+        1u8,
+        17u8,
+        0x03u8,
+        1u8,
+        2u8,
+        0x0bu8,
+        1u8,
+        22u8,
+        0x03u8,
+        1u8,
+        2u8,
+        0x04u8,
+        1u8,
+        2u8,
+        0x0au8,
+        22u8,
+        1u8,
+        0x04u8,
+        1u8,
+        2u8,
+        0x0au8,
+        17u8,
+        1u8
+    ];
+    require_true(state.bytes_len == 24u64);
+    assert_bytes_eq(@bytes[0u64..24u64], @expected[..], 0u64);
+}
+
+public machine test_tape_rejects_invalid_placement_labels_and_entry()
+    satisfies IsaAlphaTests::run
+    crashes? Trap
+{
+    // Mirrors `tests.rs::tape_rejects_invalid_placement_and_missing_or_duplicate_labels`.
+    let load: [|ia|::AlphaInst; 1] = [|ia|::inst_imm(|ia|::reg_value(1u64), 123u64)];
+    let empty_homes: [|ia|::ValueHome; 0] = [];
+    mutable bytes: [u8; 64];
+    mutable offsets: [|ia|::LabelOffset; 8];
+    mutable fixups: [|ia|::TapeFixup; 8];
+    mutable st: |ia|::TapeState = |ia|::tape_state_empty();
+
+    require_true(|ia|::tape_append(@load[..], @empty_homes[..], @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable st) == |ia|::TAPE_ERR_MISSING_HOME);
+
+    let reserved: [u8; 7] = [0u8, 1u8, 2u8, 15u8, 128u8, 239u8, 255u8];
+    check_reserved(@load[..], @reserved[..], 0u64);
+
+    let lbl: |ia|::AlphaLabel = |ia|::label_function(1u64);
+    let dup_labels: [|ia|::AlphaInst; 2] = [|ia|::inst_label(lbl), |ia|::inst_label(lbl)];
+    st = |ia|::tape_state_empty();
+    require_true(|ia|::tape_append(@dup_labels[..], @empty_homes[..], @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable st) == |ia|::TAPE_ERR_DUPLICATE_LABEL);
+
+    let unresolved_jmp: [|ia|::AlphaInst; 1] = [|ia|::inst_branch(|ia|::OP_JUMP, |ia|::reg_fixed(0u8), |ia|::reg_fixed(0u8), lbl)];
+    st = |ia|::tape_state_empty();
+    require_true(|ia|::tape_append(@unresolved_jmp[..], @empty_homes[..], @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable st) == |ia|::TAPE_OK);
+    require_true(|ia|::tape_finish(@mutable bytes[..], @offsets[..], @fixups[..], @st) == |ia|::TAPE_ERR_UNRESOLVED_LABEL);
+
+    // tape_begin rejects parameterized or non-unit entry; accepts parameterless unit entry.
+    st = |ia|::tape_state_empty();
+    require_true(|ia|::tape_begin(1u64, 1u64, 0u64, true, @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable st) == |ia|::TAPE_ERR_INVALID_ENTRY);
+    require_true(|ia|::tape_begin(1u64, 0u64, 1u64, true, @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable st) == |ia|::TAPE_ERR_INVALID_ENTRY);
+    require_true(|ia|::tape_begin(1u64, 0u64, 0u64, false, @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable st) == |ia|::TAPE_ERR_INVALID_ENTRY);
+    require_true(|ia|::tape_begin(1u64, 0u64, 0u64, true, @mutable bytes[..], @mutable offsets[..], @mutable fixups[..], @mutable st) == |ia|::TAPE_OK);
+    require_true(st.bytes_len == 31u64 && st.fixups_len == 1u64);
+
+    machine check_reserved(
+        load_insts: @[|ia|::AlphaInst],
+        regs: @[u8],
+        idx: u64
+    )
+        requires idx <= regs.length
+        terminates by regs.length - idx
+        crashes? Trap
+    {
+        match idx >= regs.length {
+            true -> {},
+            false -> {
+                let h: [|ia|::ValueHome; 1] = [|ia|::ValueHome { value_id: 1u64, reg: regs[idx] }];
+                mutable b: [u8; 32];
+                mutable o: [|ia|::LabelOffset; 4];
+                mutable f: [|ia|::TapeFixup; 4];
+                mutable s: |ia|::TapeState = |ia|::tape_state_empty();
+                require_true(|ia|::tape_append(load_insts, @h[..], @mutable b[..], @mutable o[..], @mutable f[..], @mutable s) == |ia|::TAPE_ERR_RESERVED_REG);
+                check_reserved(load_insts, regs, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_scalar_tail_call_stages_swapped_arguments_and_operands()
+    satisfies IsaAlphaTests::run
+    crashes? Trap
+{
+    // Mirrors `tests.rs::scalar_tail_call_stages_swapped_arguments_before_touching_parameter_registers`.
+    let swapped_args: [u64; 2] = [2u64, 1u64];
+    mutable code: [|ia|::AlphaInst; 16];
+    mutable state: |sel|::SelectState = |sel|::SelectState { code_len: 0u64, next_label: 0u64 };
+
+    require_true(|sel|::emit_call(1u64, @swapped_args[..], true, 3u64, 2u64, true, @mutable code[..], @mutable state) == |sel|::SEL_OK);
+    require_true(state.code_len == 5u64);
+    // [Mov(F128, V2), Mov(F129, V1), Mov(F16, F128), Mov(F17, F129), Jump(Fn(1))]
+    require_true(code[0u64].op == |ia|::OP_MOV && |ia|::reg_eq(code[0u64].r0, |ia|::reg_fixed(128u8)) && |ia|::reg_eq(code[0u64].r1, |ia|::reg_value(2u64)));
+    require_true(code[1u64].op == |ia|::OP_MOV && |ia|::reg_eq(code[1u64].r0, |ia|::reg_fixed(129u8)) && |ia|::reg_eq(code[1u64].r1, |ia|::reg_value(1u64)));
+    require_true(code[2u64].op == |ia|::OP_MOV && |ia|::reg_eq(code[2u64].r0, |ia|::reg_fixed(16u8)) && |ia|::reg_eq(code[2u64].r1, |ia|::reg_fixed(128u8)));
+    require_true(code[3u64].op == |ia|::OP_MOV && |ia|::reg_eq(code[3u64].r0, |ia|::reg_fixed(17u8)) && |ia|::reg_eq(code[3u64].r1, |ia|::reg_fixed(129u8)));
+    require_true(code[4u64].op == |ia|::OP_JUMP && |ia|::label_eq(code[4u64].label, |ia|::label_function(1u64)));
+
+    mutable accesses: [|sel|::ScalarInstAccess; 16];
+    mutable succs: [u64; 8];
+    let desc: |sel|::BlockOperandsResult = |sel|::describe_block_operands(@code[0u64..5u64], @mutable accesses[..], @mutable succs[..]);
+    require_true(desc.ok && desc.access_count == 2u64 && desc.successor_count == 0u64);
+    require_true(accesses[0u64].read_count == 1u8 && accesses[0u64].read0 == 2u64 && !accesses[0u64].has_write);
+    require_true(accesses[1u64].read_count == 1u8 && accesses[1u64].read0 == 1u64 && !accesses[1u64].has_write);
+
+    // Non-tail call with locals advances FRAME, saves caller, calls, restores caller, restores FRAME, copies RESULT.
+    mutable nt_state: |sel|::SelectState = |sel|::SelectState { code_len: 0u64, next_label: 0u64 };
+    require_true(|sel|::emit_call(1u64, @swapped_args[..], true, 3u64, 2u64, false, @mutable code[..], @mutable nt_state) == |sel|::SEL_OK);
+    require_true(nt_state.code_len == 12u64);
+    require_true(code[0u64].op == |ia|::OP_IMM && code[0u64].imm == 16u64);
+    require_true(code[2u64].op == |ia|::OP_SAVE_CALLER);
+    require_true(code[7u64].op == |ia|::OP_CALL);
+    require_true(code[8u64].op == |ia|::OP_RESTORE_CALLER);
+    require_true(code[11u64].op == |ia|::OP_MOV && |ia|::reg_eq(code[11u64].r0, |ia|::reg_value(3u64)));
+}
+
+public machine test_signed_word_remainder_by_minus_one_compare_and_wrap()
+    satisfies IsaAlphaTests::run
+    crashes? Trap
+{
+    // Mirrors `tests.rs::signed_word_remainder_by_minus_one_bypasses_the_alpha_overflow_trap`.
+    let u64_max: u64 = 18446744073709551615u64;
+    mutable code: [|ia|::AlphaInst; 32];
+    mutable state: |sel|::SelectState = |sel|::SelectState { code_len: 0u64, next_label: 0u64 };
+
+    require_true(|sel|::emit_arithmetic(|sel|::ARITH_REM, |sel|::POLICY_EXACT, 64u16, true, 3u64, 1u64, 2u64, 1u64, @mutable code[..], @mutable state) == |sel|::SEL_OK);
+    // Mov(SCRATCH, V1), Imm(AUX, u64::MAX), JumpEqual(V2, AUX, L0), Mod(SCRATCH, V2), Jump(L1), Label(L0), Imm(SCRATCH, 0), Label(L1), Mov(V3, SCRATCH).
+    require_true(state.code_len == 9u64);
+    require_true(code[1u64].op == |ia|::OP_IMM && code[1u64].imm == u64_max);
+    require_true(code[2u64].op == |ia|::OP_JUMP_EQUAL && |ia|::reg_eq(code[2u64].r0, |ia|::reg_value(2u64)) && |ia|::reg_eq(code[2u64].r1, code[1u64].r0));
+    require_true(code[3u64].op == |ia|::OP_MOD && |ia|::reg_eq(code[3u64].r1, |ia|::reg_value(2u64)));
+    require_true(code[4u64].op == |ia|::OP_JUMP);
+    require_true(code[5u64].op == |ia|::OP_LABEL && |ia|::label_eq(code[5u64].label, code[2u64].label));
+    require_true(code[6u64].op == |ia|::OP_IMM && code[6u64].imm == 0u64 && |ia|::reg_eq(code[6u64].r0, code[3u64].r0));
+    require_true(code[7u64].op == |ia|::OP_LABEL && |ia|::label_eq(code[7u64].label, code[4u64].label));
+
+    // Refusals: saturating policy, unsigned 64-bit div/rem, invalid width (0 or 65).
+    require_true(|sel|::emit_arithmetic(|sel|::ARITH_ADD, |sel|::POLICY_SATURATING, 64u16, true, 3u64, 1u64, 2u64, 1u64, @mutable code[..], @mutable state) == |sel|::SEL_ERR_SATURATING);
+    require_true(|sel|::emit_arithmetic(|sel|::ARITH_DIV, |sel|::POLICY_EXACT, 64u16, false, 3u64, 1u64, 2u64, 1u64, @mutable code[..], @mutable state) == |sel|::SEL_ERR_UNSIGNED_64_DIV);
+    require_true(|sel|::emit_arithmetic(|sel|::ARITH_ADD, |sel|::POLICY_EXACT, 0u16, false, 3u64, 1u64, 2u64, 1u64, @mutable code[..], @mutable state) == |sel|::SEL_ERR_UNSUPPORTED_WIDTH);
+    require_true(|sel|::emit_arithmetic(|sel|::ARITH_ADD, |sel|::POLICY_EXACT, 65u16, false, 3u64, 1u64, 2u64, 1u64, @mutable code[..], @mutable state) == |sel|::SEL_ERR_UNSUPPORTED_WIDTH);
+
+    // Narrow signed wrapping (i8): emits MOD 256 lift + sign-extension at 128.
+    mutable wrap_state: |sel|::SelectState = |sel|::SelectState { code_len: 0u64, next_label: 0u64 };
+    require_true(|sel|::emit_arithmetic(|sel|::ARITH_ADD, |sel|::POLICY_WRAPPING, 8u16, true, 3u64, 1u64, 2u64, 1u64, @mutable code[..], @mutable wrap_state) == |sel|::SEL_OK);
+    require_true(wrap_state.code_len == 13u64);
+    require_true(code[2u64].op == |ia|::OP_IMM && code[2u64].imm == 256u64);
+    require_true(code[8u64].op == |ia|::OP_IMM && code[8u64].imm == 128u64);
+
+    // Mixed signed/unsigned less-than emits negative early exit + sign-bit toggle (1 << 63).
+    mutable cmp_state: |sel|::SelectState = |sel|::SelectState { code_len: 0u64, next_label: 0u64 };
+    require_true(|sel|::emit_compare(|sel|::CMP_INT_LT, true, false, 3u64, 1u64, 2u64, 1u64, @mutable code[..], @mutable cmp_state) == |sel|::SEL_OK);
+    require_true(cmp_state.code_len == 12u64);
+    require_true(code[1u64].op == |ia|::OP_IMM && code[1u64].imm == 1u64);
+    require_true(code[3u64].op == |ia|::OP_IMM && code[3u64].imm == 9223372036854775808u64);
+
+    // Staging-bank restore Mov(Value(v), Fixed(128)) suppresses write in describe_block_operands,
+    // while Jump(Label::Block(_, 7)) records successor 7.
+    let block_code: [|ia|::AlphaInst; 2] = [
+        |ia|::inst_rr(|ia|::OP_MOV, |ia|::reg_value(9u64), |ia|::reg_fixed(128u8)),
+        |ia|::inst_branch(|ia|::OP_JUMP, |ia|::reg_fixed(0u8), |ia|::reg_fixed(0u8), |ia|::label_block(1u64, 7u64))
+    ];
+    mutable accesses: [|sel|::ScalarInstAccess; 4];
+    mutable succs: [u64; 4];
+    let bres: |sel|::BlockOperandsResult = |sel|::describe_block_operands(@block_code[..], @mutable accesses[..], @mutable succs[..]);
+    require_true(bres.ok && bres.access_count == 0u64 && bres.successor_count == 1u64 && succs[0u64] == 7u64);
+}

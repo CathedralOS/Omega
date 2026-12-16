@@ -1,0 +1,815 @@
+// 1:1 Omega port of `targets/isa-alpha/{selection.rs, selection/integer.rs, selection/operands.rs}`.
+// Selects scalar comparisons (including mixed signed/unsigned and high-bit toggle),
+// integer arithmetic (signed 64-bit MIN/-1 bypass, sub-64-bit wrapping normalization,
+// saturating/unsigned-64-bit division refusal), staged parallel copies, direct/tail
+// calls, and operand access descriptors for shared register placement.
+
+use isa_alpha.omg as ia;
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_UNSUPPORTED_WIDTH: u8 = 1u8;
+public const SEL_ERR_SATURATING: u8 = 2u8;
+public const SEL_ERR_UNSIGNED_64_DIV: u8 = 3u8;
+public const SEL_ERR_ARG_BANK_EXHAUSTED: u8 = 4u8;
+public const SEL_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
+
+public const CMP_BOOL_EQ: u8 = 0u8;
+public const CMP_INT_EQ: u8 = 1u8;
+public const CMP_INT_LT: u8 = 2u8;
+public const CMP_INT_LE: u8 = 3u8;
+
+public const ARITH_ADD: u8 = 0u8;
+public const ARITH_SUB: u8 = 1u8;
+public const ARITH_MUL: u8 = 2u8;
+public const ARITH_DIV: u8 = 3u8;
+public const ARITH_REM: u8 = 4u8;
+
+public const POLICY_EXACT: u8 = 0u8;
+public const POLICY_WRAPPING: u8 = 1u8;
+public const POLICY_SATURATING: u8 = 2u8;
+
+const SIGN_BIT_U64: u64 = 9223372036854775808u64; // 1 << 63
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data SelectState [copy] {
+    code_len: u64;
+    next_label: u64;
+}
+
+public data ScalarInstAccess [copy] {
+    read_count: u8;
+    read0: u64;
+    read1: u64;
+    has_write: bool;
+    write_val: u64;
+}
+
+public data BlockOperandsResult [copy] {
+    ok: bool;
+    access_count: u64;
+    successor_count: u64;
+}
+
+public machine alpha_width_valid(
+    bits: u16
+) -> bool
+    reaches none
+{
+    bits >= 1u16 && bits <= 64u16
+}
+
+machine push_inst(
+    code: @mutable [|ia|::AlphaInst],
+    state: @mutable SelectState,
+    inst: |ia|::AlphaInst
+) -> u8
+    reaches none
+{
+    match state.code_len >= code.length {
+        true -> SEL_ERR_BUFFER_TOO_SMALL,
+        false -> {
+            code[state.code_len] = inst;
+            state.code_len = state.code_len + 1u64;
+            SEL_OK
+        }
+    }
+}
+
+machine alloc_local_label(
+    machine_id: u64,
+    state: @mutable SelectState
+) -> |ia|::AlphaLabel
+    reaches none
+{
+    let id: u64 = state.next_label;
+    match id < U64_MAX {
+        true -> {
+            state.next_label = id + 1u64;
+        },
+        false -> {}
+    };
+    |ia|::label_local(machine_id, id)
+}
+
+machine pow2_u64(
+    bits: u16
+) -> u64
+    requires bits <= 63u16
+    reaches none
+{
+    walk(1u64, bits)
+
+    machine walk(
+        acc: u64,
+        rem: u16
+    ) -> u64
+        requires rem <= 63u16
+        terminates by rem
+        reaches none
+    {
+        match rem == 0u16 {
+            true -> acc,
+            false -> {
+                let half: u64 = acc & 9223372036854775807u64;
+                walk(half + half, rem - 1u16)
+            }
+        }
+    }
+}
+
+// Mirrors `selection.rs::Selector::parallel_copy`:
+// stages all sources into `R128..R240` before writing destinations so
+// permutations and cycles never clobber unread sources.
+public machine emit_parallel_copy(
+    dsts: @[|ia|::AlphaReg],
+    srcs: @[|ia|::AlphaReg],
+    count: u64,
+    code: @mutable [|ia|::AlphaInst],
+    state: @mutable SelectState
+) -> u8
+    reaches none
+{
+    match count > |ia|::ALPHA_REGISTER_COUNT || count > dsts.length || count > srcs.length {
+        true -> SEL_ERR_ARG_BANK_EXHAUSTED,
+        false -> {
+            let s1: u8 = stage_in(srcs, count, 0u64, code, state);
+            match s1 != SEL_OK {
+                true -> s1,
+                false -> stage_out(dsts, count, 0u64, code, state)
+            }
+        }
+    }
+
+    machine stage_in(
+        sources: @[|ia|::AlphaReg],
+        n: u64,
+        idx: u64,
+        out: @mutable [|ia|::AlphaInst],
+        st: @mutable SelectState
+    ) -> u8
+        requires n <= |ia|::ALPHA_REGISTER_COUNT && n <= sources.length && idx <= n
+        terminates by n - idx
+        reaches none
+    {
+        match idx >= n {
+            true -> SEL_OK,
+            false -> {
+                let stage_reg: u8 = |ia|::ALPHA_FIRST_STAGING + (idx as u8);
+                let s: u8 = push_inst(out, st, |ia|::inst_rr(|ia|::OP_MOV, |ia|::reg_fixed(stage_reg), sources[idx]));
+                match s != SEL_OK {
+                    true -> s,
+                    false -> stage_in(sources, n, idx + 1u64, out, st)
+                }
+            }
+        }
+    }
+
+    machine stage_out(
+        dests: @[|ia|::AlphaReg],
+        n: u64,
+        idx: u64,
+        out: @mutable [|ia|::AlphaInst],
+        st: @mutable SelectState
+    ) -> u8
+        requires n <= |ia|::ALPHA_REGISTER_COUNT && n <= dests.length && idx <= n
+        terminates by n - idx
+        reaches none
+    {
+        match idx >= n {
+            true -> SEL_OK,
+            false -> {
+                let stage_reg: u8 = |ia|::ALPHA_FIRST_STAGING + (idx as u8);
+                let s: u8 = push_inst(out, st, |ia|::inst_rr(|ia|::OP_MOV, dests[idx], |ia|::reg_fixed(stage_reg)));
+                match s != SEL_OK {
+                    true -> s,
+                    false -> stage_out(dests, n, idx + 1u64, out, st)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selection/integer.rs::Selector::compare`:
+// handles BooleanEqual, IntegerEqual, IntegerLessThan, IntegerLessOrEqual,
+// including mixed signed/unsigned negative-first checks and 1<<63 unsigned order flip.
+public machine emit_compare(
+    cmp_kind: u8,
+    left_signed: bool,
+    right_signed: bool,
+    result_val: u64,
+    left_val: u64,
+    right_val: u64,
+    machine_id: u64,
+    code: @mutable [|ia|::AlphaInst],
+    state: @mutable SelectState
+) -> u8
+    reaches none
+{
+    let equal: bool = cmp_kind == CMP_BOOL_EQ || cmp_kind == CMP_INT_EQ;
+    let invert: bool = cmp_kind == CMP_INT_LE;
+    let done: |ia|::AlphaLabel = alloc_local_label(machine_id, state);
+    mutable left_reg: |ia|::AlphaReg = |ia|::reg_value(left_val);
+    mutable right_reg: |ia|::AlphaReg = |ia|::reg_value(right_val);
+    let scratch: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_SCRATCH_REG);
+    let rscratch: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_RIGHT_SCRATCH_REG);
+    let aux: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_AUXILIARY_REG);
+
+    mutable status: u8 = SEL_OK;
+    match cmp_kind != CMP_BOOL_EQ {
+        false -> {},
+        true -> {
+            match left_signed != right_signed {
+                false -> {},
+                true -> {
+                    let neg_reg: |ia|::AlphaReg = match left_signed {
+                        true -> left_reg,
+                        false -> right_reg
+                    };
+                    let early_val: u64 = match !equal && left_signed {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    status = push_inst(code, state, |ia|::inst_imm(scratch, 0u64));
+                    match status == SEL_OK {
+                        true -> {
+                            status = push_inst(code, state, |ia|::inst_imm(aux, early_val));
+                        },
+                        false -> {}
+                    };
+                    match status == SEL_OK {
+                        true -> {
+                            status = push_inst(code, state, |ia|::inst_branch(|ia|::OP_JUMP_LESS, neg_reg, scratch, done));
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            match status == SEL_OK && !(equal || (left_signed && right_signed)) {
+                false -> {},
+                true -> {
+                    status = push_inst(code, state, |ia|::inst_imm(scratch, SIGN_BIT_U64));
+                    match status == SEL_OK {
+                        true -> {
+                            status = push_inst(code, state, |ia|::inst_imm(rscratch, SIGN_BIT_U64));
+                        },
+                        false -> {}
+                    };
+                    match status == SEL_OK {
+                        true -> {
+                            status = push_inst(code, state, |ia|::inst_rr(|ia|::OP_ADD, scratch, left_reg));
+                        },
+                        false -> {}
+                    };
+                    match status == SEL_OK {
+                        true -> {
+                            status = push_inst(code, state, |ia|::inst_rr(|ia|::OP_ADD, rscratch, right_reg));
+                        },
+                        false -> {}
+                    };
+                    left_reg = scratch;
+                    right_reg = rscratch;
+                }
+            };
+        }
+    };
+
+    match status != SEL_OK {
+        true -> status,
+        false -> {
+            let taken_val: u64 = match !invert {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let fall_val: u64 = match invert {
+                true -> 1u64,
+                false -> 0u64
+            };
+            status = push_inst(code, state, |ia|::inst_imm(aux, taken_val));
+            match status == SEL_OK {
+                true -> {
+                    let br: |ia|::AlphaInst = match equal {
+                        true -> |ia|::inst_branch(|ia|::OP_JUMP_EQUAL, left_reg, right_reg, done),
+                        false ->
+                            match invert {
+                                true -> |ia|::inst_branch(|ia|::OP_JUMP_LESS, right_reg, left_reg, done),
+                                false -> |ia|::inst_branch(|ia|::OP_JUMP_LESS, left_reg, right_reg, done)
+                            }
+                    };
+                    status = push_inst(code, state, br);
+                },
+                false -> {}
+            };
+            match status == SEL_OK {
+                true -> {
+                    status = push_inst(code, state, |ia|::inst_imm(aux, fall_val));
+                },
+                false -> {}
+            };
+            match status == SEL_OK {
+                true -> {
+                    status = push_inst(code, state, |ia|::inst_label(done));
+                },
+                false -> {}
+            };
+            match status == SEL_OK {
+                true -> push_inst(code, state, |ia|::inst_rr(|ia|::OP_MOV, |ia|::reg_value(result_val), aux)),
+                false -> status
+            }
+        }
+    }
+}
+
+machine emit_wrap(
+    bits: u16,
+    signed: bool,
+    machine_id: u64,
+    code: @mutable [|ia|::AlphaInst],
+    state: @mutable SelectState
+) -> u8
+    requires bits >= 1u16 && bits <= 63u16
+    reaches none
+{
+    let nonnegative: |ia|::AlphaLabel = alloc_local_label(machine_id, state);
+    let modulus: u64 = pow2_u64(bits);
+    let scratch: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_SCRATCH_REG);
+    let rscratch: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_RIGHT_SCRATCH_REG);
+    let aux: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_AUXILIARY_REG);
+
+    mutable status: u8 = push_inst(code, state, |ia|::inst_imm(rscratch, modulus));
+    match status == SEL_OK {
+        true -> {
+            status = push_inst(code, state, |ia|::inst_rr(|ia|::OP_MOD, scratch, rscratch));
+        },
+        false -> {}
+    };
+    match status == SEL_OK {
+        true -> {
+            status = push_inst(code, state, |ia|::inst_imm(aux, U64_MAX));
+        },
+        false -> {}
+    };
+    match status == SEL_OK {
+        true -> {
+            status = push_inst(code, state, |ia|::inst_branch(|ia|::OP_JUMP_LESS, aux, scratch, nonnegative));
+        },
+        false -> {}
+    };
+    match status == SEL_OK {
+        true -> {
+            status = push_inst(code, state, |ia|::inst_rr(|ia|::OP_ADD, scratch, rscratch));
+        },
+        false -> {}
+    };
+    match status == SEL_OK {
+        true -> {
+            status = push_inst(code, state, |ia|::inst_label(nonnegative));
+        },
+        false -> {}
+    };
+    match status == SEL_OK && signed {
+        false -> status,
+        true -> {
+            let done: |ia|::AlphaLabel = alloc_local_label(machine_id, state);
+            status = push_inst(code, state, |ia|::inst_imm(aux, modulus / 2u64));
+            match status == SEL_OK {
+                true -> {
+                    status = push_inst(code, state, |ia|::inst_branch(|ia|::OP_JUMP_LESS, scratch, aux, done));
+                },
+                false -> {}
+            };
+            match status == SEL_OK {
+                true -> {
+                    status = push_inst(code, state, |ia|::inst_rr(|ia|::OP_SUB, scratch, rscratch));
+                },
+                false -> {}
+            };
+            match status == SEL_OK {
+                true -> push_inst(code, state, |ia|::inst_label(done)),
+                false -> status
+            }
+        }
+    }
+}
+
+// Mirrors `selection/integer.rs::Selector::arithmetic`.
+public machine emit_arithmetic(
+    arith_op: u8,
+    policy: u8,
+    bits: u16,
+    signed: bool,
+    result_val: u64,
+    left_val: u64,
+    right_val: u64,
+    machine_id: u64,
+    code: @mutable [|ia|::AlphaInst],
+    state: @mutable SelectState
+) -> u8
+    reaches none
+{
+    match !alpha_width_valid(bits) {
+        true -> SEL_ERR_UNSUPPORTED_WIDTH,
+        false ->
+            match policy == POLICY_SATURATING {
+                true -> SEL_ERR_SATURATING,
+                false -> {
+                    let is_div: bool = arith_op == ARITH_DIV || arith_op == ARITH_REM;
+                    match bits == 64u16 && is_div && !signed {
+                        true -> SEL_ERR_UNSIGNED_64_DIV,
+                        false -> {
+                            let scratch: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_SCRATCH_REG);
+                            let aux: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_AUXILIARY_REG);
+                            let rhs: |ia|::AlphaReg = |ia|::reg_value(right_val);
+                            let op_code: u8 = match arith_op == ARITH_ADD {
+                                true -> |ia|::OP_ADD,
+                                false ->
+                                    match arith_op == ARITH_SUB {
+                                        true -> |ia|::OP_SUB,
+                                        false ->
+                                            match arith_op == ARITH_MUL {
+                                                true -> |ia|::OP_MUL,
+                                                false ->
+                                                    match arith_op == ARITH_DIV {
+                                                        true -> |ia|::OP_DIV,
+                                                        false -> |ia|::OP_MOD
+                                                    }
+                                            }
+                                    }
+                            };
+                            mutable status: u8 = push_inst(code, state, |ia|::inst_rr(|ia|::OP_MOV, scratch, |ia|::reg_value(left_val)));
+                            match status == SEL_OK {
+                                false -> {},
+                                true ->
+                                    match bits == 64u16 && is_div {
+                                        true -> {
+                                            let minus_one: |ia|::AlphaLabel = alloc_local_label(machine_id, state);
+                                            let done: |ia|::AlphaLabel = alloc_local_label(machine_id, state);
+                                            status = push_inst(code, state, |ia|::inst_imm(aux, U64_MAX));
+                                            match status == SEL_OK {
+                                                true -> {
+                                                    status = push_inst(code, state, |ia|::inst_branch(|ia|::OP_JUMP_EQUAL, rhs, aux, minus_one));
+                                                },
+                                                false -> {}
+                                            };
+                                            match status == SEL_OK {
+                                                true -> {
+                                                    status = push_inst(code, state, |ia|::inst_rr(op_code, scratch, rhs));
+                                                },
+                                                false -> {}
+                                            };
+                                            match status == SEL_OK {
+                                                true -> {
+                                                    status = push_inst(
+                                                        code,
+                                                        state,
+                                                        |ia|::inst_branch(|ia|::OP_JUMP, |ia|::reg_fixed(0u8), |ia|::reg_fixed(0u8), done)
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                            match status == SEL_OK {
+                                                true -> {
+                                                    status = push_inst(code, state, |ia|::inst_label(minus_one));
+                                                },
+                                                false -> {}
+                                            };
+                                            match status == SEL_OK {
+                                                true -> {
+                                                    let special: |ia|::AlphaInst = match arith_op == ARITH_DIV {
+                                                        true -> |ia|::inst_rr(|ia|::OP_MUL, scratch, aux),
+                                                        false -> |ia|::inst_imm(scratch, 0u64)
+                                                    };
+                                                    status = push_inst(code, state, special);
+                                                },
+                                                false -> {}
+                                            };
+                                            match status == SEL_OK {
+                                                true -> {
+                                                    status = push_inst(code, state, |ia|::inst_label(done));
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {
+                                            status = push_inst(code, state, |ia|::inst_rr(op_code, scratch, rhs));
+                                        }
+                                    }
+                            };
+                            match status == SEL_OK && bits >= 1u16 && bits < 64u16 && policy == POLICY_WRAPPING {
+                                true -> {
+                                    status = emit_wrap(bits, signed, machine_id, code, state);
+                                },
+                                false -> {}
+                            };
+                            match status == SEL_OK {
+                                true -> push_inst(code, state, |ia|::inst_rr(|ia|::OP_MOV, |ia|::reg_value(result_val), scratch)),
+                                false -> status
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `selection.rs::Selector::call` (direct and tail-call lowering).
+public machine emit_call(
+    callee: u64,
+    arg_values: @[u64],
+    has_result: bool,
+    result_val: u64,
+    local_count: u64,
+    is_tail: bool,
+    code: @mutable [|ia|::AlphaInst],
+    state: @mutable SelectState
+) -> u8
+    reaches none
+{
+    match arg_values.length > |ia|::ALPHA_REGISTER_COUNT || local_count > 1073741824u64 {
+        true -> SEL_ERR_ARG_BANK_EXHAUSTED,
+        false -> {
+            let frame_size: u64 = local_count * |ia|::ALPHA_WORD_BYTES;
+            let frame: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_FRAME_REG);
+            let scratch: |ia|::AlphaReg = |ia|::reg_fixed(|ia|::ALPHA_SCRATCH_REG);
+            mutable status: u8 = SEL_OK;
+            match !is_tail {
+                false -> {},
+                true -> {
+                    match frame_size != 0u64 {
+                        true -> {
+                            status = push_inst(code, state, |ia|::inst_imm(scratch, frame_size));
+                            match status == SEL_OK {
+                                true -> {
+                                    status = push_inst(code, state, |ia|::inst_rr(|ia|::OP_ADD, frame, scratch));
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match status == SEL_OK {
+                        true -> {
+                            status = push_inst(code, state, |ia|::inst_zero(|ia|::OP_SAVE_CALLER));
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            match status != SEL_OK {
+                true -> status,
+                false -> {
+                    mutable dsts: [|ia|::AlphaReg; 112];
+                    mutable srcs: [|ia|::AlphaReg; 112];
+                    fill_call_copies(arg_values, @mutable dsts[..], @mutable srcs[..], 0u64);
+                    status = emit_parallel_copy(@dsts[..], @srcs[..], arg_values.length, code, state);
+                    match status != SEL_OK {
+                        true -> status,
+                        false ->
+                            match is_tail {
+                                true ->
+                                    push_inst(
+                                        code,
+                                        state,
+                                        |ia|::inst_branch(|ia|::OP_JUMP, |ia|::reg_fixed(0u8), |ia|::reg_fixed(0u8), |ia|::label_function(callee))
+                                    ),
+                                false -> {
+                                    status = push_inst(
+                                        code,
+                                        state,
+                                        |ia|::inst_branch(|ia|::OP_CALL, |ia|::reg_fixed(0u8), |ia|::reg_fixed(0u8), |ia|::label_function(callee))
+                                    );
+                                    match status == SEL_OK {
+                                        true -> {
+                                            status = push_inst(code, state, |ia|::inst_zero(|ia|::OP_RESTORE_CALLER));
+                                        },
+                                        false -> {}
+                                    };
+                                    match status == SEL_OK && frame_size != 0u64 {
+                                        true -> {
+                                            status = push_inst(code, state, |ia|::inst_imm(scratch, frame_size));
+                                            match status == SEL_OK {
+                                                true -> {
+                                                    status = push_inst(code, state, |ia|::inst_rr(|ia|::OP_SUB, frame, scratch));
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    match status == SEL_OK && has_result {
+                                        true ->
+                                            push_inst(
+                                                code,
+                                                state,
+                                                |ia|::inst_rr(|ia|::OP_MOV, |ia|::reg_value(result_val), |ia|::reg_fixed(|ia|::ALPHA_RESULT_REG))
+                                            ),
+                                        false -> status
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_call_copies(
+        args: @[u64],
+        ds: @mutable [|ia|::AlphaReg],
+        ss: @mutable [|ia|::AlphaReg],
+        idx: u64
+    )
+        requires args.length <= |ia|::ALPHA_REGISTER_COUNT && ds.length == 112u64 && ss.length == 112u64 && idx <= args.length
+        terminates by args.length - idx
+        reaches none
+    {
+        match idx >= args.length {
+            true -> {},
+            false -> {
+                ds[idx] = |ia|::reg_fixed(|ia|::ALPHA_FIRST_ARGUMENT + (idx as u8));
+                ss[idx] = |ia|::reg_value(args[idx]);
+                fill_call_copies(args, ds, ss, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `selection/operands.rs::block`: extracts virtual-register reads, writes
+// (suppressing writes on staging-bank `Mov(Value(_), Fixed(src >= 128))`), and
+// block-jump successors for shared register placement.
+public machine describe_block_operands(
+    code: @[|ia|::AlphaInst],
+    accesses_out: @mutable [ScalarInstAccess],
+    successors_out: @mutable [u64]
+) -> BlockOperandsResult
+    reaches none
+{
+    walk(code, 0u64, accesses_out, 0u64, successors_out, 0u64)
+
+    machine walk(
+        insts: @[|ia|::AlphaInst],
+        idx: u64,
+        acc_out: @mutable [ScalarInstAccess],
+        acc_len: u64,
+        succ_out: @mutable [u64],
+        succ_len: u64
+    ) -> BlockOperandsResult
+        requires idx <= insts.length && acc_len <= acc_out.length && succ_len <= succ_out.length
+        terminates by insts.length - idx
+        reaches none
+    {
+        match idx >= insts.length {
+            true -> BlockOperandsResult { ok: true, access_count: acc_len, successor_count: succ_len },
+            false -> {
+                let inst: |ia|::AlphaInst = insts[idx];
+                mutable row: ScalarInstAccess = ScalarInstAccess {
+                    read_count: 0u8,
+                    read0: 0u64,
+                    read1: 0u64,
+                    has_write: false,
+                    write_val: 0u64
+                };
+                mutable next_succ_len: u64 = succ_len;
+                mutable succ_ok: bool = true;
+
+                match inst.op {
+                    |ia|::OP_IMM -> {
+                        match !inst.r0.is_fixed {
+                            true -> {
+                                row.has_write = true;
+                                row.write_val = inst.r0.value_id;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |ia|::OP_MOV -> {
+                        let is_staging_restore: bool = !inst.r0.is_fixed && inst.r1.is_fixed && inst.r1.number >= |ia|::ALPHA_FIRST_STAGING;
+                        match is_staging_restore {
+                            true -> {},
+                            false -> {
+                                match !inst.r1.is_fixed {
+                                    true -> {
+                                        row.read_count = 1u8;
+                                        row.read0 = inst.r1.value_id;
+                                    },
+                                    false -> {}
+                                };
+                                match !inst.r0.is_fixed {
+                                    true -> {
+                                        row.has_write = true;
+                                        row.write_val = inst.r0.value_id;
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                    },
+                    |ia|::OP_LOAD -> {
+                        match !inst.r1.is_fixed {
+                            true -> {
+                                row.read_count = 1u8;
+                                row.read0 = inst.r1.value_id;
+                            },
+                            false -> {}
+                        };
+                        match !inst.r0.is_fixed {
+                            true -> {
+                                row.has_write = true;
+                                row.write_val = inst.r0.value_id;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |ia|::OP_ADD | |ia|::OP_SUB | |ia|::OP_MUL | |ia|::OP_DIV | |ia|::OP_MOD -> {
+                        match !inst.r0.is_fixed {
+                            true -> {
+                                row.read_count = 1u8;
+                                row.read0 = inst.r0.value_id;
+                                row.has_write = true;
+                                row.write_val = inst.r0.value_id;
+                            },
+                            false -> {}
+                        };
+                        match !inst.r1.is_fixed {
+                            true ->
+                                match row.read_count == 0u8 {
+                                    true -> {
+                                        row.read_count = 1u8;
+                                        row.read0 = inst.r1.value_id;
+                                    },
+                                    false -> {
+                                        row.read_count = 2u8;
+                                        row.read1 = inst.r1.value_id;
+                                    }
+                                },
+                            false -> {}
+                        };
+                    },
+                    |ia|::OP_STORE | |ia|::OP_JUMP_LESS | |ia|::OP_JUMP_EQUAL -> {
+                        match !inst.r0.is_fixed {
+                            true -> {
+                                row.read_count = 1u8;
+                                row.read0 = inst.r0.value_id;
+                            },
+                            false -> {}
+                        };
+                        match !inst.r1.is_fixed {
+                            true ->
+                                match row.read_count == 0u8 {
+                                    true -> {
+                                        row.read_count = 1u8;
+                                        row.read0 = inst.r1.value_id;
+                                    },
+                                    false -> {
+                                        row.read_count = 2u8;
+                                        row.read1 = inst.r1.value_id;
+                                    }
+                                },
+                            false -> {}
+                        };
+                    },
+                    |ia|::OP_JUMP_ZERO | |ia|::OP_HALT -> {
+                        match !inst.r0.is_fixed {
+                            true -> {
+                                row.read_count = 1u8;
+                                row.read0 = inst.r0.value_id;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |ia|::OP_JUMP -> {
+                        match inst.label.kind == |ia|::LABEL_BLOCK {
+                            true ->
+                                match succ_len >= succ_out.length {
+                                    true -> {
+                                        succ_ok = false;
+                                    },
+                                    false -> {
+                                        succ_out[succ_len] = inst.label.sub_id;
+                                        next_succ_len = succ_len + 1u64;
+                                    }
+                                },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+
+                match !succ_ok || next_succ_len > succ_out.length {
+                    true -> BlockOperandsResult { ok: false, access_count: 0u64, successor_count: 0u64 },
+                    false ->
+                        match row.read_count > 0u8 || row.has_write {
+                            false -> walk(insts, idx + 1u64, acc_out, acc_len, succ_out, next_succ_len),
+                            true ->
+                                match acc_len >= acc_out.length {
+                                    true -> BlockOperandsResult { ok: false, access_count: 0u64, successor_count: 0u64 },
+                                    false -> {
+                                        acc_out[acc_len] = row;
+                                        walk(insts, idx + 1u64, acc_out, acc_len + 1u64, succ_out, next_succ_len)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

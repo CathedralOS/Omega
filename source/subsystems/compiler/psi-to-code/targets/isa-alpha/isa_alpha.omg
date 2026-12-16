@@ -1,0 +1,765 @@
+// 1:1 Omega port of `targets/isa-alpha/{mod.rs, encoding.rs}`.
+// AlphaBootstrapV5 is a register ISA with absolute byte offsets on a raw tape.
+// Selection keeps SSA operands symbolic; encoding resolves register homes in
+// R16..R128, elides redundant self-moves, expands caller save/restore sequences,
+// and patches forward and backward 8-byte little-endian label offsets.
+
+public const ALPHA_RESULT_REG: u8 = 0u8;
+public const ALPHA_FRAME_REG: u8 = 1u8;
+public const ALPHA_STRIDE_REG: u8 = 2u8;
+public const ALPHA_SCRATCH_REG: u8 = 3u8;
+public const ALPHA_RIGHT_SCRATCH_REG: u8 = 4u8;
+public const ALPHA_AUXILIARY_REG: u8 = 5u8;
+
+public const ALPHA_STACK_ORIGIN: u64 = 268435456u64; // 0x1000_0000
+public const ALPHA_WORD_BYTES: u64 = 8u64;
+public const ALPHA_FIRST_ARGUMENT: u8 = 16u8;
+public const ALPHA_FIRST_STAGING: u8 = 128u8;
+public const ALPHA_REGISTER_COUNT: u64 = 112u64;
+public const ALPHA_MAX_TAPE_BYTES: u64 = 16777212u64;
+
+// Label kinds matching `Label::{Function, Block, Local}`.
+public const LABEL_FUNCTION: u8 = 0u8;
+public const LABEL_BLOCK: u8 = 1u8;
+public const LABEL_LOCAL: u8 = 2u8;
+
+// Symbolic Alpha instruction opcodes matching `isa-alpha/mod.rs::Instruction`.
+public const OP_LABEL: u8 = 0u8;
+public const OP_IMM: u8 = 1u8;
+public const OP_MOV: u8 = 2u8;
+public const OP_ADD: u8 = 3u8;
+public const OP_SUB: u8 = 4u8;
+public const OP_MUL: u8 = 5u8;
+public const OP_DIV: u8 = 6u8;
+public const OP_MOD: u8 = 7u8;
+public const OP_LOAD: u8 = 8u8;
+public const OP_STORE: u8 = 9u8;
+public const OP_JUMP: u8 = 10u8;
+public const OP_JUMP_ZERO: u8 = 11u8;
+public const OP_JUMP_LESS: u8 = 12u8;
+public const OP_JUMP_EQUAL: u8 = 13u8;
+public const OP_CALL: u8 = 14u8;
+public const OP_RETURN: u8 = 15u8;
+public const OP_HALT: u8 = 16u8;
+public const OP_TRAP: u8 = 17u8;
+public const OP_SAVE_CALLER: u8 = 18u8;
+public const OP_RESTORE_CALLER: u8 = 19u8;
+
+// Tape encoding error codes.
+public const TAPE_OK: u8 = 0u8;
+public const TAPE_ERR_RESERVED_REG: u8 = 1u8;
+public const TAPE_ERR_MISSING_HOME: u8 = 2u8;
+public const TAPE_ERR_DUPLICATE_LABEL: u8 = 3u8;
+public const TAPE_ERR_UNRESOLVED_LABEL: u8 = 4u8;
+public const TAPE_ERR_EXCEEDS_LIMIT: u8 = 5u8;
+public const TAPE_ERR_BUFFER_TOO_SMALL: u8 = 6u8;
+public const TAPE_ERR_INVALID_ENTRY: u8 = 7u8;
+
+public data AlphaReg [copy] {
+    is_fixed: bool;
+    number: u8;
+    value_id: u64;
+}
+
+public data AlphaLabel [copy] {
+    kind: u8;
+    machine_id: u64;
+    sub_id: u64;
+}
+
+public data AlphaInst [copy] {
+    op: u8;
+    r0: AlphaReg;
+    r1: AlphaReg;
+    imm: u64;
+    label: AlphaLabel;
+}
+
+public data ValueHome [copy] {
+    value_id: u64;
+    reg: u8;
+}
+
+public data LabelOffset [copy] {
+    label: AlphaLabel;
+    offset: u64;
+}
+
+public data TapeFixup [copy] {
+    patch_offset: u64;
+    target: AlphaLabel;
+}
+
+public data TapeState [copy] {
+    bytes_len: u64;
+    offsets_len: u64;
+    fixups_len: u64;
+}
+
+public machine reg_fixed(
+    number: u8
+) -> AlphaReg
+    reaches none
+{
+    AlphaReg { is_fixed: true, number: number, value_id: 0u64 }
+}
+
+public machine reg_value(
+    value_id: u64
+) -> AlphaReg
+    reaches none
+{
+    AlphaReg { is_fixed: false, number: 0u8, value_id: value_id }
+}
+
+public machine reg_eq(
+    a: AlphaReg,
+    b: AlphaReg
+) -> bool
+    reaches none
+{
+    a.is_fixed == b.is_fixed && a.number == b.number && a.value_id == b.value_id
+}
+
+public machine label_function(
+    machine_id: u64
+) -> AlphaLabel
+    reaches none
+{
+    AlphaLabel { kind: LABEL_FUNCTION, machine_id: machine_id, sub_id: 0u64 }
+}
+
+public machine label_block(
+    machine_id: u64,
+    block_id: u64
+) -> AlphaLabel
+    reaches none
+{
+    AlphaLabel { kind: LABEL_BLOCK, machine_id: machine_id, sub_id: block_id }
+}
+
+public machine label_local(
+    machine_id: u64,
+    local_id: u64
+) -> AlphaLabel
+    reaches none
+{
+    AlphaLabel { kind: LABEL_LOCAL, machine_id: machine_id, sub_id: local_id }
+}
+
+public machine label_eq(
+    a: AlphaLabel,
+    b: AlphaLabel
+) -> bool
+    reaches none
+{
+    a.kind == b.kind && a.machine_id == b.machine_id && a.sub_id == b.sub_id
+}
+
+public machine inst_label(
+    label: AlphaLabel
+) -> AlphaInst
+    reaches none
+{
+    AlphaInst {
+        op: OP_LABEL,
+        r0: reg_fixed(0u8),
+        r1: reg_fixed(0u8),
+        imm: 0u64,
+        label: label
+    }
+}
+
+public machine inst_imm(
+    dst: AlphaReg,
+    bits: u64
+) -> AlphaInst
+    reaches none
+{
+    AlphaInst {
+        op: OP_IMM,
+        r0: dst,
+        r1: reg_fixed(0u8),
+        imm: bits,
+        label: label_function(0u64)
+    }
+}
+
+public machine inst_rr(
+    op: u8,
+    r0: AlphaReg,
+    r1: AlphaReg
+) -> AlphaInst
+    reaches none
+{
+    AlphaInst {
+        op: op,
+        r0: r0,
+        r1: r1,
+        imm: 0u64,
+        label: label_function(0u64)
+    }
+}
+
+public machine inst_branch(
+    op: u8,
+    r0: AlphaReg,
+    r1: AlphaReg,
+    target: AlphaLabel
+) -> AlphaInst
+    reaches none
+{
+    AlphaInst { op: op, r0: r0, r1: r1, imm: 0u64, label: target }
+}
+
+public machine inst_zero(
+    op: u8
+) -> AlphaInst
+    reaches none
+{
+    AlphaInst {
+        op: op,
+        r0: reg_fixed(0u8),
+        r1: reg_fixed(0u8),
+        imm: 0u64,
+        label: label_function(0u64)
+    }
+}
+
+public machine tape_state_empty(
+) -> TapeState
+    reaches none
+{
+    TapeState { bytes_len: 0u64, offsets_len: 0u64, fixups_len: 0u64 }
+}
+
+data ResolvedReg [copy] {
+    ok: bool;
+    reg: u8;
+}
+
+machine resolve_register(
+    r: AlphaReg,
+    homes: @[ValueHome]
+) -> ResolvedReg
+    reaches none
+{
+    match r.is_fixed {
+        true -> ResolvedReg { ok: true, reg: r.number },
+        false -> scan(r.value_id, homes, 0u64)
+    }
+
+    machine scan(
+        target_val: u64,
+        hs: @[ValueHome],
+        idx: u64
+    ) -> ResolvedReg
+        requires idx <= hs.length
+        terminates by hs.length - idx
+        reaches none
+    {
+        match idx >= hs.length {
+            true -> ResolvedReg { ok: false, reg: 0u8 },
+            false ->
+                match hs[idx].value_id == target_val {
+                    true -> ResolvedReg { ok: true, reg: hs[idx].reg },
+                    false -> scan(target_val, hs, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine mark_allocated_homes(
+    homes: @[ValueHome],
+    allocated: @mutable [bool],
+    idx: u64
+) -> u8
+    requires allocated.length == ALPHA_REGISTER_COUNT && idx <= homes.length
+    terminates by homes.length - idx
+    reaches none
+{
+    match idx >= homes.length {
+        true -> TAPE_OK,
+        false -> {
+            let num: u8 = homes[idx].reg;
+            match num < ALPHA_FIRST_ARGUMENT || num >= ALPHA_FIRST_STAGING {
+                true -> TAPE_ERR_RESERVED_REG,
+                false -> {
+                    let slot: u64 = (num - ALPHA_FIRST_ARGUMENT) as u64;
+                    allocated[slot] = true;
+                    mark_allocated_homes(homes, allocated, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data LookupLabel [copy] {
+    found: bool;
+    offset: u64;
+}
+
+machine find_label_offset(
+    offsets: @[LabelOffset],
+    count: u64,
+    target: AlphaLabel,
+    idx: u64
+) -> LookupLabel
+    requires count <= offsets.length && idx <= count
+    terminates by count - idx
+    reaches none
+{
+    match idx >= count {
+        true -> LookupLabel { found: false, offset: 0u64 },
+        false ->
+            match label_eq(offsets[idx].label, target) {
+                true -> LookupLabel { found: true, offset: offsets[idx].offset },
+                false -> find_label_offset(offsets, count, target, idx + 1u64)
+            }
+    }
+}
+
+machine write_le_u64(
+    bytes: @mutable [u8],
+    pos: u64,
+    value: u64
+)
+    requires bytes.length >= 8u64 && pos <= bytes.length - 8u64
+    reaches none
+{
+    bytes[pos] = (value & 255u64) as u8;
+    bytes[pos + 1u64] = ((value >> 8u64) & 255u64) as u8;
+    bytes[pos + 2u64] = ((value >> 16u64) & 255u64) as u8;
+    bytes[pos + 3u64] = ((value >> 24u64) & 255u64) as u8;
+    bytes[pos + 4u64] = ((value >> 32u64) & 255u64) as u8;
+    bytes[pos + 5u64] = ((value >> 40u64) & 255u64) as u8;
+    bytes[pos + 6u64] = ((value >> 48u64) & 255u64) as u8;
+    bytes[pos + 7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+machine emit_u8(
+    bytes: @mutable [u8],
+    state: @mutable TapeState,
+    b: u8
+) -> u8
+    reaches none
+{
+    match state.bytes_len >= bytes.length {
+        true -> TAPE_ERR_BUFFER_TOO_SMALL,
+        false -> {
+            bytes[state.bytes_len] = b;
+            state.bytes_len = state.bytes_len + 1u64;
+            TAPE_OK
+        }
+    }
+}
+
+machine emit_u64_le(
+    bytes: @mutable [u8],
+    state: @mutable TapeState,
+    value: u64
+) -> u8
+    reaches none
+{
+    let p: u64 = state.bytes_len;
+    match bytes.length >= 8u64 && p <= bytes.length - 8u64 {
+        false -> TAPE_ERR_BUFFER_TOO_SMALL,
+        true -> {
+            write_le_u64(bytes, p, value);
+            state.bytes_len = p + 8u64;
+            TAPE_OK
+        }
+    }
+}
+
+machine emit_fixup_placeholder(
+    bytes: @mutable [u8],
+    fixups: @mutable [TapeFixup],
+    state: @mutable TapeState,
+    target: AlphaLabel
+) -> u8
+    reaches none
+{
+    let p: u64 = state.bytes_len;
+    match state.fixups_len < fixups.length && bytes.length >= 8u64 && p <= bytes.length - 8u64 {
+        false -> TAPE_ERR_BUFFER_TOO_SMALL,
+        true -> {
+            fixups[state.fixups_len] = TapeFixup { patch_offset: p, target: target };
+            state.fixups_len = state.fixups_len + 1u64;
+            write_le_u64(bytes, p, 0u64);
+            state.bytes_len = p + 8u64;
+            TAPE_OK
+        }
+    }
+}
+
+machine emit_save_caller_loop(
+    allocated: @[bool],
+    idx: u64,
+    bytes: @mutable [u8],
+    state: @mutable TapeState
+) -> u8
+    requires allocated.length == ALPHA_REGISTER_COUNT && idx <= ALPHA_REGISTER_COUNT
+    terminates by ALPHA_REGISTER_COUNT - idx
+    reaches none
+{
+    match idx >= ALPHA_REGISTER_COUNT {
+        true -> TAPE_OK,
+        false ->
+            match !allocated[idx] {
+                true -> emit_save_caller_loop(allocated, idx + 1u64, bytes, state),
+                false -> {
+                    let reg: u8 = ALPHA_FIRST_ARGUMENT + (idx as u8);
+                    let p: u64 = state.bytes_len;
+                    match bytes.length >= 6u64 && p <= bytes.length - 6u64 {
+                        false -> TAPE_ERR_BUFFER_TOO_SMALL,
+                        true -> {
+                            bytes[p] = 0x0bu8;
+                            bytes[p + 1u64] = ALPHA_FRAME_REG;
+                            bytes[p + 2u64] = reg;
+                            bytes[p + 3u64] = 0x03u8;
+                            bytes[p + 4u64] = ALPHA_FRAME_REG;
+                            bytes[p + 5u64] = ALPHA_STRIDE_REG;
+                            state.bytes_len = p + 6u64;
+                            emit_save_caller_loop(allocated, idx + 1u64, bytes, state)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine emit_restore_caller_loop(
+    allocated: @[bool],
+    rem: u64,
+    bytes: @mutable [u8],
+    state: @mutable TapeState
+) -> u8
+    requires allocated.length == ALPHA_REGISTER_COUNT && rem <= ALPHA_REGISTER_COUNT
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> TAPE_OK,
+        false -> {
+            let idx: u64 = rem - 1u64;
+            match !allocated[idx] {
+                true -> emit_restore_caller_loop(allocated, idx, bytes, state),
+                false -> {
+                    let reg: u8 = ALPHA_FIRST_ARGUMENT + (idx as u8);
+                    let p: u64 = state.bytes_len;
+                    match bytes.length >= 6u64 && p <= bytes.length - 6u64 {
+                        false -> TAPE_ERR_BUFFER_TOO_SMALL,
+                        true -> {
+                            bytes[p] = 0x04u8;
+                            bytes[p + 1u64] = ALPHA_FRAME_REG;
+                            bytes[p + 2u64] = ALPHA_STRIDE_REG;
+                            bytes[p + 3u64] = 0x0au8;
+                            bytes[p + 4u64] = reg;
+                            bytes[p + 5u64] = ALPHA_FRAME_REG;
+                            state.bytes_len = p + 6u64;
+                            emit_restore_caller_loop(allocated, idx, bytes, state)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_binop_encoded(
+    opcode: u8,
+    left: AlphaReg,
+    right: AlphaReg,
+    homes: @[ValueHome],
+    bytes: @mutable [u8],
+    state: @mutable TapeState
+) -> u8
+    reaches none
+{
+    let l: ResolvedReg = resolve_register(left, homes);
+    let r: ResolvedReg = resolve_register(right, homes);
+    let p: u64 = state.bytes_len;
+    match !l.ok || !r.ok {
+        true -> TAPE_ERR_MISSING_HOME,
+        false ->
+            match bytes.length >= 3u64 && p <= bytes.length - 3u64 {
+                false -> TAPE_ERR_BUFFER_TOO_SMALL,
+                true -> {
+                    bytes[p] = opcode;
+                    bytes[p + 1u64] = l.reg;
+                    bytes[p + 2u64] = r.reg;
+                    state.bytes_len = p + 3u64;
+                    TAPE_OK
+                }
+            }
+    }
+}
+
+machine append_one_instruction(
+    inst: AlphaInst,
+    homes: @[ValueHome],
+    allocated: @[bool],
+    bytes: @mutable [u8],
+    offsets: @mutable [LabelOffset],
+    fixups: @mutable [TapeFixup],
+    state: @mutable TapeState
+) -> u8
+    requires allocated.length == ALPHA_REGISTER_COUNT
+    reaches none
+{
+    let status: u8 = match inst.op {
+        0u8 -> { // OP_LABEL
+            match state.offsets_len > offsets.length {
+                true -> TAPE_ERR_BUFFER_TOO_SMALL,
+                false -> {
+                    let existing: LookupLabel = find_label_offset(@offsets[..], state.offsets_len, inst.label, 0u64);
+                    match existing.found {
+                        true -> TAPE_ERR_DUPLICATE_LABEL,
+                        false ->
+                            match state.offsets_len >= offsets.length {
+                                true -> TAPE_ERR_BUFFER_TOO_SMALL,
+                                false -> {
+                                    offsets[state.offsets_len] = LabelOffset { label: inst.label, offset: state.bytes_len };
+                                    state.offsets_len = state.offsets_len + 1u64;
+                                    TAPE_OK
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        1u8 -> { // OP_IMM
+            let dst: ResolvedReg = resolve_register(inst.r0, homes);
+            match !dst.ok {
+                true -> TAPE_ERR_MISSING_HOME,
+                false -> {
+                    let s0: u8 = emit_u8(bytes, state, 0x01u8);
+                    match s0 != TAPE_OK {
+                        true -> s0,
+                        false -> {
+                            let s1: u8 = emit_u8(bytes, state, dst.reg);
+                            match s1 != TAPE_OK {
+                                true -> s1,
+                                false -> emit_u64_le(bytes, state, inst.imm)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        2u8 -> { // OP_MOV
+            let dst: ResolvedReg = resolve_register(inst.r0, homes);
+            let src: ResolvedReg = resolve_register(inst.r1, homes);
+            match !dst.ok || !src.ok {
+                true -> TAPE_ERR_MISSING_HOME,
+                false ->
+                    match dst.reg == src.reg {
+                        true -> TAPE_OK,
+                        false -> emit_binop_encoded(0x02u8, reg_fixed(dst.reg), reg_fixed(src.reg), homes, bytes, state)
+                    }
+            }
+        },
+        3u8 -> emit_binop_encoded(0x03u8, inst.r0, inst.r1, homes, bytes, state), // OP_ADD
+        4u8 -> emit_binop_encoded(0x04u8, inst.r0, inst.r1, homes, bytes, state), // OP_SUB
+        5u8 -> emit_binop_encoded(0x05u8, inst.r0, inst.r1, homes, bytes, state), // OP_MUL
+        6u8 -> emit_binop_encoded(0x06u8, inst.r0, inst.r1, homes, bytes, state), // OP_DIV
+        7u8 -> emit_binop_encoded(0x07u8, inst.r0, inst.r1, homes, bytes, state), // OP_MOD
+        8u8 -> emit_binop_encoded(0x0au8, inst.r0, inst.r1, homes, bytes, state), // OP_LOAD
+        9u8 -> emit_binop_encoded(0x0bu8, inst.r0, inst.r1, homes, bytes, state), // OP_STORE
+        10u8 -> { // OP_JUMP
+            let s0: u8 = emit_u8(bytes, state, 0x0cu8);
+            match s0 != TAPE_OK {
+                true -> s0,
+                false -> emit_fixup_placeholder(bytes, fixups, state, inst.label)
+            }
+        },
+        11u8 -> { // OP_JUMP_ZERO
+            let cond: ResolvedReg = resolve_register(inst.r0, homes);
+            match !cond.ok {
+                true -> TAPE_ERR_MISSING_HOME,
+                false -> {
+                    let s0: u8 = emit_u8(bytes, state, 0x0du8);
+                    match s0 != TAPE_OK {
+                        true -> s0,
+                        false -> {
+                            let s1: u8 = emit_u8(bytes, state, cond.reg);
+                            match s1 != TAPE_OK {
+                                true -> s1,
+                                false -> emit_fixup_placeholder(bytes, fixups, state, inst.label)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        12u8 -> { // OP_JUMP_LESS
+            let s0: u8 = emit_binop_encoded(0x0fu8, inst.r0, inst.r1, homes, bytes, state);
+            match s0 != TAPE_OK {
+                true -> s0,
+                false -> emit_fixup_placeholder(bytes, fixups, state, inst.label)
+            }
+        },
+        13u8 -> { // OP_JUMP_EQUAL
+            let s0: u8 = emit_binop_encoded(0x10u8, inst.r0, inst.r1, homes, bytes, state);
+            match s0 != TAPE_OK {
+                true -> s0,
+                false -> emit_fixup_placeholder(bytes, fixups, state, inst.label)
+            }
+        },
+        14u8 -> { // OP_CALL
+            let s0: u8 = emit_u8(bytes, state, 0x13u8);
+            match s0 != TAPE_OK {
+                true -> s0,
+                false -> emit_fixup_placeholder(bytes, fixups, state, inst.label)
+            }
+        },
+        15u8 -> emit_u8(bytes, state, 0x14u8), // OP_RETURN
+        16u8 -> { // OP_HALT
+            let r: ResolvedReg = resolve_register(inst.r0, homes);
+            match !r.ok {
+                true -> TAPE_ERR_MISSING_HOME,
+                false -> {
+                    let s0: u8 = emit_u8(bytes, state, 0x00u8);
+                    match s0 != TAPE_OK {
+                        true -> s0,
+                        false -> emit_u8(bytes, state, r.reg)
+                    }
+                }
+            }
+        },
+        17u8 -> emit_u8(bytes, state, 0xffu8), // OP_TRAP
+        18u8 -> emit_save_caller_loop(allocated, 0u64, bytes, state), // OP_SAVE_CALLER
+        19u8 -> emit_restore_caller_loop(allocated, ALPHA_REGISTER_COUNT, bytes, state), // OP_RESTORE_CALLER
+        _ -> TAPE_ERR_INVALID_ENTRY
+    };
+    match status != TAPE_OK {
+        true -> status,
+        false ->
+            match state.bytes_len > ALPHA_MAX_TAPE_BYTES {
+                true -> TAPE_ERR_EXCEEDS_LIMIT,
+                false -> TAPE_OK
+            }
+    }
+}
+
+// Mirrors `encoding.rs::Tape::append`.
+public machine tape_append(
+    instructions: @[AlphaInst],
+    homes: @[ValueHome],
+    bytes: @mutable [u8],
+    offsets: @mutable [LabelOffset],
+    fixups: @mutable [TapeFixup],
+    state: @mutable TapeState
+) -> u8
+    reaches none
+{
+    mutable allocated: [bool; 112];
+    let mark_status: u8 = mark_allocated_homes(homes, @mutable allocated[..], 0u64);
+    match mark_status != TAPE_OK {
+        true -> mark_status,
+        false -> loop_insts(instructions, homes, @allocated[..], bytes, offsets, fixups, state, 0u64)
+    }
+
+    machine loop_insts(
+        insts: @[AlphaInst],
+        hs: @[ValueHome],
+        alloc: @[bool],
+        b: @mutable [u8],
+        offs: @mutable [LabelOffset],
+        fxs: @mutable [TapeFixup],
+        st: @mutable TapeState,
+        idx: u64
+    ) -> u8
+        requires alloc.length == ALPHA_REGISTER_COUNT && idx <= insts.length
+        terminates by insts.length - idx
+        reaches none
+    {
+        match idx >= insts.length {
+            true -> TAPE_OK,
+            false -> {
+                let s: u8 = append_one_instruction(insts[idx], hs, alloc, b, offs, fxs, st);
+                match s != TAPE_OK {
+                    true -> s,
+                    false -> loop_insts(insts, hs, alloc, b, offs, fxs, st, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `mod.rs::Tape::begin`: checks parameterless unit entry and emits
+// `[Imm(FRAME, STACK_ORIGIN), Imm(STRIDE, WORD_BYTES), Call(Function(entry)), Halt(RESULT)]`.
+public machine tape_begin(
+    entry_machine: u64,
+    param_count: u64,
+    structural_param_count: u64,
+    result_is_unit: bool,
+    bytes: @mutable [u8],
+    offsets: @mutable [LabelOffset],
+    fixups: @mutable [TapeFixup],
+    state: @mutable TapeState
+) -> u8
+    reaches none
+{
+    match param_count != 0u64 || structural_param_count != 0u64 || !result_is_unit {
+        true -> TAPE_ERR_INVALID_ENTRY,
+        false -> {
+            let boot: [AlphaInst; 4] = [
+                inst_imm(reg_fixed(ALPHA_FRAME_REG), ALPHA_STACK_ORIGIN),
+                inst_imm(reg_fixed(ALPHA_STRIDE_REG), ALPHA_WORD_BYTES),
+                inst_branch(OP_CALL, reg_fixed(0u8), reg_fixed(0u8), label_function(entry_machine)),
+                inst_rr(OP_HALT, reg_fixed(ALPHA_RESULT_REG), reg_fixed(0u8))
+            ];
+            let no_homes: [ValueHome; 0] = [];
+            tape_append(@boot[..], @no_homes[..], bytes, offsets, fixups, state)
+        }
+    }
+}
+
+// Mirrors `encoding.rs::Tape::finish`: patches all recorded 8-byte little-endian label offsets.
+public machine tape_finish(
+    bytes: @mutable [u8],
+    offsets: @[LabelOffset],
+    fixups: @[TapeFixup],
+    state: @TapeState
+) -> u8
+    reaches none
+{
+    match state.offsets_len > offsets.length || state.fixups_len > fixups.length || state.bytes_len > bytes.length {
+        true -> TAPE_ERR_BUFFER_TOO_SMALL,
+        false -> patch_loop(bytes, offsets, state.offsets_len, fixups, state.fixups_len, 0u64)
+    }
+
+    machine patch_loop(
+        b: @mutable [u8],
+        offs: @[LabelOffset],
+        offs_len: u64,
+        fxs: @[TapeFixup],
+        fxs_len: u64,
+        idx: u64
+    ) -> u8
+        requires offs_len <= offs.length && fxs_len <= fxs.length && idx <= fxs_len
+        terminates by fxs_len - idx
+        reaches none
+    {
+        match idx >= fxs_len {
+            true -> TAPE_OK,
+            false -> {
+                let fx: TapeFixup = fxs[idx];
+                let lk: LookupLabel = find_label_offset(offs, offs_len, fx.target, 0u64);
+                match !lk.found {
+                    true -> TAPE_ERR_UNRESOLVED_LABEL,
+                    false ->
+                        match b.length >= 8u64 && fx.patch_offset <= b.length - 8u64 {
+                            false -> TAPE_ERR_BUFFER_TOO_SMALL,
+                            true -> {
+                                write_le_u64(b, fx.patch_offset, lk.offset);
+                                patch_loop(b, offs, offs_len, fxs, fxs_len, idx + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
