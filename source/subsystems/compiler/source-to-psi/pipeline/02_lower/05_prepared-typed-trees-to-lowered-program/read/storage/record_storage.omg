@@ -203,7 +203,10 @@ machine empty_product(
                 |types|::FixedArrayLength::Literal { value } -> value > 0 && uninhabited(pool, program, |types|::type_data_a(pool, field.type_id)),
                 _ -> uninhabited(pool, program, field.type_id)
             };
-            (!field.erased && empty) || empty_product(pool, program, index + 1, left - 1)
+            transition !field.erased && empty {
+                true -> true,
+                false -> empty_product(pool, program, index + 1, left - 1)
+            }
         }
     }
 }
@@ -221,7 +224,10 @@ machine empty_cases(
         index >= program.case_count || index >= program.cases.length -> false,
         _ -> {
             let row: |ir|::SourceCase = program.cases[index];
-            empty_product(pool, program, row.first as u64, row.count as u64) && empty_cases(pool, program, index + 1, left - 1)
+            transition empty_product(pool, program, row.first as u64, row.count as u64) {
+                true -> empty_cases(pool, program, index + 1, left - 1),
+                false -> false
+            }
         }
     }
 }
