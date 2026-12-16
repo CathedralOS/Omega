@@ -792,3 +792,140 @@ fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
         );
     }
 }
+
+#[test]
+fn merge_sorted_by_path_covers_fast_paths_and_interleaved_order() {
+    let seg = |i: u64| vec![DescriptorPathSegment::FixedIndex(i)];
+
+    let mut left: Vec<(Vec<DescriptorPathSegment>, u64)> = Vec::new();
+    merge_sorted_by_path(&mut left, vec![(seg(2), 20), (seg(5), 50)]);
+    assert_eq!(left, vec![(seg(2), 20), (seg(5), 50)]);
+
+    merge_sorted_by_path(&mut left, Vec::new());
+    assert_eq!(left, vec![(seg(2), 20), (seg(5), 50)]);
+
+    merge_sorted_by_path(&mut left, vec![(seg(7), 70), (seg(9), 90)]);
+    assert_eq!(
+        left,
+        vec![(seg(2), 20), (seg(5), 50), (seg(7), 70), (seg(9), 90)]
+    );
+
+    merge_sorted_by_path(
+        &mut left,
+        vec![(seg(1), 10), (seg(4), 40), (seg(8), 80), (seg(10), 100)],
+    );
+    assert_eq!(
+        left,
+        vec![
+            (seg(1), 10),
+            (seg(2), 20),
+            (seg(4), 40),
+            (seg(5), 50),
+            (seg(7), 70),
+            (seg(8), 80),
+            (seg(9), 90),
+            (seg(10), 100),
+        ]
+    );
+}
+
+#[test]
+fn result_cases_join_keeps_interleaved_facts_and_zeroed_subtrees_sorted() {
+    let sum_type = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
+    let sum_decl = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: vec![],
+        id: sum_type,
+        identity: TerminalIdentityIndex(1),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape: StructuralTypeShape::Sum {
+            cases: (1..=3)
+                .map(|id| StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(id).unwrap(),
+                    identity: TerminalIdentityIndex(id as u32),
+                    fields: vec![],
+                })
+                .collect(),
+        },
+    };
+    let mut array_decl = sum_decl.clone();
+    array_decl.id = array_type;
+    array_decl.identity = TerminalIdentityIndex(2);
+    array_decl.shape = StructuralTypeShape::FixedArray {
+        element: sum_type,
+        length: terminal_psi::ArrayExtent::Literal(8),
+    };
+    let types = [sum_decl, array_decl];
+
+    let seg = |i: u64| vec![DescriptorPathSegment::FixedIndex(i)];
+    let case_set = |id: u64| CaseSet::singleton(StructuralCaseId::new(id).unwrap());
+
+    let mut left = ResultCases {
+        root_type: Some(array_type),
+        facts: vec![(seg(1), case_set(2)), (seg(5), case_set(3))],
+        zeroed: vec![(Vec::new(), ZeroedSubtree::fresh(array_type))],
+    };
+    let right = ResultCases {
+        root_type: Some(array_type),
+        facts: vec![
+            (seg(0), case_set(3)),
+            (seg(3), case_set(2)),
+            (seg(6), case_set(2)),
+        ],
+        zeroed: vec![
+            (seg(1), ZeroedSubtree::fresh(sum_type)),
+            (seg(2), ZeroedSubtree::fresh(sum_type)),
+            (seg(5), ZeroedSubtree::fresh(sum_type)),
+            (seg(7), ZeroedSubtree::fresh(sum_type)),
+        ],
+    };
+
+    left.join(types.iter(), &right);
+
+    let fact_paths: Vec<&[DescriptorPathSegment]> =
+        left.facts.iter().map(|(path, _)| path.as_slice()).collect();
+    assert_eq!(
+        fact_paths,
+        vec![
+            seg(0).as_slice(),
+            seg(1).as_slice(),
+            seg(3).as_slice(),
+            seg(5).as_slice(),
+            seg(6).as_slice(),
+        ]
+    );
+    for (index, expected_second_case) in [(0, 3), (1, 2), (3, 2), (5, 3), (6, 2)] {
+        let joined = left
+            .get_fact(&seg(index))
+            .expect("interleaved joined fact must remain reachable via binary search");
+        assert!(joined.contains(&StructuralCaseId::new(1).unwrap()));
+        assert!(joined.contains(&StructuralCaseId::new(expected_second_case).unwrap()));
+    }
+
+    let zeroed_paths: Vec<&[DescriptorPathSegment]> = left
+        .zeroed
+        .iter()
+        .map(|(path, _)| path.as_slice())
+        .collect();
+    assert_eq!(
+        zeroed_paths,
+        vec![
+            seg(1).as_slice(),
+            seg(2).as_slice(),
+            seg(5).as_slice(),
+            seg(7).as_slice(),
+        ]
+    );
+    for index in [1, 2, 5, 7] {
+        assert!(left.get_zeroed(&seg(index)).is_some());
+    }
+}
