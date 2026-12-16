@@ -1160,11 +1160,12 @@ public machine classify_ieee_conclusion(
 machine iverify_closed_loop(
     arena: @IeeeProofArena,
     decl_limit: u32,
-    work_handles: @mutable [u32; 128],
-    work_depths: @mutable [u32; 128],
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
     stack_len: u64,
     remaining_steps: u64
 ) -> u8
+    requires work_handles.length >= 3u64 && work_depths.length == work_handles.length
     terminates by remaining_steps
 {
     match stack_len == 0u64 {
@@ -1174,7 +1175,7 @@ machine iverify_closed_loop(
                 true -> IEEE_STATUS_STACK_OVERFLOW,
                 false -> {
                     let top: u64 = stack_len - 1u64;
-                    match top >= IEEE_WORK_STACK_CAPACITY {
+                    match top >= work_handles.length {
                         true -> IEEE_STATUS_STACK_OVERFLOW,
                         false -> {
                             let handle: u32 = work_handles[top];
@@ -1202,7 +1203,7 @@ machine iverify_closed_loop(
                                         11u8 -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
                                         12u8 -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
                                         3u8 ->
-                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY || depth >= 1000000u32 {
+                                            match popped > work_handles.length - 2u64 || depth >= 1000000u32 {
                                                 true -> IEEE_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped] = node.first_child;
@@ -1213,7 +1214,7 @@ machine iverify_closed_loop(
                                                 }
                                             },
                                         4u8 ->
-                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY || depth >= 1000000u32 {
+                                            match popped > work_handles.length - 2u64 || depth >= 1000000u32 {
                                                 true -> IEEE_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped] = node.first_child;
@@ -1224,7 +1225,7 @@ machine iverify_closed_loop(
                                                 }
                                             },
                                         5u8 ->
-                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY {
+                                            match popped > work_handles.length - 2u64 {
                                                 true -> IEEE_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped] = node.first_child;
@@ -1235,7 +1236,7 @@ machine iverify_closed_loop(
                                                 }
                                             },
                                         15u8 ->
-                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY {
+                                            match popped > work_handles.length - 2u64 {
                                                 true -> IEEE_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped] = node.first_child;
@@ -1246,7 +1247,7 @@ machine iverify_closed_loop(
                                                 }
                                             },
                                         14u8 ->
-                                            match popped + 3u64 > IEEE_WORK_STACK_CAPACITY {
+                                            match popped > work_handles.length - 3u64 {
                                                 true -> IEEE_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped] = node.first_child;
@@ -1278,7 +1279,7 @@ public machine ieee_verify_term_closed(
     mutable work_depths: [u32; 128];
     work_handles[0u64] = root_term;
     work_depths[0u64] = 0u32;
-    iverify_closed_loop(arena, decl_limit, @mutable work_handles, @mutable work_depths, 1u64, 4096u64)
+    iverify_closed_loop(arena, decl_limit, @mutable work_handles[..], @mutable work_depths[..], 1u64, 4096u64)
 }
 
 machine verify_ieee_sig_step(

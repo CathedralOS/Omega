@@ -919,14 +919,15 @@ machine push_shift_children(
     current_node: ProofTermNode,
     current_cutoff: u32,
     child_count: u64,
-    work_kind: @mutable [u8; 128],
-    work_handle: @mutable [u32; 128],
-    work_cutoff: @mutable [u32; 128],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    work_cutoff: @mutable [u32],
     base_depth: u64
 ) -> u64
     requires child_count >= 1u64 && child_count <= 4u64
-    requires base_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64
-    ensures result <= INTEGER_WORK_STACK_CAPACITY
+    requires work_kind.length >= 4u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length
+    requires base_depth <= work_kind.length - 4u64
+    ensures result <= work_kind.length
 {
     let binder_inc: u32 = proof_term_child_binder_increment(current_node.tag, 1u64);
     let slot_one_cutoff: u32 = match binder_inc > 0u32 && current_cutoff < U32_MAXIMUM {
@@ -983,11 +984,11 @@ machine rebuild_shifted_node(
     arena: @mutable IntegerProofArena,
     original_handle: u32,
     original_node: ProofTermNode,
-    value_stack: @mutable [u32; 128],
+    value_stack: @mutable [u32],
     value_depth: u64
 ) -> RebuildNodeResult
-    requires value_depth <= INTEGER_WORK_STACK_CAPACITY
-    ensures result.next_value_depth <= INTEGER_WORK_STACK_CAPACITY
+    requires value_depth <= value_stack.length
+    ensures result.next_value_depth <= value_stack.length
 {
     let child_count: u64 = proof_term_child_count(original_node.tag);
     match child_count >= 1u64 && value_depth >= child_count {
@@ -995,15 +996,27 @@ machine rebuild_shifted_node(
         true -> {
             let base_slot: u64 = value_depth - child_count;
             let new_first: u32 = value_stack[base_slot];
-            let new_second: u32 = match child_count >= 2u64 && base_slot + 1u64 < INTEGER_WORK_STACK_CAPACITY {
-                true -> value_stack[base_slot + 1u64],
+            let new_second: u32 = match child_count >= 2u64 {
+                true -> {
+                    let s1: u64 = base_slot + 1u64;
+                    match s1 < value_stack.length {
+                        true -> value_stack[s1],
+                        false -> original_node.second_child
+                    }
+                },
                 false -> original_node.second_child
             };
-            let new_third: u32 = match child_count >= 3u64 && base_slot + 2u64 < INTEGER_WORK_STACK_CAPACITY {
-                true -> value_stack[base_slot + 2u64],
+            let new_third: u32 = match child_count >= 3u64 {
+                true -> {
+                    let s2: u64 = base_slot + 2u64;
+                    match s2 < value_stack.length {
+                        true -> value_stack[s2],
+                        false -> original_node.third_child
+                    }
+                },
                 false -> original_node.third_child
             };
-            let new_fourth: u32 = match child_count >= 4u64 && base_slot + 3u64 < INTEGER_WORK_STACK_CAPACITY {
+            let new_fourth: u32 = match child_count >= 4u64 {
                 true -> value_stack[base_slot + 3u64],
                 false -> original_node.fourth_child
             };
@@ -1037,16 +1050,17 @@ machine rebuild_shifted_node(
 machine shift_term_step(
     arena: @mutable IntegerProofArena,
     shift_amount: u32,
-    work_kind: @mutable [u8; 128],
-    work_handle: @mutable [u32; 128],
-    work_cutoff: @mutable [u32; 128],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    work_cutoff: @mutable [u32],
     work_depth: u64,
-    value_stack: @mutable [u32; 128],
+    value_stack: @mutable [u32],
     value_depth: u64,
     remaining_steps: u64
 ) -> u32
-    requires work_depth <= INTEGER_WORK_STACK_CAPACITY
-    requires value_depth <= INTEGER_WORK_STACK_CAPACITY
+    requires work_kind.length >= 5u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length
+    requires work_depth <= work_kind.length
+    requires value_depth <= value_stack.length
     terminates by remaining_steps
 {
     transition work_depth == 0u64 {
@@ -1081,7 +1095,7 @@ machine shift_term_step(
                                     transition child_count == 0u64 {
                                         true -> {
                                             let shifted_leaf: u32 = shift_leaf_term(arena, current_handle, current_node, current_cutoff, shift_amount);
-                                            transition value_depth < INTEGER_WORK_STACK_CAPACITY {
+                                            transition value_depth < value_stack.length {
                                                 true -> {
                                                     value_stack[value_depth] = shifted_leaf;
                                                     shift_term_step(
@@ -1103,7 +1117,7 @@ machine shift_term_step(
                                             }
                                         },
                                         false -> {
-                                            transition next_work_depth <= INTEGER_WORK_STACK_CAPACITY - 5u64 {
+                                            transition next_work_depth <= work_kind.length - 5u64 {
                                                 true -> {
                                                     work_kind[next_work_depth] = 1u8;
                                                     work_handle[next_work_depth] = current_handle;
@@ -1117,24 +1131,17 @@ machine shift_term_step(
                                                         work_cutoff,
                                                         next_work_depth + 1u64
                                                     );
-                                                    transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
-                                                        true ->
-                                                            shift_term_step(
-                                                                arena,
-                                                                shift_amount,
-                                                                work_kind,
-                                                                work_handle,
-                                                                work_cutoff,
-                                                                pushed_depth,
-                                                                value_stack,
-                                                                value_depth,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        false -> {
-                                                            arena.status = ARITH_STATUS_STACK_OVERFLOW;
-                                                            0u32
-                                                        }
-                                                    }
+                                                    shift_term_step(
+                                                        arena,
+                                                        shift_amount,
+                                                        work_kind,
+                                                        work_handle,
+                                                        work_cutoff,
+                                                        pushed_depth,
+                                                        value_stack,
+                                                        value_depth,
+                                                        remaining_steps - 1u64
+                                                    )
                                                 },
                                                 false -> {
                                                     arena.status = ARITH_STATUS_STACK_OVERFLOW;
@@ -1146,7 +1153,7 @@ machine shift_term_step(
                                 },
                                 false -> {
                                     let rebuilt: RebuildNodeResult = rebuild_shifted_node(arena, current_handle, current_node, value_stack, value_depth);
-                                    transition rebuilt.ok && rebuilt.next_value_depth <= INTEGER_WORK_STACK_CAPACITY {
+                                    transition rebuilt.ok {
                                         true ->
                                             shift_term_step(
                                                 arena,
@@ -1190,7 +1197,17 @@ public machine term_shift(
             work_kind[0u64] = 0u8;
             work_handle[0u64] = root_term;
             work_cutoff[0u64] = shift_cutoff;
-            shift_term_step(arena, shift_amount, @mutable work_kind, @mutable work_handle, @mutable work_cutoff, 1u64, @mutable value_stack, 0u64, 8192u64)
+            shift_term_step(
+                arena,
+                shift_amount,
+                @mutable work_kind[..],
+                @mutable work_handle[..],
+                @mutable work_cutoff[..],
+                1u64,
+                @mutable value_stack[..],
+                0u64,
+                8192u64
+            )
         }
     }
 }
@@ -3651,13 +3668,14 @@ machine push_eq_children(
     left_node: ProofTermNode,
     right_node: ProofTermNode,
     child_count: u64,
-    left_stack: @mutable [u32; 128],
-    right_stack: @mutable [u32; 128],
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
     base_depth: u64
 ) -> u64
     requires child_count >= 1u64 && child_count <= 4u64
-    requires base_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64
-    ensures result <= INTEGER_WORK_STACK_CAPACITY
+    requires left_stack.length >= 4u64 && right_stack.length == left_stack.length
+    requires base_depth <= left_stack.length - 4u64
+    ensures result <= left_stack.length
 {
     match child_count {
         1u64 -> {
@@ -3697,12 +3715,13 @@ machine push_eq_children(
 
 machine struct_eq_step(
     arena: @IntegerProofArena,
-    left_stack: @mutable [u32; 128],
-    right_stack: @mutable [u32; 128],
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
     stack_depth: u64,
     remaining_steps: u64
 ) -> bool
-    requires stack_depth <= INTEGER_WORK_STACK_CAPACITY
+    requires left_stack.length >= 4u64 && right_stack.length == left_stack.length
+    requires stack_depth <= left_stack.length
     terminates by remaining_steps
 {
     transition stack_depth == 0u64 {
@@ -3735,7 +3754,7 @@ machine struct_eq_step(
                                     transition child_count == 0u64 {
                                         true -> struct_eq_step(arena, left_stack, right_stack, next_depth, remaining_steps - 1u64),
                                         false -> {
-                                            transition next_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64 {
+                                            transition next_depth <= left_stack.length - 4u64 {
                                                 true -> {
                                                     let pushed_depth: u64 = push_eq_children(
                                                         left_node,
@@ -3745,10 +3764,7 @@ machine struct_eq_step(
                                                         right_stack,
                                                         next_depth
                                                     );
-                                                    transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
-                                                        true -> struct_eq_step(arena, left_stack, right_stack, pushed_depth, remaining_steps - 1u64),
-                                                        false -> false
-                                                    }
+                                                    struct_eq_step(arena, left_stack, right_stack, pushed_depth, remaining_steps - 1u64)
                                                 },
                                                 false -> false
                                             }
@@ -3773,7 +3789,7 @@ public machine terms_structurally_equal(
     mutable right_stack: [u32; 128];
     left_stack[0u64] = left_root;
     right_stack[0u64] = right_root;
-    struct_eq_step(arena, @mutable left_stack, @mutable right_stack, 1u64, 4096u64)
+    struct_eq_step(arena, @mutable left_stack[..], @mutable right_stack[..], 1u64, 4096u64)
 }
 
 machine peel_pi_step(
@@ -3892,13 +3908,14 @@ machine push_closed_children(
     current_node: ProofTermNode,
     current_depth: u32,
     child_count: u64,
-    term_stack: @mutable [u32; 128],
-    depth_stack: @mutable [u32; 128],
+    term_stack: @mutable [u32],
+    depth_stack: @mutable [u32],
     base_depth: u64
 ) -> u64
     requires child_count >= 1u64 && child_count <= 4u64
-    requires base_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64
-    ensures result <= INTEGER_WORK_STACK_CAPACITY
+    requires term_stack.length >= 4u64 && depth_stack.length == term_stack.length
+    requires base_depth <= term_stack.length - 4u64
+    ensures result <= term_stack.length
 {
     let binder_inc: u32 = proof_term_child_binder_increment(current_node.tag, 1u64);
     let slot_one_depth: u32 = match binder_inc > 0u32 && current_depth < U32_MAXIMUM {
@@ -3944,12 +3961,13 @@ machine push_closed_children(
 machine verify_closed_step(
     arena: @IntegerProofArena,
     declaration_limit: u32,
-    term_stack: @mutable [u32; 128],
-    depth_stack: @mutable [u32; 128],
+    term_stack: @mutable [u32],
+    depth_stack: @mutable [u32],
     stack_depth: u64,
     remaining_steps: u64
 ) -> u8
-    requires stack_depth <= INTEGER_WORK_STACK_CAPACITY
+    requires term_stack.length >= 4u64 && depth_stack.length == term_stack.length
+    requires stack_depth <= term_stack.length
     terminates by remaining_steps
 {
     transition stack_depth == 0u64 {
@@ -4006,7 +4024,7 @@ machine verify_closed_step(
                                                                 remaining_steps - 1u64
                                                             ),
                                                         false -> {
-                                                            transition next_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64 {
+                                                            transition next_depth <= term_stack.length - 4u64 {
                                                                 true -> {
                                                                     let pushed_depth: u64 = push_closed_children(
                                                                         current_node,
@@ -4016,18 +4034,14 @@ machine verify_closed_step(
                                                                         depth_stack,
                                                                         next_depth
                                                                     );
-                                                                    transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
-                                                                        true ->
-                                                                            verify_closed_step(
-                                                                                arena,
-                                                                                declaration_limit,
-                                                                                term_stack,
-                                                                                depth_stack,
-                                                                                pushed_depth,
-                                                                                remaining_steps - 1u64
-                                                                            ),
-                                                                        false -> ARITH_STATUS_STACK_OVERFLOW
-                                                                    }
+                                                                    verify_closed_step(
+                                                                        arena,
+                                                                        declaration_limit,
+                                                                        term_stack,
+                                                                        depth_stack,
+                                                                        pushed_depth,
+                                                                        remaining_steps - 1u64
+                                                                    )
                                                                 },
                                                                 false -> ARITH_STATUS_STACK_OVERFLOW
                                                             }
@@ -4056,18 +4070,19 @@ public machine verify_term_closed_before(
     mutable depth_stack: [u32; 128];
     term_stack[0u64] = root_term;
     depth_stack[0u64] = 0u32;
-    verify_closed_step(arena, declaration_limit, @mutable term_stack, @mutable depth_stack, 1u64, 4096u64)
+    verify_closed_step(arena, declaration_limit, @mutable term_stack[..], @mutable depth_stack[..], 1u64, 4096u64)
 }
 
 machine push_term_children_only(
     current_node: ProofTermNode,
     child_count: u64,
-    term_stack: @mutable [u32; 128],
+    term_stack: @mutable [u32],
     base_depth: u64
 ) -> u64
     requires child_count >= 1u64 && child_count <= 4u64
-    requires base_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64
-    ensures result <= INTEGER_WORK_STACK_CAPACITY
+    requires term_stack.length >= 4u64
+    requires base_depth <= term_stack.length - 4u64
+    ensures result <= term_stack.length
 {
     match child_count {
         1u64 -> {
@@ -4097,16 +4112,16 @@ machine push_term_children_only(
 
 machine collect_term_constants_step(
     arena: @IntegerProofArena,
-    term_stack: @mutable [u32; 128],
+    term_stack: @mutable [u32],
     term_depth: u64,
-    visited_decls: @mutable [bool; 256],
-    decl_stack: @mutable [u32; 256],
+    visited_decls: @mutable [bool],
+    decl_stack: @mutable [u32],
     decl_depth: u64,
     remaining_steps: u64
 ) -> u64
-    requires term_depth <= INTEGER_WORK_STACK_CAPACITY
-    requires decl_depth <= INTEGER_DECL_CAPACITY
-    ensures result <= INTEGER_DECL_CAPACITY || result == INTEGER_ASSUMPTION_ERR
+    requires term_stack.length >= 4u64 && term_depth <= term_stack.length
+    requires decl_depth <= decl_stack.length
+    ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR
     terminates by remaining_steps
 {
     transition term_depth == 0u64 {
@@ -4128,12 +4143,12 @@ machine collect_term_constants_step(
                                     transition current_node.tag == PROOF_TERM_CONSTANT {
                                         true -> {
                                             let target_decl: u64 = current_node.payload as u64;
-                                            transition target_decl < arena.declaration_count && target_decl < INTEGER_DECL_CAPACITY {
+                                            transition target_decl < arena.declaration_count && target_decl < visited_decls.length {
                                                 false -> INTEGER_ASSUMPTION_ERR,
                                                 true -> {
                                                     transition !visited_decls[target_decl] {
                                                         true ->
-                                                            match decl_depth < INTEGER_DECL_CAPACITY {
+                                                            match decl_depth < decl_stack.length {
                                                                 true -> {
                                                                     decl_stack[decl_depth] = current_node.payload;
                                                                     collect_term_constants_step(
@@ -4176,7 +4191,7 @@ machine collect_term_constants_step(
                                                         remaining_steps - 1u64
                                                     ),
                                                 false -> {
-                                                    transition next_term_depth <= INTEGER_WORK_STACK_CAPACITY - 4u64 {
+                                                    transition next_term_depth <= term_stack.length - 4u64 {
                                                         true -> {
                                                             let pushed_depth: u64 = push_term_children_only(
                                                                 current_node,
@@ -4184,19 +4199,15 @@ machine collect_term_constants_step(
                                                                 term_stack,
                                                                 next_term_depth
                                                             );
-                                                            transition pushed_depth <= INTEGER_WORK_STACK_CAPACITY {
-                                                                true ->
-                                                                    collect_term_constants_step(
-                                                                        arena,
-                                                                        term_stack,
-                                                                        pushed_depth,
-                                                                        visited_decls,
-                                                                        decl_stack,
-                                                                        decl_depth,
-                                                                        remaining_steps - 1u64
-                                                                    ),
-                                                                false -> INTEGER_ASSUMPTION_ERR
-                                                            }
+                                                            collect_term_constants_step(
+                                                                arena,
+                                                                term_stack,
+                                                                pushed_depth,
+                                                                visited_decls,
+                                                                decl_stack,
+                                                                decl_depth,
+                                                                remaining_steps - 1u64
+                                                            )
                                                         },
                                                         false -> INTEGER_ASSUMPTION_ERR
                                                     }
@@ -4217,27 +4228,27 @@ machine collect_term_constants_step(
 machine collect_body_constants(
     arena: @IntegerProofArena,
     body_term: u32,
-    visited_decls: @mutable [bool; 256],
-    decl_stack: @mutable [u32; 256],
+    visited_decls: @mutable [bool],
+    decl_stack: @mutable [u32],
     decl_depth: u64
 ) -> u64
-    requires decl_depth <= INTEGER_DECL_CAPACITY
-    ensures result <= INTEGER_DECL_CAPACITY || result == INTEGER_ASSUMPTION_ERR
+    requires decl_depth <= decl_stack.length
+    ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR
 {
     mutable term_stack: [u32; 128];
     term_stack[0u64] = body_term;
-    collect_term_constants_step(arena, @mutable term_stack, 1u64, visited_decls, decl_stack, decl_depth, 4096u64)
+    collect_term_constants_step(arena, @mutable term_stack[..], 1u64, visited_decls, decl_stack, decl_depth, 4096u64)
 }
 
 machine assumption_closure_step(
     arena: @IntegerProofArena,
-    visited_decls: @mutable [bool; 256],
-    decl_stack: @mutable [u32; 256],
+    visited_decls: @mutable [bool],
+    decl_stack: @mutable [u32],
     decl_depth: u64,
     assumption_count: u64,
     remaining_steps: u64
 ) -> u64
-    requires decl_depth <= INTEGER_DECL_CAPACITY
+    requires decl_depth <= decl_stack.length
     requires assumption_count <= INTEGER_DECL_CAPACITY
     terminates by remaining_steps
 {
@@ -4250,7 +4261,7 @@ machine assumption_closure_step(
                     let next_decl_depth: u64 = decl_depth - 1u64;
                     let current_decl: u32 = decl_stack[next_decl_depth];
                     let decl_index: u64 = current_decl as u64;
-                    transition decl_index < arena.declaration_count && decl_index < INTEGER_DECL_CAPACITY {
+                    transition decl_index < arena.declaration_count && decl_index < INTEGER_DECL_CAPACITY && decl_index < visited_decls.length {
                         false -> INTEGER_ASSUMPTION_ERR,
                         true -> {
                             transition visited_decls[decl_index] {
@@ -4269,14 +4280,14 @@ machine assumption_closure_step(
                                             term_stack[0u64] = decl_record.type_term;
                                             let after_type_depth: u64 = collect_term_constants_step(
                                                 arena,
-                                                @mutable term_stack,
+                                                @mutable term_stack[..],
                                                 1u64,
                                                 visited_decls,
                                                 decl_stack,
                                                 next_decl_depth,
                                                 4096u64
                                             );
-                                            transition after_type_depth <= INTEGER_DECL_CAPACITY {
+                                            transition after_type_depth <= decl_stack.length {
                                                 false -> INTEGER_ASSUMPTION_ERR,
                                                 true -> {
                                                     let after_body_depth: u64 = match decl_record.has_body {
@@ -4284,7 +4295,7 @@ machine assumption_closure_step(
                                                             collect_body_constants(arena, decl_record.body_term, visited_decls, decl_stack, after_type_depth),
                                                         false -> after_type_depth
                                                     };
-                                                    transition after_body_depth <= INTEGER_DECL_CAPACITY && next_assumptions <= INTEGER_DECL_CAPACITY {
+                                                    transition after_body_depth <= decl_stack.length && next_assumptions <= INTEGER_DECL_CAPACITY {
                                                         true ->
                                                             assumption_closure_step(
                                                                 arena,
@@ -4323,7 +4334,7 @@ public machine count_reachable_assumptions(
             mutable visited_decls: [bool; 256];
             mutable decl_stack: [u32; 256];
             decl_stack[0u64] = root_declaration;
-            assumption_closure_step(arena, @mutable visited_decls, @mutable decl_stack, 1u64, 0u64, 512u64)
+            assumption_closure_step(arena, @mutable visited_decls[..], @mutable decl_stack[..], 1u64, 0u64, 512u64)
         }
     }
 }
