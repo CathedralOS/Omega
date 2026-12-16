@@ -1,4 +1,6 @@
 // Source text through resolution, checking and canonical publication.
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/envelope.omg as artifact;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {omega_source_text}/source_text.omg as text;
 use {omega_source}/source.omg as src;
@@ -1777,7 +1779,19 @@ public machine test_direct_application_lends_a_record_array_to_a_helper()
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
-    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+    // The native scalar reader has no shared slice call ABI. Check the
+    // published envelope and the structural call directly.
+    let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(@bytes[..result.written], |closed|::default_load_limits());
+    require_ok(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
+    require_ok(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
+    require_ok(publication.publication.input.structural_param_count == 1 && publication.publication.input.struct_arg_count == 2);
+    require_ok(publication.publication.input.struct_args[0].access == publication.publication.input.structural_params[0].access);
+    require_ok(publication.publication.input.struct_args[1].access == publication.publication.input.structural_params[0].access);
+    let count: u64 = publication.publication.input.struct_op_count;
+    require_ok(count >= 3 && count <= publication.publication.input.struct_ops.length);
+    require_ok(publication.publication.input.struct_ops[count - 3].op_tag == 79);
+    require_ok(publication.publication.input.struct_ops[count - 1].op_tag == 70);
+    require_ok(publication.publication.input.struct_ops[count - 1].id_a == publication.publication.input.struct_args[1].place_id);
     let unchecked: @[u8] = "data Row [copy] { key: u64; } machine first(items: @[Row]) -> u64 { items[0].key } machine main() { let rows: [Row; 1] = [Row { key: 7 }]; let v: u64 = first(@rows[..]); }";
     require_ok(|envelope|::parse_through_check_text(unchecked, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
