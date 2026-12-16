@@ -111,7 +111,11 @@ public machine resolve_element_subslice_access(
     access_ceiling: u8
 ) -> SubsliceAccessResolution {
     let base: SubsliceAccessResolution = match result_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED {
-        true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_SHARED_BORROW },
+        true ->
+            match source_access == |oar|::ACCESS_SHARED_BORROW || source_access == |oar|::ACCESS_MUTABLE_BORROW || source_access == |oar|::ACCESS_OWNED {
+                true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_SHARED_BORROW },
+                false -> SubsliceAccessResolution { valid: false, access: 0u8 }
+            },
         false ->
             match result_multiplicity == |oar|::MULTIPLICITY_AFFINE && source_access == |oar|::ACCESS_MUTABLE_BORROW {
                 true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_MUTABLE_BORROW },
