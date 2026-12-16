@@ -126,6 +126,53 @@ public machine test_primitive_schema_revision_and_image(
         _ -> require_true(false)
     };
     require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_CARRY_POLICY);
+    // Restore carry-policy byte and verify invalid root handles and node-kind placement fail closed.
+    match n1_off < 3900u64 && n1_off + 192u64 <= len2 {
+        true -> {
+            bufs.image[n1_off + 184u64] = 0u8;
+        },
+        _ -> require_true(false)
+    };
+    require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_OK);
+
+    // Header word 2 (bytes 16..24) stores root handle; 0 and >= node_count must fail closed with IMG_ERR_ROOT.
+    let saved_root_byte: u8 = bufs.image[16];
+    bufs.image[16] = 0u8;
+    require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_ROOT);
+    bufs.image[16] = 2u8;
+    require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_ROOT);
+    bufs.image[16] = saved_root_byte;
+
+    // Non-declaration kind at root (e.g. NODE_FIELD=2) must fail closed with IMG_ERR_ROOT,
+    // and NODE_INVALID (0) at non-zero slot must fail closed with IMG_ERR_NODE_KIND.
+    match n1_off < 3900u64 && n1_off + 8u64 <= len2 {
+        true -> {
+            bufs.image[n1_off] = 2u8;
+            require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_ROOT);
+            bufs.image[n1_off] = 0u8;
+            require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_NODE_KIND);
+            bufs.image[n1_off] = 1u8;
+        },
+        _ -> require_true(false)
+    };
+
+    // Slot 0 directory entry starts at word 8 = byte 64; non-NODE_INVALID at slot 0 must fail closed.
+    let n0_off: u64 = (bufs.image[64] as u64) + ((bufs.image[65] as u64) * 256u64);
+    match n0_off < 3900u64 && n0_off + 8u64 <= len2 {
+        true -> {
+            bufs.image[n0_off] = 2u8;
+            require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_ERR_NODE_KIND);
+            bufs.image[n0_off] = 0u8;
+        },
+        _ -> require_true(false)
+    };
+    require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_OK);
+
+    // Non-sentinel NODE_INVALID or unknown node kind in SchemaGraph must also fail schema_validate.
+    let saved_slot0_kind: u8 = bufs.graph.nodes[0].kind;
+    bufs.graph.nodes[0].kind = |n|::NODE_FIELD;
+    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_MEMBER);
+    bufs.graph.nodes[0].kind = saved_slot0_kind;
 
     // Unknown node kind and non-sentinel NODE_INVALID must fail closed instead of encoding as PARAM_REF / ok.
     let saved_kind: u8 = bufs.graph.nodes[1].kind;
