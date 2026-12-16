@@ -1414,6 +1414,13 @@ fn resolve_generic_argument_type_reference(
             ) {
                 QualifiedNameLookup::Resolved { symbol, .. } => {
                     program.bind_type_symbol(handle, symbol);
+                    validate_package_type_application(
+                        program,
+                        symbols,
+                        symbol,
+                        identifier.source_span(),
+                        &[],
+                    );
                     Some(symbol)
                 }
                 QualifiedNameLookup::UnknownMember { parent } => {
@@ -1482,6 +1489,15 @@ fn resolve_generic_argument_type_reference(
                 .type_references
                 .type_reference_handles(arguments)
                 .to_vec();
+            if let Some(base_symbol) = resolved_base {
+                validate_package_type_application(
+                    program,
+                    symbols,
+                    base_symbol,
+                    base_name.source_span(),
+                    &arg_handles,
+                );
+            }
             for arg_handle in arg_handles {
                 resolve_generic_argument_type_reference(
                     program, symbols, scope, source_id, arg_handle,
@@ -1523,6 +1539,13 @@ pub(crate) fn resolve_type_reference(
             ) {
                 QualifiedNameLookup::Resolved { symbol, .. } => {
                     program.bind_type_symbol(handle, symbol);
+                    validate_package_type_application(
+                        program,
+                        symbols,
+                        symbol,
+                        identifier.source_span(),
+                        &[],
+                    );
                     Some(symbol)
                 }
                 QualifiedNameLookup::UnknownMember { parent } => {
@@ -1591,6 +1614,15 @@ pub(crate) fn resolve_type_reference(
                 .type_references
                 .type_reference_handles(arguments)
                 .to_vec();
+            if let Some(base_symbol) = resolved_base {
+                validate_package_type_application(
+                    program,
+                    symbols,
+                    base_symbol,
+                    base_name.source_span(),
+                    &arg_handles,
+                );
+            }
             for arg_handle in arg_handles {
                 resolve_generic_argument_type_reference(
                     program, symbols, scope, source_id, arg_handle,
@@ -1710,6 +1742,20 @@ pub(crate) fn resolve_type_reference(
                 return None;
             }
             let name_id = symbols.intern_identifier(&program.ast, &ident);
+            if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+                scope,
+                name_id,
+                SideTableSymbolKind::GenericParam,
+            ) {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::BindingNameConflict,
+                    ident.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return None;
+            }
             let sym = symbols.insert_symbol(
                 SideTableSymbolKind::GenericParam,
                 Some(scope),
@@ -1728,6 +1774,84 @@ pub(crate) fn resolve_type_reference(
             }
             unit
         }
+    }
+}
+
+fn validate_package_type_application(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &SideTableSymbolIndex,
+    base_symbol: SymbolId,
+    base_span: SourceSpan,
+    arg_handles: &[TypeReferenceHandle],
+) {
+    let target = symbols.follow_alias_target(base_symbol);
+    let Some(item_handle) = symbols.record(target).and_then(|record| record.item_handle) else {
+        return;
+    };
+    let Item::Data(data) = program.ast.root_item(item_handle) else {
+        return;
+    };
+    let type_params = program.ast.items.type_parameters(data.type_parameters);
+    let hidden_some_count = type_params
+        .iter()
+        .filter(|param| matches!(param.kind, TypeParameterKind::SomeType))
+        .count();
+    let public_count = type_params.len().saturating_sub(hidden_some_count);
+
+    let non_lifetime_args: Vec<TypeReferenceHandle> = arg_handles
+        .iter()
+        .copied()
+        .filter(|&arg_handle| {
+            !matches!(
+                program.ast.type_references.type_reference(arg_handle),
+                TypeReferenceNode::Named(ident) if ident.as_str(&program.ast).starts_with('\'')
+            )
+        })
+        .collect();
+
+    let has_some_opening = non_lifetime_args.iter().any(|&arg_handle| {
+        matches!(
+            program.ast.type_references.type_reference(arg_handle),
+            TypeReferenceNode::SomeOpening(_)
+        )
+    });
+
+    if has_some_opening {
+        if non_lifetime_args.len() > type_params.len() {
+            SideTableSymbolIndex::record_refusal(
+                &mut program.side_table,
+                ResolveRefusalKind::InvalidConstructorApplication,
+                base_span,
+                None,
+                Some(target),
+            );
+            return;
+        }
+        for (arg_index, &arg_handle) in non_lifetime_args.iter().enumerate() {
+            if let TypeReferenceNode::SomeOpening(ident) =
+                program.ast.type_references.type_reference(arg_handle)
+                && !matches!(
+                    type_params.get(arg_index).map(|param| &param.kind),
+                    Some(TypeParameterKind::SomeType)
+                )
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::InvalidConstructorApplication,
+                    ident.source_span(),
+                    None,
+                    Some(target),
+                );
+            }
+        }
+    } else if hidden_some_count > 0 && non_lifetime_args.len() != public_count {
+        SideTableSymbolIndex::record_refusal(
+            &mut program.side_table,
+            ResolveRefusalKind::InvalidConstructorApplication,
+            base_span,
+            None,
+            Some(target),
+        );
     }
 }
 

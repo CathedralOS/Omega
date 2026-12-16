@@ -405,7 +405,7 @@ fn side_table_refusals_agree_with_legacy_resolver() {
             ResolveRefusalKind::InvalidConstructorApplication,
         ),
         (
-            "machine Ghost::method(value: i32) -> i32 { value }",
+            "data Ghost {} machine Ghost::method(value: i32) -> i32 { value }",
             ResolveRefusalKind::DataOwnedMachine,
         ),
     ];
@@ -433,9 +433,11 @@ fn side_table_resolves_attached_machines_conformances_and_generic_call_args() {
     let source = "
         data Point { x: i32; y: i32; }
         data Line { length: i32; }
+        domain Point::Active requires true;
+        domain Line::Span requires true;
 
-        machine Point::measure(point: @Point) -> i32 { point.x + point.y }
-        machine Line::measure(line: @Line) -> i32 { line.length }
+        machine Active::measure(point: @Point) -> i32 { point.x + point.y }
+        machine Span::measure(line: @Line) -> i32 { line.length }
 
         trait Measurable<T> {
             machine score(value: @T) -> i32;
@@ -448,8 +450,8 @@ fn side_table_resolves_attached_machines_conformances_and_generic_call_args() {
         machine identity<T>(value: T) -> T { value }
 
         machine driver(p: Point, l: Line) -> i32 {
-            let a: i32 = Point::measure(@p);
-            let b: i32 = Line::measure(@l);
+            let a: i32 = Active::measure(@p);
+            let b: i32 = Span::measure(@l);
             let c: i32 = identity::<i32>(a + b);
             c
         }

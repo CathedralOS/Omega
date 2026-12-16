@@ -1036,19 +1036,44 @@ fn index_attached_machine_item(
         NS_TYPE | NS_DOMAIN,
     ) {
         super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
-            if symbols.is_data_or_alias(symbol)
-                || symbols.record(symbol).is_some_and(|record| {
-                    matches!(
-                        record.kind,
-                        SideTableSymbolKind::Namespace | SideTableSymbolKind::Domain
-                    )
-                }) =>
+            if symbols
+                .record(symbol)
+                .is_some_and(|record| record.kind == SideTableSymbolKind::Data) =>
+        {
+            // Under `no-data-code-attachment` (`wiki/spec/language/machines.md`), a data
+            // declaration cannot own a machine. Sealed toolchain bodyless compiler
+            // primitives and `::provider_defaults` policy declarations are the only
+            // retained exceptions.
+            let toolchain_bodyless = machine.bodyless && symbols.is_toolchain_source(source_id);
+            let provider_defaults = machine
+                .name
+                .as_str(&program.ast)
+                .ends_with("::provider_defaults");
+            if !toolchain_bodyless && !provider_defaults {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DataOwnedMachine,
+                    machine.name.source_span(),
+                    Some(symbol),
+                    None,
+                );
+                return;
+            }
+            symbol
+        }
+        super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
+            if symbols.record(symbol).is_some_and(|record| {
+                matches!(
+                    record.kind,
+                    SideTableSymbolKind::Namespace | SideTableSymbolKind::Domain
+                )
+            }) =>
         {
             symbol
         }
-        _ if symbols.is_toolchain_source(source_id) && owner_segments.len() == 1 => {
-            // Compiler/core primitive namespaces (e.g. `Float`, `F32`, `F64`, `FloatSemantics`)
-            // group toolchain-supplied machines without a nominal `data` declaration.
+        _ if owner_segments.len() == 1 => {
+            // Static machine namespaces (e.g. `Flags::identity`, `Float::...`) group
+            // static machines without a nominal `data` declaration.
             let ns_name = symbols.names.intern(owner_segments[0]);
             symbols
                 .find_direct_child_by_name_and_kind(
