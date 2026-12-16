@@ -1507,3 +1507,484 @@ fn full_samples_standalone_side_table_sweep() {
         eprintln!("  {count:4}  {bucket}  e.g. {examples:?}");
     }
 }
+
+#[derive(Debug, PartialEq)]
+enum SealedPsiExecutionOutcome {
+    Executed(terminal_interpreter::TerminalExecutionStatus),
+    SkippedRequiresArgumentsOrSupply(String),
+    Failed(String),
+}
+
+fn execute_sealed_psi_artifact(artifact: &CanonicalTerminalArtifact) -> SealedPsiExecutionOutcome {
+    let program = match terminal_interpreter::TerminalProgram::borrow(artifact.view()) {
+        Ok(program) => program,
+        Err(error) => {
+            return SealedPsiExecutionOutcome::Failed(format!("borrow failed: {error:?}"));
+        }
+    };
+    let mut instance =
+        match program.instantiate(terminal_interpreter::TerminalInstantiation::default()) {
+            Ok(instance) => instance,
+            Err(error) => {
+                return SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(format!(
+                    "{error:?}"
+                ));
+            }
+        };
+    let mut meter = terminal_work::WorkMeter::with_budget(20_000_000);
+    match instance.invoke(&mut meter) {
+        Ok(status) => SealedPsiExecutionOutcome::Executed(status),
+        Err(error) => {
+            let rendered = format!("{error:?}");
+            if rendered.contains("EntryArgument")
+                || rendered.contains("MissingSupply")
+                || rendered.contains("UnsupportedCapability")
+                || rendered.contains("Boundary")
+            {
+                SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(rendered)
+            } else {
+                SealedPsiExecutionOutcome::Failed(format!("invoke failed: {rendered}"))
+            }
+        }
+    }
+}
+
+fn publish_additive_portable_for_entry(
+    source_text: &str,
+    entry_name: &str,
+    include_core: bool,
+) -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+    let (syntax, sources) = parse_fixture_raw(source_text);
+    let mut request = if include_core {
+        SideTablePipelineRequest::with_bundled_core(syntax, sources)?
+    } else {
+        let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+        request.resolution.sources = Some(Arc::new(sources));
+        request
+    };
+    request.entry_machine_name = Some(entry_name.to_owned());
+    let produced = publish_syntax_via_side_tables(request)?;
+    produced.into_portable_publication().map_err(|error| {
+        vec![diagnostics::Diagnostic::error(format!(
+            "additive portable publication seal failed: {error:?}"
+        ))]
+    })
+}
+
+fn publish_additive_sample_entry_for_parity(
+    root: &std::path::Path,
+    main_rel_path: &str,
+    library_root: &std::path::Path,
+    has_use_or_multi: bool,
+    entry_name: &str,
+) -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+    if has_use_or_multi {
+        let entry_path = root.join(main_rel_path);
+        let mut import_roots = super::SideTableImportRoots::with_library_root(library_root);
+        if let Some(entry_dir) = entry_path.parent() {
+            import_roots.register_build_manifest_paths(entry_dir);
+        }
+        let mut request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )?;
+        request.entry_machine_name = Some(entry_name.to_owned());
+        let produced = publish_syntax_via_side_tables(request)?;
+        produced.into_portable_publication().map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "side-table portable publication seal failed: {error:?}"
+            ))]
+        })
+    } else {
+        let source_text = std::fs::read_to_string(root.join(main_rel_path)).map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "read sample {main_rel_path}: {error}"
+            ))]
+        })?;
+        publish_additive_portable_for_entry(&source_text, entry_name, true)
+    }
+}
+
+fn publish_legacy_from_resolution_request(
+    request: syntax_trees_to_symbol_resolved_trees::ResolutionRequest,
+) -> Result<(CanonicalTerminalArtifact, &'static str), Vec<diagnostics::Diagnostic>> {
+    let resolved = syntax_trees_to_symbol_resolved_trees::test_support::resolve_complete(request)?;
+    let typed = symbol_resolved_trees_to_typed_trees::lower_symbol_resolved_trees(&resolved)
+        .map_err(|diagnostic| vec![diagnostic])?;
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_typed_trees(typed, &[], &[])?;
+    let (entry, entry_name) =
+        if let Some(main_machine) = prepared.trees().realized_machine_named("main") {
+            (main_machine.symbol, "main")
+        } else if let Some(entry_machine) = prepared.trees().realized_machine_named("entry") {
+            (entry_machine.symbol, "entry")
+        } else {
+            return Err(vec![diagnostics::Diagnostic::error(
+                "legacy entry `main` or `entry` not found",
+            )]);
+        };
+    let lowered = prepared_typed_trees_to_lowered_program::lower(
+        prepared_typed_trees_to_lowered_program::CompilationLowering {
+            owner: prepared,
+            compilation: prepared_typed_trees_to_lowered_program::Compilation {
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                calling: None,
+                providers: None,
+                supplies: &[],
+            },
+            publication: TerminalPublication::Portable,
+        },
+    )
+    .map_err(|refusal| {
+        vec![diagnostics::Diagnostic::error(format!(
+            "legacy lowering failed: {refusal:?}"
+        ))]
+    })?;
+    let (checked, _advisories) = judge_publication(
+        lowered,
+        PsiOptimizationSelections::default(),
+        ProofWorkPolicy::default(),
+    )?;
+    let accepted = checked_program_to_psi::AcceptedTerminalSource::from_judgment(checked)?;
+    let produced = accepted.produce(
+        checked_program_to_psi::TerminalProductionCustody::default(),
+        &mut artifacts::compile_timings::CompileTimings::default(),
+    )?;
+    let artifact = produced.into_portable_publication().map_err(|error| {
+        vec![diagnostics::Diagnostic::error(format!(
+            "legacy portable publication seal failed: {error:?}"
+        ))]
+    })?;
+    Ok((artifact, entry_name))
+}
+
+fn publish_legacy_sample_entry(
+    root: &std::path::Path,
+    main_rel_path: &str,
+    library_root: &std::path::Path,
+    has_use_or_multi: bool,
+) -> Result<(CanonicalTerminalArtifact, &'static str), Vec<diagnostics::Diagnostic>> {
+    if has_use_or_multi {
+        let entry_path = root.join(main_rel_path);
+        let mut import_roots = super::SideTableImportRoots::with_library_root(library_root);
+        if let Some(entry_dir) = entry_path.parent() {
+            import_roots.register_build_manifest_paths(entry_dir);
+        }
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )?;
+        publish_legacy_from_resolution_request(request.resolution)
+    } else {
+        let source_text = std::fs::read_to_string(root.join(main_rel_path)).map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "read sample {main_rel_path}: {error}"
+            ))]
+        })?;
+        publish_legacy_portable(&source_text, "main", true)
+            .map(|artifact| (artifact, "main"))
+            .or_else(|_| {
+                publish_legacy_portable(&source_text, "entry", true)
+                    .map(|artifact| (artifact, "entry"))
+            })
+    }
+}
+
+#[test]
+fn side_table_vs_legacy_psi_execution_parity() {
+    let root = repo_root();
+    let sample_cases = [
+        (
+            "standalone",
+            "samples/programs/basics/standalone/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "arithmetic",
+            "samples/spec/language/bounded_scalar_sums/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "bounded_products",
+            "samples/spec/language/bounded_products/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "records_domains",
+            "samples/spec/language/alias_fact_transfer/local/main.omg",
+            "entry",
+            false,
+        ),
+        (
+            "sums",
+            "samples/spec/language/case_payload_transport/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "loops_slices",
+            "samples/programs/algorithms/record_range_search/main.omg",
+            "main",
+            true,
+        ),
+        (
+            "arrays",
+            "samples/spec/language/fixed_array_value/local/main.omg",
+            "main",
+            true,
+        ),
+        (
+            "array_default_domain",
+            "samples/spec/language/array_element_default_domain/local/main.omg",
+            "main",
+            true,
+        ),
+        (
+            "generics",
+            "samples/spec/language/generic_comparison_body/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "traits_conformances",
+            "samples/spec/language/dynamic_trait_dispatch/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "domains",
+            "samples/spec/language/domain_carrier_identity/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "blocking_ceiling",
+            "samples/spec/language/blocking_ceiling/positive/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "callee_saved",
+            "samples/spec/language/callee_saved_across_nested_calls/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "closed_integer_bound",
+            "samples/spec/language/closed_integer_bound/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "copied_arg_snapshot",
+            "samples/spec/language/copied_call_argument_snapshot/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "data_where_standing",
+            "samples/spec/language/data_where_standing/local/main.omg",
+            "main",
+            false,
+        ),
+    ];
+
+    let mut executed_matched = 0usize;
+    let mut skipped_unrunnable = 0usize;
+    let mut divergences = Vec::new();
+
+    for (category, relative_path, entry_name, include_core) in sample_cases {
+        let full_path = root.join(relative_path);
+        let source_text = std::fs::read_to_string(&full_path)
+            .unwrap_or_else(|error| panic!("read sample {relative_path}: {error}"));
+        let legacy = publish_legacy_portable(&source_text, entry_name, include_core)
+            .unwrap_or_else(|errors| panic!("legacy publish failed for {category}: {errors:?}"));
+        let additive = publish_additive_portable_for_entry(&source_text, entry_name, include_core)
+            .unwrap_or_else(|errors| panic!("additive publish failed for {category}: {errors:?}"));
+        assert_sealed_psi_artifact(&legacy);
+        assert_sealed_psi_artifact(&additive);
+
+        let legacy_outcome = execute_sealed_psi_artifact(&legacy);
+        let additive_outcome = execute_sealed_psi_artifact(&additive);
+        match (&legacy_outcome, &additive_outcome) {
+            (
+                SealedPsiExecutionOutcome::Executed(legacy_status),
+                SealedPsiExecutionOutcome::Executed(additive_status),
+            ) => {
+                if legacy_status == additive_status {
+                    executed_matched += 1;
+                } else {
+                    divergences.push(format!(
+                        "{category} ({relative_path}): legacy={legacy_status:?} != side_table={additive_status:?}"
+                    ));
+                }
+            }
+            (
+                SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(_),
+                SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(_),
+            ) => {
+                skipped_unrunnable += 1;
+            }
+            _ => {
+                divergences.push(format!(
+                    "{category} ({relative_path}): legacy={legacy_outcome:?} != side_table={additive_outcome:?}"
+                ));
+            }
+        }
+    }
+
+    eprintln!(
+        "CORE_16_EXECUTION_PARITY: executed_matched={executed_matched}, skipped_unrunnable={skipped_unrunnable}, divergences={}",
+        divergences.len()
+    );
+    for divergence in &divergences {
+        eprintln!("  CORE_16_DIVERGENCE: {divergence}");
+    }
+    assert!(
+        divergences.is_empty(),
+        "side-table vs legacy Psi execution divergence detected:\n{}",
+        divergences.join("\n")
+    );
+    assert!(
+        executed_matched >= 10,
+        "expected at least 10 of 16 core samples to execute end-to-end on terminal_interpreter, got {executed_matched}"
+    );
+}
+
+#[test]
+fn full_samples_side_table_vs_legacy_execution_parity_sweep() {
+    if std::env::var_os("OMEGA_FULL_EXECUTION_PARITY_SWEEP").is_none() {
+        return;
+    }
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let product_inputs = standalone_product_inputs();
+    let mut all_sample_dirs = Vec::new();
+    collect_main_sample_directories(&root.join("samples/programs"), &root, &mut all_sample_dirs);
+    collect_main_sample_directories(
+        &root.join("samples/spec/language"),
+        &root,
+        &mut all_sample_dirs,
+    );
+    all_sample_dirs.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut positive_total = 0usize;
+    let mut side_table_published = 0usize;
+    let mut both_published = 0usize;
+    let mut legacy_failed_when_side_table_passed = Vec::new();
+    let mut executed_matched = 0usize;
+    let mut skipped_both_unrunnable = 0usize;
+    let mut divergences = Vec::new();
+
+    for (main_rel_path, files) in &all_sample_dirs {
+        if sample_is_negative_path(main_rel_path) {
+            continue;
+        }
+        positive_total += 1;
+        let is_multi_file = files.len() > 1;
+        let has_use = files.iter().any(|rel| {
+            std::fs::read_to_string(root.join(rel))
+                .map(|text| sample_has_use_import(&text))
+                .unwrap_or(false)
+        });
+
+        let (legacy_artifact, entry_name) = match publish_legacy_sample_entry(
+            &root,
+            main_rel_path,
+            &library_root,
+            has_use || is_multi_file,
+        ) {
+            Ok(pair) => pair,
+            Err(errors) => {
+                // Only record as legacy failure if side-table actually succeeds.
+                let side_table_ok = if has_use || is_multi_file {
+                    publish_sample_entry_with_imports(&root, main_rel_path, &library_root).is_ok()
+                } else {
+                    publish_sample_files_via_side_tables(&root, files, &product_inputs).is_ok()
+                };
+                if side_table_ok {
+                    side_table_published += 1;
+                    let first = errors
+                        .first()
+                        .map(|diag| diag.message.clone())
+                        .unwrap_or_default();
+                    legacy_failed_when_side_table_passed.push(format!("{main_rel_path}: {first}"));
+                }
+                continue;
+            }
+        };
+
+        let Ok(additive_artifact) = publish_additive_sample_entry_for_parity(
+            &root,
+            main_rel_path,
+            &library_root,
+            has_use || is_multi_file,
+            entry_name,
+        ) else {
+            continue;
+        };
+        side_table_published += 1;
+        both_published += 1;
+
+        let legacy_outcome = execute_sealed_psi_artifact(&legacy_artifact);
+        let additive_outcome = execute_sealed_psi_artifact(&additive_artifact);
+        match (&legacy_outcome, &additive_outcome) {
+            (
+                SealedPsiExecutionOutcome::Executed(legacy_status),
+                SealedPsiExecutionOutcome::Executed(additive_status),
+            ) => {
+                if legacy_status == additive_status {
+                    executed_matched += 1;
+                } else {
+                    divergences.push(format!(
+                        "{main_rel_path}: legacy={legacy_status:?} != side_table={additive_status:?}"
+                    ));
+                }
+            }
+            (
+                SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(_),
+                SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(_),
+            ) => {
+                skipped_both_unrunnable += 1;
+            }
+            _ => {
+                divergences.push(format!(
+                    "{main_rel_path}: legacy={legacy_outcome:?} != side_table={additive_outcome:?}"
+                ));
+            }
+        }
+    }
+
+    eprintln!("=== FULL SAMPLES SIDE-TABLE VS LEGACY EXECUTION PARITY SWEEP ===");
+    eprintln!("POSITIVE_TOTAL: {positive_total}");
+    eprintln!("SIDE_TABLE_PUBLISHED: {side_table_published}");
+    eprintln!("BOTH_PUBLISHED: {both_published}");
+    eprintln!("EXECUTED_PARITY_MATCH: {executed_matched}");
+    eprintln!("SKIPPED_BOTH_NEEDS_ARGS_OR_SUPPLY: {skipped_both_unrunnable}");
+    eprintln!(
+        "LEGACY_FAILED_WHEN_SIDE_TABLE_PASSED: {}",
+        legacy_failed_when_side_table_passed.len()
+    );
+    for item in legacy_failed_when_side_table_passed.iter().take(15) {
+        eprintln!("  LEGACY_FAIL: {item}");
+    }
+    eprintln!("EXECUTION_DIVERGENCES: {}", divergences.len());
+    for item in &divergences {
+        eprintln!("  DIVERGED: {item}");
+    }
+    assert!(
+        divergences.is_empty(),
+        "found {} side-table vs legacy Psi execution divergences:\n{}",
+        divergences.len(),
+        divergences.join("\n")
+    );
+}
