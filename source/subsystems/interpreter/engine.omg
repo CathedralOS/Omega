@@ -6,6 +6,7 @@
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use record_requests.omg as requests;
 use memory/aggregate_results.omg as aggregates;
+use memory/resident_results.omg as resident;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
 use {interpreter_byte_sequences}/field_store.omg as bs_fstore;
@@ -6181,11 +6182,13 @@ machine stage_request(
                         site.has_scalar -> |tags|::CALL_RESULT_SCALAR,
                         _ -> |tags|::CALL_RESULT_UNIT
                     };
-                    let aggregate: bool = site.has_place && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
-                    let result_ok: bool = match aggregate {
-                        true ->
-                            |requests|::result_matches(semantic, row, tag, site.place_type, site.multiplicity) && |aggregates|::shape(stypes, site.place_type).found,
-                        false -> |requests|::accepts_result(semantic, row, tag, site.place_type)
+                    let affine: bool = site.has_place && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
+                    let scoped: bool = affine && |resident|::target (stypes, site.place_type) != 0;
+                    let result_ok: bool = match {
+                        !affine -> |requests|::accepts_result(semantic, row, tag, site.place_type),
+                        !|requests|::result_matches(semantic, row, tag, site.place_type, site.multiplicity, scoped) -> false,
+                        scoped -> |resident|::immediate_release(semantic, after, remaining -| 1, site.place_id),
+                        _ -> |aggregates|::shape(stypes, site.place_type).found
                     };
                     transition !result_ok {
                         true -> refused,
@@ -6208,7 +6211,8 @@ machine stage_request(
                                                 scalar_count: args.scalars,
                                                 structural_count: args.structural,
                                                 result_tag: tag,
-                                                aggregate: aggregate,
+                                                aggregate: affine && !scoped,
+                                                scoped_reference: scoped,
                                                 result_scalar: site.scalar_id,
                                                 result_place: site.place_id,
                                                 result_type: site.place_type,
@@ -7194,23 +7198,34 @@ public machine resume_record_with_requests(
     resume_record_response(artifact, calls, |requests|::Response::Opaque { reply: reply }, tables, vm)
 }
 
+machine supplied(
+    ok: bool
+) -> OpOutcome {
+    match ok {
+        true -> cont_op(),
+        false -> yield_op(RunEvent::Unavailable)
+    }
+}
+
 machine supply_result(
     semantic: @[u8],
     fields: @[|aggregates|::Field],
     bytes: @[u8],
-    count: u64,
+    summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState,
     call: |requests|::Pending,
     response: |requests|::Response
-) -> bool {
-    match response {
+) -> OpOutcome {
+    let count: u64 = summary.counts.structural_type_count;
+    transition response {
+        |requests|::Response::ScopedReference { serial, result_type } -> |resident|::supply(semantic, summary, tables, vm, serial, result_type),
         |requests|::Response::Fields { serial as _, result_type as _ } ->
-            count <= tables.structural_types.length && |aggregates|::bind(semantic, @tables.structural_types[..count], call, fields, bytes, vm),
-        |requests|::Response::Opaque { reply } -> |st|::bind_opaque_result(vm, call.result_place, call.result_type, reply.identity),
+            supplied(count <= tables.structural_types.length && |aggregates|::bind(semantic, @tables.structural_types[..count], call, fields, bytes, vm)),
+        |requests|::Response::Opaque { reply } -> supplied(|st|::bind_opaque_result(vm, call.result_place, call.result_type, reply.identity)),
         |requests|::Response::Unsigned { serial as _, value } ->
-            !|st|::frame_get_scalar(vm, call.result_scalar).found && |st|::frame_set_scalar(vm, call.result_scalar, |vals|::u64_val(value)),
-        |requests|::Response::Unit { serial as _ } -> true
+            supplied(!|st|::frame_get_scalar(vm, call.result_scalar).found && |st|::frame_set_scalar(vm, call.result_scalar, |vals|::u64_val(value))),
+        |requests|::Response::Unit { serial as _ } -> cont_op()
     }
 }
 
@@ -7274,12 +7289,16 @@ machine resume_reply(
             let binding: [u8; 32] = |requests|::binding(artifact, calls);
             transition {
                 !same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
-                !supply_result(@artifact[start..start + length], fields, bytes, summary.counts.structural_type_count, tables, vm, call, response) ->
-                    finished(RunEvent::Unavailable, 0),
                 _ -> {
-                    mutable pending: |requests|::Pending;
-                    let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, vm, calls, @mutable pending);
-                    finish_record(artifact, calls, call.receiver_root, pending, next, vm)
+                    let outcome: OpOutcome = supply_result(@artifact[start..start + length], fields, bytes, @summary, tables, vm, call, response);
+                    transition outcome.kind != 0 {
+                        true -> finished(outcome.event, 0),
+                        false -> {
+                            mutable pending: |requests|::Pending;
+                            let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, vm, calls, @mutable pending);
+                            finish_record(artifact, calls, call.receiver_root, pending, next, vm)
+                        }
+                    }
                 }
             }
         }

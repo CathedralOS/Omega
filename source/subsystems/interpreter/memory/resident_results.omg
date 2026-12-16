@@ -17,6 +17,7 @@ machine plain(
     row: |records|::StructuralRow
 ) -> bool {
     !row.header.shape.declares_requires && !row.header.owns_linear_claim && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup
+        && row.header.cleanup_machine == 0 && row.header.cleanup_declaration == 0 && row.header.quotient_carrier == 0 && row.clause_count == 0
 }
 
 machine target(
@@ -35,7 +36,8 @@ machine target(
                 _ -> {
                     let row: |records|::StructuralRow = rows[referent.index];
                     transition {
-                        !plain(row) || row.header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> 0,
+                        !plain(row) -> 0,
+                        row.header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && row.header.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
                         row.header.shape.shape_tag != |types|::TAG_RECORD_PACKED && row.header.shape.shape_tag != |types|::TAG_RECORD_AUTHORED -> 0,
                         _ -> loan.target_type
                     }

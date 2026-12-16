@@ -368,6 +368,8 @@ machine exercise(
         receiver_root: root,
         site: |requests|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 },
         structural_count: 1,
+        result_tag: |tags|::CALL_RESULT_SCALAR,
+        result_scalar: 2,
         ..
     };
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, host.group_layout.tests_field as u64);
@@ -388,8 +390,8 @@ machine exercise(
     vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
     check(|adapter|::dispatch(host, 10, vm) in |tickets|::Result::Refused);
     check(host.issued == 0);
-    match |adapter|::dispatch(host, 9, vm) {
-        |tickets|::Result::Ticket { value } -> check(value == 0),
+    match |adapter|::respond(host, 9, vm) {
+        |requests|::Response::Unsigned { serial, value } -> check(serial == 8 && value == 0),
         _ -> {
             crash Trap;
         }
@@ -400,6 +402,8 @@ machine exercise(
         receiver_root: root,
         site: |requests|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 },
         scalar_count: 1,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        scoped_reference: true,
         result_place: 3,
         result_type: 5,
         ..
@@ -410,8 +414,16 @@ machine exercise(
     vm.tmp_scalars[0].width_bits = 32;
     check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
     vm.tmp_scalars[0].width_bits = 64;
+    vm.waiting.call.scoped_reference = false;
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    vm.waiting.call.scoped_reference = true;
     check(host.consumed == 0);
-    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Group);
+    match |adapter|::respond(host, 9, vm) {
+        |requests|::Response::ScopedReference { serial, result_type } -> check(serial == 9 && result_type == 5),
+        _ -> {
+            crash Trap;
+        }
+    };
     check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
     check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Returned);
     check(host.group_count == 1 && host.groups[0].index == 0);

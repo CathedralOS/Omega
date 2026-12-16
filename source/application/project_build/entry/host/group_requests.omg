@@ -1,6 +1,7 @@
 // Host checks for BuildBindingOperations.prepare_tests and register_test_group.
 // The publication supplies the sites. The inspected artifact supplies
 // the tests facet and the settings layout for this invocation.
+use host/binding_requests.omg as bindings;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
@@ -284,8 +285,8 @@ public machine arguments(
     let layout: |tickets|::GroupLayout = host.group_layout;
     transition {
         !host.active || host.group_sites == 0 || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> invalid,
-        call.receiver_root != host.original.root || call.receiver_root > vm.next_root_id -> invalid,
-        call.scalar_count == 0 && call.structural_count == 1 && call.result_place == 0 && call.result_type == 0 -> {
+        call.aggregate || call.receiver_root != host.original.root || call.receiver_root > vm.next_root_id -> invalid,
+        !call.scoped_reference && call.result_tag == |tags|::CALL_RESULT_SCALAR && call.result_scalar != 0 && call.scalar_count == 0 && call.structural_count == 1 && call.result_place == 0 && call.result_type == 0 -> {
             let place: |storage|::PlaceBinding = vm.tmp_places[0];
             let facet: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, layout.tests_field as u64);
             transition {
@@ -299,7 +300,7 @@ public machine arguments(
                     }
             }
         },
-        call.scalar_count == 1 && call.structural_count == 0 && call.result_place != 0 && call.result_type == layout.settings_reference -> {
+        call.scoped_reference && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.result_scalar == 0 && call.scalar_count == 1 && call.structural_count == 0 && call.result_place != 0 && call.result_type == layout.settings_reference -> {
             let value: |values|::ScalarVal = vm.tmp_scalars[0];
             transition {
                 value.tag != |values|::VAL_INT || value.sign != |places|::INT_WIRE_UNSIGNED || value.width_bits != 64 || value.hi != 0 -> invalid,
@@ -327,4 +328,19 @@ public machine dispatch(
     };
     let evaluated: |tickets|::Arguments = arguments(host, vm);
     |tickets|::dispatch(host, owner, site, evaluated)
+}
+
+// Keep the indexed registration in the activation. Only a validated call
+// with the immediately released carrier may resume with a fresh loan.
+public machine respond(
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    vm: @|storage|::InterpreterState
+) -> |requests|::Response {
+    let call: |requests|::Pending = vm.waiting.call;
+    transition dispatch(host, invocation, vm) {
+        |tickets|::Result::Ticket { value } -> |requests|::Response::Unsigned { serial: call.serial, value: value },
+        |tickets|::Result::Group { registration as _ } -> |requests|::Response::ScopedReference { serial: call.serial, result_type: call.result_type },
+        _ -> |bindings|::refuse()
+    }
 }
