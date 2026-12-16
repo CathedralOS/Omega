@@ -859,7 +859,7 @@ data ProofStack {
     table: |term_table|::TermTableStack;
     scopes: [ProofScope; 256];
     statements: [|propositions|::Statement; 256];
-    mismatched: bool;
+    check_steps: bool;
 }
 
 machine citation_scope(
@@ -921,7 +921,6 @@ public data ProofEnvelope [copy] {
     conclusion_start: u64;
     conclusion_end: u64;
     required: ProofScope;
-    checked_rules_match: bool;
 }
 
 machine invalid_envelope(
@@ -958,11 +957,16 @@ machine decode_proof_node_rows(
                 premises != |codec|::CODEC_OK -> invalid_envelope(premises),
                 base > top || top > stack.scopes.length || base >= stack.scopes.length || top > stack.statements.length || base >= stack.statements.length ->
                     invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
+                stack.check_steps && !|steps|::conclusions_match(bytes, rule.tag, rule.index, @stack.statements[base..top], conclusion) ->
+                    invalid_envelope(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
                 _ -> {
                     let required: ProofScope = premise_scope(@stack.scopes[base..top], rule.tag, 0, citation_scope(rule));
-                    let matches: bool = |steps|::conclusions_match(bytes, rule.tag, rule.index, @stack.statements[base..top], conclusion);
-                    stack.mismatched = stack.mismatched || !matches;
-                    stack.statements[base] = conclusion;
+                    match stack.check_steps {
+                        true -> {
+                            stack.statements[base] = conclusion;
+                        },
+                        false -> {}
+                    };
                     stack.scopes[base] = required;
                     let pushed: u8 = |term_table|::term_table_push_row(@mutable stack.table);
                     transition {
@@ -971,13 +975,11 @@ machine decode_proof_node_rows(
                         _ -> {
                             let status: u8 = |term_table|::term_table_finish_single_root(@stack.table);
                             match status == |codec|::CODEC_OK {
-                                true ->
-                                    ProofEnvelope {
+                                true -> ProofEnvelope {
                                         status: status,
                                         conclusion_start: start,
                                         conclusion_end: end,
-                                        required: required,
-                                        checked_rules_match: !stack.mismatched
+                                        required: required
                                     },
                                 false -> invalid_envelope(status)
                             }
@@ -989,9 +991,12 @@ machine decode_proof_node_rows(
     }
 }
 
+// Receipt checks canonical framing and scope without replay. Only a
+// producer validating the local proof it will seal checks rule steps.
 public machine decode_proof_evidence_envelope(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    check_steps: bool
 ) -> ProofEnvelope {
     let identity_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match identity_result.status != |codec|::CODEC_OK {
@@ -1007,6 +1012,7 @@ public machine decode_proof_evidence_envelope(
                         true -> invalid_envelope(begin_result.status),
                         false -> {
                             mutable stack: ProofStack;
+                            stack.check_steps = check_steps;
                             stack.table = begin_result.stack;
                             decode_proof_node_rows(reader, bytes, @mutable stack, begin_result.stack.row_count)
                         }
@@ -4061,7 +4067,7 @@ machine decode_proof_envelopes(
     match remaining_evidence == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let envelope: ProofEnvelope = decode_proof_evidence_envelope(reader, bytes);
+            let envelope: ProofEnvelope = decode_proof_evidence_envelope(reader, bytes, false);
             match envelope.status != |codec|::CODEC_OK {
                 true -> envelope.status,
                 false -> decode_proof_envelopes(reader, bytes, remaining_evidence - 1u64)

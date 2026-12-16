@@ -135,39 +135,57 @@ machine read_parts(
         obligation.status != |codec|::CODEC_OK -> obligation.status,
         _ -> {
             let key: u8 = remember(slots, goals, previous, reader.offset, owner.value, obligation.value, work);
-            let start: u64 = reader.offset;
-            let goal: u8 = match key == |codec|::CODEC_OK {
-                true -> |contracts|::decode_proposition_stream(reader, bytes),
+            match key == |codec|::CODEC_OK {
+                true -> read_payload(reader, bytes, false),
                 false -> key
-            };
-            let end: u64 = reader.offset;
-            let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
-                true -> |contracts|::decode_propositions_list(reader, bytes),
-                false -> |wire|::ReadU64Result { status: goal, value: 0 }
-            };
-            let axioms: |wire|::ReadU64Result = match assumptions.status == |codec|::CODEC_OK {
-                true -> |contracts|::decode_propositions_list(reader, bytes),
-                false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
-            };
-            match axioms.status == |codec|::CODEC_OK {
-                true -> {
-                    // Match Rust bounded/proof::check_proof_evidence on the root
-                    // statement. Both propositions have canonical table encodings.
-                    let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(reader, bytes);
-                    transition {
-                        proof.status != |codec|::CODEC_OK -> proof.status,
-                        !proof.checked_rules_match -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
-                            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: end - start }, @bytes[proof.conclusion_start..proof.conclusion_end]) ->
-                            |codec|::CODEC_OK,
-                        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-                    }
-                },
-                false -> axioms.status
             }
         }
+    }
+}
+
+// The producer checks its proof bytes before fingerprinting them. Receipt
+// shares the same parser but only checks the scope and root linkage.
+// Neither path grants an execution trust witness.
+public machine check_publication_payload(
+    bytes: @[u8]
+) -> bool {
+    mutable reader: |wire|::WireReader;
+    let status: u8 = read_payload(@mutable reader, bytes, true);
+    status == |codec|::CODEC_OK && reader.offset == bytes.length
+}
+
+machine read_payload(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    check_steps: bool
+) -> u8 {
+    let start: u64 = reader.offset;
+    let goal: u8 = |contracts|::decode_proposition_stream(reader, bytes);
+    let end: u64 = reader.offset;
+    let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
+        true -> |contracts|::decode_propositions_list(reader, bytes),
+        false -> |wire|::ReadU64Result { status: goal, value: 0 }
+    };
+    let axioms: |wire|::ReadU64Result = match assumptions.status == |codec|::CODEC_OK {
+        true -> |contracts|::decode_propositions_list(reader, bytes),
+        false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
+    };
+    match axioms.status == |codec|::CODEC_OK {
+        true -> {
+            // Match Rust bounded/proof::check_proof_evidence on the root
+            // statement. Both propositions have canonical table encodings.
+            let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(reader, bytes, check_steps);
+            transition {
+                proof.status != |codec|::CODEC_OK -> proof.status,
+                proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
+                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: end - start }, @bytes[proof.conclusion_start..proof.conclusion_end]) ->
+                    |codec|::CODEC_OK,
+                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+            }
+        },
+        false -> axioms.status
     }
 }
 

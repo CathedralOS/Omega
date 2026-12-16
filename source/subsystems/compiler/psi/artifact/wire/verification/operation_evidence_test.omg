@@ -214,7 +214,7 @@ machine envelope_consumed(
     data: @[u8]
 ) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data);
+    let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
     proof.status == |codec|::CODEC_OK && reader.offset == data.length
 }
 
@@ -313,7 +313,7 @@ public machine test_proof_scope_is_local_to_each_branch()
         crashes? Trap
     {
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-        let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data);
+        let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
         require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
         require_true(proof.required.assumptions == assumptions && proof.required.axioms == axioms);
     }
@@ -358,9 +358,11 @@ machine rules_match(
     crashes? Trap
 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data);
+    let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
     require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
-    proof.checked_rules_match
+    reader.offset = 0;
+    let checked: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, true);
+    checked.status == |codec|::CODEC_OK && reader.offset == data.length
 }
 
 public machine test_relation_proofs_preserve_entire_value_id()
@@ -425,6 +427,83 @@ public machine test_order_rules_check_middle_strictness_and_carrier()
     require_true(!rules_match(@data [..]));
 }
 
+public machine test_weakening_and_transitivity_lift_order_endpoints()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 156];
+    data [0] = 1;
+    data [8] = 11;
+    data [10] = 2;
+    data [14] = 4;
+    // The fixed and mathematical Value rows put the ID on opposite
+    // sides of the integer type. Both the ID and type must survive.
+    write_relation(@mutable data [23..62], 5, 2, 1, 2);
+    data [62] = 13;
+    math_le(@mutable data [63..100], 1, 2);
+    require_true(rules_match(@data [..104]));
+    data [74] = 16;
+    require_true(!rules_match(@data [..104]));
+
+    // Compose fixed a <= b and b <= c to mathematical a <= c.
+    data [10] = 3;
+    write_relation(@mutable data [23..62], 6, 2, 1, 2);
+    data [62] = 4;
+    require_true(|bytes|::write_u64(@mutable data [..], 63, 1).ok);
+    write_relation(@mutable data [71..110], 6, 2, 2, 3);
+    data [110] = 20;
+    math_le(@mutable data [111..148], 1, 3);
+    data [152] = 1;
+    require_true(rules_match(@data [..]));
+    math_le(@mutable data [111..148], 1, 2);
+    require_true(!rules_match(@data [..]));
+    write_relation(@mutable data [71..110], 6, 2, 4, 2);
+    require_true(!rules_match(@data [..]));
+
+    machine math_le(
+        data: @mutable [u8],
+        left: u64,
+        right: u64
+    )
+        crashes? Trap
+    {
+        require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x10\x01\0\0\0\x02\x02\x20\0").ok);
+        require_true(|bytes|::write_u64(data, 13, left).ok);
+        require_true(|bytes|::write_bytes(data, 21, "\x01\0\0\0\x02\x02\x20\0").ok);
+        require_true(|bytes|::write_u64(data, 29, right).ok);
+    }
+}
+
+public machine test_math_literal_weakening_preserves_both_words()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    // Weaken mathematical -2^64 < 0 into the equivalent i128 order.
+    // Neither math literal alone names its carrier.
+    mutable data: [u8; 132];
+    data [0] = 1;
+    data [8] = 11;
+    data [10] = 2;
+    data [14] = 4;
+    data [23] = 1;
+    data [27] = 15;
+    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x01\0\0\0\x01\x01").ok);
+    data [42] = 1;
+    require_true(|bytes|::write_bytes(@mutable data [..], 50, "\x01\0\0\0\x01").ok);
+    data [72] = 13;
+    data [73] = 1;
+    data [77] = 6;
+    require_true(|bytes|::write_bytes(@mutable data [..], 78, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
+    require_true(|bytes|::write_u64(@mutable data [..], 95, 18446744073709551615u64).ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 103, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
+    require_true(rules_match(@data [..]));
+    data [42] = 2;
+    require_true(!rules_match(@data [..]));
+    data [42] = 1;
+    data [33] = 0;
+    require_true(!rules_match(@data [..]));
+}
+
 // All six propositional rules. The second conjunct is itself an implication:
 // its local handles (0,1) become (1,2) inside the conjunction.
 public machine test_nested_proposition_premises_survive_row_rebasing()
@@ -456,31 +535,31 @@ public machine test_nested_proposition_premises_survive_row_rebasing()
     require_true(|bytes|::write_bytes(@mutable data [..], 265, "\x02\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 272, "\x08\x02\0\0\0\x01\0\0\0\x01\x07\0\0\0\x08\0\0\0\x09\0\0\0").ok);
     reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1));
+    require_true(intact(@data [..], 1) && |evidence|::check_publication_payload(@data [64..294]));
     // Change the premise inside the nested implication.
     data [120] = 2;
     reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
     data [120] = 1;
     // Change only the nested conclusion inside the conjunction.
     data [146] = 2;
     reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
     data [146] = 1;
     // Project the other conjunct.
     data [178] = 0;
     reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
     data [178] = 1;
     // Inject Truth into the Falsehood slot.
     data [227] = 0;
     reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
     data [227] = 1;
     // Select a disjunct outside the list.
     data [227] = 2;
     reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
     data [227] = 1;
     // Check the primitive even when both the root and its goal are changed.
     mutable single: [u8; 140];
@@ -489,7 +568,7 @@ public machine test_nested_proposition_premises_survive_row_rebasing()
     single[68] = 2;
     single[107] = 2;
     reseal_first(@mutable single[..]);
-    require_true(invalid(@single[..]));
+    require_true(intact(@single[..], 1) && !|evidence|::check_publication_payload(@single[64..108]));
 }
 
 // Truth is the first row of (Truth implies Truth), not that whole
@@ -510,7 +589,7 @@ public machine test_implication_body_requires_the_complete_child()
         "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0b\0\x02\0\0\0\x02\0\x01\0\0\0\x01\x09\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0\0\0\0\0"
     ).ok);
     reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..148]));
 }
 
 public machine test_sealed_goal_must_equal_the_root_conclusion()

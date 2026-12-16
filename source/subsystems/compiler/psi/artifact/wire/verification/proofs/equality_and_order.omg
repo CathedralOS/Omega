@@ -3,6 +3,7 @@
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rule;
 use {psi_proof_admission}/kernel/equality_and_order_rules.omg as kernel;
 use codecs/proofs/proposition_table.omg as prop;
+use verification/proofs/integer_math_normalization.omg as normalize;
 use {wire}/record_views.omg as views;
 
 const INVALID: u8 = 255;
@@ -71,6 +72,48 @@ machine relation(
     }
 }
 
+// An order conclusion can use a different representation. Compare the
+// two endpoint terms before assigning their IDs in the premise domain.
+// Strict transitivity and antisymmetry never use this conversion.
+machine order_result(
+    bytes: @[u8],
+    left: |prop|::Statement,
+    right: |prop|::Statement,
+    conclusion: |prop|::Statement,
+    first: |kernel|::BinaryRelation,
+    last: |kernel|::BinaryRelation,
+    result: |kernel|::BinaryRelation,
+    weakening: bool
+) -> |kernel|::BinaryRelation {
+    transition {
+        result.kind == |kernel|::PROP_MATH_LE && first.is_integer_carrier && |normalize|::matches_order(bytes, left, right, conclusion, false) ->
+            |kernel|::BinaryRelation {
+                kind: |kernel|::PROP_LE,
+                carrier_id: first.carrier_id,
+                is_integer_carrier: true,
+                left: first.left,
+                right: last.right,
+                ..
+            },
+        weakening && result.kind == |kernel|::PROP_LE && first.kind == |kernel|::PROP_MATH_LT && |normalize|::matches_order(bytes, conclusion, conclusion, left, true) ->
+            |kernel|::BinaryRelation {
+                kind: |kernel|::PROP_MATH_LE,
+                left: first.left,
+                right: first.right,
+                ..
+            },
+        _ -> result
+    }
+}
+
+public machine checks(
+    tag: u8,
+    index: u64
+) -> bool {
+    (tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_REFLEXIVE_EQ as u64)) || tag == |rule|::RULE_EQUALITY_SYMMETRY || tag == |rule|::RULE_ORDER_WEAKENING
+        || tag == |rule|::RULE_ORDER_ANTISYMMETRY || tag == |rule|::RULE_LE_TRANSITIVITY || tag == |rule|::RULE_STRICT_ORDER_TRANSITIVITY
+}
+
 public machine conclusions_match(
     bytes: @[u8],
     tag: u8,
@@ -82,18 +125,30 @@ public machine conclusions_match(
     transition {
         tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_REFLEXIVE_EQ as u64) ->
             |kernel|::check_reflexive_equality(relation(bytes, @mutable terms, conclusion)) == |kernel|::RULE_CHECK_OK,
-        tag == |rule|::RULE_EQUALITY_SYMMETRY && premises.length == 1 -> {
-            let equality: |kernel|::BinaryRelation = relation(bytes, @mutable terms, premises[0]);
+        premises.length == 1 -> {
+            let first: |kernel|::BinaryRelation = relation(bytes, @mutable terms, premises[0]);
             let result: |kernel|::BinaryRelation = relation(bytes, @mutable terms, conclusion);
-            |kernel|::check_equality_symmetry(equality, result) == |kernel|::RULE_CHECK_OK
+            match tag {
+                |rule|::RULE_EQUALITY_SYMMETRY -> |kernel|::check_equality_symmetry(first, result) == |kernel|::RULE_CHECK_OK,
+                |rule|::RULE_ORDER_WEAKENING -> {
+                    let normalized: |kernel|::BinaryRelation = order_result(bytes, premises[0], premises[0], conclusion, first, first, result, true);
+                    |kernel|::check_order_weakening(first, normalized) == |kernel|::RULE_CHECK_OK
+                },
+                _ -> false
+            }
         },
-        (tag == |rule|::RULE_ORDER_ANTISYMMETRY || tag == |rule|::RULE_STRICT_ORDER_TRANSITIVITY) && premises.length == 2 -> {
+        premises.length == 2 -> {
             let first: |kernel|::BinaryRelation = relation(bytes, @mutable terms, premises[0]);
             let second: |kernel|::BinaryRelation = relation(bytes, @mutable terms, premises[1]);
             let result: |kernel|::BinaryRelation = relation(bytes, @mutable terms, conclusion);
-            match tag == |rule|::RULE_ORDER_ANTISYMMETRY {
-                true -> |kernel|::check_order_antisymmetry(first, second, result) == |kernel|::RULE_CHECK_OK,
-                false -> |kernel|::check_strict_order_transitivity(first, second, result) == |kernel|::RULE_CHECK_OK
+            match tag {
+                |rule|::RULE_ORDER_ANTISYMMETRY -> |kernel|::check_order_antisymmetry(first, second, result) == |kernel|::RULE_CHECK_OK,
+                |rule|::RULE_STRICT_ORDER_TRANSITIVITY -> |kernel|::check_strict_order_transitivity(first, second, result) == |kernel|::RULE_CHECK_OK,
+                |rule|::RULE_LE_TRANSITIVITY -> {
+                    let normalized: |kernel|::BinaryRelation = order_result(bytes, premises[0], premises[1], conclusion, first, second, result, false);
+                    |kernel|::check_le_transitivity(first, second, normalized) == |kernel|::RULE_CHECK_OK
+                },
+                _ -> false
             }
         },
         _ -> false

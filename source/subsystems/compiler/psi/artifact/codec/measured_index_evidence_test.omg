@@ -79,7 +79,7 @@ machine round_trip(
     let axioms: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
     |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == expected_assumptions);
     |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == expected_axioms);
-    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes).status == |codec|::CODEC_OK && reader.offset == size);
+    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
     // The final node concludes the same goal from children 2 and 3.
     |fixtures|::require_ok(size >= 9 && width <= size - 9);
     reader.offset = size - 9 - width;

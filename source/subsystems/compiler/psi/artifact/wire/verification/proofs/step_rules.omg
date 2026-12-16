@@ -15,8 +15,7 @@ public machine conclusions_match(
 ) -> bool {
     transition {
         tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_TRUTH as u64) -> conclusion.tag == |prop|::TRUTH,
-        (tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_REFLEXIVE_EQ as u64)) || tag == |rule|::RULE_EQUALITY_SYMMETRY || tag == |rule|::RULE_ORDER_ANTISYMMETRY || tag == |rule|::RULE_STRICT_ORDER_TRANSITIVITY ->
-            |relation|::conclusions_match(bytes, tag, index, premises, conclusion),
+        |relation|::checks(tag, index) -> |relation|::conclusions_match(bytes, tag, index, premises, conclusion),
         tag == |rule|::RULE_CONJUNCTION_INTRODUCTION ->
             conclusion.tag == |prop|::CONJUNCTION && conclusion.children == premises.length && |prop|::matches_children(bytes, conclusion, 0, premises),
         tag == |rule|::RULE_CONJUNCTION_ELIMINATION && premises.length == 1 ->
