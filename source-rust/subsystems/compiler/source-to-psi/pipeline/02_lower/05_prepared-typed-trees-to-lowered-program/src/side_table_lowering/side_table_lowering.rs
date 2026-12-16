@@ -57,6 +57,18 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) for an explicit [`terminal_codec::TerminalPublication`]
+/// mode (e.g. [`terminal_codec::TerminalPublication::Invocation`] for Build stages).
+pub fn lower_from_side_tables_with_publication(
+    input: SideTableLoweringInput<'_>,
+    publication: terminal_codec::TerminalPublication,
+) -> Checked<Elaboration> {
+    let (elaboration, _, _) =
+        lower_from_side_tables_with_metrics_and_publication(input, publication)?;
+    Ok(elaboration)
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside extracted source call-site metadata
 /// `(machine, path, span)` for downstream Stage 07 dependency reach publication.
 pub fn lower_from_side_tables_with_calls(
@@ -71,6 +83,19 @@ pub fn lower_from_side_tables_with_calls(
 /// Stage 05 reset-and-reuse scratch buffer watermarks.
 pub fn lower_from_side_tables_with_metrics(
     input: SideTableLoweringInput<'_>,
+) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
+    lower_from_side_tables_with_metrics_and_publication(
+        input,
+        terminal_codec::TerminalPublication::Portable,
+    )
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) with an explicit publication mode, returning
+/// extracted call-site metadata and Stage 05 scratch buffer watermarks.
+pub fn lower_from_side_tables_with_metrics_and_publication(
+    input: SideTableLoweringInput<'_>,
+    publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
     let entry_fallback = MachineId::new(1).expect("entry machine id");
 
@@ -139,6 +164,7 @@ pub fn lower_from_side_tables_with_metrics(
         &context.records,
         &context.callables,
         &context.boundaries,
+        publication,
     )?;
 
     // Populate per-machine checked declarations and operational envelopes so Stage 06

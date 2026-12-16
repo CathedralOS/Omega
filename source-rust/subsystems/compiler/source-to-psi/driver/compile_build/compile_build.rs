@@ -384,7 +384,7 @@ impl SideTableBuildInterval {
         use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
         use prepared_source::side_table::SpecId;
         use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, lower_from_side_tables,
+            SideTableLoweringInput, lower_from_side_tables_with_publication,
         };
         use syntax_trees::item::Item;
 
@@ -480,14 +480,17 @@ impl SideTableBuildInterval {
         // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
         let elaboration = timings
             .record_result(artifacts::compile_timings::source::LOWER, || {
-                lower_from_side_tables(SideTableLoweringInput {
-                    syntax: &program.ast,
-                    dense_index: &program.dense_index,
-                    resolved: &program.resolved,
-                    typed: &program.typed,
-                    prepared: &prepared,
-                    entry_specialization: Some(entry_specialization),
-                })
+                lower_from_side_tables_with_publication(
+                    SideTableLoweringInput {
+                        syntax: &program.ast,
+                        dense_index: &program.dense_index,
+                        resolved: &program.resolved,
+                        typed: &program.typed,
+                        prepared: &prepared,
+                        entry_specialization: Some(entry_specialization),
+                    },
+                    publication,
+                )
                 .map_err(|refusal| {
                     vec![Diagnostic::error(format!(
                         "Build side-table lowering refused ({:?})",
@@ -889,7 +892,7 @@ impl BuildStageSource {
             })?;
         interval.judge_and_publish_with_timings(
             entry_item,
-            terminal_codec::TerminalPublication::Portable,
+            terminal_codec::TerminalPublication::Invocation,
             timings,
         )
     }
@@ -1527,14 +1530,15 @@ mod tests {
             SourceOrigin::User,
             "const LIMIT: u64 = 42;\nmachine build() -> u64 reaches none { LIMIT }\n",
         );
-        let judged = stage
-            .compile_side_table_with_timings(&mut timings)
-            .expect("Build stage should compile, judge, and publish without TypedTrees");
-        assert!(!judged.invocation.accepted.is_invocation());
+        let judged = stage.compile_side_table_with_timings(&mut timings).expect(
+            "Build stage should compile, judge, and publish Invocation Psi without TypedTrees",
+        );
+        assert!(judged.invocation.accepted.is_invocation());
         assert!(judged.invocation.accepted.source_map().is_some());
         assert!(judged.invocation.accepted.entry().is_some());
-        assert!(judged.invocation.produced.view().module().entry.is_some());
-        assert!(judged.invocation.produced.artifact().is_ok());
+        let module = judged.invocation.produced.view().module();
+        assert!(module.entry.is_some());
+        assert!(module.identities.invocation_scope().is_some());
         assert_eq!(
             judged.invocation.entry_span,
             source_text::SourceSpan::new(source_id, entry_span)
