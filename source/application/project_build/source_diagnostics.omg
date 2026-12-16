@@ -1,3 +1,6 @@
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {omega_source}/source.omg as src;
@@ -112,7 +115,8 @@ public data Position [copy] {
 
 public machine position(
     source: @[u8],
-    outcome: |frontend|::ParseThroughCheckResult
+    outcome: |frontend|::ParseThroughCheckResult,
+    lowered: @|ir|::LoweredProgram
 ) -> Position {
     mutable location: Position;
     match outcome {
@@ -120,6 +124,21 @@ public machine position(
             match refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
                 true -> {
                     location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
+                },
+                false -> {}
+            }
+        },
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+            let id: u64 = refusal.inst_index as u64;
+            match id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length {
+                true -> {
+                    let origin: |ir|::OperationOrigin = lowered.origins[id - 1];
+                    match origin.source_id == 0 && origin.start < origin.end && origin.end <= source.length {
+                        true -> {
+                            location.length = |src|::format_source_position(source, origin.start, @mutable location.bytes[..]);
+                        },
+                        false -> {}
+                    }
                 },
                 false -> {}
             }
@@ -206,20 +225,148 @@ machine render(
                         context,
                         " of `"
                     );
-                    let name: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], count, @pool.bytes[start..end]);
-                    let suffix: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], name.next_pos, "`");
-                    match count > 0 && name.ok && suffix.ok && suffix.next_pos <= message.length {
-                        false -> false,
-                        true -> {
-                            report_error(@message[..suffix.next_pos], false);
-                            |err|::ErrorConsole::write("    at ");
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(location);
-                            true
-                        }
+                    report_named(@mutable message[..], count, @pool.bytes[start..end], "`", path, location)
+                }
+            }
+        }
+    }
+}
+
+// Machine IDs identify specializations. Local IDs already identify a binding
+// in that specialization. Both ultimately name symbols in the same table.
+machine symbol_text(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> @[u8] {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_name.length {
+        false -> "",
+        true -> {
+            let name: u64 = table.symbol_name[id - 1] as u64;
+            transition name > 0 && name <= table.names.count as u64 && name <= |symbols|::MAX_NAMES {
+                false -> "",
+                true -> {
+                    let start: u64 = table.names.starts[name - 1] as u64;
+                    let end: u64 = start + (table.names.lengths[name - 1] as u64);
+                    match start < end && end <= table.names.bytes.length {
+                        true -> @table.names.bytes[start..end],
+                        false -> ""
                     }
                 }
             }
+        }
+    }
+}
+
+public machine machine_name(
+    workspace: @|frontend|::Stage06Workspace,
+    machine_id: u32
+) -> @[u8] {
+    let id: u64 = machine_id as u64;
+    transition id > 0 && id <= workspace.lowered.machine_count as u64 && id <= workspace.lowered.machines.length {
+        true -> symbol_text(@workspace.resolved, workspace.lowered.machines[id - 1].sym_id),
+        false -> ""
+    }
+}
+
+machine carrier(
+    ty: u32
+) -> @[u8] {
+    match ty {
+        |types|::TYPE_U8 -> "u8",
+        |types|::TYPE_U16 -> "u16",
+        |types|::TYPE_U32 -> "u32",
+        |types|::TYPE_U64 -> "u64",
+        |types|::TYPE_I8 -> "i8",
+        |types|::TYPE_I16 -> "i16",
+        |types|::TYPE_I32 -> "i32",
+        |types|::TYPE_I64 -> "i64",
+        _ -> ""
+    }
+}
+
+// The exact add/subtract/multiply range check reports a common obligation.
+// Division, shifts, explicit policies and absent evidence have other causes.
+public machine report_arithmetic(
+    workspace: @|frontend|::Stage06Workspace,
+    refusal: |verdict|::CheckRefusal,
+    path: @[u8],
+    location: Position
+) -> bool
+    reaches |process|::StandardError
+{
+    let program: @|ir|::LoweredProgram = @workspace.lowered;
+    let id: u64 = refusal.inst_index as u64;
+    let block: u64 = refusal.block_index as u64;
+    transition {
+        refusal.kind != |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW || location.length == 0 || location.length > location.bytes.length -> false,
+        id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > program.origins.length -> false,
+        block == 0 || block > program.block_count as u64 || block > program.blocks.length -> false,
+        _ -> {
+            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            let owner: @[u8] = machine_name(workspace, refusal.machine_index);
+            let ty: @[u8] = carrier(inst.type_id);
+            let local: u64 = program.origins[id - 1].initializer as u64;
+            let body: |ir|::LoweredBlock = program.blocks[block - 1];
+            transition {
+                inst.imm_u64 != 0 || (inst.op != |ir|::OP_ADD && inst.op != |ir|::OP_SUB && inst.op != |ir|::OP_MUL) -> false,
+                owner.length == 0 || ty.length == 0 || local > program.local_count as u64 || local > program.locals.length -> false,
+                _ -> {
+                    mutable message: [u8; 10240];
+                    let count: u64 = match {
+                        local > 0 -> {
+                            let binding: @[u8] = symbol_text(@workspace.resolved, program.locals[local - 1].sym_id);
+                            match binding.length > 0 {
+                                true ->
+                                    join_message(
+                                        @mutable message[..],
+                                        "exact arithmetic in machine `",
+                                        owner,
+                                        "` state `entry` local `",
+                                        binding,
+                                        "` may overflow `"
+                                    ),
+                                false -> 0
+                            }
+                        },
+                        body.terminator_kind == |ir|::TERM_RETURN && body.term_val_a == refusal.inst_index ->
+                            join_message(@mutable message[..], "exact arithmetic in machine `", owner, "` state `entry` return value may overflow `", "", ""),
+                        _ -> join_message(@mutable message[..], "exact arithmetic in machine `", owner, "` state `entry` may overflow `", "", "")
+                    };
+                    report_named(
+                        @mutable message[..],
+                        count,
+                        ty,
+                        "`: the operands are not provably in range (decision 17 -- exact arithmetic is a proof obligation). (no proof found from the facts available here: the operands' bounds exceed the carrier)",
+                        path,
+                        @location.bytes[..location.length]
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine report_named(
+    message: @mutable [u8],
+    count: u64,
+    name: @[u8],
+    suffix: @[u8],
+    path: @[u8],
+    location: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
+    let label: |wire|::WriteResult = |wire|::write_bytes(message, count, name);
+    let tail: |wire|::WriteResult = |wire|::write_bytes(message, label.next_pos, suffix);
+    transition count > 0 && label.ok && tail.ok && tail.next_pos <= message.length {
+        false -> false,
+        true -> {
+            report_error(@message[..tail.next_pos], false);
+            |err|::ErrorConsole::write("    at ");
+            |err|::ErrorConsole::write(path);
+            |err|::ErrorConsole::write_line(location);
+            true
         }
     }
 }

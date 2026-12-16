@@ -166,6 +166,16 @@ public data LoweredBlock [copy] {
     term_target_false: u32;
 }
 
+// Instruction-indexed diagnostic metadata. Byte offsets belong to source_id
+// (zero for standalone text). A synthetic instruction has an empty span.
+// initializer is the enclosing local ID, or LOCAL_NONE outside an initializer.
+public data OperationOrigin [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+    initializer: u32;
+}
+
 public data LoweredInst [copy] {
     // The two boundary calls share the request. Their requirement symbols
     // distinguish preparation from commit. Ordinary instructions carry zero.
@@ -332,6 +342,7 @@ public data LoweredProgram {
     blocks: [LoweredBlock; MAX_LOWERED_BLOCKS];
     block_count: u32;
     insts: [LoweredInst; MAX_LOWERED_INSTS];
+    origins: [OperationOrigin; MAX_LOWERED_INSTS];
     inst_count: u32;
     args: [u32; MAX_LOWERED_ARGS];
     arg_count: u32;
@@ -514,6 +525,8 @@ public machine append_inst(
             VALUE_NONE
         },
         true -> {
+            // Storage is reused across compilations.
+            program.origins[slot] = OperationOrigin { .. };
             program.insts[slot] = LoweredInst {
                 selection: 0,
                 op: op,
