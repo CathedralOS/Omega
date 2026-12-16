@@ -1,0 +1,184 @@
+use host/query_results.omg as results;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {build_evaluation_host_product_queries}/description_contents.omg as contents;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+
+public trait QueryResultTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data Fixture {
+    bytes: [u8; 512];
+    names: [|prefix|::IdentitySlot; 7];
+    rows: [|catalog|::StructuralRow; 2];
+    call: |requests|::Pending;
+    answer: |contents|::Description;
+    result: |contents|::Aggregate;
+}
+
+machine fixture(
+    f: @mutable Fixture,
+    sign: u8
+)
+    crashes? Trap
+{
+    // Deliberately reorder the members. Field IDs, name IDs, and physical
+    // positions occupy different namespaces.
+    let text: @[u8] = "source_revision declaration_position qualified_type parameter_identity requirement_application requirement_identity";
+    f.names[1] = |prefix|::IdentitySlot { start: 0, end: 15 };
+    f.names[2] = |prefix|::IdentitySlot { start: 16, end: 36 };
+    f.names[3] = |prefix|::IdentitySlot { start: 37, end: 51 };
+    f.names[4] = |prefix|::IdentitySlot { start: 52, end: 70 };
+    f.names[5] = |prefix|::IdentitySlot { start: 71, end: 94 };
+    f.names[6] = |prefix|::IdentitySlot { start: 95, end: 115 };
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    check(|wire|::write_bytes(@mutable writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
+    check(|wire|::write_u32(@mutable writer, @mutable f.bytes[..], 6) == |codec|::CODEC_OK);
+    write_fields(@mutable writer, @mutable f.bytes[..], sign, 1);
+    f.rows[0].header.type_id = 9;
+    f.rows[1].header.type_id = 12;
+    f.rows[1].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    f.rows[1].header.shape.offset = text.length;
+    f.rows[1].field_count = 6;
+    f.rows[1].payload_end = writer.offset;
+    f.rows[1].storage_start = 0;
+    f.call = |requests|::Pending {
+        available: true,
+        serial: 15,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_type: 12,
+        result_place: 4,
+        ..
+    };
+    f.answer = |contents|::Description::Parameter {
+        record: |records|::ParameterDescription {
+            declaration_position: 18446744073709551615,
+            source_revision: |records|::ByteSpan { start: 1, len: 2 },
+            ..
+        }
+    };
+}
+
+machine write_fields(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    sign: u8,
+    index: u32
+)
+    requires index <= 7
+    terminates by 7 - index
+    crashes? Trap
+{
+    transition index < 7 {
+        false -> {},
+        true -> {
+            mutable field: |fields|::FieldDeclaration;
+            field.header = |fields|::StructuralFieldHeader {
+                field_id: 89 + (index as u64),
+                identity: index,
+                declaration_identity: index,
+                relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+                has_inline_carrier: index != 2,
+                inline_carrier: 8
+            };
+            field.field_type = match index == 2 {
+                true -> |fields|::FieldType::Scalar {
+                        value: |places|::ScalarTypeWire {
+                            tag: |places|::SCALAR_INTEGER,
+                            sub_tag: sign,
+                            width_bits: 64,
+                            ..
+                        }
+                    },
+                false ->
+                    |fields|::FieldType::ByteSequence {
+                        carrier: |fields|::ByteSequenceCarrierRecord {
+                            tag: |fields|::TAG_CARRIER_BORROWED_VIEW,
+                            access: |fields|::TAG_ACCESS_SHARED_BORROW,
+                            ..
+                        }
+                    }
+            };
+            check(|fields|::encode_field(writer, bytes, @field) == |codec|::CODEC_OK);
+            write_fields(writer, bytes, sign, index + 1)
+        }
+    }
+}
+
+machine project(
+    f: @mutable Fixture,
+    operation: u8
+) -> bool {
+    |results|::project(operation, 12, f.call, @f.bytes[..], @f.names[..], @f.rows[..], f.answer, "abc", @mutable f.result)
+}
+
+public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars()
+    satisfies QueryResultTests::run
+    crashes? Trap
+{
+    mutable f: Fixture;
+    fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
+    check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(f.result.structural_type == 12 && f.result.count == 6);
+    check(f.result.fields[0].id == 90 && f.result.fields[1].id == 91);
+    check(
+        match f.result.fields[0].contents {
+            |contents|::Contents::Bytes { span } -> span.start == 1 && span.len == 2,
+            _ -> false
+        }
+    );
+    check(
+        match f.result.fields[1].contents {
+            |contents|::Contents::Word { value } -> value == 18446744073709551615,
+            _ -> false
+        }
+    );
+    fixture(@mutable f, |places|::INT_WIRE_SIGNED);
+    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(f.result.count == 0 && f.result.structural_type == 0);
+}
+
+public machine test_no_query_result_survives_another_call_or_a_damaged_row()
+    satisfies QueryResultTests::run
+    crashes? Trap
+{
+    mutable f: Fixture;
+    fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
+    check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable f, |ops|::BUILD_OP_FIELD_DESCRIPTION));
+    check(f.result.count == 0 && f.result.structural_type == 0);
+    f.call.result_type = 9;
+    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    f.call.result_type = 12;
+    f.call.structural_count = 1;
+    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    f.call.structural_count = 0;
+    f.names[6] = f.names[1];
+    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
+    f.rows[1].payload_end = f.rows[1].payload_end -| 1;
+    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+}

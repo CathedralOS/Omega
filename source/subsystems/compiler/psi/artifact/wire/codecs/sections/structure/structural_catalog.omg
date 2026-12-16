@@ -82,6 +82,20 @@ machine in_record_fields(
     row: StructuralRow,
     name: @[u8]
 ) -> NamedField {
+    let first: u64 = record_fields_start(semantic, row);
+    transition {
+        !|types|::is_ordinary_record_storage_tag(row.header.shape.shape_tag) -> NamedField::MissingRecord,
+        first == 0 || row.payload_end > semantic.length -> NamedField::Invalid,
+        _ -> named_field_list(semantic, identities, @semantic[..row.payload_end], name, first, row.field_count)
+    }
+}
+
+// The first declaration follows a four-byte count, so offset zero can
+// signal an invalid record. An authored storage list follows the fields.
+public machine record_fields_start(
+    semantic: @[u8],
+    row: StructuralRow
+) -> u64 {
     let shape: u8 = row.header.shape.shape_tag;
     let start: u64 = row.header.shape.offset;
     // Packed fields follow the tag. Authored layout first carries two
@@ -93,15 +107,15 @@ machine in_record_fields(
     };
     let offset: u64 = start +| skip;
     transition {
-        !|types|::is_ordinary_record_storage_tag(shape) -> NamedField::MissingRecord,
-        row.payload_end > semantic.length || offset > row.payload_end -> NamedField::Invalid,
+        !|types|::is_ordinary_record_storage_tag(shape) -> 0,
+        row.payload_end > semantic.length || offset > row.payload_end -> 0,
         _ -> {
             let bytes: @[u8] = @semantic[..row.payload_end];
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
             let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
             transition count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count {
-                true -> named_field_list(semantic, identities, bytes, name, reader.offset, row.field_count),
-                false -> NamedField::Invalid
+                true -> reader.offset,
+                false -> 0
             }
         }
     }

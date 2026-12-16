@@ -11,6 +11,7 @@ use host/staged_children_test.omg as staged;
 use host/successor_plan_test.omg as successors;
 use host/provider_requests_test.omg as providers;
 use host/service_requests_test.omg as services;
+use host/query_results_test.omg as queries;
 use host/dependency_requests_test.omg as requests;
 
 machine build(
@@ -62,6 +63,10 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/results" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/product-queries" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }));
@@ -99,6 +104,7 @@ machine build(
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|queries|::QueryResultTests::run>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|groups|::GroupRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
