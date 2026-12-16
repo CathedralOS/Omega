@@ -174,7 +174,7 @@ fn substitute_type_bounded(
         return type_id;
     };
     match row.kind {
-        TypeKind::GenericParam => bindings
+        TypeKind::GenericParam | TypeKind::Data => bindings
             .iter()
             .find_map(|&(param_sym, replacement)| {
                 (param_sym == row.data_first).then_some(replacement)
