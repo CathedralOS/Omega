@@ -1,5 +1,6 @@
 // Reuse the interpreter workspace only after consuming the returned plan.
 use {build_entry}/receiver_inputs.omg as receiver;
+use {build_entry}/returned_product.omg as product;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -17,6 +18,7 @@ public data InterpreterWorkspace {
     tables: |catalog|::ModuleCatalogTables;
     dec_scratch: [u8; 1048576];
     vm: |storage|::InterpreterState;
+    product_text: [u8; 4096];
 }
 
 public machine start(
@@ -47,7 +49,8 @@ public machine start(
                 @mutable workspace.dec_scratch[..],
                 @mutable workspace.metadata,
                 @mutable workspace.tables,
-                @mutable workspace.vm
+                @mutable workspace.vm,
+                @mutable workspace.product_text[..]
             )
         }
     }
@@ -75,6 +78,20 @@ public machine diagnostic(
                 |engine|::RunEvent::Unavailable -> "Build operation is unavailable in the hosted interpreter",
                 _ -> "Build did not return normally"
             },
-        |receiver|::Invocation::Completed { .. } -> "Build returned a plan that the hosted compiler cannot yet apply"
+        |receiver|::Invocation::Completed { destination,.. } ->
+            match destination {
+                |product|::Destination::MissingProjectRole -> "Build returned no project role",
+                |product|::Destination::InvalidProjectName -> "Build returned an invalid project name",
+                |product|::Destination::InvalidEntryPath -> "Build returned an invalid interpreted Build entry",
+                |product|::Destination::InvalidText -> "Build returned invalid UTF-8 in its product",
+                |product|::Destination::InvalidPackageRoot -> "Build returned an invalid package root",
+                |product|::Destination::InvalidDirectories -> "Build returned invalid directories",
+                |product|::Destination::Capacity -> "Build product text exceeds hosted storage",
+                |product|::Destination::WorkspaceNeedsHost -> "Build workspace requires a host request",
+                |product|::Destination::DirectoryNeedsHost -> "Build package root requires a host directory",
+                |product|::Destination::Successor { .. } -> "the hosted compiler cannot yet load a successor Build",
+                |product|::Destination::Named { .. } -> "the hosted compiler cannot yet apply the returned project",
+                _ -> "Build returned an invalid product"
+            }
     }
 }

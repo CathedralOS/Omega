@@ -15,6 +15,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
+use returned_product.omg as product;
 
 public data Invocation [copy] {
     case InvalidPublication;
@@ -24,7 +25,7 @@ public data Invocation [copy] {
     case Capacity;
     case Stopped(event: |engine|::RunEvent);
     case ZeroProofLimit;
-    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit);
+    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination);
 }
 
 public data ProofLimit [copy] {
@@ -43,15 +44,21 @@ machine finish(
     vm: @|storage|::InterpreterState,
     receiver: u64,
     result: |engine|::RecordInvocation,
-    proof_path: |storage|::PathKey
+    proof_path: |storage|::PathKey,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
+    product_text: @mutable [u8]
 ) -> Invocation {
     transition {
         !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
         result.root_id == 0 -> Invocation::InvalidReceiver,
-        proof_path.len == 0 -> Invocation::Completed {
+        proof_path.len == 0 ->
+            Invocation::Completed {
                 receiver_type: receiver,
                 root_id: result.root_id,
-                proof: ProofLimit::Absent
+                proof: ProofLimit::Absent,
+                destination: |product|::complete_closed(semantic, identities, types, vm, receiver, result.root_id, product_text)
             },
         _ -> {
             let terms: |storage|::ScalarLookupResult = |storage|::cell_get(vm, result.root_id, proof_path);
@@ -59,10 +66,12 @@ machine finish(
                 !terms.found || terms.val.tag != |values|::VAL_INT || terms.val.sign != |places|::INT_WIRE_UNSIGNED || terms.val.width_bits != 64 || terms.val.hi != 0 ->
                     Invocation::InvalidReceiver,
                 terms.val.lo == 0 -> Invocation::ZeroProofLimit,
-                _ -> Invocation::Completed {
+                _ ->
+                    Invocation::Completed {
                         receiver_type: receiver,
                         root_id: result.root_id,
-                        proof: ProofLimit::Terms { value: terms.val.lo }
+                        proof: ProofLimit::Terms { value: terms.val.lo },
+                        destination: |product|::complete_closed(semantic, identities, types, vm, receiver, result.root_id, product_text)
                     }
             }
         }
@@ -163,7 +172,8 @@ public machine invoke_compiled_build(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    product_text: @mutable [u8]
 ) -> Invocation
     terminates?
 {
@@ -218,7 +228,16 @@ public machine invoke_compiled_build(
                                         tables,
                                         vm
                                     );
-                                    finish(vm, receiver, result, initial.proof_path)
+                                    finish(
+                                        vm,
+                                        receiver,
+                                        result,
+                                        initial.proof_path,
+                                        semantic,
+                                        @identities[..names],
+                                        @tables.structural_types[..types],
+                                        product_text
+                                    )
                                 }
                             }
                         },

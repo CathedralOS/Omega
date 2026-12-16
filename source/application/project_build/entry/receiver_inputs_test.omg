@@ -1,4 +1,5 @@
 use receiver_inputs.omg as receiver;
+use returned_product.omg as product;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -21,6 +22,7 @@ public data Buffers {
     metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
     vm: |storage|::InterpreterState;
+    product_text: [u8; 32];
 }
 
 public data TestFunction = machine(buffers: @mutable Buffers) terminates? crashes? Trap;
@@ -205,7 +207,8 @@ machine invoke(
                 @mutable buffers.declarations[..],
                 @mutable buffers.metadata,
                 @mutable buffers.tables,
-                @mutable buffers.vm
+                @mutable buffers.vm,
+                @mutable buffers.product_text[..]
             )
     }
 }
@@ -224,8 +227,9 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
         |views|::FieldSpan { offset: 9, length: 9 }
     ];
     match invoke(buffers, published, 1, @spans[..], "--verbose--verbose") {
-        |receiver|::Invocation::Completed { receiver_type, root_id, proof } -> {
+        |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination } -> {
             check(receiver_type == 4 && root_id != 0);
+            check(destination in |product|::Destination::InvalidPlan);
             match proof {
                 |receiver|::ProofLimit::Terms { value } -> check(value == 64),
                 _ -> {
@@ -254,6 +258,14 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     }
 }
 
+machine finish_without_product(
+    buffers: @mutable Buffers,
+    returned: |engine|::RecordInvocation,
+    path: |storage|::PathKey
+) -> |receiver|::Invocation {
+    |receiver|::finish(@buffers.vm, 7, returned, path, "", @buffers.identities[..0], @buffers.tables.structural_types[..0], @mutable buffers.product_text[..])
+}
+
 public machine test_proof_limit_reads_the_returned_value_only_on_success(
     buffers: @mutable Buffers
 )
@@ -265,9 +277,9 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
     buffers.vm.cell_count = 0;
-    check(|receiver|::finish(@buffers.vm, 7, returned, path) in |receiver|::Invocation::InvalidReceiver);
+    check(finish_without_product(buffers, returned, path) in |receiver|::Invocation::InvalidReceiver);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(27)));
-    match |receiver|::finish(@buffers.vm, 7, returned, path) {
+    match finish_without_product(buffers, returned, path) {
         |receiver|::Invocation::Completed { proof,.. } -> {
             match proof {
                 |receiver|::ProofLimit::Terms { value } -> check(value == 27),
@@ -281,9 +293,9 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
         }
     };
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(0)));
-    check(|receiver|::finish(@buffers.vm, 7, returned, path) in |receiver|::Invocation::ZeroProofLimit);
+    check(finish_without_product(buffers, returned, path) in |receiver|::Invocation::ZeroProofLimit);
     let failed: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::Unavailable, root_id: 0 };
-    check(|receiver|::finish(@buffers.vm, 7, failed, path) in |receiver|::Invocation::Stopped);
+    check(finish_without_product(buffers, failed, path) in |receiver|::Invocation::Stopped);
 }
 
 public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
