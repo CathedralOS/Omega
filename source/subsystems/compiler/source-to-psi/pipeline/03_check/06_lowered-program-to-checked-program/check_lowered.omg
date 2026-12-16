@@ -130,6 +130,65 @@ public machine is_admitted(
     |cverdict|::is_admitted(verdict)
 }
 
+const F32_INF_KEY: i128 = 2139095040i128;
+const F64_INF_KEY: i128 = 9218868437227405312i128;
+
+machine is_float_type(
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_F32 || type_id == |tside|::TYPE_F64
+}
+
+machine float_carrier_interval(
+    type_id: u32
+) -> |cverdict|::Interval {
+    transition {
+        type_id == |tside|::TYPE_F32 -> |cverdict|::Interval { known: true, minimum: -F32_INF_KEY, maximum: F32_INF_KEY },
+        type_id == |tside|::TYPE_F64 -> |cverdict|::Interval { known: true, minimum: -F64_INF_KEY, maximum: F64_INF_KEY },
+        _ -> |cverdict|::Interval { .. }
+    }
+}
+
+machine float_const_is_nan(
+    inst: |lpir|::LoweredInst
+) -> bool {
+    transition {
+        inst.op != |lpir|::OP_CONST_FLOAT -> false,
+        inst.arg_a == 0u32 -> (inst.imm_u64 & 2139095040u64) == 2139095040u64 && (inst.imm_u64 & 8388607u64) != 0u64,
+        inst.arg_a == 1u32 -> (inst.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (inst.imm_u64 & 4503599627370495u64) != 0u64,
+        _ -> false
+    }
+}
+
+// Monotonic IEEE-754 order key for non-NaN binary32/binary64 constants
+// (-0.0 and +0.0 share key 0). NaN returns an unknown interval fail-closed.
+machine float_const_order_interval(
+    inst: |lpir|::LoweredInst
+) -> |cverdict|::Interval {
+    transition {
+        inst.op != |lpir|::OP_CONST_FLOAT || float_const_is_nan(inst) -> |cverdict|::Interval { .. },
+        inst.arg_a == 0u32 -> {
+            let mag: u64 = inst.imm_u64 & 2147483647u64;
+            let key: i128 = match {
+                mag == 0u64 -> 0i128,
+                (inst.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (mag as i128),
+                _ -> mag as i128
+            };
+            |cverdict|::Interval { known: true, minimum: key, maximum: key }
+        },
+        inst.arg_a == 1u32 -> {
+            let mag: u64 = inst.imm_u64 & 9223372036854775807u64;
+            let key: i128 = match {
+                mag == 0u64 -> 0i128,
+                (inst.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (mag as i128),
+                _ -> mag as i128
+            };
+            |cverdict|::Interval { known: true, minimum: key, maximum: key }
+        },
+        _ -> |cverdict|::Interval { .. }
+    }
+}
+
 machine int_type_bit_width(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
@@ -561,12 +620,14 @@ machine init_local_states(
                     let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
                     let is_slice: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, ty)) == |tside|::TY_KIND_SLICE;
                     let is_bool: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_BOOL;
+                    let float_carrier: |cverdict|::Interval = float_carrier_interval(ty);
                     let valid_entry_range: bool = program.locals[slot].is_param && ((|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
                         && carrier.known && |integer_bounds|::within(range, carrier.minimum, carrier.maximum)) || (is_bool && |integer_bounds|::within(
                         range,
                         0i128,
                         1i128
-                    )) || (is_slice && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
+                    )) || (float_carrier.known && |integer_bounds|::within(range, float_carrier.minimum, float_carrier.maximum)) || (is_slice
+                        && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
                     match valid_entry_range {
                         true -> {
                             states.ranges[slot] = range;
@@ -3536,19 +3597,35 @@ machine check_instruction(
             };
             |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: bit, maximum: bit });
         },
+        op == |lpir|::OP_CONST_FLOAT -> {
+            let valid_f32: bool = inst.arg_a == 0u32 && inst.type_id == |tside|::TYPE_F32 && inst.imm_u64 <= 4294967295u64;
+            let valid_f64: bool = inst.arg_a == 1u32 && inst.type_id == |tside|::TYPE_F64;
+            match inst.arg_b == 0u32 && (valid_f32 || valid_f64) {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id),
+                true -> {
+                    let order_range: |cverdict|::Interval = float_const_order_interval(inst);
+                    match order_range.known {
+                        true -> |cverdict|::set_value_range(verdict, inst_id, order_range),
+                        false -> {}
+                    };
+                }
+            };
+        },
         op == |lpir|::OP_BLOCK_PARAM -> {
             let machine_slot: u64 = machine_idx as u64;
             let block: u64 = block_idx as u64;
             let start: u64 = workspace.pred_offsets[block_local_slot];
             let end: u64 = workspace.pred_offsets[block_local_slot + 1];
             let is_bool_param: bool = |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_BOOL;
-            let param_carrier: |cverdict|::Interval = match is_bool_param {
-                true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
-                false -> carrier
+            let is_float_param: bool = is_float_type(inst.type_id);
+            let param_carrier: |cverdict|::Interval = match {
+                is_bool_param -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
+                is_float_param -> float_carrier_interval(inst.type_id),
+                _ -> carrier
             };
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != program.machines[machine_slot - 1].entry_block
-                    && inst_slot == program.blocks[block - 1].inst_start as u64 && ((bit_width > 0 && bit_width <= 64) || is_bool_param) && start < end
-                    && end <= MAX_MACHINE_EDGES {
+                    && inst_slot == program.blocks[block - 1].inst_start as u64 && ((bit_width > 0 && bit_width <= 64) || is_bool_param || is_float_param)
+                    && start < end && end <= MAX_MACHINE_EDGES {
                 true -> {
                     let range: |cverdict|::Interval = argument_bounds(
                         program,
@@ -3722,8 +3799,21 @@ machine check_instruction(
         op == |lpir|::OP_DIV || op == |lpir|::OP_MOD -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+            let float_op: bool = is_float_type(inst.type_id);
             match {
                 !|cverdict|::is_ok(verdict) -> {},
+                float_op && op == |lpir|::OP_MOD ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id),
+                float_op && inst.imm_u64 != 0u64 ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
+                float_op -> {
+                    let lhs_ok: bool = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_a - 1u32) as u64].type_id == inst.type_id;
+                    let rhs_ok: bool = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_b - 1u32) as u64].type_id == inst.type_id;
+                    match lhs_ok && rhs_ok {
+                        true -> {},
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
+                    };
+                },
                 inst.imm_u64 > 3 -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0),
                 inst.arg_a > 0 && inst.arg_b > 0 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
                     let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
@@ -3780,9 +3870,21 @@ machine check_instruction(
         op == |lpir|::OP_ADD || op == |lpir|::OP_SUB || op == |lpir|::OP_MUL -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
-            match |cverdict|::is_ok(verdict) && inst.imm_u64 > 3u64 {
-                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
-                false -> {
+            let float_op: bool = is_float_type(inst.type_id);
+            match {
+                !|cverdict|::is_ok(verdict) -> {},
+                float_op && inst.imm_u64 != 0u64 ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
+                float_op -> {
+                    let lhs_ok: bool = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_a - 1u32) as u64].type_id == inst.type_id;
+                    let rhs_ok: bool = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_b - 1u32) as u64].type_id == inst.type_id;
+                    match lhs_ok && rhs_ok {
+                        true -> {},
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
+                    };
+                },
+                inst.imm_u64 > 3u64 -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
+                _ -> {
                     // A covered Trap site needs no arithmetic proof. Without
                     // that route, use the exact operation's range proof to
                     // establish that this instruction cannot trap.
@@ -4133,11 +4235,27 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && inst.arg_b > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
-                    && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                    && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_a - 1u32) as u64) < program.insts.length && ((inst.arg_b - 1u32) as u64) < program.insts.length {
                 true -> {
-                    let left_range: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
-                    let right_range: |cverdict|::Interval = verdict.ranges[(inst.arg_b - 1u32) as u64];
-                    |cverdict|::set_value_range(verdict, inst_id, eval_comparison_range(op, left_range, right_range));
+                    let left_inst: |lpir|::LoweredInst = program.insts[(inst.arg_a - 1u32) as u64];
+                    let right_inst: |lpir|::LoweredInst = program.insts[(inst.arg_b - 1u32) as u64];
+                    let is_float_cmp: bool = is_float_type(left_inst.type_id) || is_float_type(right_inst.type_id);
+                    match {
+                        is_float_cmp && (op == |lpir|::OP_LOG_AND || op == |lpir|::OP_LOG_OR || left_inst.type_id != right_inst.type_id) ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, left_inst.type_id),
+                        is_float_cmp && (float_const_is_nan(left_inst) || float_const_is_nan(right_inst)) -> {
+                            let bit: i128 = match op == |lpir|::OP_NE {
+                                true -> 1i128,
+                                false -> 0i128
+                            };
+                            |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: bit, maximum: bit });
+                        },
+                        _ -> {
+                            let left_range: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
+                            let right_range: |cverdict|::Interval = verdict.ranges[(inst.arg_b - 1u32) as u64];
+                            |cverdict|::set_value_range(verdict, inst_id, eval_comparison_range(op, left_range, right_range));
+                        }
+                    };
                 },
                 false -> {}
             };
@@ -4336,7 +4454,7 @@ machine check_instruction(
                     };
                     workspace.val_ctor_origin[inst_slot] = ctor_val;
                     let receiver_clean: bool = |field_restoration|::receiver_is_clean(program, @typed.pool, @workspace.pending_fields, inst.arg_a);
-                    match case_proved && receiver_clean && bit_width > 0u32 && bit_width <= 64u32 {
+                    match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || is_float_type(inst.type_id)) {
                         true -> {
                             let seed: |cverdict|::Interval = match ctor_val != |lpir|::VALUE_NONE && ((ctor_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
                                     && verdict.ranges[(ctor_val - 1u32) as u64].known {
@@ -4591,7 +4709,7 @@ machine check_instruction(
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNUSED_RESULT, machine_idx, block_idx, inst_id, 0),
                 false -> {}
             };
-            match |lpir|::needs_exact_arithmetic_proof(inst) && !verdict.exact_arithmetic_proved[inst_slot] {
+            match !is_float_type(inst.type_id) && |lpir|::needs_exact_arithmetic_proof(inst) && !verdict.exact_arithmetic_proved[inst_slot] {
                 true -> record_unproved_arithmetic(machine_idx, block_idx, inst_id, workspace, verdict),
                 false -> {}
             };
@@ -4860,10 +4978,11 @@ machine proves_result(
                     match value > 0 && value <= program.inst_count as u64 && value <= program.insts.length && value <= verdict.ranges.length {
                         false -> false,
                         true -> {
-                            // Boolean comparisons and logical operations already
-                            // have checked intervals. Only integer operands can
-                            // supply a fallback from the carrier width.
-                            let range: |cverdict|::Interval = match program.insts[value - 1].type_id == |tside|::TYPE_BOOL {
+                            // Boolean and float comparisons already have checked
+                            // intervals. Only integer operands can supply a
+                            // fallback from the carrier width.
+                            let val_ty: u32 = program.insts[value - 1].type_id;
+                            let range: |cverdict|::Interval = match val_ty == |tside|::TYPE_BOOL || is_float_type(val_ty) {
                                 true -> verdict.ranges[value - 1],
                                 false -> |branch_bounds|::operand(program, typed, verdict, value_id).range
                             };
@@ -4907,6 +5026,10 @@ machine known_successor(
                     let x: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, test.arg_a);
                     let y: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, test.arg_b);
                     transition {
+                        is_float_type(left.type_id) && left.type_id == right.type_id && test_range.known && test_range.minimum == 1i128 && test_range.maximum == 1i128 ->
+                            block.term_target_true,
+                        is_float_type(left.type_id) && left.type_id == right.type_id && test_range.known && test_range.minimum == 0i128 && test_range.maximum == 0i128 ->
+                            block.term_target_false,
                         left.type_id != right.type_id || !fixed(left, x) || !fixed(right, y) -> 0,
                         (x.range.minimum == y.range.minimum) == (test.op == |lpir|::OP_EQ) -> block.term_target_true,
                         _ -> block.term_target_false

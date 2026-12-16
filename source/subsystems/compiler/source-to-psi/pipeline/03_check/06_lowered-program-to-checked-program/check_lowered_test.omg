@@ -4008,3 +4008,134 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
+
+public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+
+    // IEEE-754 f32 order keys:
+    //   1.0f32 = 0x3F800000 = 1065353216
+    //   1.25f32 = 0x3FA00000 = 1067450368
+    //   2.0f32 = 0x40000000 = 1073741824
+    //   2.75f32 = 0x40300000 = 1076887552
+    //   3.0f32 = 0x40400000 = 1077936128
+    //   3.5f32 = 0x40600000 = 1080033280
+    //   qNaN f32 = 0x7FC00000 = 2143289344
+    //   +0.0f64 = 0, -0.0f64 = 0x8000000000000000 = 9223372036854775808
+    //   2.0f64 = 0x4000000000000000 = 4611686018427387904
+    //   212.0f64 = 0x406A800000000000 = 4641663103609864192
+
+    // Part A: f32 ordered interval [1.25, 2.75] satisfies callee requires [1.0, 3.0],
+    // while [1.25, 3.5] and qNaN are refused fail-closed.
+    |lpir|::init_lowered_program(@mutable program);
+    let p_win: u32 = |lpir|::append_local(@mutable program, 10u32, |tside|::TYPE_F32, true, false);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1065353216i128, maximum: 1077936128i128 };
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let c0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, c0, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+
+    let p_in: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_F32, true, false);
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1076887552i128 };
+    let b1: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b1);
+    let ld_in: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_F32, p_in, 0u32, 0u64);
+    let f_two: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F32, 0u32, 0u32, 1073741824u64);
+    let _sum: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_ADD, |tside|::TYPE_F32, ld_in, f_two, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, ld_in));
+    let call_win: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, |tside|::TYPE_I32, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, call_win, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+    program.machine_count = 2u32;
+
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin A1: widening caller upper bound to 3.5f32 (> 3.0f32) refuses precondition.
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1080033280i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin A2: passing qNaN f32 constant to bounded callee refuses precondition.
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1076887552i128 };
+    require_ok(f_two == 3u32);
+    program.insts[2].imm_u64 = 2143289344u64;
+    program.args[0] = f_two;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin A3: f32 constant with non-zero high 32 bits refuses INVALID_SSA_USE.
+    program.args[0] = ld_in;
+    program.insts[2].imm_u64 = 4294967296u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Part B: f64 comparisons: +0.0 == -0.0 is true ([1..1]), 212.0 == 2.0 is false ([0..0]),
+    // and qNaN == qNaN is false ([0..0]) while qNaN != qNaN is true ([1..1]).
+    |lpir|::init_lowered_program(@mutable program);
+    let fb0: u32 = |lpir|::append_block(@mutable program);
+    let pos_zero: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F64, 1u32, 0u32, 0u64);
+    let neg_zero: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F64, 1u32, 0u32, 9223372036854775808u64);
+    let eq_zero: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_EQ, |tside|::TYPE_BOOL, pos_zero, neg_zero, 0u64);
+    let f212: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F64, 1u32, 0u32, 4641663103609864192u64);
+    let f2: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F64, 1u32, 0u32, 4611686018427387904u64);
+    let eq_diff: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_EQ, |tside|::TYPE_BOOL, f212, f2, 0u64);
+    let qnan: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F64, 1u32, 0u32, 9221120237041090560u64);
+    let nan_eq: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_EQ, |tside|::TYPE_BOOL, qnan, qnan, 0u64);
+    let nan_ne: u32 = |lpir|::append_inst(@mutable program, fb0, |lpir|::OP_NE, |tside|::TYPE_BOOL, qnan, qnan, 0u64);
+    |lpir|::set_block_terminator(@mutable program, fb0, |lpir|::TERM_RETURN, eq_zero, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_BOOL,
+        entry_block: fb0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 0u32
+    };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 };
+    program.machine_count = 1u32;
+
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    require_ok(eq_zero == 3u32 && eq_diff == 6u32 && nan_eq == 8u32 && nan_ne == 9u32);
+    require_ok(verdict.ranges[2].known && verdict.ranges[2].minimum == 1i128 && verdict.ranges[2].maximum == 1i128);
+    require_ok(verdict.ranges[5].known && verdict.ranges[5].minimum == 0i128 && verdict.ranges[5].maximum == 0i128);
+    require_ok(verdict.ranges[7].known && verdict.ranges[7].minimum == 0i128 && verdict.ranges[7].maximum == 0i128);
+    require_ok(verdict.ranges[8].known && verdict.ranges[8].minimum == 1i128 && verdict.ranges[8].maximum == 1i128);
+
+    // Negative twin B: returning `qnan == qnan` against `ensures result == true` refuses postcondition.
+    |lpir|::set_block_terminator(@mutable program, fb0, |lpir|::TERM_RETURN, nan_eq, 0u32, 0u32, 0u32);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
