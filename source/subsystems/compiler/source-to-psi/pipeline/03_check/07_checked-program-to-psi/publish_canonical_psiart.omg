@@ -360,10 +360,16 @@ machine is_unit_scalar(
     |scalar_body|::same_type(scalar_type, |scalar_body|::unit_result_type())
 }
 
+machine is_ieee_float_scalar(
+    scalar_type: |scalar_body|::ScalarType
+) -> bool {
+    scalar_type.tag == 3u8 && (scalar_type.width == 32u16 || scalar_type.width == 64u16)
+}
+
 machine is_value_scalar(
     scalar_type: |scalar_body|::ScalarType
 ) -> bool {
-    |scalar_body|::is_boolean(scalar_type) || is_fixed_integer_scalar(scalar_type)
+    |scalar_body|::is_boolean(scalar_type) || is_fixed_integer_scalar(scalar_type) || is_ieee_float_scalar(scalar_type)
 }
 
 // Machine-local values are serialized inline. Keep callable signatures
@@ -371,7 +377,7 @@ machine is_value_scalar(
 machine is_local_scalar(
     scalar_type: |scalar_body|::ScalarType
 ) -> bool {
-    |scalar_body|::is_boolean(scalar_type) || is_local_integer(scalar_type)
+    |scalar_body|::is_boolean(scalar_type) || is_local_integer(scalar_type) || is_ieee_float_scalar(scalar_type)
 }
 
 machine is_local_integer(
@@ -3370,6 +3376,60 @@ machine translate_program(
                     },
                     // Both halves of the high word are payload, never SSA
                     // operands. Small literals may use a folded word instead.
+                    opcode == |lowered_ir|::OP_CONST_FLOAT -> {
+                        let target: u64 = workspace.input.op_count;
+                        let index: u64 = workspace.input.struct_op_count;
+                        let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                        let valid_f32: bool = instruction.arg_a == 0u32 && carrier.width == 32u16 && instruction.imm_u64 <= 4294967295u64;
+                        let valid_f64: bool = instruction.arg_a == 1u32 && carrier.width == 64u16;
+                        transition {
+                            target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= workspace.input.struct_ops.length ->
+                                block_state_error(CANONICAL_PUB_CAPACITY),
+                            instruction.arg_b != 0u32 || !is_ieee_float_scalar(carrier) || (!valid_f32 && !valid_f64) ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            _ -> {
+                                workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
+                                    op_tag: |structural|::OP_IEEE_FLOAT_CONSTANT,
+                                    sub_tag: match valid_f32 {
+                                        true -> 1u8,
+                                        false -> 2u8
+                                    },
+                                    result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                    id_a: instruction.imm_u64,
+                                    ..
+                                };
+                                workspace.input.struct_op_count = index + 1u64;
+                                workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                                    id: state.next_op_id,
+                                    result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: carrier },
+                                    kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                                    constant: index,
+                                    ..
+                                };
+                                workspace.input.op_count = target + 1u64;
+                                workspace.val_remap[inst_slot] = state.next_value_id;
+                                workspace.val_types[inst_slot] = carrier;
+                                let next_state: MachineBlockState = block_state_with_op_and_value(
+                                    state,
+                                    increment_u64_clamped(state.next_op_id),
+                                    increment_u64_clamped(state.next_value_id)
+                                );
+                                emit_block_ops(
+                                    resolved,
+                                    typed,
+                                    verdict,
+                                    program,
+                                    inst_base,
+                                    offset + 1u64,
+                                    inst_count,
+                                    local_start,
+                                    local_count,
+                                    next_state,
+                                    workspace
+                                )
+                            }
+                        }
+                    },
                     opcode == |lowered_ir|::OP_CONST_INTEGER128 || ((opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(@typed.pool, instruction.type_id) == 128u32) -> {
                         let target: u64 = workspace.input.op_count;
                         let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
@@ -3763,6 +3823,68 @@ machine translate_program(
                             true -> next,
                             false ->
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
+                        }
+                    },
+                    (opcode == |lowered_ir|::OP_EQ || opcode == |lowered_ir|::OP_NE || opcode == |lowered_ir|::OP_LT || opcode == |lowered_ir|::OP_LE || opcode == |lowered_ir|::OP_GT || opcode == |lowered_ir|::OP_GE) && is_ieee_float_scalar(lookup_remapped_type(@workspace.val_types[..], instruction.arg_a)) -> {
+                        let target_slot: u64 = workspace.input.op_count;
+                        let struct_idx: u64 = workspace.input.struct_op_count;
+                        let left_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
+                        let right_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
+                        let left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
+                        let right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
+                        let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                        transition {
+                            target_slot >= |canonical_publish|::CANONICAL_MAX_OPS || struct_idx >= workspace.input.struct_ops.length ->
+                                block_state_error(CANONICAL_PUB_CAPACITY),
+                            left_value == 0u64 || right_value == 0u64 || !|scalar_body|::same_type(left_type, right_type) || !|scalar_body|::is_boolean(result_scalar_type) ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            _ -> {
+                                let cmp_tag: u8 = match {
+                                    opcode == |lowered_ir|::OP_EQ -> |structural|::FLOAT_CMP_EQUAL,
+                                    opcode == |lowered_ir|::OP_NE -> |structural|::FLOAT_CMP_NOT_EQUAL,
+                                    opcode == |lowered_ir|::OP_LT -> |structural|::FLOAT_CMP_LESS,
+                                    opcode == |lowered_ir|::OP_LE -> |structural|::FLOAT_CMP_LESS_OR_EQUAL,
+                                    opcode == |lowered_ir|::OP_GT -> |structural|::FLOAT_CMP_GREATER,
+                                    _ -> |structural|::FLOAT_CMP_GREATER_OR_EQUAL
+                                };
+                                workspace.input.struct_ops[struct_idx] = |canonical_publish|::PublishedStructOp {
+                                    op_tag: |structural|::OP_IEEE_FLOAT_COMPARE,
+                                    sub_tag: cmp_tag,
+                                    result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                    id_a: left_value,
+                                    id_b: right_value,
+                                    ..
+                                };
+                                workspace.input.struct_op_count = struct_idx + 1u64;
+                                workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
+                                    id: state.next_op_id,
+                                    result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: result_scalar_type },
+                                    kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                                    constant: struct_idx,
+                                    ..
+                                };
+                                workspace.input.op_count = target_slot + 1u64;
+                                workspace.val_remap[inst_slot] = state.next_value_id;
+                                workspace.val_types[inst_slot] = result_scalar_type;
+                                let next_state: MachineBlockState = block_state_with_op_and_value(
+                                    state,
+                                    increment_u64_clamped(state.next_op_id),
+                                    increment_u64_clamped(state.next_value_id)
+                                );
+                                emit_block_ops(
+                                    resolved,
+                                    typed,
+                                    verdict,
+                                    program,
+                                    inst_base,
+                                    offset + 1u64,
+                                    inst_count,
+                                    local_start,
+                                    local_count,
+                                    next_state,
+                                    workspace
+                                )
+                            }
                         }
                     },
                     opcode == |lowered_ir|::OP_NE -> {
