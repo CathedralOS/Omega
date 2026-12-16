@@ -243,11 +243,12 @@ machine symbol_text(
         false -> "",
         true -> {
             let name: u64 = table.symbol_name[id - 1] as u64;
-            transition name > 0 && name <= table.names.count as u64 && name <= |symbols|::MAX_NAMES {
+            let slot: u64 = name -| 1;
+            transition name > 0 && name <= table.names.count as u64 && slot < table.names.starts.length && slot < table.names.lengths.length {
                 false -> "",
                 true -> {
-                    let start: u64 = table.names.starts[name - 1] as u64;
-                    let end: u64 = start + (table.names.lengths[name - 1] as u64);
+                    let start: u64 = table.names.starts[slot] as u64;
+                    let end: u64 = start + (table.names.lengths[slot] as u64);
                     match start < end && end <= table.names.bytes.length {
                         true -> @table.names.bytes[start..end],
                         false -> ""
