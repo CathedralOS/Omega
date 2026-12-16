@@ -175,7 +175,10 @@ machine collect(
                             }
                         }
                     };
-                    accepted && collect(source_calls, calls, sites, rows, index + 1)
+                    transition accepted {
+                        false -> false,
+                        true -> collect(source_calls, calls, sites, rows, index + 1)
+                    }
                 }
             }
         }
