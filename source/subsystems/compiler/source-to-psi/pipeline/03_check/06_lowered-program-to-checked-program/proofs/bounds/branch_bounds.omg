@@ -302,6 +302,35 @@ public machine has_block(
     word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
 }
 
+// A tested field can be read again through its original SSA value when
+// the enclosing record is immutable. An effect check on the leaf alone
+// says nothing about changes since the enclosing local was loaded.
+machine stable_subject(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    subject: u64,
+    unmodified: bool
+) -> bool
+    terminates by subject
+{
+    transition {
+        subject == 0 || subject > program.insts.length -> false,
+        _ -> {
+            let base: |ir|::LoweredInst = program.insts[subject - 1];
+            let source: u64 = base.arg_a as u64;
+            let kind: u8 = |types|::type_kind(@typed.pool, base.type_id);
+            transition {
+                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, base.type_id) != |types|::REF_ACCESS_SHARED -> false,
+                base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject -> stable_subject(program, typed, source, false),
+                base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> false,
+                source == 0 || source > program.locals.length -> false,
+                !program.locals[source - 1].is_mutable -> true,
+                _ -> unmodified && !program.locals[source - 1].is_param && base.op == |ir|::OP_LOAD_LOCAL && kind == |types|::TY_KIND_DATA
+            }
+        }
+    }
+}
+
 // Lowering omits the final test of an exhaustive case split. A read
 // needs either its own positive edge or exclusion of every other case.
 // Both kinds of fact belong to the exact same SSA subject. An owned
@@ -320,15 +349,9 @@ public machine payload_case(
         read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_TYPED_SYMBOLS || subject == 0 || subject > program.insts.length -> 0,
         _ -> {
             let base: |ir|::LoweredInst = program.insts[subject - 1];
-            let local: u64 = base.arg_a as u64;
             let ty: u32 = |types|::reference_carrier(@typed.pool, base.type_id);
             transition {
-                base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> 0,
-                local == 0 || local > program.locals.length -> 0,
-                program.locals[local - 1].is_mutable && (!unmodified || program.locals[local - 1].is_param || base.op != |ir|::OP_LOAD_LOCAL || |types|::type_kind(@typed.pool, base.type_id) != |types|::TY_KIND_DATA) ->
-                    0,
-                |types|::type_kind(@typed.pool, base.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, base.type_id) != |types|::REF_ACCESS_SHARED ->
-                    0,
+                !stable_subject(program, typed, subject, unmodified) -> 0,
                 tested(branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
                 tested(branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
                 _ -> {
