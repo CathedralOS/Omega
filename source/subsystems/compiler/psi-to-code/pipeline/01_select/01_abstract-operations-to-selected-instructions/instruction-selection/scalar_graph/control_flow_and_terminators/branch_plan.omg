@@ -136,7 +136,7 @@ public machine has_external_live_use(
     plan_starts_at_end: bool
 ) -> bool {
     transition (value_id < summaries.length) {
-        false -> false,
+        false -> true,
         true -> {
             let slot: ValueUseSummary = summaries[value_id];
             let has_other_instruction: bool = match slot.instruction_state == INST_USE_NONE {
@@ -170,7 +170,7 @@ public machine value_only_consumed_by(
     value_id: u64
 ) -> bool {
     transition (value_id < summaries.length) {
-        false -> true,
+        false -> false,
         true -> {
             let slot: ValueUseSummary = summaries[value_id];
             match slot.terminator_state != TERM_USE_NONE {

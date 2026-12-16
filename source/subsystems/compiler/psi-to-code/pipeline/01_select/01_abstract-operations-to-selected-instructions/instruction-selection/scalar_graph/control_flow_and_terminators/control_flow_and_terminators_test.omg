@@ -111,6 +111,9 @@ public machine test_branch_use_summary_and_suffix_fusion()
     assert_true(|bp|::value_only_consumed_by(@summaries[..], 1u64, 2u64, 2u64));
     assert_true(!|bp|::has_external_live_use(@summaries[..], 4u64, 1u64, 4u64, true));
     assert_true(|bp|::has_external_live_use(@summaries[..], 4u64, 1u64, 4u64, false));
+    // Out-of-bounds value IDs fail closed instead of assuming dead/single-use.
+    assert_true(|bp|::has_external_live_use(@summaries[..], 99u64, 1u64, 4u64, true));
+    assert_true(!|bp|::value_only_consumed_by(@summaries[..], 1u64, 2u64, 99u64));
 
     let rows: [|bp|::BranchInstructionRow; 4] = [
         // 0: Compare(<=) -> value 1
@@ -225,7 +228,7 @@ public machine test_branch_use_summary_and_suffix_fusion()
     );
     assert_true(blocked.suffix_start == 4u64 && !blocked.has_comparison && blocked.base_value_id == 4u64);
 
-    // Float comparison fusion respects `float_branch_fusion_enabled`.
+    // Float comparison fusion respects `float_branch_fusion_enabled` and rejects untracked OOB value_id.
     let float_rows: [|bp|::BranchInstructionRow; 1] = [|bp|::BranchInstructionRow { operation_id: 20u64, has_result: true, result_value_id: 5u64, result_is_boolean: true, is_dead_elidable_scalar: false, row_kind: |bp|::ROW_KIND_FUSABLE_FLOAT_COMPARE, operand_types_match: true, operand_bits: 64u64, guard_operand_value_id: 0u64, guard_constant_value_id: 0u64, guard_constant_operation_id: 0u64, guard_inverts: false }];
     let no_edge: [|bp|::ConditionalEdgeBinding; 1] = [|bp|::ConditionalEdgeBinding { parameter_is_required: false, argument_value_id: 0u64, is_boolean_scalar: true, is_structural_index_use: false }];
     let float_on: |bp|::BranchPlanResult = |bp|::plan_branch_with_uses(
@@ -250,8 +253,20 @@ public machine test_branch_use_summary_and_suffix_fusion()
         @mutable absorbed[..],
         4u64
     );
+    let float_oob: |bp|::BranchPlanResult = |bp|::plan_branch_with_uses(
+        1u64,
+        true,
+        5u64,
+        @float_rows[..],
+        @no_edge[0u64..0u64],
+        @summaries[0u64..5u64],
+        true,
+        @mutable absorbed[..],
+        4u64
+    );
     assert_true(float_on.suffix_start == 0u64 && float_on.has_comparison);
     assert_true(float_off.suffix_start == 1u64 && !float_off.has_comparison);
+    assert_true(float_oob.suffix_start == 1u64 && !float_oob.has_comparison);
 
     // Live-flag reuse decision.
     let eq_flags: |bp|::LiveFlagDecision = |bp|::select_live_flag_predicate(true, true, |bp|::LAST_EMITTED_MATERIALIZE_BOOL_EQ);
