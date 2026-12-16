@@ -1189,7 +1189,7 @@ use helper.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine main() -> u64 {
-    let x: u64 in |numeric_policy|::Wrapping = 32;
+    let x: u64 in |numeric_policy|::Wrapping = 32u64 as + |numeric_policy|::Wrapping;
     |helper|::add_offset(x as u64)
 }
 ";

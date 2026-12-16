@@ -3500,7 +3500,7 @@ mod decl_tests {
             .expect("register specialization");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[])
+        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[])
             .expect("multi-param generic specialization must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered visit machine");
@@ -3600,7 +3600,7 @@ mod decl_tests {
             .expect("register specialization");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[])
+        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[])
             .expect("value type parameter machine must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered read_at signature");
@@ -3825,7 +3825,7 @@ mod decl_tests {
             &build_typed,
             &build_prepared,
         );
-        let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[])
+        let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[])
             .expect("build prelude declarations must lower cleanly");
         assert!(
             build_ctx.boundary_for_name("Build::service").is_some(),
@@ -3960,7 +3960,7 @@ mod decl_tests {
             .expect("register specialization");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[])
+        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[])
             .expect("borrowed slice signature must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered bound signature");
@@ -4055,7 +4055,7 @@ mod decl_tests {
             .expect("register imported spec");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, None, &[])
+        let signatures = lower_declarations_and_signatures(&mut context, None, &[], &[])
             .expect("primary source machine without main must lower cleanly");
 
         assert_eq!(

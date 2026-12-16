@@ -2201,7 +2201,10 @@ fn machine_cfg_is_acyclic(machine: &terminal_psi::TerminalMachine) -> bool {
 
 fn machine_has_only_direct_calls(machine: &terminal_psi::TerminalMachine) -> bool {
     !machine.blocks.iter().any(|block| {
-        block.operations.iter().any(|operation| {
+        matches!(
+            block.terminator,
+            terminal_psi::Terminator::ExternalCompletion { .. }
+        ) || block.operations.iter().any(|operation| {
             matches!(
                 operation.kind,
                 terminal_psi::OperationKind::BoundaryCall { .. }
@@ -2214,15 +2217,23 @@ fn machine_direct_callees(
     machine: &terminal_psi::TerminalMachine,
 ) -> impl Iterator<Item = MachineId> + '_ {
     machine.blocks.iter().flat_map(|block| {
-        block
+        let op_callees = block
             .operations
             .iter()
             .filter_map(|operation| match operation.kind {
                 terminal_psi::OperationKind::Call { callee, .. }
                 | terminal_psi::OperationKind::CallUnit { callee, .. }
                 | terminal_psi::OperationKind::CallStructuralScalar { callee, .. }
-                | terminal_psi::OperationKind::CallStructural { callee, .. } => Some(callee),
+                | terminal_psi::OperationKind::CallStructural { callee, .. }
+                | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
+                    callee, ..
+                } => Some(callee),
                 _ => None,
-            })
+            });
+        let terminator_callee = match block.terminator {
+            terminal_psi::Terminator::InvokeNoNormal { callee, .. } => Some(callee),
+            _ => None,
+        };
+        op_callees.chain(terminator_callee)
     })
 }
