@@ -3018,15 +3018,14 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         if !writes {
                             continue;
                         }
-                        let w_width = u32::try_from(width).unwrap_or(u32::MAX);
-                        let disjoint_local = matches!(
+                        if direct_local_ranges_disjoint(
+                            sunk_slot,
+                            sunk_off,
+                            sunk_width,
                             slot,
-                            FrameStorageSlotId::Local(w_slot)
-                                if w_slot != sunk_slot
-                                    || byte_offset.saturating_add(w_width) <= sunk_off
-                                    || sunk_off.saturating_add(u32::from(sunk_width)) <= byte_offset
-                        );
-                        if disjoint_local {
+                            byte_offset,
+                            width,
+                        ) {
                             continue;
                         }
                         break;
@@ -3191,6 +3190,32 @@ fn collect_resolved_subst_targets(subst: &TrackedVregMap<VirtualRegisterId>) -> 
     targets
 }
 
+fn direct_local_ranges_disjoint(
+    sunk_slot: LocalStorageSlotId,
+    sunk_off: u32,
+    sunk_width: u8,
+    slot: FrameStorageSlotId,
+    byte_offset: u32,
+    width: usize,
+) -> bool {
+    let FrameStorageSlotId::Local(w_slot) = slot else {
+        return false;
+    };
+    if w_slot != sunk_slot {
+        return true;
+    }
+    let Ok(w_width) = u64::try_from(width) else {
+        return false;
+    };
+    let sunk_start = u64::from(sunk_off);
+    let sunk_end = sunk_start + u64::from(sunk_width);
+    let write_start = u64::from(byte_offset);
+    let Some(write_end) = write_start.checked_add(w_width) else {
+        return false;
+    };
+    write_end <= sunk_start || sunk_end <= write_start
+}
+
 #[cfg(test)]
 mod subst_target_set_tests {
     use super::*;
@@ -3209,5 +3234,57 @@ mod subst_target_set_tests {
         assert!(!targets.contains(2));
         assert!(!targets.contains(3));
         assert!(!targets.contains(5));
+    }
+
+    #[test]
+    fn direct_local_ranges_disjoint_refuses_u32_max_overflow_overlap() {
+        let slot_a = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        };
+        let slot_b = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        };
+        // Positive cases: distinct local slots or adjacent non-overlapping ranges.
+        assert!(direct_local_ranges_disjoint(
+            slot_a,
+            8,
+            8,
+            FrameStorageSlotId::Local(slot_b),
+            8,
+            8,
+        ));
+        assert!(direct_local_ranges_disjoint(
+            slot_a,
+            8,
+            8,
+            FrameStorageSlotId::Local(slot_a),
+            0,
+            8,
+        ));
+        assert!(direct_local_ranges_disjoint(
+            slot_a,
+            0,
+            8,
+            FrameStorageSlotId::Local(slot_a),
+            8,
+            8,
+        ));
+        // Negative cases: overlapping at u32::MAX must not saturate to false disjointness.
+        assert!(!direct_local_ranges_disjoint(
+            slot_a,
+            u32::MAX,
+            8,
+            FrameStorageSlotId::Local(slot_a),
+            u32::MAX,
+            8,
+        ));
+        assert!(!direct_local_ranges_disjoint(
+            slot_a,
+            u32::MAX - 4,
+            8,
+            FrameStorageSlotId::Local(slot_a),
+            u32::MAX - 2,
+            4,
+        ));
     }
 }

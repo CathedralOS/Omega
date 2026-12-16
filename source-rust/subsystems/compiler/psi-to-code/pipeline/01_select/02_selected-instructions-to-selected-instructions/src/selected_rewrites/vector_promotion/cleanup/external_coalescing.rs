@@ -254,18 +254,18 @@ pub(super) fn coalesce_external_stores(
             if let Some(info2) = get_ext_store_info(mid.id)
                 && info2.width == 8
                 && info2.base == info1.base
-                && (info1.offset.saturating_add(8) == info2.offset
-                    || info2.offset.saturating_add(8) == info1.offset)
+                && (info1.offset.checked_add(8) == Some(info2.offset)
+                    || info2.offset.checked_add(8) == Some(info1.offset))
             {
                 let compatible = match (info1.source, info2.source) {
                     (ExtStoreSource::Zero, ExtStoreSource::Zero) => Some(CoalescedVecSource::Zero),
                     (ExtStoreSource::VecSlice(v1, 0), ExtStoreSource::VecSlice(v2, 8))
-                        if v1 == v2 && info1.offset.saturating_add(8) == info2.offset =>
+                        if v1 == v2 && info1.offset.checked_add(8) == Some(info2.offset) =>
                     {
                         Some(CoalescedVecSource::Existing(v1))
                     }
                     (ExtStoreSource::VecSlice(v1, 8), ExtStoreSource::VecSlice(v2, 0))
-                        if v1 == v2 && info2.offset.saturating_add(8) == info1.offset =>
+                        if v1 == v2 && info2.offset.checked_add(8) == Some(info1.offset) =>
                     {
                         Some(CoalescedVecSource::Existing(v1))
                     }
@@ -543,6 +543,241 @@ pub(super) fn coalesce_external_stores(
     Ok(())
 }
 
+fn successor_references_local_slot(
+    succ: &selected_instructions::SelectedSuccessor,
+    slot: LocalStorageSlotId,
+) -> bool {
+    if succ
+        .structural_bindings
+        .iter()
+        .any(|binding| match binding.transport {
+            selected_instructions::SelectedStructuralTransport::Unused => false,
+            selected_instructions::SelectedStructuralTransport::WholeValue {
+                destination, ..
+            } => destination == slot,
+            selected_instructions::SelectedStructuralTransport::ScalarReference {
+                base,
+                destination,
+                ..
+            }
+            | selected_instructions::SelectedStructuralTransport::Address {
+                base,
+                destination,
+                ..
+            } => {
+                destination == slot
+                    || matches!(
+                        base,
+                        selected_instructions::SelectedAddressBase::Local(s) if s == slot
+                    )
+            }
+        })
+    {
+        return true;
+    }
+    succ.structural_case
+        .as_ref()
+        .is_some_and(|case| case.source.local_slot() == Some(slot))
+}
+
+fn collect_slot_ptrs_in_block(
+    insts: &[SelectedInstruction],
+    slot: LocalStorageSlotId,
+    is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+) -> Option<Vec<VirtualRegisterId>> {
+    let mut ptrs: Vec<VirtualRegisterId> = Vec::new();
+    for inst in insts {
+        if let SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(s),
+            ..
+        } = inst.kind
+            && s == slot
+        {
+            let [dst] = inst.operands.as_slice() else {
+                return None;
+            };
+            if is_multi_def(dst.virtual_register) {
+                return None;
+            }
+            if !ptrs.contains(&dst.virtual_register) {
+                ptrs.push(dst.virtual_register);
+            }
+        }
+    }
+    loop {
+        let mut grew = false;
+        for inst in insts {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::CopyI64 | SelectedInstructionKind::AddressOffset { .. }
+            ) {
+                let [src, dst] = inst.operands.as_slice() else {
+                    if inst
+                        .operands
+                        .iter()
+                        .any(|op| ptrs.contains(&op.virtual_register))
+                    {
+                        return None;
+                    }
+                    continue;
+                };
+                if ptrs.contains(&src.virtual_register) {
+                    if is_multi_def(dst.virtual_register) {
+                        return None;
+                    }
+                    if !ptrs.contains(&dst.virtual_register) {
+                        ptrs.push(dst.virtual_register);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    Some(ptrs)
+}
+
+fn inst_escapes_slot_ptr(inst: &SelectedInstruction, slot_ptrs: &[VirtualRegisterId]) -> bool {
+    let uses_slot_ptr = inst.operands.iter().any(|op| {
+        !matches!(op.access, RegisterOperandAccess::Def) && slot_ptrs.contains(&op.virtual_register)
+    });
+    if !uses_slot_ptr {
+        return false;
+    }
+    if matches!(
+        inst.kind,
+        SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::AddressOffset { .. }
+            | SelectedInstructionKind::CopyBytes
+            | SelectedInstructionKind::PackedDeinterleave3U8x16
+            | SelectedInstructionKind::PackedInterleave3U8x16
+            | SelectedInstructionKind::PackedDeinterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x8
+            | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+            | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+            | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
+    ) {
+        return false;
+    }
+    if pointer_access(&inst.kind).is_some() {
+        // Dereferencing a slot pointer as operand 0 does not escape its address;
+        // storing the pointer value itself (operand 1+) does.
+        return inst.operands.iter().skip(1).any(|op| {
+            !matches!(op.access, RegisterOperandAccess::Def)
+                && slot_ptrs.contains(&op.virtual_register)
+        });
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn packed_dest_slot_or_regs_live_outside(
+    insts: &[SelectedInstruction],
+    packed_idx: usize,
+    copy_start: usize,
+    copy_end_exclusive: usize,
+    block_idx: usize,
+    all_blocks: &SelectedBlocks,
+    slot: LocalStorageSlotId,
+    slot_ptrs: &[VirtualRegisterId],
+    dst_reg: VirtualRegisterId,
+    dead_copy_regs: &[VirtualRegisterId],
+) -> bool {
+    if slot_ptrs.contains(&dst_reg) {
+        return true;
+    }
+    // Any earlier escape of a pointer to `slot` can let a later memory op or call observe `slot`.
+    if insts[..packed_idx]
+        .iter()
+        .any(|inst| inst_escapes_slot_ptr(inst, slot_ptrs))
+    {
+        return true;
+    }
+    // Intervening instructions (e.g. `MaterializeI64` before `CopyBytes`) must not define `dst_reg`
+    // or touch `slot` / `slot_ptrs` before the rewritten packed store executes.
+    for inst in &insts[packed_idx + 1..copy_start] {
+        if inst.kind.local_slot() == Some(slot)
+            || inst.operands.iter().any(|op| {
+                (!matches!(op.access, RegisterOperandAccess::Def)
+                    && slot_ptrs.contains(&op.virtual_register))
+                    || (!matches!(op.access, RegisterOperandAccess::Use)
+                        && op.virtual_register == dst_reg)
+            })
+        {
+            return true;
+        }
+    }
+    let reg_forbidden =
+        |reg: VirtualRegisterId| slot_ptrs.contains(&reg) || dead_copy_regs.contains(&reg);
+    // Check tail of this block after the deleted copy sequence.
+    if insts[copy_end_exclusive..].iter().any(|inst| {
+        inst.kind.local_slot() == Some(slot)
+            || inst.operands.iter().any(|op| {
+                !matches!(op.access, RegisterOperandAccess::Def)
+                    && reg_forbidden(op.virtual_register)
+            })
+    }) {
+        return true;
+    }
+    // Check this block's terminator and outgoing edges.
+    let this_term = &all_blocks[block_idx].terminator;
+    let term_inst = terminator_instruction(this_term);
+    if term_inst.kind.local_slot() == Some(slot)
+        || term_inst
+            .operands
+            .iter()
+            .any(|op| reg_forbidden(op.virtual_register))
+    {
+        return true;
+    }
+    let mut edge_forbidden = false;
+    for succ in terminator_successors(this_term) {
+        if successor_references_local_slot(succ, slot) {
+            return true;
+        }
+        successor_registers(succ, |_, reg| {
+            if reg_forbidden(reg) {
+                edge_forbidden = true;
+            }
+        });
+    }
+    if edge_forbidden {
+        return true;
+    }
+    // Check every other block (instructions, terminators, and outgoing edges).
+    for (b_idx, blk) in all_blocks.iter().enumerate() {
+        if b_idx == block_idx {
+            continue;
+        }
+        if block_instructions(blk).any(|inst| {
+            inst.kind.local_slot() == Some(slot)
+                || inst.operands.iter().any(|op| {
+                    !matches!(op.access, RegisterOperandAccess::Def)
+                        && reg_forbidden(op.virtual_register)
+                })
+        }) {
+            return true;
+        }
+        for succ in terminator_successors(&blk.terminator) {
+            if successor_references_local_slot(succ, slot) {
+                return true;
+            }
+            successor_registers(succ, |_, reg| {
+                if reg_forbidden(reg) {
+                    edge_forbidden = true;
+                }
+            });
+            if edge_forbidden {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Folds generic and register-promoted AoS<->SoA structure-transpose instructions
 /// (`PackedDeinterleave3U8x16` / `PackedInterleave3U8x16` /
 /// `PackedDeinterleave4U8x16` / `PackedInterleave4U8x16` / `PackedInterleave4U8x8` /
@@ -627,6 +862,10 @@ pub(super) fn coalesce_packed_dest_copies(
             i += 1;
             continue;
         };
+        let Some(slot_ptrs) = collect_slot_ptrs_in_block(insts, slot, &is_multi_def) else {
+            i += 1;
+            continue;
+        };
 
         // Branch A: large arrays (`> inline threshold`) copy out via `[MaterializeI64(n_bytes)] + CopyBytes`.
         let bulk_copy_idx =
@@ -661,33 +900,18 @@ pub(super) fn coalesce_packed_dest_copies(
                     .iter()
                     .map(|op| op.virtual_register)
                     .collect();
-                let slot_in_other_block = all_blocks.iter().enumerate().any(|(b_idx, blk)| {
-                    b_idx != block_idx
-                        && block_instructions(blk).any(|inst| inst.kind.local_slot() == Some(slot))
-                });
-                let tail = &insts[copy_idx + 1..];
-                let used_later = slot_in_other_block
-                    || tail.iter().any(|inst| {
-                        inst.kind.local_slot() == Some(slot)
-                            || inst.operands.iter().any(|op| {
-                                !matches!(op.access, RegisterOperandAccess::Def)
-                                    && (op.virtual_register == tmp_reg
-                                        || scratch_regs.contains(&op.virtual_register))
-                            })
-                    });
-                let term = terminator_instruction(&all_blocks[block_idx].terminator);
-                let term_uses_tmp = term.operands.iter().any(|op| {
-                    op.virtual_register == tmp_reg || scratch_regs.contains(&op.virtual_register)
-                });
-                let mut edge_uses_tmp = false;
-                for succ in terminator_successors(&all_blocks[block_idx].terminator) {
-                    successor_registers(succ, |_, reg| {
-                        if reg == tmp_reg || scratch_regs.contains(&reg) {
-                            edge_uses_tmp = true;
-                        }
-                    });
-                }
-                if !used_later && !term_uses_tmp && !edge_uses_tmp {
+                if !packed_dest_slot_or_regs_live_outside(
+                    insts,
+                    i,
+                    copy_idx,
+                    copy_idx + 1,
+                    block_idx,
+                    all_blocks,
+                    slot,
+                    &slot_ptrs,
+                    dst_reg,
+                    &scratch_regs,
+                ) {
                     let packed_id = insts[i].id;
                     let copy_id = insts[copy_idx].id;
                     let copy_prov = insts[copy_idx].provenance.clone();
@@ -798,48 +1022,25 @@ pub(super) fn coalesce_packed_dest_copies(
             i += 1;
             continue;
         };
-        if !matched || is_multi_def(dst_reg) {
+        if !matched || is_multi_def(dst_reg) || val_regs.contains(&dst_reg) {
             i += 1;
             continue;
         }
 
-        // Ensure `slot` is never referenced in any other block, nor in this block's terminator,
-        // nor after the copy sequence, and no loaded temporary chunk is used later.
-        let slot_in_other_block = all_blocks.iter().enumerate().any(|(b_idx, blk)| {
-            b_idx != block_idx
-                && block_instructions(blk).any(|inst| inst.kind.local_slot() == Some(slot))
-        });
-        if slot_in_other_block {
-            i += 1;
-            continue;
-        }
-        let tail = &insts[i + 1 + 2 * n_pairs..];
-        let used_later = tail.iter().any(|inst| {
-            inst.kind.local_slot() == Some(slot)
-                || inst.operands.iter().any(|op| {
-                    !matches!(op.access, RegisterOperandAccess::Def)
-                        && (op.virtual_register == tmp_reg
-                            || val_regs.contains(&op.virtual_register))
-                })
-        });
-        if used_later {
-            i += 1;
-            continue;
-        }
-        let term = terminator_instruction(&all_blocks[block_idx].terminator);
-        let term_uses_tmp = term
-            .operands
-            .iter()
-            .any(|op| op.virtual_register == tmp_reg || val_regs.contains(&op.virtual_register));
-        let mut edge_uses_tmp = false;
-        for succ in terminator_successors(&all_blocks[block_idx].terminator) {
-            successor_registers(succ, |_, reg| {
-                if reg == tmp_reg || val_regs.contains(&reg) {
-                    edge_uses_tmp = true;
-                }
-            });
-        }
-        if term_uses_tmp || edge_uses_tmp {
+        // Ensure `slot`, any alias derived from `slot`, and the loaded temporary chunks
+        // are never observed outside this rewritten packed instruction and deleted copy.
+        if packed_dest_slot_or_regs_live_outside(
+            insts,
+            i,
+            i + 1,
+            i + 1 + 2 * n_pairs,
+            block_idx,
+            all_blocks,
+            slot,
+            &slot_ptrs,
+            dst_reg,
+            &val_regs,
+        ) {
             i += 1;
             continue;
         }
@@ -1407,7 +1608,11 @@ pub(super) fn coalesce_16byte_vector_copies(
                             slot: s2,
                             offset: o2,
                         },
-                    ) => s1 != s2 || o1.saturating_add(16) <= o2 || o2.saturating_add(16) <= o1,
+                    ) => {
+                        s1 != s2
+                            || u64::from(o1) + 16 <= u64::from(o2)
+                            || u64::from(o2) + 16 <= u64::from(o1)
+                    }
                     (
                         CopyAddr::Frame {
                             slot: FrameStorageSlotId::Local(s),
@@ -1443,7 +1648,8 @@ pub(super) fn coalesce_16byte_vector_copies(
                     ) => {
                         loads_before_stores
                             || (b1 == b2
-                                && (o1.saturating_add(16) <= o2 || o2.saturating_add(16) <= o1))
+                                && (u64::from(o1) + 16 <= u64::from(o2)
+                                    || u64::from(o2) + 16 <= u64::from(o1)))
                     }
                     _ => loads_before_stores,
                 };
@@ -2228,5 +2434,291 @@ mod ptr_and_slot_bfs_tests {
         assert!(vec256_slots.contains(&slot_b));
         assert!(vec256_slots.contains(&slot_c));
         assert!(vec256_slots.contains(&slot_d));
+    }
+
+    #[test]
+    fn coalesce_packed_dest_copies_refuses_aliases_escapes_cross_block_and_case_edges() {
+        use selected_instructions::{SelectedCaseDispatchSource, SelectedStructuralCaseEdge};
+
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let gpr = env
+            .physical()
+            .model()
+            .classes
+            .first()
+            .map(|c| c.id)
+            .unwrap();
+        let key = env.selected_keys().jump;
+        let op_use = |idx: u16, reg: u32| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(reg),
+            access: RegisterOperandAccess::Use,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let op_def = |idx: u16, reg: u32| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(reg),
+            access: RegisterOperandAccess::Def,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        let slot = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        };
+        let b0 = SelectedBlockId(0);
+        let b1 = SelectedBlockId(1);
+        let sb0 = semantic_vocabulary::BlockId::new(1).unwrap();
+        let sb1 = semantic_vocabulary::BlockId::new(2).unwrap();
+
+        let base_insts = || {
+            vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    vec![op_def(0, 10)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(64),
+                    },
+                    vec![op_def(0, 11)],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::PackedInterleave4U8x16,
+                    vec![op_use(0, 1), op_use(1, 10)],
+                ),
+                mk_inst(
+                    4,
+                    SelectedInstructionKind::CopyBytes,
+                    vec![op_use(0, 10), op_use(1, 2), op_use(2, 11)],
+                ),
+            ]
+        };
+
+        let jump_term = |id: u32, structural_case: Option<SelectedStructuralCaseEdge>| {
+            SelectedTerminator::Jump {
+                instruction: mk_inst(id, SelectedInstructionKind::Jump, Vec::new()),
+                successor: selected_instructions::SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: None,
+                    block: b1,
+                    source_target: sb1,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case,
+                    work: Vec::new(),
+                },
+            }
+        };
+        let ret_block = |insts: Vec<SelectedInstruction>| SelectedBlock {
+            id: b1,
+            origin: SelectedBlockOrigin::Source(sb1),
+            instructions: insts,
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(99, SelectedInstructionKind::ReturnUnit, Vec::new()),
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            },
+        };
+
+        // Positive twin: clean dead temporary slot folds CopyBytes into PackedInterleave4U8x16.
+        {
+            let mut insts = base_insts();
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, None),
+                },
+                ret_block(Vec::new()),
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert_eq!(
+                remapped,
+                vec![(SelectedInstructionId(4), SelectedInstructionId(3))]
+            );
+            assert_eq!(insts.len(), 3);
+            assert_eq!(insts[2].operands[1].virtual_register, VirtualRegisterId(2));
+        }
+
+        // Negative twin 1: same-block alias FrameAddress(Local(slot), 0) read after CopyBytes.
+        {
+            let mut insts = base_insts();
+            insts.insert(
+                1,
+                mk_inst(
+                    20,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    vec![op_def(0, 12)],
+                ),
+            );
+            insts.push(mk_inst(
+                21,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![op_use(0, 12), op_def(1, 13)],
+            ));
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, None),
+                },
+                ret_block(Vec::new()),
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert!(
+                remapped.is_empty(),
+                "same-block slot alias read must block folding"
+            );
+        }
+
+        // Negative twin 2: cross-block Load64 reading tmp_reg in successor block.
+        {
+            let mut insts = base_insts();
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, None),
+                },
+                ret_block(vec![mk_inst(
+                    30,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    vec![op_use(0, 10), op_def(1, 14)],
+                )]),
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert!(
+                remapped.is_empty(),
+                "cross-block read of tmp_reg must block folding"
+            );
+        }
+
+        // Negative twin 3: successor structural_case dispatches directly on Local(slot).
+        {
+            let mut insts = base_insts();
+            let case_edge = SelectedStructuralCaseEdge {
+                source: SelectedCaseDispatchSource::Local { slot },
+                case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                case_tag: 0,
+                payloads: Vec::new(),
+                cleanup_actions: Vec::new(),
+            };
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, Some(case_edge)),
+                },
+                ret_block(Vec::new()),
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert!(
+                remapped.is_empty(),
+                "local case dispatch edge must block folding"
+            );
+        }
+
+        // Negative twin 4: tmp_reg address stored into external memory before PackedInterleave.
+        {
+            let mut insts = base_insts();
+            insts.insert(
+                1,
+                mk_inst(
+                    40,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    vec![op_use(0, 3), op_use(1, 10)],
+                ),
+            );
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, None),
+                },
+                ret_block(Vec::new()),
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert!(
+                remapped.is_empty(),
+                "escaping tmp_reg store before packed op must block folding"
+            );
+        }
     }
 }
