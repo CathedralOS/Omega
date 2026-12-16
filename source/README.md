@@ -25,6 +25,24 @@ The package's [build.omg](application/arguments/options/build.omg) declares
 its name. An unqualified import starts at the package root. In Rust, follow
 the module declaration and any `#[path]` on it.
 
+## When a package moves or gains a dependency
+
+Start at the caller's `build.omg` and follow its `Build::dependency` paths.
+For a package in the hosted application, also check the
+[bootstrap inputs](../tests/bootstrap/independent/construct.py).
+The bootstrap adapter reads an explicit graph without executing Build.
+`CLI_PACKAGES` pairs names with roots. `CLI_DEPENDENCIES` lists the direct
+suppliers of each package. For example, the [application entry](application/project_build/entry/build.omg)
+registers the [host request package](subsystems/compiler/build/evaluation/host/requests/build.omg),
+so `build_host_requests` belongs under `build_entry`.
+
+Run the [capture tests](../tests/bootstrap/independent/test_construct.py)
+from the repository root to check paths, package names and registrations.
+
+```sh
+python3 -B -m unittest discover -s tests/bootstrap/independent -p test_construct.py
+```
+
 ## Package responsibilities
 
 The compiler foundations, source, compiler, interpreter and package manager
