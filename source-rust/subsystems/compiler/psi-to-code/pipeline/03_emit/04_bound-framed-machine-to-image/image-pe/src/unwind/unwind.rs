@@ -64,6 +64,13 @@ pub(crate) fn build_unwind_tables(
     isa: PeIsa,
     base_rva: u32,
 ) -> Result<PeUnwindTables, Diagnostic> {
+    if image.function_unwinds.is_empty() {
+        return Ok(PeUnwindTables {
+            bytes: Vec::new(),
+            directory_offset: 0,
+            directory_size: 0,
+        });
+    }
     let mut functions = Vec::with_capacity(image.function_unwinds.len());
     for unwind in &image.function_unwinds {
         if unwind.frame.is_frameless() {
@@ -110,14 +117,20 @@ pub(crate) fn build_unwind_tables(
         }
     }
 
-    let mut xdata = Vec::new();
+    let mut xdata = Vec::with_capacity(functions.len().saturating_mul(16));
     let mut rows = Vec::with_capacity(functions.len());
-    for function in &functions {
-        match isa {
-            PeIsa::X86_64 => x64::append_rows(function, base_rva, &mut xdata, &mut rows)?,
-            PeIsa::Aarch64 => {
+    match isa {
+        PeIsa::X86_64 => {
+            let mut slot_scratch = x64::X64SlotScratch::new();
+            for function in &functions {
+                x64::append_rows(function, base_rva, &mut xdata, &mut rows, &mut slot_scratch)?;
+            }
+        }
+        PeIsa::Aarch64 => {
+            let mut code_scratch = arm64::Arm64CodeBuffer::new();
+            for function in &functions {
                 let info = rva(base_rva, xdata.len())?;
-                arm64::append_xdata(function, &mut xdata)?;
+                arm64::append_xdata(function, &mut xdata, &mut code_scratch)?;
                 rows.push(PdataRow {
                     begin: function.begin,
                     end: function.end,

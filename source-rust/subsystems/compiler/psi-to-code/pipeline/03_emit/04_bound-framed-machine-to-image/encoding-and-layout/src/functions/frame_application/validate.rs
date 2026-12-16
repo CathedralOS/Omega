@@ -201,7 +201,7 @@ fn validate_function(
     for (block_index, (source_block, candidate_block)) in
         source.blocks.iter().zip(&candidate.blocks).enumerate()
     {
-        if loop_headers.get(block_index).copied().unwrap_or(false) {
+        if loop_headers.contains(block_index) {
             let pad = ((16 - (cursor % 16)) % 16) as usize;
             if pad > 0 {
                 let mut expected_pad = Vec::with_capacity(pad);
@@ -389,7 +389,7 @@ fn validate_widths(
     prologue: usize,
     epilogue: usize,
     controls: &crate::pgo_layout::ResolvedControls,
-    loop_headers: &[bool],
+    loop_headers: &super::branch_patching::LoopHeaderSet,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let block_count = source.blocks.len();
     let total_rows: usize = source
@@ -419,7 +419,7 @@ fn validate_widths(
         let mut cursor = prologue as u64;
         let mut block_ids = Vec::with_capacity(block_count);
         for (block_index, block) in source.blocks.iter().enumerate() {
-            if loop_headers.get(block_index).copied().unwrap_or(false) {
+            if loop_headers.contains(block_index) {
                 let pad = (16 - (cursor % 16)) % 16;
                 cursor = cursor
                     .checked_add(pad)
@@ -503,7 +503,7 @@ fn validate_widths(
         let mut cursor = prologue as u64;
         let mut flat_index = 0usize;
         for (block_index, block) in source.blocks.iter().enumerate() {
-            if loop_headers.get(block_index).copied().unwrap_or(false) {
+            if loop_headers.contains(block_index) {
                 let pad = (16 - (cursor % 16)) % 16;
                 cursor = cursor
                     .checked_add(pad)

@@ -29,15 +29,93 @@ fn lookup_block_offset(
         .map(|pos| block_offsets[pos].1)
 }
 
+/// Compact bitset for x86-64 loop-header block indices: 256 blocks inline
+/// (zero heap allocation), spilling transparently to a growable `Vec<u64>`
+/// beyond 256 blocks.
+pub(super) struct LoopHeaderSet {
+    inline_words: [u64; 4],
+    spill_words: Vec<u64>,
+    len: usize,
+    has_any: bool,
+}
+
+impl LoopHeaderSet {
+    #[inline]
+    fn new(block_count: usize) -> Self {
+        let word_count = block_count.div_ceil(64);
+        let spill_words = if word_count > 4 {
+            vec![0u64; word_count - 4]
+        } else {
+            Vec::new()
+        };
+        Self {
+            inline_words: [0u64; 4],
+            spill_words,
+            len: block_count,
+            has_any: false,
+        }
+    }
+
+    #[inline]
+    fn set(&mut self, block_index: usize) {
+        debug_assert!(block_index < self.len);
+        let word_index = block_index >> 6;
+        let mask = 1u64 << (block_index & 63);
+        if word_index < 4 {
+            self.inline_words[word_index] |= mask;
+        } else {
+            self.spill_words[word_index - 4] |= mask;
+        }
+        self.has_any = true;
+    }
+
+    #[cfg(feature = "compact-loop-entry")]
+    #[inline]
+    fn clear_bit(&mut self, block_index: usize) {
+        debug_assert!(block_index < self.len);
+        let word_index = block_index >> 6;
+        let mask = 1u64 << (block_index & 63);
+        if word_index < 4 {
+            self.inline_words[word_index] &= !mask;
+        } else {
+            self.spill_words[word_index - 4] &= !mask;
+        }
+    }
+
+    #[inline]
+    pub(super) fn contains(&self, block_index: usize) -> bool {
+        if block_index >= self.len {
+            return false;
+        }
+        let word_index = block_index >> 6;
+        let mask = 1u64 << (block_index & 63);
+        if word_index < 4 {
+            (self.inline_words[word_index] & mask) != 0
+        } else {
+            (self.spill_words[word_index - 4] & mask) != 0
+        }
+    }
+
+    #[inline]
+    fn has_any(&self) -> bool {
+        self.has_any
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+}
+
 /// Select alignment candidates among internal blocks (`index > 0`) on x86-64 that are targets of a
 /// backward branch (`target_index <= source_index`) within the same function.
 pub(super) fn x86_64_loop_header_blocks(
     function: &FunctionFragment,
     architecture: Architecture,
-) -> Vec<bool> {
-    let n = function.blocks.len();
-    let mut headers = vec![false; n];
-    if architecture != Architecture::X86_64 || n <= 1 {
+) -> LoopHeaderSet {
+    let block_count = function.blocks.len();
+    let mut headers = LoopHeaderSet::new(block_count);
+    if architecture != Architecture::X86_64 || block_count <= 1 {
         return headers;
     }
     let identity_indexed = function
@@ -70,7 +148,7 @@ pub(super) fn x86_64_loop_header_blocks(
             };
             let dst = if identity_indexed {
                 let candidate = target.0 as usize;
-                (candidate < n).then_some(candidate)
+                (candidate < block_count).then_some(candidate)
             } else {
                 id_to_idx
                     .binary_search_by_key(&target, |&(bid, _)| bid)
@@ -81,22 +159,30 @@ pub(super) fn x86_64_loop_header_blocks(
                 && dst > 0
                 && dst <= src
             {
-                headers[dst] = true;
+                headers.set(dst);
             }
         }
     }
     // A zero-byte jump to the next block executes any intervening padding.
     // Use the final physical predecessor, independent of block numbering.
     #[cfg(feature = "compact-loop-entry")]
-    for (header, adjacent) in headers[1..].iter_mut().zip(function.blocks.windows(2)) {
-        if *header
-            && let Some(last) = adjacent[0].instructions.last()
-            && last.bytes.is_empty()
-            && let Some(FunctionFragmentBranchEvidence::Jump(jump)) = last.branch.as_deref()
-            && jump.target_block == adjacent[1].block
-        {
-            *header = false;
+    {
+        let mut remaining = false;
+        for (block_index, adjacent) in function.blocks.windows(2).enumerate() {
+            let header_index = block_index + 1;
+            if headers.contains(header_index) {
+                if let Some(last) = adjacent[0].instructions.last()
+                    && last.bytes.is_empty()
+                    && let Some(FunctionFragmentBranchEvidence::Jump(jump)) = last.branch.as_deref()
+                    && jump.target_block == adjacent[1].block
+                {
+                    headers.clear_bit(header_index);
+                } else {
+                    remaining = true;
+                }
+            }
         }
+        headers.has_any = remaining;
     }
     headers
 }
@@ -280,15 +366,16 @@ fn widen_out_of_range_branches(
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
     controls: &crate::pgo_layout::ResolvedControls,
-    loop_headers: &[bool],
+    loop_headers: &LoopHeaderSet,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let align_loops = architecture == Architecture::X86_64 && loop_headers.iter().any(|&h| h);
+    let align_loops = architecture == Architecture::X86_64 && loop_headers.has_any();
+    let mut rows = Vec::new();
     loop {
         if align_loops {
             rebuild_with_x86_64_loop_alignment(function, epilogues, loop_headers)?;
         }
-        let rows = out_of_reach_short_rows(function, controls, block_offsets)?;
+        out_of_reach_short_rows(function, controls, block_offsets, &mut rows)?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -299,8 +386,16 @@ fn widen_out_of_range_branches(
 fn rebuild_with_x86_64_loop_alignment(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
-    loop_headers: &[bool],
+    loop_headers: &LoopHeaderSet,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let needs_alignment = function
+        .blocks
+        .iter()
+        .enumerate()
+        .any(|(block_index, block)| loop_headers.contains(block_index) && (block.offset & 15) != 0);
+    if !needs_alignment {
+        return Ok(());
+    }
     let old_bytes = std::mem::take(&mut function.bytes);
     let prologue_len = function
         .blocks
@@ -317,7 +412,7 @@ fn rebuild_with_x86_64_loop_alignment(
 
     let mut epilogue_cursor = 0usize;
     for (block_index, block) in function.blocks.iter_mut().enumerate() {
-        if loop_headers.get(block_index).copied().unwrap_or(false) {
+        if loop_headers.contains(block_index) {
             let pad = (16 - (new_bytes.len() % 16)) % 16;
             if pad > 0 {
                 crate::text_placement::append_x86_64_nop_padding(&mut new_bytes, pad);
@@ -431,9 +526,10 @@ fn out_of_reach_short_rows<'forms>(
     function: &FunctionFragment,
     controls: &'forms crate::pgo_layout::ResolvedControls,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
-) -> Result<Vec<BranchWidening<'forms>>, FunctionFragmentFrameApplicationError> {
+    rows: &mut Vec<BranchWidening<'forms>>,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
     fill_block_offsets(function, block_offsets);
-    let mut rows = Vec::new();
+    rows.clear();
     for (block_index, block) in function.blocks.iter().enumerate() {
         for (row_index, row) in block.instructions.iter().enumerate() {
             let Some(FunctionFragmentBranchEvidence::Conditional(branch)) = row.branch.as_deref()
@@ -459,7 +555,7 @@ fn out_of_reach_short_rows<'forms>(
             }
         }
     }
-    Ok(rows)
+    Ok(())
 }
 
 pub(super) fn required_widening(
@@ -561,4 +657,42 @@ fn widen(
         epilogue.function_offset = shift(epilogue.function_offset)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod loop_header_set_tests {
+    use super::LoopHeaderSet;
+
+    #[test]
+    fn loop_header_set_tracks_inline_and_spilled_blocks() {
+        let mut small = LoopHeaderSet::new(128);
+        assert!(!small.has_any());
+        assert!(small.spill_words.is_empty());
+        small.set(1);
+        small.set(63);
+        small.set(64);
+        small.set(127);
+        assert!(small.has_any());
+        assert!(small.contains(1));
+        assert!(small.contains(63));
+        assert!(small.contains(64));
+        assert!(small.contains(127));
+        assert!(!small.contains(0));
+        assert!(!small.contains(62));
+        assert!(!small.contains(128));
+
+        let mut large = LoopHeaderSet::new(600);
+        assert!(!large.spill_words.is_empty());
+        large.set(5);
+        large.set(255);
+        large.set(256);
+        large.set(599);
+        assert!(large.has_any());
+        assert!(large.contains(5));
+        assert!(large.contains(255));
+        assert!(large.contains(256));
+        assert!(large.contains(599));
+        assert!(!large.contains(257));
+        assert!(!large.contains(600));
+    }
 }
