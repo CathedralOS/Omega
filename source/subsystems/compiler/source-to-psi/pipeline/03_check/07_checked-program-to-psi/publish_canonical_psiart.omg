@@ -1284,11 +1284,12 @@ machine emit_projection(
                 place == 0 || (membership && member == 0) -> invalid,
                 !write && !workspace.needs_value[slot] && (aggregate || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY) ->
                     state,
+                !write && workspace.value_places[root].access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
                 !write && aggregate -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
                 !write && (|views|::shared_bytes(@typed.pool, inst.type_id) || |views|::shared_byte_list(@typed.pool, inst.type_id)) ->
                     capture_field(inst.type_id, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace),
                 !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
-                write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
+                write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |projection|::REF_ACCESS_WRITE_ONLY)) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
                 aggregate -> emit_replacement(typed, program, slot, place, @path, state, workspace),
                 write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types[..], inst.arg_b))) ->
@@ -1393,8 +1394,11 @@ machine emit_selected_element(
             let destination: |projection|::Place = workspace.value_places[root];
             let place: u64 = |projection|::whole(destination);
             let base: |lowered_ir|::LoweredInst = program.insts[root];
-            let borrowed: bool = destination.access == |declaration|::ACCESS_MUTABLE_BORROW && |typed_table|::type_kind(@typed.pool, base.type_id) == |typed_table|::TY_KIND_REFERENCE
-                && |typed_table|::type_data_b(@typed.pool, base.type_id) == |typed_table|::REF_ACCESS_MUTABLE;
+            let borrowed: bool = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
+                && |typed_table|::type_kind(@typed.pool, base.type_id) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
+                @typed.pool,
+                base.type_id
+            ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, base.type_id) == |projection|::REF_ACCESS_WRITE_ONLY);
             let inst: |lowered_ir|::LoweredInst = program.insts[slot];
             let segment: u64 = workspace.input.path_seg_count;
             transition {
@@ -1406,23 +1410,32 @@ machine emit_selected_element(
                     }
                 },
                 !|projection|::nominal(@typed.pool, inst.type_id) -> {
-                    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
-                        id: state.next_value_id,
-                        scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
-                    };
-                    transition {
-                        path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
-                            block_state_error(CANONICAL_PUB_CAPACITY),
-                        !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, segment, result) ->
-                            block_state_error(CANONICAL_PUB_CAPACITY),
-                        _ -> {
-                            workspace.val_remap[slot] = result.id;
-                            workspace.val_types[slot] = result.scalar_type;
-                            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), increment_u64_clamped(state.next_value_id))
+                    transition destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                        false -> {
+                            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                                id: state.next_value_id,
+                                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
+                            };
+                            transition {
+                                path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
+                                    block_state_error(CANONICAL_PUB_CAPACITY),
+                                !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, segment, result) ->
+                                    block_state_error(CANONICAL_PUB_CAPACITY),
+                                _ -> {
+                                    workspace.val_remap[slot] = result.id;
+                                    workspace.val_types[slot] = result.scalar_type;
+                                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), increment_u64_clamped(state.next_value_id))
+                                }
+                            }
                         }
                     }
                 },
-                workspace.needs_value[slot] -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
+                workspace.needs_value[slot] ->
+                    match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                        false -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace)
+                    },
                 segment >= workspace.input.path_segs.length -> block_state_error(CANONICAL_PUB_CAPACITY),
                 _ -> {
                     // Keep the selector without creating an owned value. A
@@ -2649,6 +2662,7 @@ machine translate_program(
             !reference -> |declaration|::ACCESS_OWNED,
             borrow == |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
             borrow == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
+            borrow == |projection|::REF_ACCESS_WRITE_ONLY -> |declaration|::ACCESS_WRITE_ONLY_BORROW,
             _ -> 0
         };
         transition !local.is_param || access == 0 {
