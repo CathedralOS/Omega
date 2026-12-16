@@ -91,6 +91,7 @@ const PUBLISHED_OBJECTS: &[&str] = &[
     "fact_transport::tests::division_and_remainder_require_unambiguous_constant_operands",
     "fact_transport::tests::division_rejects_every_single_bit_change_to_selected_or_retained_facts",
     "fact_transport::tests::exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences",
+    "fact_transport::tests::exact_word_operations_preserve_signedness_when_recovering_results",
     "fact_transport::tests::fact_transport_checks_the_accounting_even_without_a_violation_record",
     "fact_transport::tests::fact_transport_denominators_conserved_across_all_violation_modes",
     "fact_transport::tests::fact_transport_exact_tokens_detect_substitution_commutation_and_strict_loss",
