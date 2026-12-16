@@ -62,7 +62,7 @@ public machine test_mark3_end_to_end_pipeline_and_section6_admission(
     let summary_len: u64 = published.summary_bytes;
     let container_len: u64 = published.container_bytes;
     require_true(summary_len == 129u64 + 3u64 * 64u64);
-    transition container_len > 2048 && container_len <= 4608 {
+    match container_len > 2048 && container_len <= 4608 {
         true -> {
             let container: @[u8] = @bufs.scratch.container_buf[0..container_len];
             let loaded: |summary|::Inspection = |summary|::inspect(container, summary_len, 2, @mutable bufs.reader);
@@ -79,7 +79,7 @@ public machine test_mark3_end_to_end_pipeline_and_section6_admission(
         false -> {
             crash Trap;
         }
-    }
+    };
 
     // A partial check or a table larger than the publisher's storage must
     // never be encoded as a successful empty summary.
