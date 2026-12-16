@@ -54,7 +54,7 @@ public const CANONICAL_MAX_MACHINES: u64 = 128u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 public const CANONICAL_MAX_OPS: u64 = 2048u64;
 public const CANONICAL_MAX_ARGS: u64 = 1024u64;
-// The six hosted schemas alone exceed 27 KiB before policy and program names.
+// Keep all six hosted schemas and their policy names in one publication.
 public const CANONICAL_MAX_NAMES: u64 = 49152u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
