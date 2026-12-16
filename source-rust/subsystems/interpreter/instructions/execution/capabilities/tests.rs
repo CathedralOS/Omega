@@ -430,6 +430,7 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
         x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x202).unwrap()),
         memory_ordering: None,
         processor_state: Some(partial_state),
+        require_all_exit_sites: false,
         code_identity: prog.identity.clone(),
         entry: None,
         supplies: crate::SortedIdMap::new(),
@@ -472,6 +473,7 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
         x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x202).unwrap()),
         memory_ordering: None,
         processor_state: Some(full_state),
+        require_all_exit_sites: false,
         code_identity: prog.identity.clone(),
         entry: None,
         supplies: crate::SortedIdMap::new(),
@@ -649,6 +651,7 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
         x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x002).unwrap()),
         memory_ordering: None,
         processor_state: Some(state),
+        require_all_exit_sites: false,
         code_identity: prog.identity.clone(),
         entry: None,
         supplies: crate::SortedIdMap::new(),
@@ -1246,6 +1249,7 @@ fn installation_bound_calls_require_a_selected_row_within_the_bound() {
         x86_flags: None,
         memory_ordering: None,
         processor_state: None,
+        require_all_exit_sites: false,
         code_identity: program.identity.clone(),
         entry: None,
         supplies: crate::SortedIdMap::from([(
@@ -1408,6 +1412,7 @@ fn native_address_formation_is_refused_only_when_reachable() {
         x86_flags: None,
         memory_ordering: None,
         processor_state: None,
+        require_all_exit_sites: false,
         code_identity: program.identity.clone(),
         entry: None,
         supplies: crate::SortedIdMap::from([(
@@ -1617,6 +1622,8 @@ fn selected_external_exit_still_demands_process_domain_admission() {
         frontier_lower_bound: Vec::new(),
     };
     set_machine(&mut source, MachineId::new(1).unwrap(), caller);
+    let sibling = MachineId::new(3).unwrap();
+    set_machine(&mut source, sibling, machine(0, Vec::new()));
     let program = crate::TerminalProgram::from_admitted(source);
     assert_eq!(
         program.execution_requirements(None),
@@ -1658,6 +1665,37 @@ fn selected_external_exit_still_demands_process_domain_admission() {
     assert_eq!(
         requirements.external_completions,
         [TerminalExternalCompletionDemand { boundary, kind }]
+    );
+
+    let mut other = program.supplies_for_entry(&supplies, sibling).unwrap();
+    assert!(
+        program
+            .execution_requirements(Some(&other))
+            .unwrap()
+            .external_completions
+            .is_empty()
+    );
+    other.require_all_exit_sites();
+    assert_eq!(
+        program
+            .execution_requirements(Some(&other))
+            .unwrap()
+            .external_completions,
+        requirements.external_completions
+    );
+    let mut missing = program
+        .admit_runtime_supplies(crate::TerminalRuntimeSupplyRequest {
+            entry: Some(terminal_psi::TargetMachineCallable::Machine(sibling)),
+            external_completions: &[],
+            ..request
+        })
+        .unwrap();
+    missing.require_all_exit_sites();
+    assert_eq!(
+        program.execution_requirements(Some(&missing)),
+        Err(TerminalInterpretError::ProviderInstallationMissing(
+            boundary
+        ))
     );
 }
 
@@ -1906,6 +1944,7 @@ fn capability_graph_separates_imports_and_provider_installations() {
         x86_flags: None,
         memory_ordering: None,
         processor_state: None,
+        require_all_exit_sites: false,
         code_identity: program.identity.clone(),
         entry: None,
         supplies: crate::SortedIdMap::from([(
@@ -1963,6 +2002,7 @@ fn capability_check_over_a_prepared_callable_analysis_answers_as_a_fresh_one() {
             x86_flags: None,
             memory_ordering: None,
             processor_state: None,
+            require_all_exit_sites: false,
             code_identity: program.identity.clone(),
             entry: None,
             supplies: crate::SortedIdMap::from([(

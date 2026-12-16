@@ -373,6 +373,7 @@ impl<'artifact> TerminalProgram<'artifact> {
                 x86_flags: None,
                 memory_ordering: None,
                 processor_state: None,
+                require_all_exit_sites: false,
                 code_identity: self.program.identity.clone(),
                 entry: None,
                 supplies: crate::SortedIdMap::new(),

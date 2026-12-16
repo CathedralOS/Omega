@@ -493,7 +493,25 @@ fn check_reach(
     let mut installation_bound_call = false;
     let mut access_candidates = Vec::new();
     let mut external_completion = None;
-    let mut external_demands: Vec<TerminalExternalCompletionDemand> = Vec::new();
+    let mut external_demands = Vec::new();
+    let mut resolve_completion = |boundary, kind| {
+        let callee = crate::engine::calls::boundary_calls::completion_callee(
+            program,
+            installation
+                .and_then(|row| row.supplies.get(&boundary))
+                .copied(),
+            boundary,
+        )?;
+        if callee.is_none() {
+            external_demands.push(TerminalExternalCompletionDemand {
+                boundary: program
+                    .verified_boundary_machine(&boundary)?
+                    .external_completion_requirement(),
+                kind,
+            });
+        }
+        Ok::<_, TerminalInterpretError>(callee)
+    };
     let mut scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId> = Vec::new();
     let mut declarations = None;
     let build_declarations = || {
@@ -956,22 +974,8 @@ fn check_reach(
             match &block.terminator {
                 Terminator::InvokeNoNormal { callee, .. } => pending.push(*callee),
                 Terminator::ExternalCompletion { boundary, kind, .. } => {
-                    let callee = crate::engine::calls::boundary_calls::completion_callee(
-                        program,
-                        installation
-                            .and_then(|row| row.supplies.get(boundary))
-                            .copied(),
-                        *boundary,
-                    )?;
-                    if let Some(callee) = callee {
+                    if let Some(callee) = resolve_completion(*boundary, *kind)? {
                         pending.push(callee);
-                    } else {
-                        external_demands.push(TerminalExternalCompletionDemand {
-                            boundary: program
-                                .verified_boundary_machine(boundary)?
-                                .external_completion_requirement(),
-                            kind: *kind,
-                        });
                     }
                 }
                 Terminator::PrivilegeExit { kind, .. } => {
@@ -1064,6 +1068,26 @@ fn check_reach(
         );
     }
     sort_and_dedup_unstable(&mut scalar_applications);
+    if installation.is_some_and(|supplies| supplies.require_all_exit_sites) {
+        // Use the installed resolution for every retained site. A checked
+        // provider is not an external exit. Its body is already in the module.
+        let module = program.catalogs.as_ref().as_ref();
+        if module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .any(|declaration| matches!(declaration.completion, BoundaryCompletion::External(_)))
+        {
+            for machine in &module.machines {
+                for block in &machine.blocks {
+                    if let Terminator::ExternalCompletion { boundary, kind, .. } = block.terminator
+                    {
+                        resolve_completion(boundary, kind)?;
+                    }
+                }
+            }
+        }
+    }
     sort_and_dedup_unstable(&mut external_demands);
     let catalog = &program.catalogs.scalars.scalar_applications;
     let mut scalar_entry_conditions = Vec::new();
