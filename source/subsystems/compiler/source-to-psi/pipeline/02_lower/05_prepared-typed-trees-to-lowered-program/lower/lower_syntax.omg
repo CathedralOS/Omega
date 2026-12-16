@@ -478,6 +478,7 @@ machine push_struct_fields(
 machine push_stmt_handles_rev(
     handles: @[|rel|::PageHandle],
     span: |rel|::PageHandleSpan,
+    top_level: bool,
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
@@ -488,7 +489,7 @@ machine push_stmt_handles_rev(
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
             transition base <= handles.length && count <= handles.length - base {
-                true -> loop (handles, base, count, stack, program),
+                true -> loop (handles, base, count, top_level, stack, program),
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
             }
         }
@@ -498,20 +499,27 @@ machine push_stmt_handles_rev(
         handles: @[|rel|::PageHandle],
         base: u64,
         remaining: u64,
+        top_level: bool,
         stack: @mutable LowerWorkStack,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires base <= handles.length && remaining <= handles.length - base
+        requires base <= handles.length && remaining <= handles.length - base, remaining <= 4294967295u64
         terminates by remaining
     {
         transition remaining > 0u64 && |lpir|::is_ok(program) {
             true -> {
                 let idx: u64 = base + (remaining - 1u64);
                 match idx < handles.length {
-                    true -> push_work(stack, WORK_STMT, handles[idx], 0u32, program),
+                    true -> {
+                        let ordinal: u32 = match top_level {
+                            true -> remaining as u32,
+                            false -> 0
+                        };
+                        push_work(stack, WORK_STMT, handles[idx], ordinal, program);
+                    },
                     false -> {}
                 };
-                loop (handles, base, remaining - 1u64, stack, program)
+                loop (handles, base, remaining - 1u64, top_level, stack, program)
             },
             false -> {}
         }
@@ -1773,10 +1781,13 @@ machine expand_row(
             match schedule_nested_dispatch(tables, row.value, stack, program) {
                 true -> {},
                 false -> {
-                    match terminal {
-                        true -> push_work(stack, WORK_RETURN_EXPR, row.value, 0, program),
-                        false -> push_work_ext(stack, WORK_MATCH_END_ARM, row.value, empty, join, result, program)
+                    // An empty unit arm still needs a return. For terminal rows
+                    // the work item retains the enclosing statement ordinal.
+                    let finish: u8 = match terminal {
+                        true -> WORK_RETURN_EXPR,
+                        false -> WORK_MATCH_END_ARM
                     };
+                    push_work_ext(stack, finish, row.value, empty, join, result, program);
                     push_work(stack, expression_work(terminal), row.value, 0, program);
                 }
             };
@@ -1825,7 +1836,7 @@ machine schedule_nested_dispatch(
                                 start: value.statements.start,
                                 count: value.statements.count - 1
                             };
-                            push_stmt_handles_rev(@tables.statements.block_statements[..], prefix, stack, program);
+                            push_stmt_handles_rev(@tables.statements.block_statements[..], prefix, false, stack, program);
                             true
                         }
                     }
@@ -2487,6 +2498,7 @@ machine drain_lower_worklist(
                                                                     push_stmt_handles_rev(
                                                                         @tables.statements.block_statements[..],
                                                                         value.statements,
+                                                                        false,
                                                                         stack,
                                                                         program
                                                                     );
@@ -2620,12 +2632,12 @@ machine drain_lower_worklist(
                                                             match value.guard {
                                                                 |flow|::TransitionGuardNode::When { condition } -> {
                                                                     _ = |s5_trans|::transition_arm_label(true, value.patterns.count as u64, false, false);
-                                                                    push_work(stack, WORK_TRANSITION_BRANCH, work.handle, 0u32, program);
+                                                                    push_work(stack, WORK_TRANSITION_BRANCH, work.handle, work.local_id, program);
                                                                     push_work(stack, WORK_EXPR_EXPAND, condition, 0u32, program);
                                                                 },
                                                                 |flow|::TransitionGuardNode::Always -> {
                                                                     _ = |s5_trans|::transition_arm_label(false, value.patterns.count as u64, false, false);
-                                                                    push_work(stack, WORK_TRANSITION_BODY, work.handle, 0u32, program);
+                                                                    push_work(stack, WORK_TRANSITION_BODY, work.handle, work.local_id, program);
                                                                 }
                                                             };
                                                         }
@@ -2810,7 +2822,7 @@ machine drain_lower_worklist(
                                                                 0u32,
                                                                 program
                                                             );
-                                                            push_work(stack, WORK_TRANSITION_BODY, work.handle, 0u32, program);
+                                                            push_work(stack, WORK_TRANSITION_BODY, work.handle, work.local_id, program);
                                                             push_work_ext(
                                                                 stack,
                                                                 WORK_SWITCH_BLOCK,
@@ -2862,7 +2874,7 @@ machine drain_lower_worklist(
                                                                                 true -> {},
                                                                                 false -> {
                                                                                     let expression: |rel|::PageHandle = |flow|::target_expression(tnode);
-                                                                                    push_work(stack, WORK_RETURN_EXPR, expression, 0u32, program);
+                                                                                    push_work(stack, WORK_RETURN_EXPR, expression, work.local_id, program);
                                                                                     push_work(stack, WORK_SUSPENSION_ROOT, expression, 0u32, program);
                                                                                 }
                                                                             };
@@ -3218,7 +3230,7 @@ machine lower_instance(
                         false -> {}
                     };
 
-                    push_stmt_handles_rev(@tables.statements.handles[..], stmts, @mutable stack, program);
+                    push_stmt_handles_rev(@tables.statements.handles[..], stmts, true, @mutable stack, program);
                     let final_block: u32 = drain_lower_worklist(
                         source,
                         decoded,

@@ -226,6 +226,22 @@ public machine test_lower_add_machine_to_ssa()
     |lpir|::set_block_terminator(@mutable program, 1, |lpir|::TERM_CRASH, |lpir|::CRASH_TRAP, 0, 0, 0);
     require_ok(program.blocks[0].exit_origin.end == 0 && program.blocks[0].exit_origin.statement == 0);
 
+    // Parsed tail expressions arrive as unconditional value transitions.
+    tables.statements.targets[0] = |flow|::TransitionTargetNode::Value { expression: make_handle(last) };
+    tables.statements.target_count = 1;
+    tables.statements.statements[0] = |flow|::StatementNode::Transition {
+        value: |flow|::TableTransition {
+            target: make_handle(0),
+            guard: |flow|::TransitionGuardNode::Always,
+            exit: |flow|::TransitionExit::Ordinary,
+            ..
+        }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.blocks[0].exit_origin.statement == 1 && program.blocks[0].exit_origin.start == 10);
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(last) };
+
     // Reusing an expression slot for a synthesized parameter clears its origin.
     program.origins[0] = program.origins[4];
     // A folded value cannot materialize a proof type in an ordinary expression.
