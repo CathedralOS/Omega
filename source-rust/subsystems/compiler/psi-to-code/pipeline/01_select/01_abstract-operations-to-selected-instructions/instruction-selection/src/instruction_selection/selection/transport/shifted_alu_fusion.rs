@@ -173,11 +173,30 @@ fn fuse_shifted_alu_inner(
     let vreg_count = function.virtual_registers.len();
     let mut defs = vec![0u32; vreg_count];
     let mut uses = vec![0u32; vreg_count];
-    let mut pinned_or_tied: Vec<bool> = function
-        .virtual_registers
-        .iter()
-        .map(|reg| reg.entry_fixed_view.is_some())
-        .collect();
+    let mut pinned_or_tied = vec![false; vreg_count];
+    for reg in &function.virtual_registers {
+        let idx = reg.id.0 as usize;
+        if idx < vreg_count {
+            if reg.entry_fixed_view.is_some() {
+                pinned_or_tied[idx] = true;
+            }
+            if reg.origin.is_entry_defined() || reg.entry_fixed_view.is_some() {
+                defs[idx] = defs[idx].saturating_add(1);
+            }
+        }
+        if let selected_instructions::VirtualRegisterOrigin::SpillAddress { register, .. } =
+            reg.origin
+        {
+            if (register.0 as usize) < vreg_count {
+                uses[register.0 as usize] = uses[register.0 as usize].saturating_add(1);
+                pinned_or_tied[register.0 as usize] = true;
+            }
+            if idx < vreg_count {
+                uses[idx] = uses[idx].saturating_add(1);
+                pinned_or_tied[idx] = true;
+            }
+        }
+    }
     let is_expected_class: Vec<bool> = function
         .virtual_registers
         .iter()
@@ -398,9 +417,12 @@ fn fuse_shifted_alu_inner(
                         };
 
                         let src_idx = src_op.virtual_register.0 as usize;
-                        let src_clobbered = src_idx < vreg_count
-                            && last_write_pos[src_idx] != NO_POS
-                            && (last_write_pos[src_idx] as usize) > sh_pos;
+                        let src_clobbered = if src_idx < vreg_count {
+                            last_write_pos[src_idx] != NO_POS
+                                && (last_write_pos[src_idx] as usize) > sh_pos
+                        } else {
+                            true
+                        };
                         let barrier_blocked = sh_has_work_or_obl
                             && last_call_barrier_pos.is_some_and(|pos| pos > sh_pos);
                         if src_clobbered || barrier_blocked {
@@ -803,5 +825,44 @@ mod tests {
         );
         fuse_shifted_alu(&mut x64, &c, &cat).unwrap();
         assert_eq!(x64.blocks[0].instructions.len(), 2);
+    }
+
+    #[test]
+    fn skips_entry_defined_and_spill_address_shift_destinations() {
+        // Negative 4: entry-defined shift destination has 2 defs (entry + shift) and must NOT fuse.
+        let (mut entry_dst, c, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        entry_dst.virtual_registers[2].origin = VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(9).unwrap(),
+            parameter_index: 2,
+        };
+        fuse_shifted_alu(&mut entry_dst, &c, &cat).unwrap();
+        assert_eq!(entry_dst.blocks[0].instructions.len(), 2);
+
+        // Negative 5: shift destination referenced by SpillAddress must NOT fuse.
+        let (mut spill_dst, c, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        let template = spill_dst.virtual_registers[2].clone();
+        let next_id = VirtualRegisterId(spill_dst.virtual_registers.len() as u32);
+        spill_dst.virtual_registers.push(VirtualRegister {
+            id: next_id,
+            origin: VirtualRegisterOrigin::SpillAddress {
+                instruction: SelectedInstructionId(0),
+                register: VirtualRegisterId(2),
+            },
+            ..template
+        });
+        fuse_shifted_alu(&mut spill_dst, &c, &cat).unwrap();
+        assert_eq!(spill_dst.blocks[0].instructions.len(), 2);
     }
 }

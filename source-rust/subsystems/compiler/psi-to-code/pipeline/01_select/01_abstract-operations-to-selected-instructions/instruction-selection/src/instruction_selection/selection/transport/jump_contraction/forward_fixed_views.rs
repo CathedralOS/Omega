@@ -615,6 +615,9 @@ fn forward_fixed_views_inner(
                     let def_idx = def_reg.0 as usize;
                     if def_idx < vreg_count
                         && total_defs[def_idx] == 1
+                        && !function.virtual_registers[def_idx]
+                            .origin
+                            .is_entry_defined()
                         && function.virtual_registers[def_idx]
                             .entry_fixed_view
                             .is_none()
@@ -644,7 +647,12 @@ fn forward_fixed_views_inner(
         function.blocks[rewrite.block_idx].instructions[rewrite.inst_idx].operands[0]
             .virtual_register = rewrite.new_src;
         let old_idx = rewrite.old_src.0 as usize;
-        if total_uses[old_idx] == 0 && total_defs[old_idx] == 1 {
+        if total_uses[old_idx] == 0
+            && total_defs[old_idx] == 1
+            && !function.virtual_registers[old_idx]
+                .origin
+                .is_entry_defined()
+        {
             candidate_dead_copies.push((rewrite.block_idx, rewrite.copy_inst_idx));
         }
     }

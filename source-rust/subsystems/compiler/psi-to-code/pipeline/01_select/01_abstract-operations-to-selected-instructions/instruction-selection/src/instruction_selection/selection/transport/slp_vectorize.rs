@@ -596,12 +596,29 @@ pub(crate) fn vectorize(
     }
     let mut occurrences = vec![0usize; function.virtual_registers.len()];
     let mut implicit_reads = ImplicitUnitSet::default();
+    for vreg in &function.virtual_registers {
+        if (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some())
+            && let Some(slot) = occurrences.get_mut(vreg.id.0 as usize)
+        {
+            *slot = slot.saturating_add(1);
+        }
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+            if let Some(slot) = occurrences.get_mut(register.0 as usize) {
+                *slot = slot.saturating_add(1);
+            }
+            if let Some(slot) = occurrences.get_mut(vreg.id.0 as usize) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+    }
     for r in function.instructions_and_terminators() {
         for unit in &r.implicit_uses {
             implicit_reads.insert(*unit);
         }
         for op in &r.operands {
-            occurrences[op.virtual_register.0 as usize] += 1;
+            if let Some(slot) = occurrences.get_mut(op.virtual_register.0 as usize) {
+                *slot = slot.saturating_add(1);
+            }
         }
     }
     for b in function.blocks.iter() {
@@ -612,8 +629,12 @@ pub(crate) fn vectorize(
                     parameter,
                 } = binding.transport
                 {
-                    occurrences[argument.0 as usize] += 1;
-                    occurrences[parameter.0 as usize] += 1;
+                    if let Some(slot) = occurrences.get_mut(argument.0 as usize) {
+                        *slot = slot.saturating_add(1);
+                    }
+                    if let Some(slot) = occurrences.get_mut(parameter.0 as usize) {
+                        *slot = slot.saturating_add(1);
+                    }
                 }
             }
         }

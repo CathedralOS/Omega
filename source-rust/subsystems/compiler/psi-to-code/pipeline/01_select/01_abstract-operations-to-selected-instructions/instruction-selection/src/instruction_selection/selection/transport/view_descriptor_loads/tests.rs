@@ -3312,3 +3312,82 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
         "loop block should compact out all 4 hoisted constants plus the deduplicated copy"
     );
 }
+
+#[test]
+fn register_usage_counts_entry_defs_and_spill_address_uses() {
+    // v0: pure EntryParameter (1 entry def, 0 inst defs) -> SSA, not edge-only.
+    // v1: EntryParameter overwritten once by CopyI64 (1 entry def + 1 inst def = 2) -> NOT SSA.
+    // v2: InstructionResult defined by CopyI64, no operand uses, but referenced by v3's SpillAddress -> uses_of(v2) > 0, kept alive by cleanup.
+    let vregs = vec![
+        vreg(
+            0,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+        ),
+        vreg(
+            1,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(2).unwrap(),
+                parameter_index: 1,
+            },
+        ),
+        vreg(
+            2,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(3).unwrap(),
+            },
+        ),
+        vreg(
+            3,
+            VirtualRegisterOrigin::SpillAddress {
+                instruction: SelectedInstructionId(0),
+                register: VirtualRegisterId(2),
+            },
+        ),
+    ];
+    let instructions = vec![
+        inst(
+            0,
+            SelectedInstructionKind::CopyI64,
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Def),
+            ],
+        ),
+        inst(
+            1,
+            SelectedInstructionKind::CopyI64,
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        ),
+    ];
+    let mut func = make_view_function(instructions, vregs, Vec::new(), 0);
+    let usage = super::RegisterUsage::new(&func);
+    assert!(usage.is_ssa_value(VirtualRegisterId(0)));
+    assert!(!usage.is_edge_only_parameter(VirtualRegisterId(0)));
+    assert!(
+        !usage.is_ssa_value(VirtualRegisterId(1)),
+        "entry-defined register overwritten by an instruction has two defs and must not be SSA"
+    );
+    assert!(
+        usage.uses_of(VirtualRegisterId(2)) >= 1,
+        "SpillAddress target must be counted as used"
+    );
+
+    // Dead-copy cleanup must keep the SpillAddress-referenced CopyI64 (def of v2).
+    cleanup(&mut func);
+    assert!(
+        func.blocks[0].instructions.iter().any(|i| {
+            i.kind == SelectedInstructionKind::CopyI64
+                && i.operands
+                    .get(1)
+                    .is_some_and(|o| o.virtual_register == VirtualRegisterId(2))
+        }),
+        "cleanup must preserve CopyI64 whose destination is referenced by SpillAddress"
+    );
+}
