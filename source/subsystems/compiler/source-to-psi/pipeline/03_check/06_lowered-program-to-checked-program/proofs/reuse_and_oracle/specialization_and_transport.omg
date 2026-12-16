@@ -917,12 +917,14 @@ public machine scalar_term_node_type(
 machine compare_scalar_term_step(
     left_arena: @[ScalarTermNode],
     right_arena: @[ScalarTermNode],
-    left_stack: @mutable [u64; 32],
-    right_stack: @mutable [u64; 32],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
     stack_depth: u64,
     remaining_steps: u64
 ) -> u8
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= left_stack.length
+    requires MAX_TERM_WORK_STACK <= right_stack.length
     terminates by remaining_steps
 {
     match stack_depth == 0u64 {
@@ -1074,7 +1076,7 @@ public machine compare_scalar_terms(
     mutable right_stack: [u64; 32];
     left_stack[0u64] = left_root;
     right_stack[0u64] = right_root;
-    compare_scalar_term_step(left_arena, right_arena, @mutable left_stack, @mutable right_stack, 1u64, MAX_TRANSPORT_WORK_STEPS)
+    compare_scalar_term_step(left_arena, right_arena, @mutable left_stack[..], @mutable right_stack[..], 1u64, MAX_TRANSPORT_WORK_STEPS)
 }
 
 public machine scalar_terms_equal(
@@ -1089,12 +1091,14 @@ public machine scalar_terms_equal(
 machine compare_math_term_step(
     left_arena: @[IntegerMathTermNode],
     right_arena: @[IntegerMathTermNode],
-    left_stack: @mutable [u64; 32],
-    right_stack: @mutable [u64; 32],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
     stack_depth: u64,
     remaining_steps: u64
 ) -> u8
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= left_stack.length
+    requires MAX_TERM_WORK_STACK <= right_stack.length
     terminates by remaining_steps
 {
     match stack_depth == 0u64 {
@@ -1185,7 +1189,7 @@ public machine compare_math_terms(
     mutable right_stack: [u64; 32];
     left_stack[0u64] = left_root;
     right_stack[0u64] = right_root;
-    compare_math_term_step(left_arena, right_arena, @mutable left_stack, @mutable right_stack, 1u64, MAX_TRANSPORT_WORK_STEPS)
+    compare_math_term_step(left_arena, right_arena, @mutable left_stack[..], @mutable right_stack[..], 1u64, MAX_TRANSPORT_WORK_STEPS)
 }
 
 public machine math_terms_equal(
@@ -1244,8 +1248,8 @@ machine push_prop_children_pair_step(
     right_start: u64,
     child_count: u64,
     child_offset: u64,
-    left_stack: @mutable [u64; 32],
-    right_stack: @mutable [u64; 32],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
     stack_depth: u64
 ) -> u64
     requires left_start <= left_children.length
@@ -1254,6 +1258,8 @@ machine push_prop_children_pair_step(
     requires child_count <= right_children.length - right_start
     requires child_offset <= child_count
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= left_stack.length
+    requires MAX_TERM_WORK_STACK <= right_stack.length
     ensures result <= MAX_TERM_WORK_STACK || result == INVALID_INDEX
     terminates by child_count - child_offset
 {
@@ -1290,12 +1296,14 @@ machine propositions_equal_step(
     right_maths: @[IntegerMathTermNode],
     right_props: @[PropositionNode],
     right_children: @[u64],
-    left_stack: @mutable [u64; 32],
-    right_stack: @mutable [u64; 32],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
     stack_depth: u64,
     remaining_steps: u64
 ) -> bool
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= left_stack.length
+    requires MAX_TERM_WORK_STACK <= right_stack.length
     terminates by remaining_steps
 {
     match stack_depth == 0u64 {
@@ -1624,8 +1632,8 @@ public machine propositions_equal(
         right_maths,
         right_props,
         right_children,
-        @mutable left_stack,
-        @mutable right_stack,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
         1u64,
         MAX_TRANSPORT_WORK_STEPS
     )
@@ -1642,10 +1650,11 @@ public data LeafCollectResult [copy] {
 machine append_leaf_term(
     terms: @[ScalarTermNode],
     term_id: u64,
-    out_leaves: @mutable [u64; 32],
+    out_leaves: @mutable [u64],
     leaf_count: u64
 ) -> LeafCollectResult
     requires leaf_count <= MAX_LEAF_TERMS
+    requires MAX_LEAF_TERMS <= out_leaves.length
     ensures result.leaf_count <= MAX_LEAF_TERMS
 {
     match term_id < terms.length && leaf_count < MAX_LEAF_TERMS {
@@ -1671,13 +1680,14 @@ machine append_leaf_term_list_step(
     child_start: u64,
     child_count: u64,
     child_offset: u64,
-    out_leaves: @mutable [u64; 32],
+    out_leaves: @mutable [u64],
     leaf_count: u64
 ) -> LeafCollectResult
     requires child_start <= children.length
     requires child_count <= children.length - child_start
     requires child_offset <= child_count
     requires leaf_count <= MAX_LEAF_TERMS
+    requires MAX_LEAF_TERMS <= out_leaves.length
     ensures result.leaf_count <= MAX_LEAF_TERMS
     terminates by child_count - child_offset
 {
@@ -1697,12 +1707,13 @@ machine push_reverse_prop_children_step(
     children: @[u64],
     child_start: u64,
     remaining_children: u64,
-    work_stack: @mutable [u64; 32],
+    work_stack: @mutable [u64],
     stack_depth: u64
 ) -> u64
     requires child_start <= children.length
     requires remaining_children <= children.length - child_start
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= work_stack.length
     ensures result <= MAX_TERM_WORK_STACK || result == INVALID_INDEX
     terminates by remaining_children
 {
@@ -1730,14 +1741,16 @@ machine collect_leaf_terms_step(
     terms: @[ScalarTermNode],
     props: @[PropositionNode],
     children: @[u64],
-    work_stack: @mutable [u64; 32],
+    work_stack: @mutable [u64],
     stack_depth: u64,
-    out_leaves: @mutable [u64; 32],
+    out_leaves: @mutable [u64],
     leaf_count: u64,
     remaining_steps: u64
 ) -> LeafCollectResult
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= work_stack.length
     requires leaf_count <= MAX_LEAF_TERMS
+    requires MAX_LEAF_TERMS <= out_leaves.length
     ensures result.leaf_count <= MAX_LEAF_TERMS
     terminates by remaining_steps
 {
@@ -1896,13 +1909,14 @@ public machine collect_proposition_leaf_terms(
     props: @[PropositionNode],
     children: @[u64],
     prop_root: u64,
-    out_leaves: @mutable [u64; 32]
+    out_leaves: @mutable [u64]
 ) -> LeafCollectResult
+    requires MAX_LEAF_TERMS <= out_leaves.length
     ensures result.leaf_count <= MAX_LEAF_TERMS
 {
     mutable work_stack: [u64; 32];
     work_stack[0u64] = prop_root;
-    collect_leaf_terms_step(terms, props, children, @mutable work_stack, 1u64, out_leaves, 0u64, MAX_TRANSPORT_WORK_STEPS)
+    collect_leaf_terms_step(terms, props, children, @mutable work_stack[..], 1u64, out_leaves, 0u64, MAX_TRANSPORT_WORK_STEPS)
 }
 
 // --- 4. Instantiation Core & Proof/Term/Proposition Transport Engine ---
@@ -2402,12 +2416,12 @@ machine transport_resolve_value(
 }
 
 machine lookup_local_map_step(
-    local_map: @[ExplicitValueMapping; 32],
+    local_map: @[ExplicitValueMapping],
     entry_count: u64,
     source_id: u64,
     entry_index: u64
 ) -> u64
-    requires entry_count <= MAX_TERM_WORK_STACK
+    requires entry_count <= local_map.length
     requires entry_index <= entry_count
     terminates by entry_count - entry_index
 {
@@ -2430,15 +2444,17 @@ machine transport_scalar_term_step(
     source_terms: @[ScalarTermNode],
     dest_terms: @mutable [ScalarTermNode],
     dest_term_count: u64,
-    work_stack: @mutable [WorkFrame; 32],
+    work_stack: @mutable [WorkFrame],
     stack_depth: u64,
-    local_map: @mutable [ExplicitValueMapping; 32],
+    local_map: @mutable [ExplicitValueMapping],
     local_map_count: u64,
     remaining_steps: u64
 ) -> NodeTransportResult
     requires dest_term_count <= dest_terms.length
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= work_stack.length
     requires local_map_count <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= local_map.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     terminates by remaining_steps
 {
@@ -2469,7 +2485,7 @@ machine transport_scalar_term_step(
                 false -> {
                     let top_index: u64 = stack_depth - 1u64;
                     let frame: WorkFrame = work_stack[top_index];
-                    let already: u64 = lookup_local_map_step(local_map, local_map_count, frame.node_index, 0u64);
+                    let already: u64 = lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
                     match already != INVALID_INDEX {
                         true ->
                             transport_scalar_term_step(
@@ -2627,13 +2643,13 @@ machine transport_scalar_term_step(
                                                                                                 source_node.scalar_type
                                                                                             );
                                                                                             let moved_left: u64 = lookup_local_map_step(
-                                                                                                local_map,
+                                                                                                @local_map[..],
                                                                                                 local_map_count,
                                                                                                 source_node.left_term,
                                                                                                 0u64
                                                                                             );
                                                                                             let moved_right: u64 = lookup_local_map_step(
-                                                                                                local_map,
+                                                                                                @local_map[..],
                                                                                                 local_map_count,
                                                                                                 source_node.right_term,
                                                                                                 0u64
@@ -2731,9 +2747,9 @@ public machine transport_scalar_term(
         source_terms,
         dest_terms,
         counts.scalar_term_count,
-        @mutable work_stack,
+        @mutable work_stack[..],
         1u64,
-        @mutable local_map,
+        @mutable local_map[..],
         0u64,
         MAX_TRANSPORT_WORK_STEPS
     );
@@ -2755,7 +2771,7 @@ public machine transport_scalar_term(
                 counts: next_counts
             },
         true -> {
-            let mapped_root: u64 = lookup_local_map_step(@local_map, step_result.result_node_index, root_term_index, 0u64);
+            let mapped_root: u64 = lookup_local_map_step(@local_map[..], step_result.result_node_index, root_term_index, 0u64);
             match mapped_root < next_counts.scalar_term_count {
                 true -> NodeTransportResult {
                         status: STATUS_OK,
@@ -2781,15 +2797,17 @@ machine transport_math_term_step(
     source_maths: @[IntegerMathTermNode],
     dest_maths: @mutable [IntegerMathTermNode],
     dest_math_count: u64,
-    work_stack: @mutable [WorkFrame; 32],
+    work_stack: @mutable [WorkFrame],
     stack_depth: u64,
-    local_map: @mutable [ExplicitValueMapping; 32],
+    local_map: @mutable [ExplicitValueMapping],
     local_map_count: u64,
     remaining_steps: u64
 ) -> NodeTransportResult
     requires dest_math_count <= dest_maths.length
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= work_stack.length
     requires local_map_count <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= local_map.length
     ensures result.counts.math_term_count <= dest_maths.length
     terminates by remaining_steps
 {
@@ -2820,7 +2838,7 @@ machine transport_math_term_step(
                 false -> {
                     let top_index: u64 = stack_depth - 1u64;
                     let frame: WorkFrame = work_stack[top_index];
-                    let already: u64 = lookup_local_map_step(local_map, local_map_count, frame.node_index, 0u64);
+                    let already: u64 = lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
                     match already != INVALID_INDEX {
                         true ->
                             transport_math_term_step(
@@ -2935,13 +2953,13 @@ machine transport_math_term_step(
                                                                     match is_binary {
                                                                         true -> {
                                                                             let moved_left: u64 = lookup_local_map_step(
-                                                                                local_map,
+                                                                                @local_map[..],
                                                                                 local_map_count,
                                                                                 source_node.left_term,
                                                                                 0u64
                                                                             );
                                                                             let moved_right: u64 = lookup_local_map_step(
-                                                                                local_map,
+                                                                                @local_map[..],
                                                                                 local_map_count,
                                                                                 source_node.right_term,
                                                                                 0u64
@@ -3035,9 +3053,9 @@ public machine transport_integer_math_term(
         source_maths,
         dest_maths,
         counts.math_term_count,
-        @mutable work_stack,
+        @mutable work_stack[..],
         1u64,
-        @mutable local_map,
+        @mutable local_map[..],
         0u64,
         MAX_TRANSPORT_WORK_STEPS
     );
@@ -3059,7 +3077,7 @@ public machine transport_integer_math_term(
                 counts: next_counts
             },
         true -> {
-            let mapped_root: u64 = lookup_local_map_step(@local_map, step_result.result_node_index, root_math_index, 0u64);
+            let mapped_root: u64 = lookup_local_map_step(@local_map[..], step_result.result_node_index, root_math_index, 0u64);
             match mapped_root < next_counts.math_term_count {
                 true -> NodeTransportResult {
                         status: STATUS_OK,
@@ -3184,12 +3202,13 @@ machine push_prop_work_children_step(
     source_prop_children: @[u64],
     child_start: u64,
     remaining_children: u64,
-    work_stack: @mutable [WorkFrame; 32],
+    work_stack: @mutable [WorkFrame],
     stack_depth: u64
 ) -> u64
     requires child_start <= source_prop_children.length
     requires remaining_children <= source_prop_children.length - child_start
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= work_stack.length
     ensures result <= MAX_TERM_WORK_STACK || result == INVALID_INDEX
     terminates by remaining_children
 {
@@ -3221,7 +3240,7 @@ machine emit_mapped_prop_children_step(
     child_start: u64,
     child_count: u64,
     child_offset: u64,
-    local_map: @[ExplicitValueMapping; 32],
+    local_map: @[ExplicitValueMapping],
     local_map_count: u64,
     dest_prop_children: @mutable [u64],
     dest_child_count: u64
@@ -3229,7 +3248,7 @@ machine emit_mapped_prop_children_step(
     requires child_start <= source_prop_children.length
     requires child_count <= source_prop_children.length - child_start
     requires child_offset <= child_count
-    requires local_map_count <= MAX_TERM_WORK_STACK
+    requires local_map_count <= local_map.length
     requires dest_child_count <= dest_prop_children.length
     ensures result <= dest_prop_children.length || result == INVALID_INDEX
     terminates by child_count - child_offset
@@ -3279,7 +3298,7 @@ machine transport_build_proposition_node(
     source_maths: @[IntegerMathTermNode],
     source_prop_children: @[u64],
     source_prop: PropositionNode,
-    local_map: @[ExplicitValueMapping; 32],
+    local_map: @[ExplicitValueMapping],
     local_map_count: u64,
     dest_terms: @mutable [ScalarTermNode],
     dest_maths: @mutable [IntegerMathTermNode],
@@ -3291,7 +3310,7 @@ machine transport_build_proposition_node(
     requires dest_term_count <= dest_terms.length
     requires dest_math_count <= dest_maths.length
     requires dest_prop_child_count <= dest_prop_children.length
-    requires local_map_count <= MAX_TERM_WORK_STACK
+    requires local_map_count <= local_map.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
@@ -3985,9 +4004,9 @@ machine transport_proposition_step(
     dest_math_count: u64,
     dest_prop_count: u64,
     dest_prop_child_count: u64,
-    work_stack: @mutable [WorkFrame; 32],
+    work_stack: @mutable [WorkFrame],
     stack_depth: u64,
-    local_map: @mutable [ExplicitValueMapping; 32],
+    local_map: @mutable [ExplicitValueMapping],
     local_map_count: u64,
     remaining_steps: u64
 ) -> NodeTransportResult
@@ -3996,7 +4015,9 @@ machine transport_proposition_step(
     requires dest_prop_count <= dest_props.length
     requires dest_prop_child_count <= dest_prop_children.length
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= work_stack.length
     requires local_map_count <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= local_map.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.proposition_count <= dest_props.length
@@ -4030,7 +4051,7 @@ machine transport_proposition_step(
                 false -> {
                     let top_index: u64 = stack_depth - 1u64;
                     let frame: WorkFrame = work_stack[top_index];
-                    let already: u64 = lookup_local_map_step(local_map, local_map_count, frame.node_index, 0u64);
+                    let already: u64 = lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
                     match already != INVALID_INDEX {
                         true ->
                             transport_proposition_step(
@@ -4187,7 +4208,7 @@ machine transport_proposition_step(
                                                                 source_maths,
                                                                 source_prop_children,
                                                                 source_prop,
-                                                                local_map,
+                                                                @local_map[..],
                                                                 local_map_count,
                                                                 dest_terms,
                                                                 dest_maths,
@@ -4311,9 +4332,9 @@ public machine transport_proposition(
         counts.math_term_count,
         counts.proposition_count,
         counts.prop_child_count,
-        @mutable work_stack,
+        @mutable work_stack[..],
         1u64,
-        @mutable local_map,
+        @mutable local_map[..],
         0u64,
         MAX_TRANSPORT_WORK_STEPS
     );
@@ -4335,7 +4356,7 @@ public machine transport_proposition(
                 counts: next_counts
             },
         true -> {
-            let mapped_root: u64 = lookup_local_map_step(@local_map, step_result.result_node_index, root_prop_index, 0u64);
+            let mapped_root: u64 = lookup_local_map_step(@local_map[..], step_result.result_node_index, root_prop_index, 0u64);
             match mapped_root < next_counts.proposition_count {
                 true -> NodeTransportResult {
                         status: STATUS_OK,
@@ -4588,12 +4609,13 @@ machine push_proof_child_list_step(
     source_proof_children: @[u64],
     child_start: u64,
     remaining_children: u64,
-    work_stack: @mutable [WorkFrame; 64],
+    work_stack: @mutable [WorkFrame],
     stack_depth: u64
 ) -> u64
     requires child_start <= source_proof_children.length
     requires remaining_children <= source_proof_children.length - child_start
     requires stack_depth <= MAX_PROOF_WORK_STACK
+    requires MAX_PROOF_WORK_STACK <= work_stack.length
     ensures result <= MAX_PROOF_WORK_STACK || result == INVALID_INDEX
     terminates by remaining_children
 {
@@ -5349,7 +5371,7 @@ machine transport_proof_dag_step(
     dest_def_axiom_count: u64,
     dest_lit_axiom_count: u64,
     transport_entry_count: u64,
-    work_stack: @mutable [WorkFrame; 64],
+    work_stack: @mutable [WorkFrame],
     stack_depth: u64,
     remaining_steps: u64
 ) -> NodeTransportResult
@@ -5363,6 +5385,7 @@ machine transport_proof_dag_step(
     requires dest_lit_axiom_count <= dest_lit_axioms.length
     requires transport_entry_count <= transport_entries.length
     requires stack_depth <= MAX_PROOF_WORK_STACK
+    requires MAX_PROOF_WORK_STACK <= work_stack.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.proposition_count <= dest_props.length
@@ -5907,7 +5930,7 @@ public machine transport_proof_dag(
         counts.def_axiom_count,
         counts.lit_axiom_count,
         cleared_entries,
-        @mutable work_stack,
+        @mutable work_stack[..],
         1u64,
         MAX_TRANSPORT_WORK_STEPS
     );
@@ -6020,12 +6043,13 @@ machine match_structural_type_step(
     specialization_types: @[StructuralTypeRow],
     visited: @mutable [StructuralTypePair],
     visited_count: u64,
-    work_pairs: @mutable [StructuralTypePair; 32],
+    work_pairs: @mutable [StructuralTypePair],
     work_depth: u64,
     remaining_steps: u64
 ) -> StructuralMatchResult
     requires visited_count <= visited.length
     requires work_depth <= MAX_STRUCTURAL_VISITED
+    requires MAX_STRUCTURAL_VISITED <= work_pairs.length
     ensures result.next_visited_count <= visited.length
     terminates by remaining_steps
 {
@@ -6299,7 +6323,7 @@ public machine instantiation_match_structural_type(
         specialization_types,
         visited,
         visited_count,
-        @mutable work_pairs,
+        @mutable work_pairs[..],
         1u64,
         MAX_STRUCTURAL_WORK_STEPS
     )
@@ -6309,12 +6333,13 @@ machine unify_bind_leaves_step(
     state: @mutable InstantiationState,
     generic_terms: @[ScalarTermNode],
     spec_terms: @[ScalarTermNode],
-    generic_leaves: @[u64; 32],
-    spec_leaves: @[u64; 32],
+    generic_leaves: @[u64],
+    spec_leaves: @[u64],
     leaf_count: u64,
     leaf_index: u64
 ) -> bool
-    requires leaf_count <= MAX_LEAF_TERMS
+    requires leaf_count <= generic_leaves.length
+    requires leaf_count <= spec_leaves.length
     requires leaf_index <= leaf_count
     terminates by leaf_count - leaf_index
 {
@@ -6410,13 +6435,13 @@ public machine instantiation_unify_proposition(
         generic_props,
         generic_prop_children,
         generic_prop_root,
-        @mutable generic_leaves
+        @mutable generic_leaves[..]
     );
-    let spec_collected: LeafCollectResult = collect_proposition_leaf_terms(spec_terms, spec_props, spec_prop_children, spec_prop_root, @mutable spec_leaves);
+    let spec_collected: LeafCollectResult = collect_proposition_leaf_terms(spec_terms, spec_props, spec_prop_children, spec_prop_root, @mutable spec_leaves[..]);
     match generic_collected.succeeded && spec_collected.succeeded && generic_collected.leaf_count == spec_collected.leaf_count {
         false -> false,
         true ->
-            match unify_bind_leaves_step(state, generic_terms, spec_terms, @generic_leaves, @spec_leaves, generic_collected.leaf_count, 0u64) {
+            match unify_bind_leaves_step(state, generic_terms, spec_terms, @generic_leaves[..], @spec_leaves[..], generic_collected.leaf_count, 0u64) {
                 false -> false,
                 true -> {
                     mutable scratch_terms: [ScalarTermNode; 32];
@@ -6490,11 +6515,13 @@ public machine instantiation_unify_proposition(
 }
 
 machine copy_bound_params_step(
-    source_bound: @[BoundValueParameter; 16],
-    dest_bound: @mutable [BoundValueParameter; 16],
+    source_bound: @[BoundValueParameter],
+    dest_bound: @mutable [BoundValueParameter],
     slot_index: u64
 )
     requires slot_index <= MAX_VALUE_PARAMETERS
+    requires MAX_VALUE_PARAMETERS <= source_bound.length
+    requires MAX_VALUE_PARAMETERS <= dest_bound.length
     terminates by MAX_VALUE_PARAMETERS - slot_index
 {
     match slot_index < MAX_VALUE_PARAMETERS {
@@ -6523,17 +6550,19 @@ machine pair_requires_backtrack_step(
     spec_requires: @[u64],
     spec_requires_start: u64,
     spec_requires_count: u64,
-    taken: @mutable [bool; 32],
-    frames: @mutable [RequiresPairFrame; 8],
+    taken: @mutable [bool],
+    frames: @mutable [RequiresPairFrame],
     depth: u64,
     remaining_steps: u64
 ) -> u8
     requires generic_requires_count <= MAX_REQUIRES_PAIRING_CLAUSES
+    requires MAX_REQUIRES_PAIRING_CLAUSES <= frames.length
     requires generic_requires_start <= generic_requires.length
     requires generic_requires_count <= generic_requires.length - generic_requires_start
     requires spec_requires_start <= spec_requires.length
     requires spec_requires_count <= spec_requires.length - spec_requires_start
     requires spec_requires_count <= 32u64
+    requires 32u64 <= taken.length
     requires depth <= generic_requires_count
     terminates by remaining_steps
 {
@@ -6548,7 +6577,7 @@ machine pair_requires_backtrack_step(
                     match previous_choice < spec_requires_count {
                         true -> {
                             taken[previous_choice] = false;
-                            copy_bound_params_step(@frames[depth].saved_bound, @mutable state.bound_parameters, 0u64);
+                            copy_bound_params_step(@frames[depth].saved_bound[..], @mutable state.bound_parameters[..], 0u64);
                             frames[depth].chosen_candidate = INVALID_INDEX;
                         },
                         false -> {}
@@ -6609,7 +6638,7 @@ machine pair_requires_backtrack_step(
                                         remaining_steps - 1u64
                                     ),
                                 false -> {
-                                    copy_bound_params_step(@state.bound_parameters, @mutable frames[depth].saved_bound, 0u64);
+                                    copy_bound_params_step(@state.bound_parameters[..], @mutable frames[depth].saved_bound[..], 0u64);
                                     let unified: bool = instantiation_unify_proposition(
                                         state,
                                         specialization_values,
@@ -6626,7 +6655,7 @@ machine pair_requires_backtrack_step(
                                     );
                                     match unified {
                                         false -> {
-                                            copy_bound_params_step(@frames[depth].saved_bound, @mutable state.bound_parameters, 0u64);
+                                            copy_bound_params_step(@frames[depth].saved_bound[..], @mutable state.bound_parameters[..], 0u64);
                                             pair_requires_backtrack_step(
                                                 state,
                                                 specialization_values,
@@ -6747,8 +6776,8 @@ public machine instantiation_pair_requires_clauses(
                                         spec_requires,
                                         spec_requires_start,
                                         spec_requires_count,
-                                        @mutable taken,
-                                        @mutable frames,
+                                        @mutable taken[..],
+                                        @mutable frames[..],
                                         0u64,
                                         MAX_PAIRING_WORK_STEPS
                                     )
@@ -8199,15 +8228,17 @@ machine lift_fixed_integer_term_step(
     source_terms: @[ScalarTermNode],
     dest_maths: @mutable [IntegerMathTermNode],
     dest_math_count: u64,
-    work_stack: @mutable [WorkFrame; 32],
+    work_stack: @mutable [WorkFrame],
     stack_depth: u64,
-    local_map: @mutable [ExplicitValueMapping; 32],
+    local_map: @mutable [ExplicitValueMapping],
     local_map_count: u64,
     remaining_steps: u64
 ) -> NodeTransportResult
     requires dest_math_count <= dest_maths.length
     requires stack_depth <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= work_stack.length
     requires local_map_count <= MAX_TERM_WORK_STACK
+    requires MAX_TERM_WORK_STACK <= local_map.length
     ensures result.counts.math_term_count <= dest_maths.length
     terminates by remaining_steps
 {
@@ -8238,7 +8269,7 @@ machine lift_fixed_integer_term_step(
                 false -> {
                     let top_index: u64 = stack_depth - 1u64;
                     let frame: WorkFrame = work_stack[top_index];
-                    let already: u64 = lookup_local_map_step(local_map, local_map_count, frame.node_index, 0u64);
+                    let already: u64 = lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
                     match already != INVALID_INDEX {
                         true ->
                             lift_fixed_integer_term_step(
@@ -8335,13 +8366,13 @@ machine lift_fixed_integer_term_step(
                                                                             match is_exact_arith {
                                                                                 true -> {
                                                                                     let lifted_left: u64 = lookup_local_map_step(
-                                                                                        local_map,
+                                                                                        @local_map[..],
                                                                                         local_map_count,
                                                                                         node.left_term,
                                                                                         0u64
                                                                                     );
                                                                                     let lifted_right: u64 = lookup_local_map_step(
-                                                                                        local_map,
+                                                                                        @local_map[..],
                                                                                         local_map_count,
                                                                                         node.right_term,
                                                                                         0u64
@@ -8446,9 +8477,9 @@ public machine lift_fixed_integer_relation(
                         source_terms,
                         dest_maths,
                         counts.math_term_count,
-                        @mutable left_stack,
+                        @mutable left_stack[..],
                         1u64,
-                        @mutable left_map,
+                        @mutable left_map[..],
                         0u64,
                         MAX_TRANSPORT_WORK_STEPS
                     );
@@ -8459,7 +8490,7 @@ public machine lift_fixed_integer_relation(
                                 counts: counts
                             },
                         true -> {
-                            let lifted_left: u64 = lookup_local_map_step(@left_map, left_res.result_node_index, prop.left_index, 0u64);
+                            let lifted_left: u64 = lookup_local_map_step(@left_map[..], left_res.result_node_index, prop.left_index, 0u64);
                             mutable right_stack: [WorkFrame; 32];
                             mutable right_map: [ExplicitValueMapping; 32];
                             right_stack[0u64] = WorkFrame { node_index: prop.right_index, phase: WORK_PHASE_ENTER };
@@ -8467,9 +8498,9 @@ public machine lift_fixed_integer_relation(
                                 source_terms,
                                 dest_maths,
                                 left_res.counts.math_term_count,
-                                @mutable right_stack,
+                                @mutable right_stack[..],
                                 1u64,
-                                @mutable right_map,
+                                @mutable right_map[..],
                                 0u64,
                                 MAX_TRANSPORT_WORK_STEPS
                             );
@@ -8480,7 +8511,7 @@ public machine lift_fixed_integer_relation(
                                         counts: counts
                                     },
                                 true -> {
-                                    let lifted_right: u64 = lookup_local_map_step(@right_map, right_res.result_node_index, prop.right_index, 0u64);
+                                    let lifted_right: u64 = lookup_local_map_step(@right_map[..], right_res.result_node_index, prop.right_index, 0u64);
                                     match lifted_right < right_res.counts.math_term_count {
                                         false -> NodeTransportResult {
                                                 status: STATUS_UNMAPPED_NODE,
