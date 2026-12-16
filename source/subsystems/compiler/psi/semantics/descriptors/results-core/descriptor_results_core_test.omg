@@ -28,6 +28,7 @@ public machine test_access_and_flat_map()
     assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_NONE, |drc|::MULT_AFFINE) == |drc|::ACCESS_MUTABLE);
     assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_MUTABLE, |drc|::MULT_COPYABLE) == |drc|::ACCESS_NONE);
     assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_SHARED, |drc|::MULT_LINEAR) == |drc|::ACCESS_NONE);
+    assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_NONE, 99u8) == |drc|::ACCESS_NONE);
     assert_true(|drc|::is_shared_descriptor_shape(|drc|::SHAPE_BORROWED_BYTE_VIEW, |drc|::ACCESS_NONE));
     assert_true(!|drc|::is_shared_descriptor_shape(|drc|::SHAPE_BORROWED_BYTE_VIEW, |drc|::ACCESS_MUTABLE));
 
@@ -152,6 +153,7 @@ public machine test_result_slot_longest_prefix_and_independent_storage()
     assert_true(|drc|::definition_has_independent_storage(|drc|::DEF_LOCAL, |drc|::ACCESS_SHARED));
     assert_true(|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_OWNED));
     assert_true(!|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_MUTABLE));
+    assert_true(!|drc|::definition_has_independent_storage(99u8, |drc|::ACCESS_OWNED));
 }
 
 public machine test_sparse_result_slot_prefixes()

@@ -213,4 +213,36 @@ public machine test_resident_custody_and_operation_gates()
         nominal_ancestors_ok: true
     };
     assert_true(|rc|::check_resident_operation(nondisc) == |rc|::RES_ERR_NONDISCARDABLE);
+
+    let swap_ok: |rc|::ResidentOpSpec = |rc|::ResidentOpSpec {
+        slot_carrier: 10u64,
+        accessor_carrier: 10u64,
+        first_field_matches: true,
+        tail_indices_only: true,
+        access_kind: |rc|::ACCESS_SWAP,
+        target_exclusive: true,
+        slot_vacant: false,
+        value_copyable: false,
+        settled: true,
+        value_is_linear: false,
+        value_discardable: false,
+        nominal_ancestors_ok: true
+    };
+    assert_true(|rc|::check_resident_operation(swap_ok) == |rc|::RES_OK);
+
+    let bad_access_kind: |rc|::ResidentOpSpec = |rc|::ResidentOpSpec {
+        slot_carrier: 10u64,
+        accessor_carrier: 10u64,
+        first_field_matches: true,
+        tail_indices_only: true,
+        access_kind: 99u64,
+        target_exclusive: true,
+        slot_vacant: false,
+        value_copyable: false,
+        settled: true,
+        value_is_linear: false,
+        value_discardable: false,
+        nominal_ancestors_ok: true
+    };
+    assert_true(|rc|::check_resident_operation(bad_access_kind) == |rc|::RES_ERR_MALFORMED_SCHEMA);
 }

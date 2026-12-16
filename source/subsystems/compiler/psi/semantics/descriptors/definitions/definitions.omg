@@ -271,82 +271,96 @@ public machine resolve_place_definition(
     let has_ty: bool = has_owner_type || has_produced_type;
     let ty: u32 = choose_type(has_owner_type, owner_type, produced_type);
     let non_unrestricted: bool = multiplicity != MULT_UNRESTRICTED;
-    transition place_kind {
-        0u8 -> {
-            transition owner_matches_unique {
-                false -> fail,
-                true -> {
-                    let has_ret: bool = owner_count == 1u64 && owner_ordinal_eq_pos;
-                    ResolvedPlaceDef {
-                        ok: true,
-                        def_kind: DEF_PARAMETER,
-                        has_retained: has_ret,
-                        retained: has_ret && non_unrestricted,
-                        has_type: has_ty,
-                        structural_type: ty
+    transition multiplicity > MULT_LINEAR {
+        true -> fail,
+        false -> {
+            transition place_kind {
+                0u8 -> {
+                    transition owner_matches_unique {
+                        false -> fail,
+                        true -> {
+                            let has_ret: bool = owner_count == 1u64 && owner_ordinal_eq_pos;
+                            ResolvedPlaceDef {
+                                ok: true,
+                                def_kind: DEF_PARAMETER,
+                                has_retained: has_ret,
+                                retained: has_ret && non_unrestricted,
+                                has_type: has_ty,
+                                structural_type: ty
+                            }
+                        }
                     }
-                }
-            }
-        },
-        1u8 -> {
-            transition block_param_matches {
-                false -> fail,
-                true -> {
-                    let has_ret: bool = !block_is_entry && owner_ordinal_eq_pos && owner_is_block_param_only;
-                    ResolvedPlaceDef {
-                        ok: true,
-                        def_kind: DEF_ARRIVAL,
-                        has_retained: has_ret,
-                        retained: has_ret && non_unrestricted,
-                        has_type: has_ty,
-                        structural_type: ty
+                },
+                1u8 -> {
+                    transition block_param_matches {
+                        false -> fail,
+                        true -> {
+                            let has_ret: bool = !block_is_entry && owner_ordinal_eq_pos && owner_is_block_param_only;
+                            ResolvedPlaceDef {
+                                ok: true,
+                                def_kind: DEF_ARRIVAL,
+                                has_retained: has_ret,
+                                retained: has_ret && non_unrestricted,
+                                has_type: has_ty,
+                                structural_type: ty
+                            }
+                        }
                     }
-                }
-            }
-        },
-        2u8 -> {
-            transition literal_match_count == 1u64 {
-                false -> fail,
-                true -> ResolvedPlaceDef {
-                        ok: true,
-                        def_kind: DEF_LITERAL,
-                        has_retained: true,
-                        retained: false,
-                        has_type: has_ty,
-                        structural_type: ty
+                },
+                2u8 -> {
+                    transition literal_match_count == 1u64 {
+                        false -> fail,
+                        true -> ResolvedPlaceDef {
+                                ok: true,
+                                def_kind: DEF_LITERAL,
+                                has_retained: true,
+                                retained: false,
+                                has_type: has_ty,
+                                structural_type: ty
+                            }
                     }
-            }
-        },
-        3u8 -> {
-            transition producer_match_count == 1u64 && producer_matches_place_and_type {
-                false -> fail,
-                true ->
-                    ResolvedPlaceDef {
+                },
+                3u8 -> {
+                    transition producer_match_count == 1u64 && producer_matches_place_and_type {
+                        false -> fail,
+                        true ->
+                            ResolvedPlaceDef {
+                                ok: true,
+                                def_kind: DEF_LOCAL,
+                                has_retained: true,
+                                retained: non_unrestricted,
+                                has_type: has_ty,
+                                structural_type: ty
+                            }
+                    }
+                },
+                4u8 -> ResolvedPlaceDef {
                         ok: true,
                         def_kind: DEF_LOCAL,
                         has_retained: true,
-                        retained: non_unrestricted,
+                        retained: true,
                         has_type: has_ty,
                         structural_type: ty
-                    }
+                    },
+                5u8 -> ResolvedPlaceDef {
+                        ok: true,
+                        def_kind: DEF_LOCAL,
+                        has_retained: false,
+                        retained: false,
+                        has_type: has_ty,
+                        structural_type: ty
+                    },
+                6u8 -> ResolvedPlaceDef {
+                        ok: true,
+                        def_kind: DEF_LOCAL,
+                        has_retained: false,
+                        retained: false,
+                        has_type: has_ty,
+                        structural_type: ty
+                    },
+                _ -> fail
             }
-        },
-        4u8 -> ResolvedPlaceDef {
-                ok: true,
-                def_kind: DEF_LOCAL,
-                has_retained: true,
-                retained: true,
-                has_type: has_ty,
-                structural_type: ty
-            },
-        _ -> ResolvedPlaceDef {
-                ok: true,
-                def_kind: DEF_LOCAL,
-                has_retained: false,
-                retained: false,
-                has_type: has_ty,
-                structural_type: ty
-            }
+        }
     }
 }
 

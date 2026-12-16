@@ -38,7 +38,7 @@ public machine descriptor_value_access_decl(
     declared_access: u8,
     multiplicity: u8
 ) -> u8 {
-    match multiplicity == MULT_LINEAR {
+    match multiplicity != MULT_COPYABLE && multiplicity != MULT_AFFINE {
         true -> ACCESS_NONE,
         false ->
             match shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_BORROWED_BYTE_VIEW || shape == SHAPE_BOUNDED_BYTE_VIEW {
@@ -465,7 +465,7 @@ public machine definition_has_independent_storage(
 ) -> bool {
     match def_kind == DEF_LOCAL || def_kind == DEF_LITERAL {
         true -> true,
-        false -> access == ACCESS_OWNED
+        false -> (def_kind == DEF_PARAMETER || def_kind == DEF_ARRIVAL) && access == ACCESS_OWNED
     }
 }
 

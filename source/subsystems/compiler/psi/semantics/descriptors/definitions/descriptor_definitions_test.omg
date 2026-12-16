@@ -133,6 +133,26 @@ machine place_needs_and_resolution_test()
         15u32
     );
     assert_true(lit.ok && lit.def_kind == |defs|::DEF_LITERAL && lit.has_retained && !lit.retained && lit.structural_type == 15u32);
+
+    // Negative twins: unknown multiplicity or unknown place_kind fails closed.
+    assert_true(!|defs|::resolve_place_definition(|defs|::PLACE_PARAM, 1u64, true, true, false, false, false, 0u64, 0u64, false, 99u8, true, 7u32, false, 0u32).ok);
+    assert_true(!|defs|::resolve_place_definition(
+        99u8,
+        0u64,
+        false,
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        0u64,
+        false,
+        |defs|::MULT_UNRESTRICTED,
+        false,
+        0u32,
+        true,
+        15u32
+    ).ok);
 }
 
 machine order_discreteness_and_translation_test()
