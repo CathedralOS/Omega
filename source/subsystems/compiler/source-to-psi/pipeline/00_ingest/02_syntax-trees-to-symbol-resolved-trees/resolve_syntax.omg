@@ -4189,6 +4189,9 @@ machine drain_worklist(
                         symbol != SYMBOL_NONE && value.arguments.count == 1 && value.receiver.arena_index == 0 && value.machine_arguments.count == 0
                             && direct_call_group(source, tables, value, scope, resolved).symbol == symbol
                     },
+                    |exprs|::ExpressionNode::Cast { expression } ->
+                        |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE,
+                    |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
                     |exprs|::ExpressionNode::Binary { .. } -> true,
                     |exprs|::ExpressionNode::Integer { .. } -> true,
                     |exprs|::ExpressionNode::Boolean { .. } -> true,
