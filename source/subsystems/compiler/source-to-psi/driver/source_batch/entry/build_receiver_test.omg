@@ -1,7 +1,6 @@
 use driver/source_batch/type_source_batch.omg as typing;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as canonical;
-use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+use {checked_program_to_psi}/returned_reference_test.omg as reference;
 use source_to_psi_envelope.omg as frontend;
 use driver/source_batch/prepare_source_batch.omg as prepare;
 use driver/source_batch/lower_source_batch.omg as lower;
@@ -303,19 +302,5 @@ public machine test_returned_mutable_receiver_is_borrowed_then_released()
     );
     check(result.ok && result.written > 0 && result.written <= bytes.length);
     check(result.machine_count == 3 && result.entry_machine_id == 3);
-    check(publication.input.machines[0].result_structural_type != 0);
-    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
-    check(publication.input.struct_args[0].access == publication.input.structural_params[0].access);
-    check(publication.input.struct_op_result_count == 2 && publication.input.struct_arg_count == 3);
-    check(publication.input.struct_op_results[0].structural_type == publication.input.machines[0].result_structural_type);
-    check(publication.input.struct_args[1].place_id == publication.input.structural_params[2].place_id);
-    check(publication.input.struct_args[2].place_id == publication.input.struct_op_results[1].place_id);
-    check(publication.input.struct_args[2].access == publication.input.structural_params[1].access);
-    check(publication.input.path_seg_count == 1 && publication.input.struct_args[2].seg_count == 1);
-    check(publication.input.struct_op_count == 5 && publication.input.struct_ops[4].id_a == publication.input.struct_args[2].place_id);
-    check(publication.input.struct_ops[4].op_tag == |operations|::OP_RELEASE_REFERENCE);
-    // An owned result place cannot be substituted for the originating parameter.
-    publication.input.struct_args[0].place_id = publication.input.machines[0].result_place_id;
-    let forged: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@publication.input, @mutable publication.scratch, @mutable bytes[..]);
-    check(!forged.ok && forged.written == 0);
+    |reference|::check_returned_receiver(@mutable publication, @mutable bytes[..]);
 }

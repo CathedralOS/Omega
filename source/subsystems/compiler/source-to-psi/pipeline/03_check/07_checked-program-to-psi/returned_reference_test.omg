@@ -1,0 +1,42 @@
+// The Build receiver test supplies the compiled forward/read program.
+// Inspect the published operands here, alongside the writer that owns them.
+use publish_canonical_psiart.omg as canonical;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine check_returned_receiver(
+    publication: @mutable |canonical|::CanonicalPsiPublishWorkspace,
+    bytes: @mutable [u8]
+)
+    crashes? Trap
+{
+    check(publication.input.machines[0].result_structural_type != 0);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+    check(publication.input.struct_args[0].access == publication.input.structural_params[0].access);
+    check(publication.input.struct_op_result_count == 2 && publication.input.struct_arg_count == 3);
+    check(publication.input.struct_op_results[0].structural_type == publication.input.machines[0].result_structural_type);
+    check(publication.input.struct_args[1].place_id == publication.input.structural_params[2].place_id);
+    check(publication.input.struct_args[2].place_id == publication.input.struct_op_results[1].place_id);
+    check(publication.input.struct_args[2].access == publication.input.structural_params[1].access);
+    check(publication.input.path_seg_count == 1 && publication.input.struct_args[2].seg_count == 1);
+    check(publication.input.struct_op_count == 5 && publication.input.struct_ops[4].id_a == publication.input.struct_args[2].place_id);
+    check(publication.input.struct_ops[4].op_tag == |operations|::OP_RELEASE_REFERENCE);
+    // An owned result place cannot be substituted for the originating parameter.
+    publication.input.struct_args[0].place_id = publication.input.machines[0].result_place_id;
+    let forged: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@publication.input, @mutable publication.scratch, bytes);
+    check(!forged.ok && forged.written == 0);
+}
