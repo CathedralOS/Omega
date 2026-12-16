@@ -220,8 +220,12 @@ impl ProductStage<'_> {
                     None,
                     observed_usage.as_mut(),
                     &mut side_table_timings,
-                ) && Self::side_table_product_ready(&compiled, &realization_targets, false)
-                {
+                ) && Self::side_table_product_ready(
+                    &compiled,
+                    &source,
+                    &realization_targets,
+                    false,
+                ) {
                     if let (Some(target_usage), Some(observed)) =
                         (declaration_usage, observed_usage)
                     {
@@ -314,8 +318,12 @@ impl ProductStage<'_> {
                     None,
                     observed_usage.as_mut(),
                     &mut side_table_timings,
-                ) && Self::side_table_product_ready(&compiled, &calling_targets, true)
-                {
+                ) && Self::side_table_product_ready(
+                    &compiled,
+                    &part_source,
+                    &calling_targets,
+                    true,
+                ) {
                     let prepared = side_table_timings.record_result(
                         artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
                         || {

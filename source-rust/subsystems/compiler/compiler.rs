@@ -132,9 +132,6 @@ pub fn verify_runtime_consent(
 
 fn side_table_source_supports_local_providers(source: &StageSource<'_>) -> bool {
     SideTablePipelineRequest::is_product_stage_source_eligible(source)
-        && source.product.subject.is_none()
-        && source.product.reach_policy.edges.is_empty()
-        && source.product.default_provider_selections.is_empty()
 }
 
 fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
@@ -153,6 +150,21 @@ fn side_table_provider_work_ready(compiled: &SideTableCompiledProduct, target_na
                 source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
             )
     })
+}
+
+fn side_table_product_ready_for_source(
+    compiled: &SideTableCompiledProduct,
+    source: &StageSource<'_>,
+    target_name: Option<&str>,
+) -> bool {
+    let cross_package_unsafe_clear = source.product.reach_policy.edges.is_empty()
+        || compiled
+            .unsafe_services
+            .iter()
+            .all(|(_, atom)| atom.is_none());
+    side_table_psi_has_no_external_providers(&compiled.psi)
+        && target_name.is_none_or(|name| side_table_provider_work_ready(compiled, name))
+        && cross_package_unsafe_clear
 }
 
 fn scratch_timings(timings: &source_compiler::CompileTimings) -> source_compiler::CompileTimings {
@@ -182,7 +194,7 @@ pub fn check_with_retained_typing_and_declaration_usage(
             None,
             observed_usage.as_mut(),
             &mut side_table_timings,
-        ) && side_table_psi_has_no_external_providers(&compiled.psi)
+        ) && side_table_product_ready_for_source(&compiled, &source, None)
         {
             timings.extend(&side_table_timings);
             if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
@@ -275,6 +287,18 @@ impl SideTableCheckedPackageSource {
 
     pub fn psi(&self) -> &PublishedPsi {
         &self.compiled.psi
+    }
+
+    pub fn runtime_declarations(&self) -> &source_compiler::RuntimePermissionDeclarations {
+        &self.compiled.runtime_declarations
+    }
+
+    pub fn unsafe_services(&self) -> &semantic_vocabulary::dependency_reach::UnsafeServices {
+        &self.compiled.unsafe_services
+    }
+
+    pub fn has_external_providers(&self) -> bool {
+        !side_table_psi_has_no_external_providers(&self.compiled.psi)
     }
 }
 
@@ -616,7 +640,7 @@ pub fn compile_with_timings(
                     None,
                     observed_usage.as_mut(),
                     &mut side_table_timings,
-                ) && side_table_psi_has_no_external_providers(&compiled.psi)
+                ) && side_table_product_ready_for_source(&compiled, &source, None)
                 {
                     timings.extend(&side_table_timings);
                     if let Some(out_advisories) = options.advisories {
@@ -875,9 +899,11 @@ impl Program<'_> {
                         None,
                         observed_usage.as_mut(),
                         &mut side_table_timings,
-                    ) && side_table_psi_has_no_external_providers(&compiled.psi)
-                        && side_table_provider_work_ready(&compiled, target_name)
-                        && !compiled.has_native_borrow_unsafe_operations()
+                    ) && side_table_product_ready_for_source(
+                        &compiled,
+                        &source,
+                        Some(target_name),
+                    ) && !compiled.has_native_borrow_unsafe_operations()
                     {
                         let SideTableCompiledProduct {
                             psi,
@@ -1730,10 +1756,85 @@ machine main() -> u64 { exported_add(41u64) }
         );
         assert!(side_table_psi_has_no_external_providers(&compiled.psi));
 
-        // Negative twin: external subject still fails closed for local-provider fast path.
-        let mut external_stage = standalone_stage(source_text);
-        external_stage.product.subject =
-            Some(PackageKeyIdentity::from_digest([0x76; 32]).expect("external package key"));
-        assert!(!side_table_source_supports_local_providers(&external_stage));
+        // Multi-package subject with dependency reach edges and no external providers
+        // routes cleanly through side tables and review_package_source_via_side_tables.
+        let root_pkg = PackageKeyIdentity::from_digest([0x76; 32]).expect("root package key");
+        let dep_pkg = PackageKeyIdentity::from_digest([0x77; 32]).expect("dep package key");
+        let mut multi_pkg_stage = standalone_stage(source_text);
+        multi_pkg_stage.product.subject = Some(root_pkg);
+        let mut multi_policy =
+            semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default();
+        multi_policy.root = Some(root_pkg);
+        multi_policy.edges.push(
+            semantic_vocabulary::dependency_reach::DependencyServiceEdge {
+                requester: Some(root_pkg),
+                package: dep_pkg,
+                alias: "dep".to_owned(),
+                max_reach: Default::default(),
+            },
+        );
+        multi_pkg_stage.product.reach_policy = Arc::new(multi_policy);
+        assert!(side_table_source_supports_local_providers(&multi_pkg_stage));
+
+        let pkg_inputs = package_compilation::PackageCompilationInputs::new(
+            root_pkg,
+            package_compilation::BuildDeclarationKind::Package,
+            vec![package_compilation::PackageSourceBinding::new(
+                root_pkg,
+                "multi_pkg_root",
+                std::env::temp_dir(),
+            )],
+            Vec::new(),
+        )
+        .expect("build multi-package inputs");
+        let mut review_timings = CompileTimings::default();
+        let reviewed = review_package_source_via_side_tables(
+            &multi_pkg_stage,
+            &pkg_inputs,
+            &mut review_timings,
+        )
+        .expect("multi-package review_package_source_via_side_tables succeeds");
+        assert_eq!(reviewed.subject(), root_pkg);
+        assert!(!reviewed.has_external_providers());
+        assert!(
+            reviewed
+                .unsafe_services()
+                .iter()
+                .all(|(_, atom)| atom.is_none())
+        );
+        assert!(side_table_product_ready_for_source(
+            reviewed.compiled(),
+            &multi_pkg_stage,
+            None,
+        ));
+
+        let psi_output = compile(
+            CompileRequest::Psi(multi_pkg_stage),
+            CompileOptions::default(),
+        )
+        .expect("multi-package CompileRequest::Psi compiles via side tables");
+        let Artifact::Psi(psi_artifact) = psi_output.artifact else {
+            panic!("expected Artifact::Psi");
+        };
+        assert_eq!(psi_artifact.to_bytes(), reviewed.psi().to_bytes());
+
+        // Negative twin: mismatched subject fails closed.
+        let wrong_inputs = package_compilation::PackageCompilationInputs::new(
+            dep_pkg,
+            package_compilation::BuildDeclarationKind::Package,
+            vec![package_compilation::PackageSourceBinding::new(
+                dep_pkg,
+                "wrong_pkg",
+                std::env::temp_dir(),
+            )],
+            Vec::new(),
+        )
+        .expect("build mismatched inputs");
+        let mut wrong_stage = standalone_stage(source_text);
+        wrong_stage.product.subject = Some(root_pkg);
+        assert!(
+            review_package_source_via_side_tables(&wrong_stage, &wrong_inputs, &mut review_timings)
+                .is_err()
+        );
     }
 }
