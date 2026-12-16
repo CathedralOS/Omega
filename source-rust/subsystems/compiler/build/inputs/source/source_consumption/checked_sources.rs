@@ -30,8 +30,14 @@ pub struct BuildSourceCustody {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum CheckedSourceOwner {
+    Legacy(ProductSourceIdentity),
+    SourceFree([u8; 32]),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceCustody {
-    owner: ProductSourceIdentity,
+    owner: CheckedSourceOwner,
     build: BuildSourceCustody,
     package_purpose: Option<crate::build_declarations::DependencyPurpose>,
     package_subject: Option<PackageCompilationSubject>,
@@ -43,15 +49,17 @@ pub struct CheckedSourceCustody {
 }
 
 impl BuildSourceCustody {
-    pub fn package_build_handoff(
+    /// Export the activation's own generated sources bound to the compilation's
+    /// source consumption commitment without touching legacy `TypedTrees`.
+    pub fn package_build_handoff_from_source_files<'a>(
         &self,
-        program: &source_compiler::representations::source_state::TypedTrees,
+        source_files: impl IntoIterator<Item = &'a source_admission::SourceFile>,
         inputs: &PackageCompilationInputs,
         target: target::TargetProfile,
         own_generated_sources: Vec<build_consent::build_output::PackageGeneratedSource>,
     ) -> Result<PackageBuildHandoff, Vec<Diagnostic>> {
         let subject = derive_package_compilation_subject(
-            program.symbols.source_files(),
+            source_files,
             inputs,
             &self.generated_source_custody,
         )?;
@@ -64,6 +72,54 @@ impl BuildSourceCustody {
             subject.source_consumption_commitment(),
             own_generated_sources,
         ))
+    }
+
+    pub fn package_build_handoff(
+        &self,
+        program: &source_compiler::representations::source_state::TypedTrees,
+        inputs: &PackageCompilationInputs,
+        target: target::TargetProfile,
+        own_generated_sources: Vec<build_consent::build_output::PackageGeneratedSource>,
+    ) -> Result<PackageBuildHandoff, Vec<Diagnostic>> {
+        self.package_build_handoff_from_source_files(
+            program.symbols.source_files(),
+            inputs,
+            target,
+            own_generated_sources,
+        )
+    }
+
+    /// Seal source-consumption custody directly from admitted source files,
+    /// exact toolchain source identities, and an owner digest without retaining
+    /// legacy `FrozenTypedTrees`.
+    pub fn seal_source_free<'a>(
+        self,
+        source_files: impl IntoIterator<Item = &'a source_admission::SourceFile>,
+        exact_toolchain_sources: Vec<(source_text::SourceId, [u8; 32])>,
+        owner_token: [u8; 32],
+        package_inputs: Option<&PackageCompilationInputs>,
+    ) -> Result<CheckedSourceCustody, Vec<Diagnostic>> {
+        let package_subject = package_inputs
+            .map(|inputs| {
+                derive_package_compilation_subject(
+                    source_files,
+                    inputs,
+                    &self.generated_source_custody,
+                )
+            })
+            .transpose()?;
+        Ok(CheckedSourceCustody {
+            owner: CheckedSourceOwner::SourceFree(owner_token),
+            build: self,
+            package_purpose: package_inputs.map(PackageCompilationInputs::compilation_purpose),
+            package_subject,
+            exact_toolchain_sources,
+            accepted_semantic_bindings: package_inputs
+                .into_iter()
+                .flat_map(PackageCompilationInputs::accepted_semantic_bindings)
+                .cloned()
+                .collect(),
+        })
     }
 
     pub fn seal(
@@ -86,7 +142,7 @@ impl BuildSourceCustody {
             .map(<[(source_text::SourceId, [u8; 32])]>::to_vec)
             .map_err(|reason| vec![Diagnostic::error(reason)])?;
         Ok(CheckedSourceCustody {
-            owner: ProductSourceIdentity::new(program),
+            owner: CheckedSourceOwner::Legacy(ProductSourceIdentity::new(program)),
             build: self,
             package_purpose: package_inputs.map(PackageCompilationInputs::compilation_purpose),
             package_subject,
@@ -110,10 +166,18 @@ impl CheckedSourceCustody {
             .find(|binding| binding.role() == role)
     }
 
+    pub fn is_source_free(&self) -> bool {
+        matches!(self.owner, CheckedSourceOwner::SourceFree(_))
+    }
+
     /// Source consumption records do not certify semantic acceptance. Their
     /// exact owner must still match the source the route independently judged.
     pub fn require_owner(&self, program: &Arc<FrozenTypedTrees>) -> Result<(), Diagnostic> {
-        if !self.owner.is_for(program) {
+        let matches = match &self.owner {
+            CheckedSourceOwner::Legacy(identity) => identity.is_for(program),
+            CheckedSourceOwner::SourceFree(_) => false,
+        };
+        if !matches {
             return Err(Diagnostic::error(
                 "source consumption custody belongs to another typed source owner",
             )
@@ -122,8 +186,25 @@ impl CheckedSourceCustody {
         Ok(())
     }
 
-    pub fn source_identity(&self) -> &ProductSourceIdentity {
-        &self.owner
+    /// Verify that a source-free custody record matches `owner_token`, failing
+    /// closed on legacy-sealed custody or mismatched tokens.
+    pub fn require_source_free_owner(&self, owner_token: [u8; 32]) -> Result<(), Diagnostic> {
+        let matches =
+            matches!(self.owner, CheckedSourceOwner::SourceFree(token) if token == owner_token);
+        if !matches {
+            return Err(Diagnostic::error(
+                "source consumption custody belongs to another source-free owner",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid));
+        }
+        Ok(())
+    }
+
+    pub fn source_identity(&self) -> Option<&ProductSourceIdentity> {
+        match &self.owner {
+            CheckedSourceOwner::Legacy(identity) => Some(identity),
+            CheckedSourceOwner::SourceFree(_) => None,
+        }
     }
 
     pub const fn source_file_count(&self) -> usize {
@@ -221,5 +302,29 @@ mod tests {
         assert_ne!(seal, build().seal(&other, None).unwrap());
         assert!(seal.package_subject().is_none());
         assert!(seal.exact_toolchain_sources().is_empty());
+    }
+
+    #[test]
+    fn source_free_seal_binds_owner_and_fails_closed_across_modes() {
+        let token = [42u8; 32];
+        let other_token = [99u8; 32];
+        let seal = build()
+            .seal_source_free(std::iter::empty(), Vec::new(), token, None)
+            .unwrap();
+        assert!(seal.is_source_free());
+        assert!(seal.source_identity().is_none());
+        assert!(seal.require_source_free_owner(token).is_ok());
+        assert!(seal.require_source_free_owner(other_token).is_err());
+
+        // Cross-mode check against a legacy FrozenTypedTrees fails closed.
+        let program = Arc::new(FrozenTypedTrees::from(
+            source_compiler::representations::source_state::TypedTrees::default(),
+        ));
+        assert!(seal.require_owner(&program).is_err());
+
+        // Legacy seal fails closed against source-free owner checks.
+        let legacy_seal = build().seal(&program, None).unwrap();
+        assert!(!legacy_seal.is_source_free());
+        assert!(legacy_seal.require_source_free_owner(token).is_err());
     }
 }
