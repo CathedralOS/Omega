@@ -242,6 +242,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     scope: &'a mut SlotScope,
     has_result: bool,
     result_type: Option<ValueType>,
+    return_reference_access: Option<language_core::ReferenceAccess>,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
     self_substitution: Option<Expression>,
@@ -320,6 +321,17 @@ fn lower_single_machine(
     let borrowed_local_names =
         collect_borrowed_local_names(context.syntax, &scratch.statement_handles);
 
+    let return_reference_access = if state.return_type.is_valid()
+        && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } = context
+            .syntax
+            .type_references
+            .type_reference(state.return_type)
+    {
+        Some(*access)
+    } else {
+        None
+    };
+
     let mut lowerer = BodyLowerer {
         context,
         signatures,
@@ -330,6 +342,7 @@ fn lower_single_machine(
         scope: &mut scratch.scope,
         has_result: signature.result.is_some(),
         result_type: signature.result,
+        return_reference_access,
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls,
         self_substitution: None,
@@ -689,6 +702,38 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         arg_expr
     }
 
+    fn wrap_returned_reference(&self, expr: Expression) -> Expression {
+        let Some(access) = self.return_reference_access else {
+            return expr;
+        };
+        if matches!(
+            expr.kind,
+            ExpressionKind::Borrow { .. }
+                | ExpressionKind::CollectionView { .. }
+                | ExpressionKind::CollectionSubslice { .. }
+                | ExpressionKind::Call { .. }
+        ) {
+            return expr;
+        }
+        let expr_result = expr.result;
+        let expr_source = expr.source;
+        let home = match expr_result {
+            Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
+            _ => None,
+        };
+        Expression {
+            call_context: None,
+            kind: ExpressionKind::Borrow {
+                access,
+                place: Box::new(expr),
+                home,
+                window: None,
+            },
+            result: expr_result,
+            source: expr_source,
+        }
+    }
+
     fn lower_statement(
         &mut self,
         statement_handle: StatementHandle,
@@ -944,7 +989,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if is_tail {
                     let source = expression.source;
                     let target = if expression.result.is_some() {
-                        Target::Value(expression)
+                        Target::Value(self.wrap_returned_reference(expression))
                     } else {
                         out.push(Statement::Evaluate {
                             expression,
@@ -1450,7 +1495,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 let expr = self.lower_expression(expr_handle)?;
                 if expr.result.is_some() {
-                    Ok(Target::Value(expr))
+                    Ok(Target::Value(self.wrap_returned_reference(expr)))
                 } else {
                     Ok(Target::Unit)
                 }
@@ -2780,6 +2825,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         target_name.clone()
                     }
+                } else if !call.receiver.is_valid()
+                    && call.callee.is_valid()
+                    && let ExpressionNode::Name { members, .. } =
+                        self.context.syntax.expressions.expression(call.callee)
+                {
+                    let idents = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(*members);
+                    if idents.len() >= 2 {
+                        let prev_str = idents[idents.len() - 2].as_str(self.context.syntax);
+                        let prev_leaf = prev_str
+                            .rsplit_once("|::")
+                            .map(|(_, rest)| rest)
+                            .unwrap_or(prev_str);
+                        if !prev_leaf.is_empty() && !prev_leaf.starts_with('|') {
+                            format!("{prev_leaf}::{target_name}")
+                        } else {
+                            target_name.clone()
+                        }
+                    } else {
+                        target_name.clone()
+                    }
                 } else {
                     target_name.clone()
                 };
@@ -2793,13 +2862,51 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ) {
                     match resolved_target {
                         ResolvedSideTableCall::Machine(machine_id) => {
-                            CallTarget::Machine(machine_id)
+                            if let Some((qualifier, member)) =
+                                effective_target_name.rsplit_once("::")
+                                && self
+                                    .context
+                                    .machine_for_qualified_method(qualifier, member)
+                                    .is_none()
+                                && self.context.machine_for_name(member) == Some(machine_id)
+                                && let Some(boundary_id) =
+                                    self.context.boundary_for_name(&effective_target_name)
+                            {
+                                CallTarget::Boundary {
+                                    boundary: boundary_id,
+                                    installed_interrupt: None,
+                                }
+                            } else {
+                                CallTarget::Machine(machine_id)
+                            }
                         }
                         ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
                             boundary: boundary_id,
                             installed_interrupt: None,
                         },
                     }
+                } else if let Some(machine_id) = self
+                    .resolve_enclosing_static_callback_param(&effective_target_name)
+                    .or_else(|| {
+                        if call.callee.is_valid()
+                            && let ExpressionNode::Name { members, .. } =
+                                self.context.syntax.expressions.expression(call.callee)
+                            && let Some(last) = self
+                                .context
+                                .syntax
+                                .expressions
+                                .identifier_path_members(*members)
+                                .last()
+                        {
+                            self.resolve_enclosing_static_callback_param(
+                                last.as_str(self.context.syntax),
+                            )
+                        } else {
+                            None
+                        }
+                    })
+                {
+                    CallTarget::Machine(machine_id)
                 } else if call.callee.is_valid() {
                     // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
                     let callable_expr = self.lower_expression(call.callee)?;
@@ -4031,28 +4138,133 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }))
     }
 
+    fn effective_type_parameter_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        match self.source {
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            } => {
+                if let syntax_trees::item::Item::Conformance(conformance) =
+                    self.context.syntax.items.item(conformance_item)
+                {
+                    for param in self
+                        .context
+                        .syntax
+                        .items
+                        .type_parameters(conformance.type_parameters)
+                    {
+                        names.push(param.name.as_str(self.context.syntax));
+                    }
+                }
+                if let Some(machine_decl) = self.context.machine_decl(self.source) {
+                    for param in self
+                        .context
+                        .syntax
+                        .items
+                        .type_parameters(machine_decl.type_parameters)
+                    {
+                        names.push(param.name.as_str(self.context.syntax));
+                    }
+                }
+            }
+            MachineSource::Item(item_handle) => {
+                if let Some(machine_decl) = self.context.machine_decl(self.source) {
+                    for param in self
+                        .context
+                        .syntax
+                        .items
+                        .type_parameters(machine_decl.type_parameters)
+                    {
+                        names.push(param.name.as_str(self.context.syntax));
+                    }
+                }
+                if names.is_empty() && !self.spec_type_args.is_empty() {
+                    // Nested machine inside a generic enclosing machine inherits its parent's
+                    // type parameters when specialized.
+                    fn contains_nested<'a>(
+                        syntax: &'a syntax_trees::SyntaxTrees,
+                        machine: &syntax_trees::item::Machine,
+                        target: syntax_trees::item::ItemHandle,
+                    ) -> bool {
+                        for nested in machine.nested_machines.handles() {
+                            if nested == target {
+                                return true;
+                            }
+                            if let syntax_trees::item::Item::Machine(nested_decl) =
+                                syntax.items.item(nested)
+                                && contains_nested(syntax, nested_decl, target)
+                            {
+                                return true;
+                            }
+                        }
+                        false
+                    }
+                    for &top_handle in self.context.syntax.root_item_handles() {
+                        if let syntax_trees::item::Item::Machine(parent_decl) =
+                            self.context.syntax.items.item(top_handle)
+                            && !parent_decl.type_parameters.is_empty()
+                            && contains_nested(self.context.syntax, parent_decl, item_handle)
+                        {
+                            for param in self
+                                .context
+                                .syntax
+                                .items
+                                .type_parameters(parent_decl.type_parameters)
+                            {
+                                names.push(param.name.as_str(self.context.syntax));
+                            }
+                            return names;
+                        }
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    fn resolve_enclosing_static_callback_param(&self, param_name: &str) -> Option<MachineId> {
+        if self.spec_type_args.is_empty() {
+            return None;
+        }
+        let param_names = self.effective_type_parameter_names();
+        let ordinal = param_names.iter().position(|&name| name == param_name)?;
+        let raw_arg = *self.spec_type_args.get(ordinal)?;
+        if (raw_arg & 0x4000_0000) == 0 {
+            return None;
+        }
+        let matched = super::contracts::find_machine_by_fnv_tag(self.context, raw_arg)?;
+        let matched_name = matched.name.as_str(self.context.syntax);
+        self.context.machine_for_name(matched_name)
+    }
+
     fn lookup_const_generic_param(
         &self,
         ident_name: &str,
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Option<Expression> {
-        let machine_decl = self.context.machine_decl(self.source)?;
-        let params = self
-            .context
-            .syntax
-            .items
-            .type_parameters(machine_decl.type_parameters);
-        for (param, &raw_arg) in params.iter().zip(self.spec_type_args.iter()) {
-            if param.name.as_str(self.context.syntax) != ident_name {
+        let param_names = self.effective_type_parameter_names();
+        for (param_name, &raw_arg) in param_names.iter().zip(self.spec_type_args.iter()) {
+            if *param_name != ident_name {
                 continue;
             }
-            let type_id = TypeId::new(raw_arg)?;
-            let row = self.context.typed.type_pool.row(type_id)?;
-            if row.kind != typed_trees::side_table::TypeKind::ConstInteger {
+            let raw_bits = if let Some(type_id) = TypeId::new(raw_arg)
+                && let Some(row) = self.context.typed.type_pool.row(type_id)
+                && row.kind == typed_trees::side_table::TypeKind::ConstInteger
+            {
+                u64::from(row.data_second) | (u64::from(row.data_third) << 32)
+            } else if (raw_arg & 0x4000_0000) == 0
+                && self
+                    .context
+                    .typed
+                    .type_pool
+                    .row(TypeId::new(raw_arg)?)
+                    .is_none()
+            {
+                u64::from(raw_arg)
+            } else {
                 continue;
-            }
-            let raw_bits = u64::from(row.data_second) | (u64::from(row.data_third) << 32);
+            };
             let int_ty = match result_type.and_then(ValueType::scalar) {
                 Some(ScalarType::Integer(ty)) => ty,
                 _ => IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
