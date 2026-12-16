@@ -1643,3 +1643,554 @@ fn types_float_type_equations_contract_separate_struct_inference_and_machine_sig
         typed_invalid.refusals()
     );
 }
+
+fn unescape_prelude_string_literal(raw: &str) -> String {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect("expected double-quoted string literal");
+    let mut output = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            output.push(character);
+            continue;
+        }
+        match chars.next().expect("unterminated escape") {
+            'n' => output.push('\n'),
+            'r' => output.push('\r'),
+            't' => output.push('\t'),
+            '\\' => output.push('\\'),
+            '"' => output.push('"'),
+            '\'' => output.push('\''),
+            '0' => output.push('\0'),
+            other => panic!("unexpected escape \\{other} in installed_prelude.omg"),
+        }
+    }
+    output
+}
+
+fn load_installed_build_prelude(repo_root: &std::path::Path) -> Vec<(String, String)> {
+    let prelude_path = repo_root.join(
+        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed_prelude.omg",
+    );
+    let text = std::fs::read_to_string(&prelude_path)
+        .unwrap_or_else(|error| panic!("failed reading {}: {error}", prelude_path.display()));
+    let mut paths = Vec::new();
+    let mut sources = Vec::new();
+    let mut in_paths = false;
+    let mut in_sources = false;
+    let mut expect_source_line = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("public machine unit_path(") {
+            in_paths = true;
+            in_sources = false;
+            continue;
+        }
+        if trimmed.starts_with("public machine unit_source(") {
+            in_paths = false;
+            in_sources = true;
+            continue;
+        }
+        if in_paths && let Some((_, rhs)) = trimmed.split_once("->") {
+            let rhs = rhs.trim().trim_end_matches(',');
+            if rhs != "\"\"" && rhs.starts_with('"') {
+                paths.push(unescape_prelude_string_literal(rhs));
+            }
+        }
+        if in_sources {
+            if expect_source_line {
+                let literal = trimmed.trim_end_matches(',');
+                sources.push(unescape_prelude_string_literal(literal));
+                expect_source_line = false;
+            } else if trimmed.ends_with("->") && !trimmed.starts_with('_') {
+                expect_source_line = true;
+            }
+        }
+    }
+    assert_eq!(paths.len(), 9, "expected 9 build prelude unit paths");
+    assert_eq!(sources.len(), 9, "expected 9 build prelude unit sources");
+    paths.into_iter().zip(sources).collect()
+}
+
+fn collect_build_omg_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut children: Vec<std::path::PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    children.sort();
+    for path in children {
+        if path.is_dir() {
+            collect_build_omg_files(&path, out);
+        } else if path.file_name().and_then(|name| name.to_str()) == Some("build.omg") {
+            out.push(path);
+        }
+    }
+}
+
+fn resolve_build_import_file(
+    repo_root: &std::path::Path,
+    importer_root: &std::path::Path,
+    importer_origin: source_admission::SourceOrigin,
+    importer_scope: source_provenance::DependencyScope,
+    use_root: Option<&str>,
+    components: &[String],
+) -> Option<(
+    std::path::PathBuf,
+    std::path::PathBuf,
+    source_admission::SourceOrigin,
+    source_provenance::DependencyScope,
+)> {
+    let joined = components.join("/");
+    let (base_dir, relative, origin, scope) = match use_root {
+        None => (
+            importer_root.to_path_buf(),
+            joined.as_str(),
+            importer_origin,
+            importer_scope,
+        ),
+        Some("omega") => {
+            if let Some(core_rel) = joined.strip_prefix("language/core/") {
+                (
+                    repo_root.join("source/library/core"),
+                    core_rel,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                )
+            } else if let Some(build_rel) = joined.strip_prefix("build/") {
+                (
+                    repo_root.join("source/library/build"),
+                    build_rel,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                )
+            } else {
+                (
+                    repo_root.join("source/library"),
+                    joined.as_str(),
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                )
+            }
+        }
+        Some(pkg_name) => {
+            let bundled_pkg = repo_root.join("source/library").join(pkg_name);
+            if bundled_pkg.is_dir() {
+                (
+                    bundled_pkg,
+                    joined.as_str(),
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Product,
+                )
+            } else {
+                let sibling_pkg = importer_root.join(pkg_name);
+                if sibling_pkg.is_dir() {
+                    (
+                        sibling_pkg,
+                        joined.as_str(),
+                        source_admission::SourceOrigin::User,
+                        source_provenance::DependencyScope::Product,
+                    )
+                } else {
+                    return None;
+                }
+            }
+        }
+    };
+    let candidates = [
+        base_dir.join(relative),
+        base_dir.join(format!("{relative}.omg")),
+        base_dir.join(relative).join("mod.omg"),
+    ];
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Some((candidate, base_dir, origin, scope));
+        }
+    }
+    None
+}
+
+#[test]
+#[ignore = "full 2,047-file samples/**/build.omg Stage 03 sweep; run with -- --ignored --nocapture"]
+fn side_table_types_samples_build_omg_sweep() {
+    use crate::frontend_fixture::{Lexer, parse_syntax_trees_with_id};
+    use source_symbol_table::source_inputs::SourceMap;
+    use source_symbol_table::source_symbols::SourceScopedTopLevelBinding;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use syntax_trees::item::Item;
+    use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../..")
+        .canonicalize()
+        .expect("canonical repo root");
+    let prelude_units = load_installed_build_prelude(&repo_root);
+
+    let mut base_sources = SourceMap::default();
+    let mut base_syntax: Option<syntax_trees::SyntaxTrees> = None;
+    let mut base_page = 1u32;
+    let mut prelude_decls_source_id = source_text::SourceId(0);
+    let mut prelude_modules: Vec<(String, source_text::SourceId)> = Vec::new();
+    let mut loaded_paths: Vec<PathBuf> = Vec::new();
+
+    for (unit_path, unit_source) in &prelude_units {
+        let path_buf = PathBuf::from(unit_path);
+        let source_id = base_sources
+            .add_checked_instance(
+                path_buf.clone(),
+                unit_source.clone(),
+                PathBuf::from("<build-prelude>"),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        if unit_path == "<build-prelude>" {
+            prelude_decls_source_id = source_id;
+        } else if let Some(rest) = unit_path.strip_prefix("<build-prelude>/")
+            && let Some(namespace) = rest.strip_suffix("/mod.omg")
+        {
+            prelude_modules.push((namespace.to_owned(), source_id));
+        }
+        let tokens = Lexer::new(unit_source).tokenize().expect("lex prelude");
+        let trees = parse_syntax_trees_with_id(source_id, &tokens).expect("parse prelude");
+        match base_syntax.as_mut() {
+            None => base_syntax = Some(trees),
+            Some(existing) => {
+                base_page += 1;
+                existing.begin_page(base_page);
+                existing.extend_from(&trees);
+            }
+        }
+        loaded_paths.push(path_buf);
+    }
+
+    let mut pending_imports = Vec::new();
+    if let Some(syntax) = base_syntax.as_ref() {
+        for &item_handle in syntax.root_item_handles() {
+            if let Item::Use(use_item) = syntax.root_item(item_handle) {
+                let root = use_item.root.as_ref().map(|r| r.as_str(syntax));
+                let components: Vec<String> = syntax
+                    .items
+                    .identifier_path_members(use_item.components)
+                    .iter()
+                    .map(|c| c.as_str(syntax).to_owned())
+                    .collect();
+                if let Some(found) = resolve_build_import_file(
+                    &repo_root,
+                    &repo_root,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                    root,
+                    &components,
+                ) {
+                    pending_imports.push(found);
+                }
+            }
+        }
+    }
+    while let Some((file_path, pkg_root, origin, scope)) = pending_imports.pop() {
+        if loaded_paths.contains(&file_path) {
+            continue;
+        }
+        let Ok(file_text) = std::fs::read_to_string(&file_path) else {
+            continue;
+        };
+        let source_id = base_sources
+            .add_checked_instance(
+                file_path.clone(),
+                file_text.clone(),
+                pkg_root.clone(),
+                None,
+                origin,
+                source_admission::SourceResolutionStratum::Base,
+                scope,
+            )
+            .source_id;
+        let tokens = Lexer::new(&file_text)
+            .tokenize()
+            .expect("lex core prelude dep");
+        let trees = parse_syntax_trees_with_id(source_id, &tokens).expect("parse core prelude dep");
+        for &item_handle in trees.root_item_handles() {
+            if let Item::Use(use_item) = trees.root_item(item_handle) {
+                let root = use_item.root.as_ref().map(|r| r.as_str(&trees));
+                let components: Vec<String> = trees
+                    .items
+                    .identifier_path_members(use_item.components)
+                    .iter()
+                    .map(|c| c.as_str(&trees).to_owned())
+                    .collect();
+                let importer_root = file_path
+                    .ancestors()
+                    .find(|dir| *dir == pkg_root.as_path())
+                    .unwrap_or(&pkg_root);
+                if let Some(found) = resolve_build_import_file(
+                    &repo_root,
+                    importer_root,
+                    origin,
+                    scope,
+                    root,
+                    &components,
+                ) {
+                    pending_imports.push(found);
+                }
+            }
+        }
+        base_page += 1;
+        let existing = base_syntax.as_mut().expect("base syntax");
+        existing.begin_page(base_page);
+        existing.extend_from(&trees);
+        loaded_paths.push(file_path);
+    }
+
+    let mut build_files = Vec::new();
+    collect_build_omg_files(&repo_root.join("samples"), &mut build_files);
+    let base_syntax = base_syntax.expect("base syntax");
+
+    let mut stage02_passed = 0usize;
+    let mut stage03_passed = 0usize;
+    let mut stage03_failed = 0usize;
+    let mut buckets: Vec<(String, usize, String)> = Vec::new();
+
+    for build_path in &build_files {
+        let Ok(build_text) = std::fs::read_to_string(build_path) else {
+            continue;
+        };
+        let mut sources = base_sources.clone();
+        let mut syntax = base_syntax.clone();
+        let mut page = base_page;
+        let mut sample_loaded = loaded_paths.clone();
+        let sample_dir = build_path.parent().unwrap_or(&repo_root);
+
+        let build_source_id = sources
+            .add_checked_instance(
+                build_path.clone(),
+                build_text.clone(),
+                sample_dir.to_path_buf(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let Ok(build_tokens) = Lexer::new(&build_text).tokenize() else {
+            continue;
+        };
+        let Ok(build_trees) = parse_syntax_trees_with_id(build_source_id, &build_tokens) else {
+            continue;
+        };
+        let mut import_queue = Vec::new();
+        for &item_handle in build_trees.root_item_handles() {
+            if let Item::Use(use_item) = build_trees.root_item(item_handle) {
+                let root = use_item.root.as_ref().map(|r| r.as_str(&build_trees));
+                let components: Vec<String> = build_trees
+                    .items
+                    .identifier_path_members(use_item.components)
+                    .iter()
+                    .map(|c| c.as_str(&build_trees).to_owned())
+                    .collect();
+                if let Some(found) = resolve_build_import_file(
+                    &repo_root,
+                    sample_dir,
+                    source_admission::SourceOrigin::User,
+                    source_provenance::DependencyScope::Build,
+                    root,
+                    &components,
+                ) {
+                    import_queue.push(found);
+                }
+            }
+        }
+        page += 1;
+        syntax.begin_page(page);
+        syntax.extend_from(&build_trees);
+        sample_loaded.push(build_path.clone());
+
+        while let Some((file_path, pkg_root, origin, scope)) = import_queue.pop() {
+            if sample_loaded.contains(&file_path) {
+                continue;
+            }
+            let Ok(file_text) = std::fs::read_to_string(&file_path) else {
+                continue;
+            };
+            let source_id = sources
+                .add_checked_instance(
+                    file_path.clone(),
+                    file_text.clone(),
+                    pkg_root.clone(),
+                    None,
+                    origin,
+                    source_admission::SourceResolutionStratum::Base,
+                    scope,
+                )
+                .source_id;
+            let Ok(tokens) = Lexer::new(&file_text).tokenize() else {
+                continue;
+            };
+            let Ok(parsed_trees) = parse_syntax_trees_with_id(source_id, &tokens) else {
+                continue;
+            };
+            for &item_handle in parsed_trees.root_item_handles() {
+                if let Item::Use(use_item) = parsed_trees.root_item(item_handle) {
+                    let root = use_item.root.as_ref().map(|r| r.as_str(&parsed_trees));
+                    let components: Vec<String> = parsed_trees
+                        .items
+                        .identifier_path_members(use_item.components)
+                        .iter()
+                        .map(|c| c.as_str(&parsed_trees).to_owned())
+                        .collect();
+                    if let Some(found) = resolve_build_import_file(
+                        &repo_root,
+                        &pkg_root,
+                        origin,
+                        scope,
+                        root,
+                        &components,
+                    ) {
+                        import_queue.push(found);
+                    }
+                }
+            }
+            page += 1;
+            syntax.begin_page(page);
+            syntax.extend_from(&parsed_trees);
+            sample_loaded.push(file_path);
+        }
+
+        let mut top_level_bindings = vec![SourceScopedTopLevelBinding::new(
+            build_source_id,
+            prelude_decls_source_id,
+            "Build",
+        )];
+        for file in sources.selected_files() {
+            if file.dependency_scope == source_provenance::DependencyScope::Build {
+                for (namespace, module_source_id) in &prelude_modules {
+                    top_level_bindings.push(SourceScopedTopLevelBinding::prelude_module(
+                        file.source_id,
+                        *module_source_id,
+                        namespace,
+                    ));
+                }
+            }
+        }
+
+        let resolved = resolve_to_side_table(ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources.clone())),
+            top_level_bindings,
+            retained_base: None,
+        });
+        if !resolved.is_ok() {
+            continue;
+        }
+        stage02_passed += 1;
+
+        let typed = type_resolved_syntax_program(resolved);
+        if typed.refusals().is_empty() {
+            stage03_passed += 1;
+        } else {
+            stage03_failed += 1;
+            let first = &typed.refusals()[0];
+            let snippet = sources
+                .get(first.span.source_id)
+                .and_then(|file| {
+                    let text = file.source.as_ref();
+                    let start = first.span.span.start.min(text.len());
+                    let end = first.span.span.end.min(text.len());
+                    text.get(start..end).map(|s| {
+                        let trimmed = s.replace('\n', " ");
+                        let short = if trimmed.len() > 60 {
+                            &trimmed[..60]
+                        } else {
+                            &trimmed
+                        };
+                        short.to_owned()
+                    })
+                })
+                .unwrap_or_else(|| format!("{:?}", first.span));
+            let key = format!("{:?} :: {}", first.kind, snippet);
+            if let Some(entry) = buckets.iter_mut().find(|(k, _, _)| k == &key) {
+                entry.1 += 1;
+            } else {
+                buckets.push((key, 1, build_path.display().to_string()));
+            }
+        }
+    }
+
+    buckets.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    eprintln!("=== STAGE 03 SAMPLES/**/BUILD.OMG SWEEP ===");
+    eprintln!(
+        "TOTAL={} STAGE02_PASSED={} STAGE03_PASSED={} STAGE03_FAILED={}",
+        build_files.len(),
+        stage02_passed,
+        stage03_passed,
+        stage03_failed
+    );
+    for (key, count, example) in buckets.iter().take(25) {
+        eprintln!("  {:5}  {}  (e.g. {})", count, key, example);
+    }
+}
+
+#[test]
+fn types_accessor_layout_storage_and_reflect_parameter_and_refuses_mismatch() {
+    let valid = "
+        data Accessor<T> { inner: T; }
+        data LayoutStorage<T, L> {}
+        data MyLayout {}
+        data Envelope { payload: u8; }
+        data ParamInfo { index: u64; }
+
+        machine read_field<A, V>(field: @A) -> V { read_field::<A, V>(field) }
+        machine parameter(declaration: ()) -> ParamInfo { ParamInfo { index: 0u64 } }
+
+        trait Api {
+            machine target_fn(item: u64) -> u64;
+        }
+
+        machine main() -> u64 {
+            mutable env: LayoutStorage<Envelope, MyLayout> = Envelope { payload: 7u8 };
+            let _observed: u8 = read_field::<Accessor<u8>, u8>(@env.payload);
+            let info: ParamInfo = parameter(Api::target_fn::item);
+            info.index
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "Accessor<T> field borrow, LayoutStorage<T, L> initialization from T, and parameter(decl) must type cleanly, got stage02={:?}, stage03={:?}, rows={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals(),
+        typed_valid
+            .refusals()
+            .iter()
+            .map(|r| (
+                r.expected_type
+                    .and_then(|t| typed_valid.typed.type_pool.row(t)),
+                r.found_type
+                    .and_then(|t| typed_valid.typed.type_pool.row(t)),
+            ))
+            .collect::<Vec<_>>()
+    );
+
+    // Negative twin: borrowing a `u64` where `@Accessor<u8>` is expected must still refuse.
+    let invalid = "
+        data Accessor<T> { inner: T; }
+        machine read_field<A, V>(field: @A) -> V { read_field::<A, V>(field) }
+        machine bad(x: u64) -> u8 { read_field::<Accessor<u8>, u8>(@x) }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "borrowing u64 for @Accessor<u8> must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}

@@ -124,6 +124,33 @@ impl TypedSyntaxProgram {
     }
 }
 
+fn is_target_namespace_entry_descriptor(first: Option<&str>, len: usize) -> bool {
+    let Some(first) = first else {
+        return false;
+    };
+    let (namespace, has_member) = if let Some((ns, _)) = first.split_once("::") {
+        (ns, true)
+    } else {
+        (first, len >= 2)
+    };
+    has_member
+        && matches!(
+            namespace,
+            "linux_x86_64"
+                | "linux_arm64"
+                | "macos_arm64"
+                | "macos_x86_64"
+                | "windows_x86_64"
+                | "windows_arm64"
+                | "wasm32_wasi"
+                | "wasm32_wasi_p2"
+                | "wasm32_freestanding"
+                | "wasm64_wasi"
+                | "wasm64_freestanding"
+                | "uefi_x86_64"
+        )
+}
+
 /// Runs Stage 03 additive typing over a frozen [`SyntaxTrees`], [`DenseSyntaxIndex`], and
 /// Stage 02 [`ResolvedSideTable`], returning the populated [`TypedSideTable`].
 pub fn type_resolved_syntax(
@@ -3788,6 +3815,57 @@ impl<'input> SideTableTyper<'input> {
             return Some(expected);
         }
 
+        // `@[mutable] T` -> `@[mutable] Accessor<T>` for `LayoutStorage` field projections
+        // passed to `|layout|::read` / `|layout|::write` / `|layout|::swap`.
+        if let (Some(er), Some(ar)) = (
+            self.typed.type_pool.row(expected),
+            self.typed.type_pool.row(actual),
+        ) && er.kind == TypeKind::Reference
+            && ar.kind == TypeKind::Reference
+            && (er.data_second == ar.data_second
+                || (er.data_second == REFERENCE_ACCESS_SHARED
+                    && ar.data_second == REFERENCE_ACCESS_MUTABLE))
+            && let (Some(exp_inner), Some(act_inner)) =
+                (TypeId::new(er.data_first), TypeId::new(ar.data_first))
+            && let Some(exp_inner_row) = self.typed.type_pool.row(exp_inner)
+            && exp_inner_row.kind == TypeKind::GenericInstance
+            && exp_inner_row.data_third == 1
+            && self.data_names.iter().any(|(sym, name)| {
+                *sym == exp_inner_row.data_first && name.rsplit("::").next() == Some("Accessor")
+            })
+            && let Some(&arg_raw) = self
+                .typed
+                .type_pool
+                .arguments_slice(exp_inner_row.data_second, 1)
+                .first()
+            && let Some(accessor_elem) = TypeId::new(arg_raw)
+            && self
+                .typed
+                .type_pool
+                .types_compatible(accessor_elem, act_inner)
+        {
+            return Some(expected);
+        }
+
+        // `LayoutStorage<T, L>` initialized directly from a value of its underlying carrier `T`
+        // (e.g. `mutable record: LayoutStorage<Envelope<...>, EnvelopeLayout<...>> = Envelope { .. }`).
+        if let Some(exp_row) = self.typed.type_pool.row(expected)
+            && exp_row.kind == TypeKind::GenericInstance
+            && exp_row.data_third >= 1
+            && self.data_names.iter().any(|(sym, name)| {
+                *sym == exp_row.data_first && name.rsplit("::").next() == Some("LayoutStorage")
+            })
+            && let Some(&carrier_raw) = self
+                .typed
+                .type_pool
+                .arguments_slice(exp_row.data_second, exp_row.data_third)
+                .first()
+            && let Some(carrier_ty) = TypeId::new(carrier_raw)
+            && self.overload_argument_compatible(carrier_ty, actual, 0)
+        {
+            return Some(expected);
+        }
+
         // Machine signature compatibility when arity, parameters, and return types match
         // (including dependent const-indexed generic return types like `Indexed<limit>`).
         if let (Some(exp_row), Some(act_row)) = (
@@ -4029,6 +4107,13 @@ impl<'input> SideTableTyper<'input> {
                         "GlobalOrder" | "NoOrdering" | "ReceivePublish" | "Publish" | "Receive"
                     ) {
                         Some(TypeId::U32)
+                    } else if is_target_namespace_entry_descriptor(
+                        idents.first().map(|id| id.as_str(self.ast)),
+                        idents.len(),
+                    ) {
+                        // Target-namespace entry-slot descriptor already validated by Stage 02
+                        // (e.g. `linux_x86_64::ProgramEntry` in `Build::bind(...)`).
+                        Some(self.typed.type_pool.intern_data(symbol.raw()))
                     } else if let Some(builtin_ty) =
                         builtin_type_from_name(&mut self.typed.type_pool, name_text)
                     {
@@ -4044,6 +4129,11 @@ impl<'input> SideTableTyper<'input> {
                     .find(|(state_name, _)| state_name == name_text)
                 {
                     Some(*state_sig)
+                } else if is_target_namespace_entry_descriptor(
+                    idents.first().map(|id| id.as_str(self.ast)),
+                    idents.len(),
+                ) {
+                    Some(TypeId::UNIT)
                 } else if let Some(builtin_ty) =
                     builtin_type_from_name(&mut self.typed.type_pool, name_text)
                 {
@@ -4115,7 +4205,20 @@ impl<'input> SideTableTyper<'input> {
                 let expected_referent = expected_type
                     .and_then(|ty| self.typed.type_pool.row(ty))
                     .filter(|row| row.kind == TypeKind::Reference)
-                    .and_then(|row| TypeId::new(row.data_first));
+                    .and_then(|row| TypeId::new(row.data_first))
+                    .filter(|referent| {
+                        // Do not push `Accessor<T>` down into the borrowed place so both
+                        // `@place` (`@T`) and `@accessor` (`@Accessor<T>`) are validated at
+                        // the borrow boundary against `@Accessor<T>`.
+                        !self.typed.type_pool.row(*referent).is_some_and(|row| {
+                            row.kind == TypeKind::GenericInstance
+                                && row.data_third == 1
+                                && self.data_names.iter().any(|(sym, name)| {
+                                    *sym == row.data_first
+                                        && name.rsplit("::").next() == Some("Accessor")
+                                })
+                        })
+                    });
                 let referent_type = self.type_expression(borrow.target, expected_referent)?;
                 let access_tag = match borrow.access {
                     ReferenceAccess::Shared => REFERENCE_ACCESS_SHARED,
@@ -4253,10 +4356,9 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(row) = self.typed.type_pool.row(carrier)
                     && row.kind == TypeKind::GenericInstance
                     && row.data_third >= 1
-                    && self
-                        .data_names
-                        .iter()
-                        .any(|(sym, name)| *sym == row.data_first && name == "LayoutStorage")
+                    && self.data_names.iter().any(|(sym, name)| {
+                        *sym == row.data_first && name.rsplit("::").next() == Some("LayoutStorage")
+                    })
                     && let Some(&inner_raw) = self
                         .typed
                         .type_pool
@@ -4769,6 +4871,23 @@ impl<'input> SideTableTyper<'input> {
                 );
             }
             if let Some(data_sym) = self.lookup_data_symbol_by_name(text) {
+                if let Some(app) = &argument.application
+                    && !app.arguments.is_empty()
+                {
+                    let mut nested_args = Vec::with_capacity(app.arguments.len());
+                    for sub_arg in &app.arguments {
+                        if let Some(sub_ty) = self.lower_static_machine_argument(sub_arg, span) {
+                            nested_args.push(sub_ty.raw());
+                        }
+                    }
+                    if nested_args.len() == app.arguments.len() {
+                        return Some(
+                            self.typed
+                                .type_pool
+                                .intern_generic_instance(data_sym, &nested_args),
+                        );
+                    }
+                }
                 return Some(self.typed.type_pool.intern_data(data_sym));
             }
             if let Some((_, sig)) = self
@@ -5224,6 +5343,22 @@ impl<'input> SideTableTyper<'input> {
                 (None, Vec::new())
             };
 
+        // Designated compiler-owned `Build::service::<Service>(builder)` always returns
+        // `BoundaryServiceReference` even when another module defines a machine named `service`.
+        if qualified_owner_hint.as_deref() == Some("Build")
+            && callee_name.rsplit("::").next().unwrap_or(callee_name) == "service"
+            && argument_handles.len() == 1
+        {
+            for &arg_handle in argument_handles {
+                let _ = self.type_expression(arg_handle, None);
+            }
+            let ref_ty = self
+                .lookup_data_symbol_by_name("BoundaryServiceReference")
+                .map(|sym| self.typed.type_pool.intern_data(sym))
+                .unwrap_or(TypeId::UNIT);
+            return Some(ref_ty);
+        }
+
         // Built-in contract separation term `separate(left, right, ...)` always takes precedence
         // inside contract clauses even when another module defines a user machine named `separate`.
         if self.in_contract
@@ -5376,6 +5511,13 @@ impl<'input> SideTableTyper<'input> {
                 }
                 let leaf = callee_name.rsplit("::").next().unwrap_or(callee_name);
                 return match leaf {
+                    "service" if qualified_owner_hint.as_deref() == Some("Build") => {
+                        let ref_ty = self
+                            .lookup_data_symbol_by_name("BoundaryServiceReference")
+                            .map(|sym| self.typed.type_pool.intern_data(sym))
+                            .unwrap_or(TypeId::UNIT);
+                        Some(ref_ty)
+                    }
                     "Identity" | "ensures" | "requires" | "holds" => Some(TypeId::BOOL),
                     "old" | "separate" => argument_handles
                         .first()
@@ -5449,10 +5591,11 @@ impl<'input> SideTableTyper<'input> {
             return None;
         };
 
-        // Reflection primitives `|reflect|::callable(decl)` and `|reflect|::field(decl)`
-        // declare a placeholder `declaration: ()` parameter while accepting any declaration path.
+        // Reflection primitives `|reflect|::callable(decl)`, `|reflect|::field(decl)`, and
+        // `|reflect|::parameter(decl)` declare a placeholder `declaration: ()` parameter while
+        // accepting any declaration path.
         let callee_leaf = callee_name.rsplit("::").next().unwrap_or(callee_name);
-        if matches!(callee_leaf, "callable" | "field")
+        if matches!(callee_leaf, "callable" | "field" | "parameter")
             && argument_handles.len() == 1
             && let Some(sig_row) = self.typed.type_pool.row(signature_type)
             && sig_row.kind == TypeKind::Machine
