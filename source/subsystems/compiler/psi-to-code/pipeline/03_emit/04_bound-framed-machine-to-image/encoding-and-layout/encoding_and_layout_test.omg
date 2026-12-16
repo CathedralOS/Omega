@@ -1586,6 +1586,51 @@ public machine test_post_alloc_decoders_and_x86_liveness()
     let d_cmp: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@cmp_ab[..]);
     require_true(!d_cmp.is_barrier && d_cmp.reads_gpr == 9u16 && d_cmp.writes_gpr == 0u16 && d_cmp.writes_flags);
 
+    // 2b. Full x86_decode.rs parity: cmovcc, setcc, imul (0f af / 6b / 69), movzx/movsx, movslq, 8-bit mov, test imm.
+    let cmove_rax_rcx: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0xc1u8];
+    let d_cmove: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@cmove_rax_rcx[..]);
+    require_true(!d_cmove.is_barrier && d_cmove.reads_gpr == 3u16 && d_cmove.writes_gpr == 1u16 && d_cmove.reads_flags && !d_cmove.writes_flags);
+
+    let sete_al: [u8; 3] = [0x0fu8, 0x94u8, 0xc0u8];
+    let sete_ah: [u8; 3] = [0x0fu8, 0x94u8, 0xc4u8]; // high-byte without REX -> barrier
+    let d_sete: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@sete_al[..]);
+    require_true(!d_sete.is_barrier && d_sete.reads_gpr == 1u16 && d_sete.writes_gpr == 1u16 && d_sete.reads_flags && !d_sete.writes_flags);
+    require_true(|pdl|::decode_x86_64_insn(@sete_ah[..]).is_barrier);
+
+    let imul_rr: [u8; 4] = [0x48u8, 0x0fu8, 0xafu8, 0xc1u8]; // imul rax, rcx
+    let d_imul_rr: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@imul_rr[..]);
+    require_true(!d_imul_rr.is_barrier && d_imul_rr.reads_gpr == 3u16 && d_imul_rr.writes_gpr == 1u16 && d_imul_rr.writes_flags && d_imul_rr.latency == 3u16);
+
+    let movzx_mem: [u8; 4] = [0x48u8, 0x0fu8, 0xb6u8, 0x07u8]; // movzx rax, byte ptr [rdi]
+    let movzx_ah: [u8; 3] = [0x0fu8, 0xb6u8, 0xc4u8]; // high-byte without REX -> barrier
+    let d_movzx: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@movzx_mem[..]);
+    require_true(!d_movzx.is_barrier && d_movzx.mem_access == |pdl|::MEM_ACCESS_LOAD && d_movzx.mem_size == 1u8 && d_movzx.reads_gpr == (1u16 << 7u16)
+        && d_movzx.writes_gpr == 1u16 && d_movzx.latency == 4u16);
+    require_true(|pdl|::decode_x86_64_insn(@movzx_ah[..]).is_barrier);
+
+    let movslq_rr: [u8; 3] = [0x48u8, 0x63u8, 0xc1u8]; // movsxd rax, ecx
+    let movslq_no_w: [u8; 2] = [0x63u8, 0xc1u8];
+    let d_movslq: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@movslq_rr[..]);
+    require_true(!d_movslq.is_barrier && d_movslq.reads_gpr == 2u16 && d_movslq.writes_gpr == 1u16 && !d_movslq.writes_flags);
+    require_true(|pdl|::decode_x86_64_insn(@movslq_no_w[..]).is_barrier);
+
+    let mov8_store: [u8; 3] = [0x40u8, 0x88u8, 0x07u8]; // mov byte ptr [rdi], al (with REX)
+    let mov8_norex: [u8; 2] = [0x88u8, 0x07u8]; // without REX -> barrier
+    let d_mov8: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@mov8_store[..]);
+    require_true(!d_mov8.is_barrier && d_mov8.mem_access == |pdl|::MEM_ACCESS_STORE && d_mov8.mem_size == 1u8 && d_mov8.reads_gpr == (1u16 | (1u16 << 7u16))
+        && d_mov8.writes_gpr == 0u16);
+    require_true(|pdl|::decode_x86_64_insn(@mov8_norex[..]).is_barrier);
+
+    let test_al_imm: [u8; 3] = [0xf6u8, 0xc0u8, 0x01u8]; // test al, 1
+    let test_ah_imm: [u8; 3] = [0xf6u8, 0xc4u8, 0x01u8]; // high-byte without REX -> barrier
+    let d_test8: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@test_al_imm[..]);
+    require_true(!d_test8.is_barrier && d_test8.reads_gpr == 1u16 && d_test8.writes_gpr == 0u16 && d_test8.writes_flags);
+    require_true(|pdl|::decode_x86_64_insn(@test_ah_imm[..]).is_barrier);
+
+    let imul_imm8: [u8; 4] = [0x48u8, 0x6bu8, 0xc1u8, 0x07u8]; // imul rax, rcx, 7
+    let d_imul_imm: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@imul_imm8[..]);
+    require_true(!d_imul_imm.is_barrier && d_imul_imm.reads_gpr == 2u16 && d_imul_imm.writes_gpr == 1u16 && d_imul_imm.writes_flags && d_imul_imm.latency == 3u16);
+
     // 3. Affine liveness transfer + 2-block CSR fixpoint (B0 -> B1 -> exit).
     let tf_xor: |pdl|::AffineLivenessTransfer = |pdl|::x86_64_decoded_liveness_transfer(d_xor, false);
     require_true((tf_xor.keep_mask & 1u32) == 0u32 && (tf_xor.keep_mask & |pdl|::LIVE_FLAGS_BIT) == 0u32 && tf_xor.use_mask == 0u32);
