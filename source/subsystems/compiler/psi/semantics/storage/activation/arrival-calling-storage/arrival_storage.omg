@@ -125,15 +125,36 @@ machine find_unique_type_loop(
     }
 }
 
+machine is_valid_access(
+    access: u8
+) -> bool {
+    access >= ACCESS_OWNED && access <= ACCESS_WRITE_ONLY
+}
+
+machine is_borrowed_access(
+    access: u8
+) -> bool {
+    access == ACCESS_SHARED || access == ACCESS_MUTABLE || access == ACCESS_WRITE_ONLY
+}
+
+machine sanitize_access(
+    access: u8
+) -> u8 {
+    transition (is_valid_access(access)) {
+        true -> access,
+        false -> ACCESS_NONE
+    }
+}
+
 machine descriptor_value_access_for(
     meta: TypeDescriptorMeta,
     multiplicity: u8
 ) -> u8 {
     transition (multiplicity == MULT_UNRESTRICTED) {
-        true -> meta.descriptor_value_access_unrestricted,
+        true -> sanitize_access(meta.descriptor_value_access_unrestricted),
         false -> {
             transition (multiplicity == MULT_AFFINE) {
-                true -> meta.descriptor_value_access_affine,
+                true -> sanitize_access(meta.descriptor_value_access_affine),
                 false -> ACCESS_NONE
             }
         }
@@ -172,19 +193,24 @@ public machine borrowed_storage_parameter_for_decl(
     param: StructuralParamDecl,
     meta: TypeDescriptorMeta
 ) -> bool {
-    param.access != ACCESS_OWNED && param.multiplicity == MULT_UNRESTRICTED && !meta.is_canonical_view_descriptor
+    is_borrowed_access(param.access) && param.multiplicity == MULT_UNRESTRICTED && !meta.is_canonical_view_descriptor
 }
 
 public machine borrowed_view_payload_parameter(
     param: StructuralParamDecl,
     types: @[TypeDescriptorMeta]
 ) -> bool {
-    let tidx: u64 = find_unique_type_loop(types, param.structural_type, 0u64, types.length, 0u64);
-    transition (tidx == types.length) {
+    transition (!is_valid_access(param.access)) {
         true -> false,
         false -> {
-            let meta: TypeDescriptorMeta = types[tidx];
-            meta.is_view_descriptor && (meta.stored_ref_access != ACCESS_MUTABLE || !borrowed_storage_parameter_for_decl(param, meta))
+            let tidx: u64 = find_unique_type_loop(types, param.structural_type, 0u64, types.length, 0u64);
+            transition (tidx == types.length) {
+                true -> false,
+                false -> {
+                    let meta: TypeDescriptorMeta = types[tidx];
+                    meta.is_view_descriptor && (meta.stored_ref_access != ACCESS_MUTABLE || !borrowed_storage_parameter_for_decl(param, meta))
+                }
+            }
         }
     }
 }
@@ -193,12 +219,12 @@ public machine borrowed_storage_reference_ceiling_for_decl(
     param: StructuralParamDecl,
     meta: TypeDescriptorMeta
 ) -> u8 {
-    transition (!borrowed_storage_parameter_for_decl(param, meta) || meta.stored_ref_access == ACCESS_NONE) {
+    transition (!borrowed_storage_parameter_for_decl(param, meta) || !is_valid_access(meta.stored_ref_access)) {
         true -> ACCESS_NONE,
         false -> {
             transition (param.access == ACCESS_SHARED) {
                 true -> {
-                    transition (meta.stored_ref_access != ACCESS_WRITE_ONLY) {
+                    transition (meta.stored_ref_access == ACCESS_OWNED || meta.stored_ref_access == ACCESS_SHARED || meta.stored_ref_access == ACCESS_MUTABLE) {
                         true -> ACCESS_SHARED,
                         false -> ACCESS_NONE
                     }
@@ -235,7 +261,7 @@ public machine descriptor_parameter_access(
                     transition (view_descriptor_parameter_for_decl(param, meta)) {
                         true -> param.access,
                         false -> {
-                            transition (meta.descriptor_declared_access != ACCESS_NONE) {
+                            transition (is_valid_access(meta.descriptor_declared_access)) {
                                 true -> borrowed_storage_reference_ceiling_for_decl(param, meta),
                                 false -> ACCESS_NONE
                             }

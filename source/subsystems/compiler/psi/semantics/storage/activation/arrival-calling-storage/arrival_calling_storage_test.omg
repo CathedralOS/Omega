@@ -91,6 +91,64 @@ machine zero_valid_and_descriptor_access_test()
     };
     assert_true(!|arrival|::borrowed_view_payload_parameter(slot_param, @types[..]));
     assert_true(|arrival|::descriptor_parameter_access(slot_param, @types[..]) == |arrival|::ACCESS_SHARED);
+
+    // Negative twins: ACCESS_NONE and unknown access tags fail closed across borrowed storage and ceiling queries.
+    let none_param: |arrival|::StructuralParamDecl = |arrival|::StructuralParamDecl {
+        place_id: 12u64,
+        position: 2u64,
+        structural_type: 2u64,
+        access: |arrival|::ACCESS_NONE,
+        multiplicity: |arrival|::MULT_UNRESTRICTED,
+        projected_count: 0u64,
+        projected_all_element_membership: true
+    };
+    assert_true(!|arrival|::borrowed_storage_parameter_for_decl(none_param, types[1u64]));
+    assert_true(!|arrival|::borrowed_view_payload_parameter(none_param, @types[..]));
+
+    let bad_access_param: |arrival|::StructuralParamDecl = |arrival|::StructuralParamDecl {
+        place_id: 13u64,
+        position: 3u64,
+        structural_type: 2u64,
+        access: 99u8,
+        multiplicity: |arrival|::MULT_UNRESTRICTED,
+        projected_count: 0u64,
+        projected_all_element_membership: true
+    };
+    assert_true(!|arrival|::borrowed_storage_parameter_for_decl(bad_access_param, types[1u64]));
+    assert_true(!|arrival|::borrowed_view_payload_parameter(bad_access_param, @types[..]));
+
+    let bad_stored_meta: |arrival|::TypeDescriptorMeta = |arrival|::TypeDescriptorMeta {
+        type_id: 3u64,
+        is_element_view: false,
+        is_canonical_view_descriptor: false,
+        is_view_descriptor: true,
+        stored_ref_access: 99u8,
+        descriptor_declared_access: 99u8,
+        descriptor_value_access_unrestricted: 99u8,
+        descriptor_value_access_affine: 99u8
+    };
+    assert_true(|arrival|::borrowed_storage_reference_ceiling_for_decl(slot_param, bad_stored_meta) == |arrival|::ACCESS_NONE);
+    let mut_slot_param: |arrival|::StructuralParamDecl = |arrival|::StructuralParamDecl {
+        place_id: 14u64,
+        position: 4u64,
+        structural_type: 3u64,
+        access: |arrival|::ACCESS_MUTABLE,
+        multiplicity: |arrival|::MULT_UNRESTRICTED,
+        projected_count: 0u64,
+        projected_all_element_membership: true
+    };
+    assert_true(|arrival|::borrowed_storage_reference_ceiling_for_decl(mut_slot_param, bad_stored_meta) == |arrival|::ACCESS_NONE);
+    let owned_bad_param: |arrival|::StructuralParamDecl = |arrival|::StructuralParamDecl {
+        place_id: 15u64,
+        position: 5u64,
+        structural_type: 3u64,
+        access: |arrival|::ACCESS_OWNED,
+        multiplicity: |arrival|::MULT_UNRESTRICTED,
+        projected_count: 0u64,
+        projected_all_element_membership: true
+    };
+    let bad_types: [|arrival|::TypeDescriptorMeta; 1] = [bad_stored_meta];
+    assert_true(|arrival|::descriptor_parameter_access(owned_bad_param, @bad_types[..]) == |arrival|::ACCESS_NONE);
 }
 
 machine arrival_storage_names_and_forwarding_test()

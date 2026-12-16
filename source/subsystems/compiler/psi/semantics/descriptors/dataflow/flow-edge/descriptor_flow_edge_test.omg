@@ -131,4 +131,31 @@ public machine test_borrowed_authority_and_edge_forwarding()
     // Non-authority forward does not add borrowed_authority.
     let count_val: u64 = |dfe|::collect_edge_forward(src, edge, @ended[..], @empty_killed[..], @bindings[..], false, @mutable out[..]);
     assert_true(count_val == 0u64);
+
+    // Positive/negative twins for write-only vs invalid access tags.
+    let b_write_only: |dfe|::FlowBindingSpec = |dfe|::FlowBindingSpec {
+        access: |dfe|::ACCESS_WRITE_ONLY,
+        source_access: |dfe|::ACCESS_WRITE_ONLY,
+        has_exact_source: true,
+        source_root: 10u64,
+        source_prefix_len: 0u64,
+        source_prefix_hash: 0u64,
+        parameter_loc: param_loc,
+        exact_source_loc: ref_child
+    };
+    assert_true(|dfe|::binding_is_authority_derivation(b_write_only));
+    assert_true(|dfe|::binding_confers_borrowed_authority(b_write_only, src));
+
+    let b_bad_tag: |dfe|::FlowBindingSpec = |dfe|::FlowBindingSpec {
+        access: 99u8,
+        source_access: 99u8,
+        has_exact_source: true,
+        source_root: 10u64,
+        source_prefix_len: 0u64,
+        source_prefix_hash: 0u64,
+        parameter_loc: param_loc,
+        exact_source_loc: ref_child
+    };
+    assert_true(!|dfe|::binding_is_authority_derivation(b_bad_tag));
+    assert_true(!|dfe|::binding_confers_borrowed_authority(b_bad_tag, src));
 }
