@@ -17,12 +17,27 @@ struct Suite {
 }
 
 const SUITES: &[&Suite] = &[
+    &SELECTIONS,
     &BRIDGE,
     &EXTRACTION,
     &SELECTED_INSTRUCTIONS,
     &SELECTOR,
     &SHIFT_IMAGES,
 ];
+
+const SELECTIONS: Suite = Suite {
+    label: "optimizer-selections",
+    build: "source/subsystems/compiler/foundation/build.omg",
+    group: "optimization-selections::OptSelTests::run",
+    required: &[
+        "optimization-selections::test_authoritative_vocabulary",
+        "optimization-selections::test_catalog_order_duplicates_and_identity",
+        "optimization-selections::test_every_rule_phase_projection",
+        "optimization-selections::test_phase_psi_and_post_terminal_projections",
+        "optimization-selections::test_psi_selections_codec_and_errors",
+    ],
+    filter_group: true,
+};
 
 const EXTRACTION: Suite = Suite {
     label: "optimizer-extraction",
@@ -188,8 +203,8 @@ pub(super) fn verify(root: &Path, directory: &Path, cli: &Path, host: &str) -> R
             .stdin(Stdio::null())
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
             .args(["build", "--target", host, "--compare-tests"]);
-        // Check entire packages by default. The emitter also contains
-        // unrelated tests, so request only its image verification group.
+        // Check entire packages by default. The foundation and emitter packages contain
+        // unrelated tests, so request only their verification groups.
         if suite.filter_group {
             command.args(["--group", suite.group]);
         }
@@ -244,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn requires_extraction_and_shift_evidence_at_each_stage() {
+    fn requires_selection_extraction_and_shift_evidence() {
         let mut labels = BTreeSet::new();
         for suite in SUITES {
             assert!(
@@ -254,6 +269,7 @@ mod tests {
             );
         }
         for name in [
+            "optimization-selections::test_every_rule_phase_projection",
             "test_packed_extraction_byte_minima",
             "test_byte_placement_minimum_and_replay_verifier",
             "test_byte_oracle_solve_verify_and_errors",
