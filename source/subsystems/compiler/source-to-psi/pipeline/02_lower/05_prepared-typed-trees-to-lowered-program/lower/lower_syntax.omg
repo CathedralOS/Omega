@@ -1484,21 +1484,31 @@ machine layout_query_kind(
         false -> 0u8,
         true ->
             match tables.expressions.nodes[idx - 1u64] {
-                |exprs|::ExpressionNode::Name { members,.. } -> {
-                    let midx: u64 = members.start.arena_index as u64;
-                    match members.count == 1u32 && midx > 0u64 && midx <= (tables.expressions.path_count as u64) {
-                        false -> 0u8,
-                        true -> {
-                            let mslot: u64 = midx - 1u64;
-                            match mslot < tables.expressions.path_members.length {
+                |exprs|::ExpressionNode::Name { name, members,.. } -> {
+                    let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
+                    match members.count == 0u32 {
+                        true ->
+                            match {
+                                ident_matches(source, arena, name, "size_of") -> 1u8,
+                                ident_matches(source, arena, name, "align_of") -> 2u8,
+                                _ -> 0u8
+                            },
+                        false -> {
+                            let midx: u64 = members.start.arena_index as u64;
+                            match members.count == 1u32 && midx > 0u64 && midx <= (tables.expressions.path_count as u64) {
                                 false -> 0u8,
                                 true -> {
-                                    let ident: |ids|::Identifier = tables.expressions.path_members[mslot];
-                                    let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
-                                    match {
-                                        ident_matches(source, arena, ident, "size_of") -> 1u8,
-                                        ident_matches(source, arena, ident, "align_of") -> 2u8,
-                                        _ -> 0u8
+                                    let mslot: u64 = midx - 1u64;
+                                    match mslot < tables.expressions.path_members.length {
+                                        false -> 0u8,
+                                        true -> {
+                                            let ident: |ids|::Identifier = tables.expressions.path_members[mslot];
+                                            match {
+                                                ident_matches(source, arena, ident, "size_of") -> 1u8,
+                                                ident_matches(source, arena, ident, "align_of") -> 2u8,
+                                                _ -> 0u8
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1555,7 +1565,7 @@ machine peel_callable_machine_type(
     transition {
         ty == |tside|::TYPE_NONE || fuel == 0u64 -> |tside|::TYPE_NONE,
         kind == |tside|::TY_KIND_MACHINE -> ty,
-        kind == |tside|::TY_KIND_DATA -> {
+        kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
             let sym: u32 = |tside|::type_data_a(@typed.pool, ty);
             let aliased: u32 = get_sym_type(typed, sym);
             transition aliased != |tside|::TYPE_NONE && aliased != ty {
@@ -2300,14 +2310,15 @@ machine finish_lower_expr(
                                                         true -> resolved.symbol_kind[(sym - 1u32) as u64],
                                                         false -> 0u8
                                                     };
-                                                    let is_callable_type_param: bool = kind == |rside|::KIND_GENERIC_PARAM && |tside|::type_kind(
-                                                        @typed.pool,
-                                                        expr_ty
-                                                    ) == |tside|::TY_KIND_MACHINE;
+                                                    let is_callable_type_param: bool = kind == |rside|::KIND_GENERIC_PARAM && peel_callable_machine_type(
+                                                        typed,
+                                                        expr_ty,
+                                                        8u64
+                                                    ) != |tside|::TYPE_NONE;
                                                     match {
                                                         kind == |rside|::KIND_MACHINE -> {
                                                             let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, sym);
-                                                            match spec != |pside|::SPEC_NONE && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_MACHINE {
+                                                            match spec != |pside|::SPEC_NONE && peel_callable_machine_type(typed, expr_ty, 8u64) != |tside|::TYPE_NONE {
                                                                 true -> |lpir|::append_inst(program, block_id, |lpir|::OP_MACHINE_VALUE, expr_ty, spec, sym, 0),
                                                                 false -> {
                                                                     |lpir|::record_refusal(
@@ -4404,12 +4415,16 @@ machine lower_single_machine(
                 let symbol: u32 = specs.type_args[start];
                 let id: u64 = symbol as u64;
                 let structure: u32 = specs.structured_types[start];
-                let valid: bool = match structure != |tside|::TYPE_NONE {
-                    true -> symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
-                    false ->
+                let is_const: bool = specs.has_const_value[start];
+                let valid: bool = match {
+                    is_const -> !plain_types && symbol == |rside|::SYMBOL_NONE && structure == |tside|::TYPE_NONE,
+                    structure != |tside|::TYPE_NONE ->
+                        symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
+                    _ ->
                         id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.type_parameters[id - 1].count == 0
-                            && (resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA
-                            || (!plain_types && resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE)) && get_sym_type(typed, symbol) != |tside|::TYPE_NONE
+                            && ((!plain_types && resolved.symbol_kind[id - 1] == |rside|::KIND_CONFORMANCE) || ((resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE
+                            || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA || (!plain_types && resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE))
+                            && get_sym_type(typed, symbol) != |tside|::TYPE_NONE))
                 };
                 transition valid {
                     true -> closed_arguments(resolved, typed, specs, start + 1, count - 1, plain_types),
