@@ -317,7 +317,7 @@ machine collect_term_values(
     tsp: u64,
     pending: @mutable [u64],
     plen: u64,
-    visited: @mutable [bool; 128],
+    visited: @mutable [bool],
     rem_unvisited: u64
 ) -> CollectTermResult
     requires term_count <= terms.length
@@ -333,7 +333,7 @@ machine collect_term_values(
         false -> {
             let tid: u64 = tstack[tsp - 1u64];
             let sp1: u64 = tsp - 1u64;
-            match tid < term_count && tid < 128u64 {
+            match tid < term_count && tid < visited.length {
                 false -> CollectTermResult { ok: false, plen: plen },
                 true ->
                     match visited[tid] {
@@ -421,7 +421,7 @@ machine collect_term_values_root(
                 false -> 128u64
             };
             tstack[0u64] = root_term;
-            collect_term_values(terms, term_count, tstack, 1u64, pending, plen, @mutable visited, init_rem)
+            collect_term_values(terms, term_count, tstack, 1u64, pending, plen, @mutable visited[..], init_rem)
         }
     }
 }

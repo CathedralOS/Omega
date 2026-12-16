@@ -729,7 +729,7 @@ machine arm_bound_dir_loop(
     sp: u64,
     has_lower: bool,
     has_upper: bool,
-    visited: @mutable [bool; 128],
+    visited: @mutable [bool],
     rem_unvisited: u64
 ) -> DirectBound
     requires stack.length <= 1048576u64
@@ -747,7 +747,7 @@ machine arm_bound_dir_loop(
         false -> {
             let cur_id: u64 = stack[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
-            match cur_id < nodes.length && cur_id < 128u64 {
+            match cur_id < nodes.length && cur_id < visited.length {
                 false -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, has_lower, has_upper, visited, rem_unvisited),
                 true ->
                     match visited[cur_id] {
@@ -839,7 +839,7 @@ public machine arm_direct_bound_directions(
                 false -> 128u64
             };
             stack[0u64] = arm_id;
-            arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, @mutable visited, init_rem)
+            arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, @mutable visited[..], init_rem)
         }
     }
 }
@@ -871,19 +871,21 @@ machine collect_arm0_candidates(
     stack: @mutable [u64],
     sp: u64,
     cands: @mutable [u64],
-    cand_lower: @mutable [bool; 64],
-    cand_upper: @mutable [bool; 64],
+    cand_lower: @mutable [bool],
+    cand_upper: @mutable [bool],
     cand_len: u64,
-    visited: @mutable [bool; 128],
+    visited: @mutable [bool],
     rem_unvisited: u64
 ) -> u64
     requires stack.length <= 1048576u64
     requires sp <= stack.length
     requires cand_len <= cands.length
-    requires cand_len <= 64u64
+    requires cand_len <= cand_lower.length
+    requires cand_len <= cand_upper.length
     requires rem_unvisited <= 128u64
     ensures result <= cands.length
-    ensures result <= 64u64
+    ensures result <= cand_lower.length
+    ensures result <= cand_upper.length
     terminates by 1048577u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
@@ -891,7 +893,7 @@ machine collect_arm0_candidates(
         false -> {
             let cur_id: u64 = stack[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
-            match cur_id < nodes.length && cur_id < 128u64 {
+            match cur_id < nodes.length && cur_id < visited.length {
                 false -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_lower, cand_upper, cand_len, visited, rem_unvisited),
                 true ->
                     match visited[cur_id] {
@@ -937,14 +939,14 @@ machine collect_arm0_candidates(
                                             let next_cl: u64 = match db.present {
                                                 true -> {
                                                     let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
-                                                    match slot_index < cand_len && slot_index < 64u64 {
+                                                    match slot_index < cand_len && slot_index < cand_lower.length && slot_index < cand_upper.length {
                                                         true -> {
                                                             cand_lower[slot_index] = cand_lower[slot_index] || db.has_lower;
                                                             cand_upper[slot_index] = cand_upper[slot_index] || db.has_upper;
                                                             cand_len
                                                         },
                                                         false ->
-                                                            match cand_len < cands.length && cand_len < 64u64 {
+                                                            match cand_len < cands.length && cand_len < cand_lower.length && cand_len < cand_upper.length {
                                                                 true -> {
                                                                     cands[cand_len] = db.value_id;
                                                                     cand_lower[cand_len] = db.has_lower;
@@ -975,15 +977,16 @@ machine scan_arm_candidates_loop(
     sp: u64,
     cands: @[u64],
     cand_len: u64,
-    arm_lower: @mutable [bool; 64],
-    arm_upper: @mutable [bool; 64],
-    visited: @mutable [bool; 128],
+    arm_lower: @mutable [bool],
+    arm_upper: @mutable [bool],
+    visited: @mutable [bool],
     rem_unvisited: u64
 )
     requires stack.length <= 1048576u64
     requires sp <= stack.length
     requires cand_len <= cands.length
-    requires cand_len <= 64u64
+    requires cand_len <= arm_lower.length
+    requires cand_len <= arm_upper.length
     requires rem_unvisited <= 128u64
     terminates by 1048577u64 * rem_unvisited + sp
 {
@@ -992,7 +995,7 @@ machine scan_arm_candidates_loop(
         false -> {
             let cur_id: u64 = stack[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
-            match cur_id < nodes.length && cur_id < 128u64 {
+            match cur_id < nodes.length && cur_id < visited.length {
                 false -> scan_arm_candidates_loop(nodes, children, stack, next_sp, cands, cand_len, arm_lower, arm_upper, visited, rem_unvisited),
                 true ->
                     match visited[cur_id] {
@@ -1038,7 +1041,7 @@ machine scan_arm_candidates_loop(
                                             match db.present {
                                                 true -> {
                                                     let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
-                                                    match slot_index < cand_len && slot_index < 64u64 {
+                                                    match slot_index < cand_len && slot_index < arm_lower.length && slot_index < arm_upper.length {
                                                         true -> {
                                                             arm_lower[slot_index] = arm_lower[slot_index] || db.has_lower;
                                                             arm_upper[slot_index] = arm_upper[slot_index] || db.has_upper;
@@ -1061,21 +1064,25 @@ machine scan_arm_candidates_loop(
 
 machine intersect_and_compact_candidates(
     cands: @mutable [u64],
-    cand_lower: @mutable [bool; 64],
-    cand_upper: @mutable [bool; 64],
-    arm_lower: @[bool; 64],
-    arm_upper: @[bool; 64],
+    cand_lower: @mutable [bool],
+    cand_upper: @mutable [bool],
+    arm_lower: @[bool],
+    arm_upper: @[bool],
     read_index: u64,
     write_index: u64,
     cand_len: u64
 ) -> u64
     requires cand_len <= cands.length
-    requires cand_len <= 64u64
+    requires cand_len <= cand_lower.length
+    requires cand_len <= cand_upper.length
+    requires cand_len <= arm_lower.length
+    requires cand_len <= arm_upper.length
     requires read_index <= cand_len
     requires write_index <= read_index
     ensures result <= cand_len
     ensures result <= cands.length
-    ensures result <= 64u64
+    ensures result <= cand_lower.length
+    ensures result <= cand_upper.length
     terminates by cand_len - read_index
 {
     match read_index < cand_len {
@@ -1103,8 +1110,8 @@ machine filter_remaining_arms_loop(
     arm_end: u64,
     stack: @mutable [u64],
     cands: @mutable [u64],
-    cand_lower: @mutable [bool; 64],
-    cand_upper: @mutable [bool; 64],
+    cand_lower: @mutable [bool],
+    cand_upper: @mutable [bool],
     cand_len: u64
 ) -> u64
     requires arm_end <= children.length
@@ -1112,8 +1119,12 @@ machine filter_remaining_arms_loop(
     requires stack.length >= 1u64
     requires stack.length <= 1048576u64
     requires cand_len <= cands.length
+    requires cand_len <= cand_lower.length
+    requires cand_len <= cand_upper.length
     requires cand_len <= 64u64
     ensures result <= cands.length
+    ensures result <= cand_lower.length
+    ensures result <= cand_upper.length
     ensures result <= 64u64
     terminates by arm_end - arm_pos
 {
@@ -1128,8 +1139,19 @@ machine filter_remaining_arms_loop(
                 false -> 128u64
             };
             stack[0u64] = children[arm_pos];
-            scan_arm_candidates_loop(nodes, children, stack, 1u64, cands, cand_len, @mutable arm_lower, @mutable arm_upper, @mutable arm_visited, init_rem);
-            let surviving: u64 = intersect_and_compact_candidates(cands, cand_lower, cand_upper, @arm_lower, @arm_upper, 0u64, 0u64, cand_len);
+            scan_arm_candidates_loop(
+                nodes,
+                children,
+                stack,
+                1u64,
+                cands,
+                cand_len,
+                @mutable arm_lower[..],
+                @mutable arm_upper[..],
+                @mutable arm_visited[..],
+                init_rem
+            );
+            let surviving: u64 = intersect_and_compact_candidates(cands, cand_lower, cand_upper, @arm_lower[..], @arm_upper[..], 0u64, 0u64, cand_len);
             filter_remaining_arms_loop(nodes, children, arm_pos + 1u64, arm_end, stack, cands, cand_lower, cand_upper, surviving)
         }
     }
@@ -1188,10 +1210,10 @@ public machine unanimous_disjunction_bound_values(
                 stack,
                 1u64,
                 cands,
-                @mutable cand_lower,
-                @mutable cand_upper,
+                @mutable cand_lower[..],
+                @mutable cand_upper[..],
                 0u64,
-                @mutable visited,
+                @mutable visited[..],
                 init_rem
             );
             let surviving_count: u64 = filter_remaining_arms_loop(
@@ -1201,8 +1223,8 @@ public machine unanimous_disjunction_bound_values(
                 arm_end,
                 stack,
                 cands,
-                @mutable cand_lower,
-                @mutable cand_upper,
+                @mutable cand_lower[..],
+                @mutable cand_upper[..],
                 initial_count
             );
             let written: u64 = match surviving_count <= out.length {
