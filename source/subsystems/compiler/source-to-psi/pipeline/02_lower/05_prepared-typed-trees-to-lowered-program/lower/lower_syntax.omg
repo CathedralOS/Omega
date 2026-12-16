@@ -71,6 +71,7 @@ const WORK_NESTED_DISPATCH: u8 = 20u8;
 const WORK_SUSPENSION_ROOT: u8 = 21u8;
 const WORK_TRANSITION_SUBJECT: u8 = 22u8;
 const WORK_IMPLICIT_DISCARD: u8 = 23u8;
+const WORK_ASSEMBLY_FINISH: u8 = 24u8;
 
 machine nested_suspend(
     kind: u8,
@@ -1345,6 +1346,359 @@ machine window_mutable_upgrade_matches(
     )
 }
 
+machine bytes_eq_literal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> step(left, right, 0u64)
+    }
+
+    machine step(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        transition index < left.length {
+            false -> true,
+            true -> {
+                transition left[index] == right[index] {
+                    true -> step(left, right, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine ident_matches(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    ident: |ids|::Identifier,
+    expected: @[u8]
+) -> bool {
+    let span: |rel|::SyntaxSpan = ident.source_span.span;
+    let start: u64 = ident.owned_start;
+    let length: u64 = ident.owned_len;
+    transition {
+        ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+            bytes_eq_literal(@source[span.start..span.end], expected),
+        ident.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
+            bytes_eq_literal(@arena.owned_bytes[start..start + length], expected),
+        _ -> false
+    }
+}
+
+machine ordering_literal_code(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: |rel|::PageHandleSpan
+) -> u8 {
+    let idx: u64 = members.start.arena_index as u64;
+    transition members.count == 1u32 && idx > 0u64 && idx <= (tables.expressions.path_count as u64) && idx <= tables.expressions.path_members.length {
+        false -> 0u8,
+        true -> {
+            let ident: |ids|::Identifier = tables.expressions.path_members[idx - 1u64];
+            let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
+            match {
+                ident_matches(source, arena, ident, "NoOrdering") -> 1u8,
+                ident_matches(source, arena, ident, "Receive") -> 2u8,
+                ident_matches(source, arena, ident, "Publish") -> 3u8,
+                ident_matches(source, arena, ident, "ReceivePublish") -> 4u8,
+                ident_matches(source, arena, ident, "GlobalOrder") -> 5u8,
+                _ -> 0u8
+            }
+        }
+    }
+}
+
+machine atomic_op_code(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    callee: |rel|::PageHandle,
+    arg_count: u32
+) -> u32 {
+    let idx: u64 = callee.arena_index as u64;
+    transition idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+        false -> 0u32,
+        true ->
+            match tables.expressions.nodes[idx - 1u64] {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let raw_recv: u32 = get_expr_type(typed, value.receiver);
+                    let recv: u32 = |tside|::reference_carrier(@typed.pool, raw_recv);
+                    let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv);
+                    transition recv_kind == |tside|::TY_KIND_INT || recv == |tside|::TYPE_BOOL {
+                        false -> 0u32,
+                        true -> {
+                            let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
+                            match {
+                                ident_matches(source, arena, value.member, "load") && arg_count == 1u32 -> |lpir|::ATOMIC_OP_LOAD,
+                                ident_matches(source, arena, value.member, "store") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_STORE,
+                                ident_matches(source, arena, value.member, "swap") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_SWAP,
+                                ident_matches(source, arena, value.member, "compare_exchange") && (arg_count == 3u32 || arg_count == 4u32) ->
+                                    |lpir|::ATOMIC_OP_COMPARE_EXCHANGE,
+                                ident_matches(source, arena, value.member, "compare_exchange_once") && (arg_count == 3u32 || arg_count == 4u32) ->
+                                    |lpir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+                                ident_matches(source, arena, value.member, "fetch_add") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_FETCH_ADD,
+                                ident_matches(source, arena, value.member, "fetch_sub") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_FETCH_SUB,
+                                ident_matches(source, arena, value.member, "fetch_and") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_FETCH_AND,
+                                ident_matches(source, arena, value.member, "fetch_or") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_FETCH_OR,
+                                ident_matches(source, arena, value.member, "fetch_xor") && arg_count == 2u32 -> |lpir|::ATOMIC_OP_FETCH_XOR,
+                                _ -> 0u32
+                            }
+                        }
+                    }
+                },
+                _ -> 0u32
+            }
+    }
+}
+
+machine atomic_call_receiver(
+    tables: @|trees|::SyntaxTreeTables,
+    callee: |rel|::PageHandle
+) -> |rel|::PageHandle {
+    let idx: u64 = callee.arena_index as u64;
+    transition idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+        false -> |rel|::PageHandle { .. },
+        true ->
+            match tables.expressions.nodes[idx - 1u64] {
+                |exprs|::ExpressionNode::Member { value } -> value.receiver,
+                _ -> |rel|::PageHandle { .. }
+            }
+    }
+}
+
+machine layout_query_kind(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    value: |exprs|::TableCallExpression
+) -> u8 {
+    let idx: u64 = value.callee.arena_index as u64;
+    transition value.arguments.count == 0u32 && idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+        false -> 0u8,
+        true ->
+            match tables.expressions.nodes[idx - 1u64] {
+                |exprs|::ExpressionNode::Name { members,.. } -> {
+                    let midx: u64 = members.start.arena_index as u64;
+                    match members.count == 1u32 && midx > 0u64 && midx <= (tables.expressions.path_count as u64) {
+                        false -> 0u8,
+                        true -> {
+                            let mslot: u64 = midx - 1u64;
+                            match mslot < tables.expressions.path_members.length {
+                                false -> 0u8,
+                                true -> {
+                                    let ident: |ids|::Identifier = tables.expressions.path_members[mslot];
+                                    let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
+                                    match {
+                                        ident_matches(source, arena, ident, "size_of") -> 1u8,
+                                        ident_matches(source, arena, ident, "align_of") -> 2u8,
+                                        _ -> 0u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> 0u8
+            }
+    }
+}
+
+machine layout_query_type(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    value: |exprs|::TableCallExpression,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let arg_span: |rel|::PageHandleSpan = match value.machine_arguments.count == 1u32 {
+        true -> value.machine_arguments,
+        false -> {
+            let idx: u64 = value.callee.arena_index as u64;
+            match idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+                true ->
+                    match tables.expressions.nodes[idx - 1u64] {
+                        |exprs|::ExpressionNode::Name { application,.. } -> application.arguments,
+                        _ -> |rel|::PageHandleSpan { .. }
+                    },
+                false -> |rel|::PageHandleSpan { .. }
+            }
+        }
+    };
+    let arg_idx: u64 = arg_span.start.arena_index as u64;
+    transition arg_span.count == 1u32 && arg_idx > 0u64 && arg_idx <= typed.static_types.length {
+        false -> |tside|::TYPE_NONE,
+        true -> {
+            let raw_ty: u32 = typed.static_types[arg_idx - 1u64];
+            transition raw_ty == |tside|::TYPE_NONE {
+                true -> |tside|::TYPE_NONE,
+                false -> instance_type(@val_map.substitutions, raw_ty, program)
+            }
+        }
+    }
+}
+
+machine peel_callable_machine_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    fuel: u64
+) -> u32
+    terminates by fuel
+{
+    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    transition {
+        ty == |tside|::TYPE_NONE || fuel == 0u64 -> |tside|::TYPE_NONE,
+        kind == |tside|::TY_KIND_MACHINE -> ty,
+        kind == |tside|::TY_KIND_DATA -> {
+            let sym: u32 = |tside|::type_data_a(@typed.pool, ty);
+            let aliased: u32 = get_sym_type(typed, sym);
+            transition aliased != |tside|::TYPE_NONE && aliased != ty {
+                true -> peel_callable_machine_type(typed, aliased, fuel - 1u64),
+                false -> |tside|::TYPE_NONE
+            }
+        },
+        _ -> |tside|::TYPE_NONE
+    }
+}
+
+machine indirect_callable_machine_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    value: |exprs|::TableCallExpression,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    transition !value.target_is_static && value.callee.arena_index != 0u32 {
+        false -> |tside|::TYPE_NONE,
+        true -> {
+            let raw_callee: u32 = instance_type(@val_map.substitutions, get_expr_type(typed, value.callee), program);
+            let machine_ty: u32 = peel_callable_machine_type(typed, raw_callee, 8u64);
+            transition machine_ty != |tside|::TYPE_NONE && |tside|::type_data_b(@typed.pool, machine_ty) == value.arguments.count {
+                true -> machine_ty,
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine push_assembly_registers(
+    tables: @|trees|::SyntaxTreeTables,
+    registers: |rel|::PageHandleSpan,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let start: u64 = registers.start.arena_index as u64;
+    let count: u64 = registers.count as u64;
+    transition {
+        count == 0u64 -> {},
+        start == 0u64 || start - 1u64 > tables.statements.assembly.registers.length || count > tables.statements.assembly.registers.length - (start - 1u64) || count >(tables.statements.assembly.used.registers as u64) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        _ -> push_rev(tables, start - 1u64, count, stack, program)
+    }
+
+    machine push_rev(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        remaining: u64,
+        stack: @mutable LowerWorkStack,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires base <= tables.statements.assembly.
+        registers.length && remaining <= tables.statements.assembly.
+        registers.length - base
+        terminates by remaining
+    {
+        transition remaining == 0u64 || !|lpir|::is_ok(program) {
+            true -> {},
+            false -> {
+                let expr: |rel|::PageHandle = tables.statements.assembly.registers[base + (remaining - 1u64)].expression;
+                match expr.arena_index != 0u32 {
+                    true -> push_work(stack, WORK_EXPR_EXPAND, expr, 0u32, program),
+                    false -> {}
+                };
+                push_rev(tables, base, remaining - 1u64, stack, program)
+            }
+        }
+    }
+}
+
+machine finish_authored_assembly(
+    tables: @|trees|::SyntaxTreeTables,
+    block_id: u32,
+    handle: |rel|::PageHandle,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let idx: u64 = handle.arena_index as u64;
+    transition idx == 0u64 || idx >(tables.statements.assembly.used.graphs as u64) || idx > tables.statements.assembly.graphs.length {
+        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        false -> {
+            let regs: |rel|::PageHandleSpan = tables.statements.assembly.graphs[idx - 1u64].registers;
+            let start: u64 = regs.start.arena_index as u64;
+            let count: u64 = regs.count as u64;
+            let args_start: u32 = program.arg_count;
+            let appended: u64 = match count == 0u64 {
+                true -> 0u64,
+                false ->
+                    match start > 0u64 && start - 1u64 <= tables.statements.assembly.registers.length && count <= tables.statements.assembly.registers.length - (start - 1u64) {
+                        true -> append_regs(tables, start - 1u64, 0u64, count, val_map, program, 0u64),
+                        false -> {
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
+                            0u64
+                        }
+                    }
+            };
+            match |lpir|::is_ok(program) {
+                true -> {
+                    _ = |lpir|::append_inst(program, block_id, |lpir|::OP_AUTHORED_ASSEMBLY, |tside|::TYPE_UNIT, handle.arena_index, args_start, appended);
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine append_regs(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        val_map: @ExprValueMap,
+        program: @mutable |lpir|::LoweredProgram,
+        added: u64
+    ) -> u64
+        requires offset <= count && base <= tables.statements.assembly.
+        registers.length && count <= tables.statements.assembly.
+        registers.length - base
+        terminates by count - offset
+    {
+        transition offset == count || !|lpir|::is_ok(program) {
+            true -> added,
+            false -> {
+                let expr: |rel|::PageHandle = tables.statements.assembly.registers[base + offset].expression;
+                let next_added: u64 = match expr.arena_index != 0u32 {
+                    true -> {
+                        let val_id: u32 = get_expr_val(val_map, expr);
+                        match val_id != |lpir|::VALUE_NONE && |lpir|::append_arg(program, val_id) {
+                            true -> added +| 1u64,
+                            false -> {
+                                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
+                                added
+                            }
+                        }
+                    },
+                    false -> added
+                };
+                append_regs(tables, base, offset + 1u64, count, val_map, program, next_added)
+            }
+        }
+    }
+}
+
 // Only local declarations may use the retained single-hop alias. Omitted
 // record fields still require a direct builtin at the field declaration.
 machine local_zero(
@@ -1898,8 +2252,12 @@ machine finish_lower_expr(
                                         }
                                     }
                                 },
-                                |exprs|::ExpressionNode::Name { .. } -> {
+                                |exprs|::ExpressionNode::Name { members,.. } -> {
                                     let sym: u32 = resolved.expr_syms[slot];
+                                    let ordering_code: u8 = match sym == |rside|::SYMBOL_NONE && expr_ty == |tside|::TYPE_U8 {
+                                        true -> ordering_literal_code(source, tables, members),
+                                        false -> 0u8
+                                    };
                                     let name_policy: u8 = get_sym_policy(val_map, sym);
                                     val_map.expr_policy[slot] = match name_policy != 0u8 {
                                         true -> name_policy,
@@ -1913,6 +2271,16 @@ machine finish_lower_expr(
                                     };
                                     let next_arg: u32 = program.arg_count;
                                     match {
+                                        ordering_code != 0u8 ->
+                                            |lpir|::append_inst(
+                                                program,
+                                                block_id,
+                                                |lpir|::OP_CONST_UINT,
+                                                |tside|::TYPE_U8,
+                                                0u32,
+                                                0u32,
+                                                (ordering_code - 1u8) as u64
+                                            ),
                                         bound != |lpir|::VALUE_NONE -> bound,
                                         |tside|::is_variant(typed, constructor) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
@@ -2204,8 +2572,112 @@ machine finish_lower_expr(
                                             };
                                             match id == 0 {
                                                 true -> {
-                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, 0u32);
-                                                    |lpir|::VALUE_NONE
+                                                    let lq_kind: u8 = layout_query_kind(source, tables, value);
+                                                    let atomic_op: u32 = atomic_op_code(source, tables, typed, value.callee, value.arguments.count);
+                                                    let ind_sig: u32 = indirect_callable_machine_type(typed, value, val_map, program);
+                                                    match {
+                                                        lq_kind != 0u8 && expr_ty == |tside|::TYPE_U64 -> {
+                                                            let queried_ty: u32 = layout_query_type(tables, typed, value, val_map, program);
+                                                            match queried_ty == |tside|::TYPE_NONE {
+                                                                true -> {
+                                                                    |lpir|::record_refusal(
+                                                                        program,
+                                                                        |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                                        span_start,
+                                                                        span_end,
+                                                                        0u32
+                                                                    );
+                                                                    |lpir|::VALUE_NONE
+                                                                },
+                                                                false -> {
+                                                                    let lq_op: u8 = match lq_kind == 1u8 {
+                                                                        true -> |lpir|::OP_SIZE_OF,
+                                                                        false -> |lpir|::OP_ALIGN_OF
+                                                                    };
+                                                                    |lpir|::append_inst(program, block_id, lq_op, |tside|::TYPE_U64, queried_ty, 0u32, 0u64)
+                                                                }
+                                                            }
+                                                        },
+                                                        atomic_op != 0u32 -> {
+                                                            let recv_h: |rel|::PageHandle = atomic_call_receiver(tables, value.callee);
+                                                            let recv_val: u32 = get_expr_val(val_map, recv_h);
+                                                            let args_start: u32 = program.arg_count;
+                                                            match recv_val != |lpir|::VALUE_NONE && |lpir|::append_arg(program, recv_val) {
+                                                                false -> {
+                                                                    |lpir|::record_refusal(
+                                                                        program,
+                                                                        |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                                        span_start,
+                                                                        span_end,
+                                                                        0u32
+                                                                    );
+                                                                    |lpir|::VALUE_NONE
+                                                                },
+                                                                true -> {
+                                                                    _ = append_call_args_from_span(
+                                                                        tables,
+                                                                        typed,
+                                                                        prepared,
+                                                                        |tside|::TYPE_NONE,
+                                                                        0u32,
+                                                                        value.arguments,
+                                                                        val_map,
+                                                                        program
+                                                                    );
+                                                                    |lpir|::append_inst(
+                                                                        program,
+                                                                        block_id,
+                                                                        |lpir|::OP_ATOMIC_OP,
+                                                                        expr_ty,
+                                                                        atomic_op,
+                                                                        args_start,
+                                                                        (value.arguments.count as u64) + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        ind_sig != |tside|::TYPE_NONE -> {
+                                                            let callee_val: u32 = get_expr_val(val_map, value.callee);
+                                                            match callee_val == |lpir|::VALUE_NONE {
+                                                                true -> {
+                                                                    |lpir|::record_refusal(
+                                                                        program,
+                                                                        |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                                        span_start,
+                                                                        span_end,
+                                                                        0u32
+                                                                    );
+                                                                    |lpir|::VALUE_NONE
+                                                                },
+                                                                false -> {
+                                                                    let args_start: u32 = append_call_args_from_span(
+                                                                        tables,
+                                                                        typed,
+                                                                        prepared,
+                                                                        ind_sig,
+                                                                        0u32,
+                                                                        value.arguments,
+                                                                        val_map,
+                                                                        program
+                                                                    );
+                                                                    val_map.expr_policy[slot] = numeric_policy_from_type_id(resolved, typed, expr_ty);
+                                                                    |lpir|::append_inst(
+                                                                        program,
+                                                                        block_id,
+                                                                        |lpir|::OP_INDIRECT_CALL,
+                                                                        expr_ty,
+                                                                        callee_val,
+                                                                        args_start,
+                                                                        value.arguments.count as u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, 0u32);
+                                                            |lpir|::VALUE_NONE
+                                                        }
+                                                    }
                                                 },
                                                 false -> {
                                                     let opcode: u8 = match target in |pside|::CallTarget::Boundary {
@@ -3211,7 +3683,39 @@ machine drain_lower_worklist(
                                                                                     )
                                                                             }
                                                                         },
-                                                                        _ -> push_expr_handles(tables, value.arguments, stack, program)
+                                                                        _ -> {
+                                                                            let closed_t: |pside|::CallTarget = match prepared.calls[slot].target {
+                                                                                |pside|::CallTarget::Missing ->
+                                                                                    |pside|::closed_call_target(prepared, val_map.owner_spec, slot),
+                                                                                _ -> prepared.calls[slot].target
+                                                                            };
+                                                                            push_expr_handles(tables, value.arguments, stack, program);
+                                                                            match closed_t in |pside|::CallTarget::Missing {
+                                                                                true -> {
+                                                                                    let aop: u32 = atomic_op_code(
+                                                                                        source,
+                                                                                        tables,
+                                                                                        typed,
+                                                                                        value.callee,
+                                                                                        value.arguments.count
+                                                                                    );
+                                                                                    match {
+                                                                                        aop != 0u32 ->
+                                                                                            push_work(
+                                                                                                stack,
+                                                                                                WORK_EXPR_EXPAND,
+                                                                                                atomic_call_receiver(tables, value.callee),
+                                                                                                0u32,
+                                                                                                program
+                                                                                            ),
+                                                                                        indirect_callable_machine_type(typed, value, val_map, program) != |tside|::TYPE_NONE ->
+                                                                                            push_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, program),
+                                                                                        _ -> {}
+                                                                                    };
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                        }
                                                                     },
                                                                 |exprs|::ExpressionNode::Member { value } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
@@ -3396,12 +3900,31 @@ machine drain_lower_worklist(
                                                         }
                                                     };
                                                 },
-                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, 0u32)
+                                                |flow|::StatementNode::AuthoredAssembly { handle } -> {
+                                                    let aidx: u64 = handle.arena_index as u64;
+                                                    match aidx > 0u64 && aidx <= (tables.statements.assembly.used.graphs as u64) && aidx <= tables.statements.assembly.graphs.length
+                                                            && tables.statements.assembly.graphs[aidx - 1u64].blocks.count > 0u32 {
+                                                        true -> {
+                                                            push_work(stack, WORK_ASSEMBLY_FINISH, handle, 0u32, program);
+                                                            push_assembly_registers(
+                                                                tables,
+                                                                tables.statements.assembly.graphs[aidx - 1u64].registers,
+                                                                stack,
+                                                                program
+                                                            );
+                                                        },
+                                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+                                                    };
+                                                }
                                             };
                                         }
                                     };
                                 }
                             };
+                            block_id
+                        },
+                        work.kind == WORK_ASSEMBLY_FINISH -> {
+                            finish_authored_assembly(tables, block_id, work.handle, val_map, program);
                             block_id
                         },
                         work.kind == WORK_STORE_LOCAL -> {
