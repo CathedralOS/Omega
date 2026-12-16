@@ -73,6 +73,8 @@ public data SuccessorBinding [copy] {
     has_parameter: bool;
     has_local_spill_vreg: bool;
     local_spill_vreg: u32;
+    has_borrowed_case_pointer: bool;
+    borrowed_case_pointer_vreg: u32;
 }
 
 public data CopyUse [copy] {
@@ -187,13 +189,20 @@ machine any_successor_mentions(
         _ -> {
             let b: SuccessorBinding = bindings[binding_index];
             let hit: bool = (b.has_argument && b.argument_vreg == vreg) || (b.has_parameter && b.parameter_vreg == vreg) || (b.has_local_spill_vreg
-                && b.local_spill_vreg == vreg);
+                && b.local_spill_vreg == vreg) || (b.has_borrowed_case_pointer && b.borrowed_case_pointer_vreg == vreg);
             transition hit {
                 true -> true,
                 _ -> any_successor_mentions(bindings, vreg, binding_index + 1u64)
             }
         }
     }
+}
+
+public machine successor_mentions(
+    bindings: @[SuccessorBinding],
+    vreg: u32
+) -> bool {
+    any_successor_mentions(bindings, vreg, 0u64)
 }
 
 data CollectUsesResult [copy] {
@@ -1229,4 +1238,55 @@ public machine apply_copy_removal(
             }
         }
     }
+}
+
+machine redensify_optional_reg(
+    present: bool,
+    reg: u32,
+    removed: u32
+) -> LowerRegResult {
+    match present {
+        false -> LowerRegResult { ok: true, value: reg },
+        true -> lower_register(reg, removed)
+    }
+}
+
+machine redensify_successor_bindings_loop(
+    bindings: @mutable [SuccessorBinding],
+    removed: u32,
+    binding_index: u64
+) -> bool
+    requires binding_index <= bindings.length
+    terminates by bindings.length - binding_index
+{
+    transition binding_index >= bindings.length {
+        true -> true,
+        _ -> {
+            let b: SuccessorBinding = bindings[binding_index];
+            let arg_r: LowerRegResult = redensify_optional_reg(b.has_argument, b.argument_vreg, removed);
+            let param_r: LowerRegResult = redensify_optional_reg(b.has_parameter, b.parameter_vreg, removed);
+            let spill_r: LowerRegResult = redensify_optional_reg(b.has_local_spill_vreg, b.local_spill_vreg, removed);
+            let case_r: LowerRegResult = redensify_optional_reg(b.has_borrowed_case_pointer, b.borrowed_case_pointer_vreg, removed);
+            transition arg_r.ok && param_r.ok && spill_r.ok && case_r.ok {
+                false -> false,
+                true -> {
+                    bindings[binding_index].argument_vreg = arg_r.value;
+                    bindings[binding_index].parameter_vreg = param_r.value;
+                    bindings[binding_index].local_spill_vreg = spill_r.value;
+                    bindings[binding_index].borrowed_case_pointer_vreg = case_r.value;
+                    redensify_successor_bindings_loop(bindings, removed, binding_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `copy_removal/admission.rs::lower_successor` (`#18849`): renumbers all
+// successor edge virtual registers including borrowed structural-case dispatch
+// pointers during register compaction, failing closed if any still references `removed`.
+public machine redensify_successor_bindings(
+    bindings: @mutable [SuccessorBinding],
+    removed: u32
+) -> bool {
+    redensify_successor_bindings_loop(bindings, removed, 0u64)
 }
