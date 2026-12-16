@@ -248,6 +248,42 @@ data Result [copy] {
     case NoMatch;
 }
 
+public machine test_build_demand_keeps_only_applicable_overload_arities()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() }public machine g(x: u32) -> u32 { missing() } public machine g() -> u32 { 7u32 }",
+        55,
+        true,
+        true
+    ) in Result::Typed);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() }public machine g() -> u32 { 7u32 } public machine g(x: u32) -> u32 { missing() }",
+        55,
+        true,
+        true
+    ) in Result::Typed);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }public machine g() -> u32 { 7u32 } public machine g(x: u32) -> u32 { missing() }",
+        59,
+        true,
+        true
+    ) in Result::ImportedResolutionError);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }public machine g(x: bool) -> u32 { 0u32 } public machine g(x: u32) -> u32 { x }",
+        59,
+        true,
+        true
+    ) in Result::Typed);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() +% |src|::g(3u32) }public machine g() -> u32 { 7u32 } public machine g(x: u32) -> u32 { missing() }",
+        73,
+        true,
+        true
+    ) in Result::ImportedResolutionError);
+}
+
 public machine test_build_demand_follows_resolved_machine_bodies()
     satisfies ImportedCallsTests::run
     crashes? Trap

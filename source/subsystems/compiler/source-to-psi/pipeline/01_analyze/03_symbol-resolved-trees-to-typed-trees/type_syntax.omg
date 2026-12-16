@@ -1196,7 +1196,7 @@ machine select_direct_call(
     {
         transition {
             index >= limit || n >= |rside|::MAX_SYMBOLS -> n,
-            resolved.machine_overloads[index].group != group || (public_only && !resolved.symbol_is_public[index]) ->
+            !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
                 collect(resolved, typed, group, public_only, out, index + 1, n, limit),
             _ -> {
                 let symbol: u32 = (index + 1) as u32;

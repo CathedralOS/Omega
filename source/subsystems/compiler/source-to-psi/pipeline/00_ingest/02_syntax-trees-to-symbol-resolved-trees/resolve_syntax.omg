@@ -1612,7 +1612,8 @@ machine index_single_machine(
                             resolved.machine_overloads[(machine_sym - 1u32) as u64] = |rside|::MachineOverload {
                                 free: free,
                                 group: prior,
-                                parameters: declaration.parameters.start.arena_index
+                                parameters: declaration.parameters.start.arena_index,
+                                parameter_count: declaration.parameters.count
                             };
                             match prior > 0 && (prior as u64) <= MAX_SYMBOLS {
                                 true -> {
@@ -1910,18 +1911,26 @@ machine visible_member(
     }
 }
 
-// Resolve the whole visible group before typing selects an overload.
+// An ordinary free call can only select a header with the written
+// argument count. Keep all candidates of that arity for Stage 03.
+// A machine reference has no argument list and needs the whole group.
+data BodyDemand [copy] {
+    case Reference;
+    case Call(count: u32);
+}
+
 // A recursive edge cannot enqueue a machine a second time.
 machine request_body(
     resolved: @mutable ResolvedSyntaxSideTable,
     symbol: u32,
-    public_only: bool
+    public_only: bool,
+    demand: BodyDemand
 ) {
     transition {
         !resolved.demand_imported_bodies || symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> {},
         |rside|::overloaded(resolved, symbol) -> {
             let owner: u32 = resolved.machine_overloads[(symbol - 1) as u64].group;
-            group(resolved, owner, public_only, 0)
+            group(resolved, owner, public_only, demand, 0)
         },
         _ -> request(resolved, (symbol - 1) as u64)
     }
@@ -1945,6 +1954,7 @@ machine request_body(
         resolved: @mutable ResolvedSyntaxSideTable,
         owner: u32,
         public_only: bool,
+        demand: BodyDemand,
         slot: u64
     )
         requires slot <= MAX_SYMBOLS
@@ -1953,11 +1963,16 @@ machine request_body(
         transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
             false -> {},
             true -> {
-                match resolved.machine_overloads[slot].group == owner && (!public_only || resolved.symbol_is_public[slot]) {
+                let header: |rside|::MachineOverload = resolved.machine_overloads[slot];
+                let applicable: bool = match demand {
+                    BodyDemand::Reference -> true,
+                    BodyDemand::Call { count } -> header.parameter_count == count
+                };
+                match header.group == owner && applicable && (!public_only || resolved.symbol_is_public[slot]) {
                     true -> request(resolved, slot),
                     false -> {}
                 };
-                group(resolved, owner, public_only, slot + 1)
+                group(resolved, owner, public_only, demand, slot + 1)
             }
         }
     }
@@ -1966,11 +1981,12 @@ machine request_body(
 machine record_call(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
-    choice: Candidate
+    choice: Candidate,
+    count: u32
 )
     requires slot < MAX_EXPR_SYMS
 {
-    request_body(resolved, choice.symbol, choice.public_only);
+    request_body(resolved, choice.symbol, choice.public_only, BodyDemand::Call { count: count });
     resolved.expr_syms[slot] = choice.symbol;
     resolved.call_routes[slot].kind = match choice.public_only {
         true -> |rside|::CALL_PUBLIC_ONLY,
@@ -2013,7 +2029,7 @@ machine resolve_foundation_call(
                     true
                 },
                 _ -> {
-                    record_call(resolved, slot, Candidate { symbol: fixed,.. });
+                    record_call(resolved, slot, Candidate { symbol: fixed,.. }, call.arguments.count);
                     resolved.expr_syms[at - 1] = fixed;
                     enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, WORK_STATIC_TYPE, scope, resolved);
                     true
@@ -2094,7 +2110,7 @@ machine resolve_namespace_call(
                             let choice: Candidate = visible_member(resolved, member, module == resolved.active_module);
                             match {
                                 choice.symbol != SYMBOL_NONE -> {
-                                    record_call(resolved, slot, choice);
+                                    record_call(resolved, slot, choice, call.arguments.count);
                                     resolved.expr_syms[callee - 1] = choice.symbol;
                                 },
                                 member == SYMBOL_NONE && module == resolved.selection_module && span.start < span.end && span.end <= source.length -> {
@@ -2106,12 +2122,12 @@ machine resolve_namespace_call(
                                             // Designated calls have implicit helper edges even
                                             // though their targets are absent from the syntax.
                                             let receiver_helper: u32 = resolved.selection_receiver;
-                                            request_body(resolved, receiver_helper, false);
+                                            request_body(resolved, receiver_helper, false, BodyDemand::Reference);
                                             let recording: |build_ops|::ProductRecordingOperation = |build_ops|::build_op_product_recording_operation(op.op);
                                             match recording.found && (call.arguments.count as u64) == recording.ordinary_operand_count && |build_ops|::selection_protocol_uses_target(recording.protocol_op) {
                                                 true -> {
                                                     let target: u32 = resolved.selection_target;
-                                                    request_body(resolved, target, false);
+                                                    request_body(resolved, target, false, BodyDemand::Reference);
                                                 },
                                                 false -> {}
                                             };
@@ -2177,7 +2193,7 @@ machine resolve_requirement_call(
                             match member == SYMBOL_NONE {
                                 true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
                                 false -> {
-                                    record_call(resolved, slot, Candidate { symbol: member,.. });
+                                    record_call(resolved, slot, Candidate { symbol: member,.. }, call.arguments.count);
                                     resolved.expr_syms[receiver - 1] = selected.symbol;
                                     match |rside|::overloaded(resolved, member) {
                                         true -> {},
@@ -2249,7 +2265,7 @@ machine resolve_applied_requirement(
                                 _ -> {
                                     resolved.type_syms[at - 1] = owner;
                                     resolved.expr_syms[receiver - 1] = owner;
-                                    record_call(resolved, slot, Candidate { symbol: member,.. });
+                                    record_call(resolved, slot, Candidate { symbol: member,.. }, call.arguments.count);
                                     enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved);
                                 }
                             }
@@ -3205,7 +3221,7 @@ machine resolve_statement_call(
                     // the running Build binds it as a value.
                     let runtime: bool = description && (!path || local_value(source, tables, implementation, scope, resolved));
                     let receiver_helper: u32 = resolved.selection_receiver;
-                    request_body(resolved, receiver_helper, false);
+                    request_body(resolved, receiver_helper, false, BodyDemand::Reference);
                     resolved.call_routes[at - 1].kind = match runtime {
                         true -> |rside|::CALL_ROOT_DESCRIPTION,
                         false -> |rside|::CALL_ROOT_PATH
@@ -3627,7 +3643,7 @@ machine drain_worklist(
                                     }
                                 };
                                 let target: u32 = resolved.expr_syms[slot];
-                                request_body(resolved, target, false);
+                                request_body(resolved, target, false, BodyDemand::Reference);
                             },
                             |exprs|::ExpressionNode::Call { value } -> {
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
@@ -3660,7 +3676,7 @@ machine drain_worklist(
                                             },
                                             choice.symbol == SYMBOL_NONE -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
                                             _ -> {
-                                                record_call(resolved, slot, choice);
+                                                record_call(resolved, slot, choice, value.arguments.count);
                                                 resolve_call_types(tables, value, choice.symbol, handle.generation, scope_symbol, stack, resolved);
                                             }
                                         };

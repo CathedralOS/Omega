@@ -162,6 +162,7 @@ public data MachineOverload [copy] {
     free: bool;
     group: u32;
     parameters: u32;
+    parameter_count: u32;
 }
 
 // machine_contracts.rs::RankingViewSelection. Declarations use the same
@@ -622,6 +623,18 @@ public machine overloaded(
     symbol: u32
 ) -> bool {
     symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.machine_overloads[(symbol - 1) as u64].group != SYMBOL_NONE
+}
+
+// Only completed declarations have a signature for duplicate checking
+// and call selection. A group can contain deferred imports of other arities.
+public machine resolved_overload_member(
+    resolved: @ResolvedSyntaxSideTable,
+    slot: u64,
+    group: u32
+) -> bool
+    requires slot < MAX_SYMBOLS
+{
+    resolved.machine_overloads[slot].group == group && resolved.machine_bodies[slot] in MachineBody::Complete
 }
 
 public machine lookup_lexical(
