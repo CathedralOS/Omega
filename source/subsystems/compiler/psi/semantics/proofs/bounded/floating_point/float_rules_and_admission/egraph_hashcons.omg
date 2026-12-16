@@ -65,13 +65,13 @@ public machine egraph_key_hash(
 }
 
 machine find_root_loop(
-    parents: @[u64; 64],
+    parents: @[u64],
     cur: u64,
     seen_mask: u64,
     rem_unseen: u64
 ) -> u64
-    requires cur < 64u64 && rem_unseen <= 64u64
-    ensures result < 64u64
+    requires cur < parents.length && cur < 64u64 && rem_unseen <= 64u64
+    ensures result < parents.length && result < 64u64
     terminates by rem_unseen
 {
     let bit: u64 = 1u64 << cur;
@@ -79,7 +79,7 @@ machine find_root_loop(
         true -> cur,
         false -> {
             let p: u64 = parents[cur];
-            match p == cur || p >= 64u64 {
+            match p == cur || p >= parents.length || p >= 64u64 {
                 true -> cur,
                 false -> find_root_loop(parents, p, seen_mask | bit, rem_unseen - 1u64)
             }
@@ -94,7 +94,7 @@ public machine egraph_root(
     requires id < 64u64
     ensures result < 64u64
 {
-    find_root_loop(@eg.parents, id, 0u64, 64u64)
+    find_root_loop(@eg.parents[..], id, 0u64, 64u64)
 }
 
 public machine egraph_canonical_key(
@@ -250,13 +250,11 @@ machine remove_key_probe(
     terminates by rem
 {
     match rem == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let stored: u32 = eg.key_buckets[slot];
             match stored == 0u32 {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     let other: u64 = (stored - 1u32) as u64;
                     match other == id {
@@ -269,8 +267,7 @@ machine remove_key_probe(
                         },
                         false ->
                             match other < 64u64 && egraph_key_eq(eg.active_keys[other], old_key) {
-                                true -> {
-                                },
+                                true -> {},
                                 false -> remove_key_probe(eg, id, old_key, (slot + 1u64) & EGRAPH_BUCKET_MASK, rem - 1u64)
                             }
                     }
@@ -325,8 +322,7 @@ public machine egraph_union(
     let ra: u64 = egraph_root(eg, a);
     let rb: u64 = egraph_root(eg, b);
     match ra == rb {
-        true -> {
-        },
+        true -> {},
         false -> {
             eg.parents[rb] = ra;
         }

@@ -84,12 +84,12 @@ public machine flat_u64_hash(
 }
 
 machine inline_contains_loop(
-    keys: @[u64; 16],
+    keys: @[u64],
     len: u64,
     key: u64,
     idx: u64
 ) -> bool
-    requires len <= 16u64 && idx <= len
+    requires len <= keys.length && idx <= len
     terminates by len - idx
 {
     match idx == len {
@@ -103,14 +103,14 @@ machine inline_contains_loop(
 }
 
 machine table_probe_contains(
-    keys: @[u64; 128],
+    keys: @[u64],
     len: u64,
-    buckets: @[u32; 256],
+    buckets: @[u32],
     key: u64,
     slot: u64,
     rem: u64
 ) -> bool
-    requires len <= 128u64 && slot < 256u64
+    requires len <= keys.length && slot < buckets.length
     terminates by rem
 {
     match rem == 0u64 {
@@ -121,9 +121,15 @@ machine table_probe_contains(
                 true -> false,
                 false -> {
                     let entry_idx: u64 = (stored - 1u32) as u64;
-                    match entry_idx < len && keys[entry_idx] == key {
+                    match entry_idx < len && entry_idx < keys.length && keys[entry_idx] == key {
                         true -> true,
-                        false -> table_probe_contains(keys, len, buckets, key, (slot + 1u64) & FLAT_U64_BUCKET_MASK, rem - 1u64)
+                        false -> {
+                            let next_slot: u64 = match slot + 1u64 < buckets.length {
+                                true -> slot + 1u64,
+                                false -> 0u64
+                            };
+                            table_probe_contains(keys, len, buckets, key, next_slot, rem - 1u64)
+                        }
                     }
                 }
             }
@@ -141,7 +147,7 @@ public machine flat_u64_set_contains(
                 true -> set.inline_len,
                 false -> 16u64
             };
-            inline_contains_loop(@set.inline_keys, len, key, 0u64)
+            inline_contains_loop(@set.inline_keys[..], len, key, 0u64)
         },
         true -> {
             let len: u64 = match set.table_len <= 128u64 {
@@ -149,29 +155,34 @@ public machine flat_u64_set_contains(
                 false -> 128u64
             };
             let start: u64 = flat_u64_hash(key) & FLAT_U64_BUCKET_MASK;
-            table_probe_contains(@set.table_keys, len, @set.buckets, key, start, FLAT_U64_BUCKET_CAP)
+            table_probe_contains(@set.table_keys[..], len, @set.buckets[..], key, start, FLAT_U64_BUCKET_CAP)
         }
     }
 }
 
 machine bucket_insert_entry(
-    buckets: @mutable [u32; 256],
+    buckets: @mutable [u32],
     entry_index_plus_one: u32,
     slot: u64,
     rem: u64
 )
-    requires slot < 256u64
+    requires slot < buckets.length
     terminates by rem
 {
     match rem == 0u64 {
-        true -> {
-        },
+        true -> {},
         false ->
             match buckets[slot] == 0u32 {
                 true -> {
                     buckets[slot] = entry_index_plus_one;
                 },
-                false -> bucket_insert_entry(buckets, entry_index_plus_one, (slot + 1u64) & FLAT_U64_BUCKET_MASK, rem - 1u64)
+                false -> {
+                    let next_slot: u64 = match slot + 1u64 < buckets.length {
+                        true -> slot + 1u64,
+                        false -> 0u64
+                    };
+                    bucket_insert_entry(buckets, entry_index_plus_one, next_slot, rem - 1u64)
+                }
             }
     }
 }
@@ -184,13 +195,12 @@ machine spill_copy_loop(
     terminates by 16u64 - idx
 {
     match idx == 16u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let k: u64 = set.inline_keys[idx];
             set.table_keys[idx] = k;
             let start: u64 = flat_u64_hash(k) & FLAT_U64_BUCKET_MASK;
-            bucket_insert_entry(@mutable set.buckets, (idx + 1u64) as u32, start, FLAT_U64_BUCKET_CAP);
+            bucket_insert_entry(@mutable set.buckets[..], (idx + 1u64) as u32, start, FLAT_U64_BUCKET_CAP);
             spill_copy_loop(set, idx + 1u64)
         }
     }
@@ -243,7 +253,7 @@ public machine flat_u64_set_insert(
                 true -> set.inline_len,
                 false -> 16u64
             };
-            match inline_contains_loop(@set.inline_keys, len, key, 0u64) {
+            match inline_contains_loop(@set.inline_keys[..], len, key, 0u64) {
                 true -> false,
                 false ->
                     match len < 16u64 {
@@ -416,13 +426,13 @@ public machine tier_needs_resolve(
 machine scan_proof_dag_loop(
     nodes: @[ProofDagNode],
     visited: @mutable FlatU64Set,
-    stack: @mutable [u64; 64],
+    stack: @mutable [u64],
     stack_len: u64,
     needs: TierNeeds,
     visited_count: u64,
     rem_unvisited: u64
 ) -> DagScanResult
-    requires stack_len <= 64u64 && rem_unvisited <= FLAT_U64_TABLE_CAP
+    requires stack_len <= stack.length && stack_len <= 1000000u64 && rem_unvisited <= FLAT_U64_TABLE_CAP
     terminates by 2u64 * rem_unvisited + stack_len
 {
     match stack_len == 0u64 {
@@ -451,14 +461,14 @@ machine scan_proof_dag_loop(
                                         true -> visited_count + 1u64,
                                         false -> visited_count
                                     };
-                                    let after_a: u64 = match node.has_child_a && top < 64u64 {
+                                    let after_a: u64 = match node.has_child_a && top < stack.length && top < 1000000u64 {
                                         true -> {
                                             stack[top] = node.child_a;
                                             top + 1u64
                                         },
                                         false -> top
                                     };
-                                    let after_b: u64 = match node.has_child_b && after_a < 64u64 {
+                                    let after_b: u64 = match node.has_child_b && after_a < stack.length && after_a < 1000000u64 {
                                         true -> {
                                             stack[after_a] = node.child_b;
                                             after_a + 1u64
@@ -483,7 +493,7 @@ public machine scan_proof_dag_tier(
 ) -> DagScanResult {
     mutable stack: [u64; 64] = zero_value::<[u64; 64]>();
     stack[0u64] = root;
-    scan_proof_dag_loop(nodes, visited, @mutable stack, 1u64, tier_needs_new(), 0u64, FLAT_U64_TABLE_CAP)
+    scan_proof_dag_loop(nodes, visited, @mutable stack[..], 1u64, tier_needs_new(), 0u64, FLAT_U64_TABLE_CAP)
 }
 
 // Mirrors `equality.rs::IdentityGraph::paths_to` + `failed_pairs` `FlatU64Set` memoization 1:1.
@@ -492,14 +502,14 @@ machine bfs_expand_edges(
     carrier: u32,
     at: u32,
     at_hops: u64,
-    queue_node: @mutable [u32; 64],
-    queue_hops: @mutable [u64; 64],
+    queue_node: @mutable [u32],
+    queue_hops: @mutable [u64],
     tail: u64,
     seen: @mutable FlatU64Set,
     edge_idx: u64
 ) -> u64
-    requires tail <= 64u64 && edge_idx <= edges.length
-    ensures result <= 64u64
+    requires tail <= queue_node.length && tail <= queue_hops.length && edge_idx <= edges.length
+    ensures result <= queue_node.length && result <= queue_hops.length
     terminates by edges.length - edge_idx
 {
     match edge_idx == edges.length {
@@ -514,7 +524,7 @@ machine bfs_expand_edges(
                         true -> e.to,
                         false -> e.from
                     };
-                    match has_neighbor && tail < 64u64 {
+                    match has_neighbor && tail < queue_node.length && tail < queue_hops.length {
                         true ->
                             match flat_u64_set_insert(seen, neighbor as u64) {
                                 true -> {
@@ -540,14 +550,14 @@ machine bfs_loop(
     edges: @[IdentityEdge],
     carrier: u32,
     target: u32,
-    queue_node: @mutable [u32; 64],
-    queue_hops: @mutable [u64; 64],
+    queue_node: @mutable [u32],
+    queue_hops: @mutable [u64],
     head: u64,
     tail: u64,
     seen: @mutable FlatU64Set
 ) -> PathSearchResult
-    requires head <= 64u64 && tail <= 64u64
-    terminates by 64u64 - head
+    requires head <= queue_node.length && tail <= queue_node.length && tail <= queue_hops.length
+    terminates by queue_node.length - head
 {
     match head >= tail {
         true -> PathSearchResult { found: false, hops: 0u64, cached_failure: false },
@@ -585,7 +595,7 @@ public machine identity_graph_find_path(
                     _ = flat_u64_set_insert(@mutable seen, start as u64);
                     queue_node[0u64] = start;
                     queue_hops[0u64] = 0u64;
-                    let res: PathSearchResult = bfs_loop(edges, carrier, end, @mutable queue_node, @mutable queue_hops, 0u64, 1u64, @mutable seen);
+                    let res: PathSearchResult = bfs_loop(edges, carrier, end, @mutable queue_node[..], @mutable queue_hops[..], 0u64, 1u64, @mutable seen);
                     match res.found {
                         true -> res,
                         false -> {

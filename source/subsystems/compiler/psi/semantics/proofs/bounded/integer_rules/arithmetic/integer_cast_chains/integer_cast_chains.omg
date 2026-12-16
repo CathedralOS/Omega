@@ -285,21 +285,21 @@ public machine strict_widen(
 }
 
 machine seen_contains_loop(
-    seen: @[u32; 16],
-    len: u32,
+    seen: @[u32],
+    len: u64,
     val_id: u32,
-    idx: u32
+    idx: u64
 ) -> bool
-    requires idx <= 16u32
+    requires idx <= seen.length
     reaches none
-    terminates by 16u32 - idx
+    terminates by seen.length - idx
 {
-    match idx >= len || idx >= 16u32 {
+    match idx >= len || idx >= seen.length {
         true -> false,
         _ ->
-            match seen[idx as u64] == val_id {
+            match seen[idx] == val_id {
                 true -> true,
-                _ -> seen_contains_loop(seen, len, val_id, idx + 1u32)
+                _ -> seen_contains_loop(seen, len, val_id, idx + 1u64)
             }
     }
 }
@@ -337,8 +337,8 @@ machine check_cast_steps_loop(
     cur_min: i64,
     has_max: bool,
     cur_max: i64,
-    seen: @mutable [u32; 16],
-    seen_len: u32
+    seen: @mutable [u32],
+    seen_len: u64
 ) -> CheckedCastChain
     requires idx <= steps.length
     reaches none
@@ -377,14 +377,14 @@ machine check_cast_steps_loop(
                                     match !st.is_exact_cast && !strict_widen(st.source_carrier, st.target_carrier) {
                                         true -> fail_cast_chain(ERR_INVALID_WIDEN_EDGE),
                                         _ ->
-                                            match st.next_val_id == root_id || seen_contains_loop(seen, seen_len, st.next_val_id, 0u32) {
+                                            match st.next_val_id == root_id || seen_contains_loop(seen, seen_len, st.next_val_id, 0u64) {
                                                 true -> fail_cast_chain(ERR_CYCLIC_VALUE),
                                                 _ ->
-                                                    match seen_len >= 16u32 {
+                                                    match seen_len >= seen.length {
                                                         true -> fail_cast_chain(ERR_CHAIN_TOO_LONG),
                                                         _ -> {
-                                                            seen[seen_len as u64] = st.next_val_id;
-                                                            let next_seen_len: u32 = seen_len + 1u32;
+                                                            seen[seen_len] = st.next_val_id;
+                                                            let next_seen_len: u64 = seen_len + 1u64;
                                                             match parameter_width_target(st.source_carrier, st.target_carrier) {
                                                                 true ->
                                                                     match !st.is_exact_cast {
@@ -504,8 +504,8 @@ public machine check_integer_cast_chain_witness(
                                 ri.min_val,
                                 ri.has_max,
                                 ri.max_val,
-                                @mutable seen,
-                                0u32
+                                @mutable seen[..],
+                                0u64
                             )
                         }
                     }
