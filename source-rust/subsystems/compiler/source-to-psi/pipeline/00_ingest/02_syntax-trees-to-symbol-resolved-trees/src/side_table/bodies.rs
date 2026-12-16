@@ -829,6 +829,20 @@ fn resolve_machine_body(
         .type_reference_handles(machine.service_reaches)
         .to_vec();
     for reach in reaches {
+        if let syntax_trees::types::TypeReferenceNode::Named(identifier) =
+            program.ast.type_references.type_reference(reach).clone()
+        {
+            let text = identifier.as_str(&program.ast);
+            if !text.contains("::")
+                && symbols
+                    .lexical_candidate(machine_scope, text, NS_TYPE)
+                    .is_none()
+                && let Some(core_service) = symbols.lookup_core_service_in_reaches(text)
+            {
+                program.bind_type_symbol(reach, core_service);
+                continue;
+            }
+        }
         resolve_type_reference(program, symbols, machine_scope, source_id, reach);
     }
 

@@ -280,6 +280,12 @@ pub(crate) struct SideTableSymbolIndex {
     /// Module scope of toolchain `core/math/nat.omg` when admitted in `SourceMap`
     /// (exposes core proof natural `Nat` unqualified).
     core_nat_module: Option<SymbolId>,
+    /// Sorted `(build_source_id, product_module_scope)` pairs for same-package product files
+    /// visible to `build.omg` in that package root.
+    build_package_product_modules: Vec<(SourceId, SymbolId)>,
+    /// Admitted toolchain `core` authority/service module scopes (`authority/*.omg`,
+    /// `memory/unsafe.omg`, `process/process_exit.omg`) for `reaches` service lookup.
+    core_service_modules: Vec<SymbolId>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -344,6 +350,8 @@ impl SideTableSymbolIndex {
             build_prelude_module: None,
             build_scope_sources: Vec::new(),
             core_nat_module: None,
+            build_package_product_modules: Vec::new(),
+            core_service_modules: Vec::new(),
         };
         let root_name = index.names.intern("");
         let root = index.insert_symbol(
@@ -593,6 +601,38 @@ impl SideTableSymbolIndex {
         self.core_nat_module = Some(module_scope);
     }
 
+    pub(crate) fn add_build_package_product_module(
+        &mut self,
+        build_source_id: SourceId,
+        product_module_scope: SymbolId,
+    ) {
+        let key = (build_source_id, product_module_scope);
+        if let Err(position) = self.build_package_product_modules.binary_search_by_key(
+            &(build_source_id.0, product_module_scope.raw()),
+            |&(s, m)| (s.0, m.raw()),
+        ) {
+            self.build_package_product_modules.insert(position, key);
+        }
+    }
+
+    pub(crate) fn add_core_service_module(&mut self, module_scope: SymbolId) {
+        if !self.core_service_modules.contains(&module_scope) {
+            self.core_service_modules.push(module_scope);
+        }
+    }
+
+    pub(crate) fn lookup_core_service_in_reaches(&self, name: &str) -> Option<SymbolId> {
+        let name_id = self.names.lookup(name)?;
+        for &module_scope in &self.core_service_modules {
+            if let Some(found) =
+                self.find_public_direct_child_in_namespace(module_scope, name_id, NS_TYPE)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     fn find_public_direct_child_in_namespace(
         &self,
         parent: SymbolId,
@@ -754,16 +794,34 @@ impl SideTableSymbolIndex {
                     break;
                 };
                 if record.kind == SideTableSymbolKind::Module {
-                    if self.is_build_scope_source(record.source_id)
-                        && let Some(prelude_module) = self.build_prelude_module
-                        && prelude_module != scope_symbol
-                        && let Some(found) = self.find_public_direct_child_in_namespace(
-                            prelude_module,
-                            name_id,
-                            namespace_mask,
-                        )
-                    {
-                        return Some(found);
+                    if self.is_build_scope_source(record.source_id) {
+                        if let Some(prelude_module) = self.build_prelude_module
+                            && prelude_module != scope_symbol
+                            && let Some(found) = self.find_public_direct_child_in_namespace(
+                                prelude_module,
+                                name_id,
+                                namespace_mask,
+                            )
+                        {
+                            return Some(found);
+                        }
+                        let start = self
+                            .build_package_product_modules
+                            .partition_point(|&(src, _)| src.0 < record.source_id.0);
+                        for &(src, product_module) in &self.build_package_product_modules[start..] {
+                            if src.0 != record.source_id.0 {
+                                break;
+                            }
+                            if product_module != scope_symbol
+                                && let Some(found) = self.find_direct_child_in_namespace(
+                                    product_module,
+                                    name_id,
+                                    namespace_mask,
+                                )
+                            {
+                                return Some(found);
+                            }
+                        }
                     }
                     if name == "Nat"
                         && let Some(nat_module) = self.core_nat_module
@@ -1303,5 +1361,74 @@ mod tests {
         assert_eq!(index.select_overload_by_arity(m1, 1), Some(m1));
         assert_eq!(index.select_overload_by_arity(m1, 2), Some(m2));
         assert_eq!(index.select_overload_by_arity(m1, 3), None);
+    }
+
+    #[test]
+    fn build_package_product_and_core_service_visibility_stay_isolated() {
+        let mut index = SideTableSymbolIndex::new();
+        let build_pkg_a = SourceId(10);
+        let build_pkg_b = SourceId(11);
+        let product_pkg_a = SourceId(12);
+        let core_auth = SourceId(13);
+
+        let build_scope_a = index.ensure_source_module(build_pkg_a);
+        let build_scope_b = index.ensure_source_module(build_pkg_b);
+        let product_scope_a = index.ensure_source_module(product_pkg_a);
+        let core_auth_scope = index.ensure_source_module(core_auth);
+
+        index.mark_build_scope_source(build_pkg_a);
+        index.mark_build_scope_source(build_pkg_b);
+        index.add_build_package_product_module(build_pkg_a, product_scope_a);
+        index.add_core_service_module(core_auth_scope);
+
+        let entry_name = index.names.intern("plugin_init");
+        let entry_sym = index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(product_scope_a),
+            entry_name,
+            product_pkg_a,
+            true,
+            None,
+        );
+        let service_name = index.names.intern("WindowManagement");
+        let service_sym = index.insert_symbol(
+            SideTableSymbolKind::Trait,
+            Some(core_auth_scope),
+            service_name,
+            core_auth,
+            true,
+            None,
+        );
+        let private_name = index.names.intern("InternalHelper");
+        index.insert_symbol(
+            SideTableSymbolKind::Trait,
+            Some(core_auth_scope),
+            private_name,
+            core_auth,
+            false,
+            None,
+        );
+
+        // Positive: same-package build.omg sees sibling product declaration.
+        assert_eq!(
+            index.lexical_candidate(build_scope_a, "plugin_init", NS_VALUE),
+            Some(entry_sym)
+        );
+        // Negative twin: foreign-package build.omg must NOT see another package's product symbol.
+        assert_eq!(
+            index.lexical_candidate(build_scope_b, "plugin_init", NS_VALUE),
+            None
+        );
+        // Positive: public core authority service resolves in `reaches`.
+        assert_eq!(
+            index.lookup_core_service_in_reaches("WindowManagement"),
+            Some(service_sym)
+        );
+        // Negative twins: private or undeclared names must stay refused in `reaches`.
+        assert_eq!(index.lookup_core_service_in_reaches("InternalHelper"), None);
+        assert_eq!(
+            index.lookup_core_service_in_reaches("UndeclaredService"),
+            None
+        );
     }
 }

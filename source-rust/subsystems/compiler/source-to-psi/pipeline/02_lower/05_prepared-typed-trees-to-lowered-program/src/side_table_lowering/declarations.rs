@@ -419,6 +419,11 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    // Pass 3d: Register compiler-intrinsic expression-position `Build::*` operations
+    // (`Build::service::<Service>(builder) -> BoundaryServiceReference`) whenever the
+    // toolchain Build prelude (`BuildRequestOperations`) is present in the admitted AST.
+    register_intrinsic_build_boundaries(context, bootstrap_machine, &root_items);
+
     // Pass 4: Plan MachineIds for every state of every registered Stage 04 specialization
     // (or fall back to monomorphic machines if no specializations were pre-registered).
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
@@ -1665,7 +1670,11 @@ fn collect_machine_refs_in_expr(
     if !expr_handle.is_valid() {
         return;
     }
-    if let Some(sym) = context.effective_expression_symbol(None, expr_handle) {
+    if let Some(slot) = context.dense_index.expression_slot(expr_handle)
+        && let Some(call_sym) = context.typed.call_target_for_expression(slot)
+    {
+        symbols.push(call_sym);
+    } else if let Some(sym) = context.effective_expression_symbol(None, expr_handle) {
         symbols.push(sym.raw());
     }
     match context.syntax.expressions.expression(expr_handle) {
@@ -2122,6 +2131,116 @@ fn machine_has_uninstantiated_generic_param(
         }
     }
     false
+}
+
+fn register_intrinsic_build_boundaries(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    root_items: &[ItemHandle],
+) {
+    let mut builder_param_ref = None;
+    let mut service_result_ref = None;
+    for &item_handle in root_items {
+        let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        if !trait_def.is_boundary
+            || trait_def.name.as_str(context.syntax) != "BuildRequestOperations"
+        {
+            continue;
+        }
+        let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .to_vec();
+        for sig_handle in sig_handles {
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            let method_name = state_sig.name.as_str(context.syntax);
+            let params = context.syntax.items.state_parameters(state_sig.parameters);
+            if builder_param_ref.is_none()
+                && matches!(
+                    method_name,
+                    "extend_reach" | "add_binding" | "input_binding"
+                )
+                && let Some(&first_param) = params.first()
+            {
+                let param = context.syntax.items.state_parameter(first_param);
+                builder_param_ref = Some(param.type_reference);
+            }
+            if service_result_ref.is_none()
+                && method_name == "extend_reach"
+                && let Some(&service_param) = params.get(2)
+            {
+                let param = context.syntax.items.state_parameter(service_param);
+                service_result_ref = Some(param.type_reference);
+            }
+        }
+        break;
+    }
+
+    let (Some(builder_ref), Some(service_ref)) = (builder_param_ref, service_result_ref) else {
+        return;
+    };
+    let Some(builder_raw_ty) = context.type_reference_type(builder_ref) else {
+        return;
+    };
+    let Ok(Some(builder_val_ty)) =
+        context.lower_type_for_reference(bootstrap_machine, builder_ref, builder_raw_ty, &[])
+    else {
+        return;
+    };
+    let Some(service_raw_ty) = context.type_reference_type(service_ref) else {
+        return;
+    };
+    let Ok(Some(service_val_ty)) =
+        context.lower_type_for_reference(bootstrap_machine, service_ref, service_raw_ty, &[])
+    else {
+        return;
+    };
+
+    let builder_home = match builder_val_ty {
+        crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+        _ => None,
+    };
+    let service_signature = Signature {
+        operational: OperationalCeilings {
+            suspension: Some(false),
+            blocking: Some(false),
+            must_suspend: false,
+            must_block: false,
+            must_crash: false,
+        },
+        parameters: vec![builder_val_ty],
+        erased: Vec::new(),
+        borrowed: vec![Borrowed {
+            position: 0,
+            proof_fields: Vec::new(),
+            access: language_core::ReferenceAccess::Shared,
+            referent: BorrowedReferent::Value,
+            regions: Regions::NONE,
+            home: builder_home,
+        }],
+        result: Some(service_val_ty),
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
+        content_ensures: Vec::new(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        crashes: CrashCeiling::DeclaredNone,
+        reaches: Ceiling::Authored(Vec::new()),
+        invokes: Ceiling::Authored(Vec::new()),
+        termination: Termination::Promised,
+        ranking: None,
+    };
+    let boundary_id =
+        context.register_boundary(0, None, "Build::service".to_owned(), service_signature);
+    if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+        boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+            premises: Vec::new(),
+        };
+    }
 }
 
 #[cfg(test)]
@@ -2609,6 +2728,224 @@ mod decl_tests {
         assert_ne!(
             sig.parameters[0], sig.parameters[1],
             "`limit: u64` and trailing `Index: u32` must have distinct scalar types"
+        );
+    }
+
+    #[test]
+    fn collect_machine_refs_prefers_stage03_overload_call_target_and_build_service_stays_scoped() {
+        use syntax_trees::expression::{ExpressionNode, TableCallExpression};
+        use syntax_trees::item::{StateSignature, TraitDefinition};
+        use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
+
+        // 1. Positive + negative twin for `collect_machine_refs_in_expr`:
+        //    Stage 03's disambiguated `call_target_for_expression` must override
+        //    Stage 02's undisambiguated overload symbol.
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: syntax_trees::expression::ExpressionHandle::invalid(),
+                    receiver: syntax_trees::expression::ExpressionHandle::invalid(),
+                    target: Identifier::generated("add"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: arena::HandleSpan::empty(),
+                    evidence_arguments: arena::HandleSpan::empty(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let plain_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: arena::HandleSpan::empty(),
+            application: None,
+        });
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let stage02_two_arg = SymbolId::from_zero_based(10);
+        let stage03_three_arg = SymbolId::from_zero_based(11);
+        resolved.bind_expression_symbol(&dense, call_expr, stage02_two_arg);
+        resolved.bind_expression_symbol(&dense, plain_expr, stage02_two_arg);
+
+        let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: dense.items.len(),
+            expression_count: dense.expressions.len(),
+            statement_count: dense.statements.len(),
+            type_reference_count: dense.type_references.len(),
+            symbol_count: 16,
+        });
+        typed.record_call_target(
+            dense.expression_slot(call_expr).unwrap(),
+            stage03_three_arg.raw(),
+        );
+        let prepared = PreparedSideTable::new();
+        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+
+        let mut syms = Vec::new();
+        let mut names = Vec::new();
+        let mut qualified = Vec::new();
+        collect_machine_refs_in_expr(&context, call_expr, &mut syms, &mut names, &mut qualified);
+        assert_eq!(syms, vec![stage03_three_arg.raw()]);
+        assert!(!syms.contains(&stage02_two_arg.raw()));
+
+        // Negative twin: without a Stage 03 overload override, falls back to Stage 02 symbol.
+        syms.clear();
+        collect_machine_refs_in_expr(&context, plain_expr, &mut syms, &mut names, &mut qualified);
+        assert_eq!(syms, vec![stage02_two_arg.raw()]);
+
+        // Negative twin: without `BuildRequestOperations` in the AST, `Build::service` is NOT registered.
+        let bootstrap = MachineId::new(1).expect("bootstrap");
+        register_intrinsic_build_boundaries(&mut context, bootstrap, &syntax.roots.items);
+        assert!(context.boundary_for_name("Build::service").is_none());
+
+        // 2. Positive: with `boundary trait BuildRequestOperations { machine extend_reach(...) }`,
+        //    `Build::service` is registered as a shared-borrow boundary returning `BoundaryServiceReference`.
+        let mut build_syntax = SyntaxTrees::new(SourceId(1));
+        let plan_item = build_syntax.push_root_item(Item::Data(DataDefinition {
+            name: Identifier::generated("BuildPlan"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::empty(),
+        }));
+        let svc_item = build_syntax.push_root_item(Item::Data(DataDefinition {
+            name: Identifier::generated("BoundaryServiceReference"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::empty(),
+        }));
+        let plan_ref = build_syntax
+            .type_references
+            .insert_named(Identifier::generated("BuildPlan"));
+        let builder_ref = build_syntax
+            .type_references
+            .insert_reference(plan_ref, language_core::ReferenceAccess::Shared);
+        let prior_ref = build_syntax
+            .type_references
+            .insert_named(Identifier::generated("u64"));
+        let svc_ref = build_syntax
+            .type_references
+            .insert_named(Identifier::generated("BoundaryServiceReference"));
+        let p0 = build_syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("builder"),
+                type_reference: builder_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p1 = build_syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("prior"),
+                type_reference: prior_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p2 = build_syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("service"),
+                type_reference: svc_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p_start = build_syntax.items.append_state_parameter_handle(p0);
+        let _ = build_syntax.items.append_state_parameter_handle(p1);
+        let _ = build_syntax.items.append_state_parameter_handle(p2);
+        let extend_sig = build_syntax.items.insert_state_signature(&StateSignature {
+            name: Identifier::generated("extend_reach"),
+            parameters: arena::HandleSpan::from_parts(p_start, 3),
+            return_type: prior_ref,
+            ..Default::default()
+        });
+        let sig_h = build_syntax.items.append_state_signature_handle(extend_sig);
+        let _trait_item = build_syntax.push_root_item(Item::Trait(TraitDefinition {
+            is_boundary: true,
+            is_public: true,
+            name: Identifier::generated("BuildRequestOperations"),
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            parents: HandleSpan::empty(),
+            requires: HandleSpan::empty(),
+            machines: HandleSpan::from_parts(sig_h, 1),
+            fields: HandleSpan::empty(),
+            requires_facts: HandleSpan::empty(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }));
+        let entry_state = build_syntax.items.insert_state(&State {
+            name: Identifier::generated("build"),
+            ..Default::default()
+        });
+        let entry_state_h = build_syntax.items.append_state_handle(entry_state);
+        let _entry_machine = build_syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("build"),
+            states: HandleSpan::from_parts(entry_state_h, 1),
+            ..Default::default()
+        }));
+
+        let build_dense = build_syntax.dense_index();
+        let mut build_resolved = ResolvedSideTable::from_dense_index(&build_dense);
+        let plan_sym = SymbolId::from_zero_based(1);
+        let svc_sym = SymbolId::from_zero_based(2);
+        build_resolved.bind_item_symbol(&build_dense, plan_item, plan_sym);
+        build_resolved.bind_item_symbol(&build_dense, svc_item, svc_sym);
+
+        let mut build_typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: build_dense.items.len(),
+            expression_count: build_dense.expressions.len(),
+            statement_count: build_dense.statements.len(),
+            type_reference_count: build_dense.type_references.len(),
+            symbol_count: 8,
+        });
+        let plan_ty = build_typed.type_pool.intern_data(plan_sym.raw());
+        let builder_ty = build_typed
+            .type_pool
+            .intern_reference(plan_ty, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
+        let svc_ty = build_typed.type_pool.intern_data(svc_sym.raw());
+        build_typed.bind_type_reference_type(
+            build_dense.type_reference_slot(builder_ref).unwrap(),
+            builder_ty,
+        );
+        build_typed.bind_type_reference_type(
+            build_dense.type_reference_slot(prior_ref).unwrap(),
+            TypeId::U64,
+        );
+        build_typed
+            .bind_type_reference_type(build_dense.type_reference_slot(svc_ref).unwrap(), svc_ty);
+
+        let build_prepared = PreparedSideTable::new();
+        let mut build_ctx = SideTableContext::new(
+            &build_syntax,
+            &build_dense,
+            &build_resolved,
+            &build_typed,
+            &build_prepared,
+        );
+        let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[])
+            .expect("build prelude declarations must lower cleanly");
+        assert!(
+            build_ctx.boundary_for_name("Build::service").is_some(),
+            "Build::service must be registered when BuildRequestOperations is present"
         );
     }
 }
