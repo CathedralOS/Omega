@@ -717,3 +717,114 @@ public machine test_compiler_and_system_share_the_wait_wake_source()
     require_true(wasm < files.length && files[wasm].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wasm].source.len > 0);
     require_true(wait < files.length && files[wait].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wait].source.len > 0);
 }
+
+public machine test_compiler_and_system_imports_keep_each_installed_dependency_in_build_scope()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable requests: |authored|::EntryImports;
+    require_true(!request("use {omega}/language/core/cryptography/sha_256_missing.omg;", 38, 2, @mutable requests));
+    require_true(requests.count == 0 && requests.local_count == 0);
+    require_true(request("use {omega}/language/core/cryptography/blake3.omg;", 38, 1, @mutable requests));
+    require_true(request("use {omega}/language/core/cryptography/sha256.omg;", 38, 2, @mutable requests));
+    require_true(request("use {omega}/language/core/hardware/cache_memory.omg;", 34, 3, @mutable requests));
+    require_true(request("use {omega}/language/core/collections/vec.omg;", 37, 4, @mutable requests));
+    require_true(request("use {omega}/language/core/memory/allocator.omg;", 32, 5, @mutable requests));
+    require_true(request("use {omega}/language/core/sandbox/streams.omg;", 33, 6, @mutable requests));
+    require_true(requests.count == 6 && requests.local_count == 0);
+
+    // The six direct imports pull in numeric_conversion and process_authority.
+    // Their other dependencies already belong to the installed core.
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT + 8];
+    mutable pool: [u8; 393216];
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    mutable selection: |sources|::SourceSelection;
+    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.flag_len = 1;
+    selection.flags[0] = true;
+    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @requests,
+        |vocabulary|::BuildPreludeDecision { inject: true, .. },
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == files.length);
+    let blake: u64 = edge(@prepared, @files[..], @pool[..], 0, 1, "language/core/cryptography/blake3.omg");
+    let sha: u64 = edge(@prepared, @files[..], @pool[..], 0, 2, "language/core/cryptography/sha256.omg");
+    _ = edge(@prepared, @files[..], @pool[..], 0, 3, "language/core/hardware/cache_memory.omg");
+    let vec: u64 = edge(@prepared, @files[..], @pool[..], 0, 4, "language/core/collections/vec.omg");
+    let allocator: u64 = edge(@prepared, @files[..], @pool[..], 0, 5, "language/core/memory/allocator.omg");
+    let streams: u64 = edge(@prepared, @files[..], @pool[..], 0, 6, "language/core/sandbox/streams.omg");
+
+    _ = edge(@prepared, @files[..], @pool[..], blake, 0, "language/core/math/nat.omg");
+    _ = edge(@prepared, @files[..], @pool[..], sha, 0, "language/core/numeric/numeric_conversion.omg");
+    _ = edge(@prepared, @files[..], @pool[..], sha, 1, "language/core/numeric/numeric_policy.omg");
+    let extent: u64 = edge(@prepared, @files[..], @pool[..], vec, 0, "language/core/memory/extent.omg");
+    _ = edge(@prepared, @files[..], @pool[..], vec, 1, "language/core/memory/layout.omg");
+    _ = edge(@prepared, @files[..], @pool[..], vec, 2, "language/core/memory/run.omg");
+    require_true(edge(@prepared, @files[..], @pool[..], allocator, 0, "language/core/memory/extent.omg") == extent);
+    _ = edge(@prepared, @files[..], @pool[..], streams, 0, "language/core/authority/process_authority.omg");
+
+    machine request(
+        source: @[u8],
+        directory_end: u64,
+        ordinal: u64,
+        imports: @mutable |authored|::EntryImports
+    ) -> bool
+        crashes? Trap
+    {
+        let path: [|ids|::Identifier; 4] = [
+            name(12, 20),
+            name(21, 25),
+            name(26, directory_end),
+            name(directory_end +| 1, source.length -| 5)
+        ];
+        |authored|::request(source, 0, 1, name(5, 10), @path[..], ordinal, imports)
+    }
+
+    machine edge(
+        sources: @|prelude|::PreparedSources,
+        pages: @[|custody|::SourceFile],
+        bytes: @[u8],
+        importer: u64,
+        ordinal: u64,
+        expected: @[u8]
+    ) -> u64
+        crashes? Trap
+    {
+        let id: u64 = find(sources, importer, ordinal, 0);
+        transition id > 0 && id < pages.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let file: |custody|::SourceFile = pages[id];
+                require_true(file.source_id.index == id && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
+                require_true(file.dependency_scope == |provenance|::DEP_SCOPE_BUILD && file.source.len > 0);
+                require_true(|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected));
+                id
+            }
+        }
+    }
+
+    machine find(
+        sources: @|prelude|::PreparedSources,
+        importer: u64,
+        ordinal: u64,
+        i: u64
+    ) -> u64
+        requires i <= sources.imports.length
+        terminates by sources.imports.length - i
+    {
+        transition {
+            i == sources.imports.length || i >= sources.import_count -> 0,
+            sources.imports[i].importer_source_id == importer && sources.imports[i].import_ordinal == ordinal -> sources.imports[i].declaration_source_id,
+            _ -> find(sources, importer, ordinal, i + 1)
+        }
+    }
+}
