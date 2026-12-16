@@ -3458,3 +3458,59 @@ machine main() {
         "zero-width fixed integer u<0> must be refused fail-closed"
     );
 }
+
+#[test]
+fn cauchy_const_generic_and_witness_field_stage03_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/verification/exponential_grid/main.omg",
+        "samples/programs/verification/taylor_tail/main.omg",
+    ] {
+        let entry_path = root.join(rel);
+        let mut import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+        if let Some(entry_dir) = entry_path.parent() {
+            import_roots.register_build_manifest_paths(entry_dir);
+        }
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )
+        .unwrap_or_else(|err| panic!("failed to load {rel}: {err:?}"));
+        let resolved_prog =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        assert!(
+            resolved_prog.is_ok(),
+            "expected {rel} to pass Stage 02: {:?}",
+            resolved_prog.side_table.refusals()
+        );
+        let typed_prog =
+            symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_prog);
+        assert!(
+            typed_prog.is_ok(),
+            "expected {rel} to pass Stage 03 without TypeMismatch: {:?}",
+            typed_prog.refusals()
+        );
+    }
+    // Fail-closed negative twin: mismatched concrete const generic argument (`u16` for `u64`).
+    let invalid_source = "data Boxed<const N: u64> { value: u64; }
+machine bad<const M: u16>(x: Boxed<M>) -> u64 { x.value }
+machine main() -> u64 { 0 }
+";
+    let (neg_syntax, neg_sources) = parse_fixture_raw(invalid_source);
+    let mut neg_request = super::SideTablePipelineRequest::from_syntax_trees(neg_syntax);
+    neg_request.resolution.sources = Some(Arc::new(neg_sources));
+    let neg_resolved =
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(neg_request.resolution);
+    let neg_typed =
+        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(neg_resolved);
+    assert!(
+        neg_typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch),
+        "expected mismatched const generic argument `u16` for `u64` to fail closed with TypeMismatch, got {:?}",
+        neg_typed.refusals()
+    );
+}
