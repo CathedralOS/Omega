@@ -2787,6 +2787,128 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_INVALID_ARITY);
 
+    mutable altered_forms: [|pir|::MixedGraphForm; 7] = x86_forms;
+    altered_forms[1u64].child_count = 0u8;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @altered_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_ARITY);
+    altered_forms = x86_forms;
+    altered_forms[1u64].child0 = 6u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @altered_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_CHILD);
+    altered_forms = x86_forms;
+    altered_forms[4u64].child1 = 4294967295u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @altered_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_CHILD);
+    altered_forms = x86_forms;
+    altered_forms[6u64].child_count = 1u8;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @altered_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_ARITY);
+    mutable altered_classes: [|pir|::MixedGraphClass; 6] = x86_classes;
+    altered_classes[0u64].forms_len = 1u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @altered_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_CLASS_SPAN);
+    altered_classes = x86_classes;
+    altered_classes[5u64].forms_start = 5u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @altered_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_CLASS_SPAN);
+    altered_classes = x86_classes;
+    altered_classes[5u64].forms_len = 4294967295u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @altered_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_CLASS_SPAN);
+    mutable altered_picks: [u32; 6] = x86_picks;
+    altered_picks[0u64] = 2u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @altered_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_PICK);
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..5u64],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_PICK);
+
+    // Two identical input leaves may exchange their storage ranges.
+    altered_classes = x86_classes;
+    altered_classes[4u64].forms_start = 6u32;
+    altered_classes[5u64].forms_start = 5u32;
+    require_true(|pir|::verify_mixed_alternatives(@altered_classes[..], @x86_forms[..], @x86_picks[..], false) == |pir|::MIX_STATUS_OK);
+
     // Missing zero destination.
     require_true(|pir|::verify_packed_isolated(
         @x86_orig[..],
