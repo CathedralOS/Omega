@@ -289,23 +289,6 @@ impl SideTableCompiledProduct {
         })
     }
 
-    /// Returns `true` when every IEEE float comparison in `self.psi` has a
-    /// selected boundary execution rather than an unbacked `IeeeFloatCompare`
-    /// operation.
-    pub fn has_complete_comparison_realizations(&self) -> bool {
-        let module = self.psi.semantic_module();
-        !module.machines.iter().any(|machine| {
-            machine.blocks.iter().any(|block| {
-                block.operations.iter().any(|operation| {
-                    matches!(
-                        operation.kind,
-                        terminal_psi::OperationKind::IeeeFloatCompare { .. }
-                    )
-                })
-            })
-        })
-    }
-
     /// Returns `true` when `self.psi` carries published provider selections for
     /// all explicit Build provider/native supplies and invoked non-intrinsic
     /// boundary requirements.
