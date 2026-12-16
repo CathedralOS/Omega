@@ -955,6 +955,49 @@ fn lower_machine_signature(
             }
             parameters.push(value_type);
         }
+        // Append runtime `TypeParameterKind::Value` binders (e.g. `machine read_at<Index: u32>`)
+        // as trailing runtime formals so callers pass runtime locals/fields/literals and Stage 06
+        // checks `requires`/`ensures` contracts over the exact runtime parameter slot.
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        for type_param in type_params {
+            let syntax_trees::item::TypeParameterKind::Value { type_reference } = type_param.kind
+            else {
+                continue;
+            };
+            let raw_type_id = context.type_reference_type(type_reference).ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Parameter(
+                        "runtime value type parameter missing TypeId in TypedSideTable",
+                    ),
+                )
+            })?;
+            let concrete_type_id = resolve_machine_type_param_reference(
+                context,
+                machine_decl,
+                type_reference,
+                raw_type_id,
+                &spec_type_args,
+            );
+            if let Some(mut value_type) = context.lower_type_for_reference(
+                machine_id,
+                type_reference,
+                concrete_type_id,
+                &spec_type_args,
+            )? {
+                if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
+                    && qualification.policy.is_none()
+                    && let Some(policy) = context.policy_for_type_reference(type_reference)
+                {
+                    qualification.policy = Some(policy);
+                }
+                parameters.push(value_type);
+            }
+        }
     } else if declaration_symbol_id != 0
         && let Some(machine_type_id) = context.typed.symbol_type(declaration_symbol_id - 1)
         && let Some(row) = context.typed.type_pool.row(machine_type_id)
@@ -2371,6 +2414,101 @@ mod decl_tests {
         assert_eq!(
             sig.borrowed[1].access,
             language_core::ReferenceAccess::Mutable
+        );
+    }
+
+    #[test]
+    fn appends_runtime_value_type_parameter_as_trailing_formal() {
+        use prepared_source::side_table::PreparedSideTable;
+        use source_text::SourceId;
+        use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+        use syntax_trees::SyntaxTrees;
+        use syntax_trees::identifier::Identifier;
+        use syntax_trees::item::{
+            Item, Machine, State, StateParameterNode, TypeParameter, TypeParameterKind,
+        };
+        use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
+
+        use super::super::context::SideTableContext;
+        use super::lower_declarations_and_signatures;
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        // machine read_at<Index: u32>(limit: u64) -> u32 {}
+        let u32_ref = syntax
+            .type_references
+            .insert_named(Identifier::generated("u32"));
+        let u64_ref = syntax
+            .type_references
+            .insert_named(Identifier::generated("u64"));
+        let ret_ref = syntax
+            .type_references
+            .insert_named(Identifier::generated("u32"));
+        let tp_index = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Index"),
+            kind: TypeParameterKind::Value {
+                type_reference: u32_ref,
+            },
+            bounds: Default::default(),
+        });
+        let p0 = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("limit"),
+                type_reference: u64_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p0_list = syntax.items.append_state_parameter_handle(p0);
+        let state = syntax.items.insert_state(&State {
+            name: Identifier::generated("read_at"),
+            parameters: arena::HandleSpan::from_parts(p0_list, 1),
+            return_type: ret_ref,
+            ..Default::default()
+        });
+        let state_h = syntax.items.append_state_handle(state);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("read_at"),
+            type_parameters: arena::HandleSpan::from_parts(tp_index, 1),
+            states: arena::HandleSpan::from_parts(state_h, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_read_at = SymbolId::from_zero_based(1);
+        resolved.bind_item_symbol(&dense, machine_item, sym_read_at);
+
+        let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: dense.items.len(),
+            expression_count: dense.expressions.len(),
+            statement_count: dense.statements.len(),
+            type_reference_count: dense.type_references.len(),
+            symbol_count: 4,
+        });
+        typed.bind_type_reference_type(dense.type_reference_slot(u32_ref).unwrap(), TypeId::U32);
+        typed.bind_type_reference_type(dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
+        typed.bind_type_reference_type(dense.type_reference_slot(ret_ref).unwrap(), TypeId::U32);
+
+        let mut prepared = PreparedSideTable::new();
+        let spec_id = prepared
+            .register_specialization(sym_read_at.raw(), 0, false, &[0x4123_4567], 0, 0)
+            .expect("register specialization");
+
+        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[])
+            .expect("value type parameter machine must lower cleanly");
+
+        let (_, sig) = signatures.iter().next().expect("lowered read_at signature");
+        assert_eq!(
+            sig.parameters.len(),
+            2,
+            "runtime value type parameter `Index: u32` must be appended as trailing formal"
+        );
+        assert_ne!(
+            sig.parameters[0], sig.parameters[1],
+            "`limit: u64` and trailing `Index: u32` must have distinct scalar types"
         );
     }
 }

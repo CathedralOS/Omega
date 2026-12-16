@@ -328,6 +328,22 @@ fn lower_single_machine(
         let dom = context.semantic_domain_for_type_reference(param.type_reference);
         scratch.scope.set_domain(position, dom);
     }
+    let value_tparams: Vec<String> = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters)
+        .iter()
+        .filter(|tp| matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. }))
+        .map(|tp| tp.name.as_str(context.syntax).to_owned())
+        .collect();
+    if !value_tparams.is_empty() && signature.parameters.len() >= value_tparams.len() {
+        let base_position = signature.parameters.len() - value_tparams.len();
+        for (offset, value_name) in value_tparams.into_iter().enumerate() {
+            scratch
+                .scope
+                .bind_formal(base_position + offset, None, value_name);
+        }
+    }
 
     scratch.ranking_subject_handles.extend_from_slice(
         context
@@ -3200,6 +3216,57 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .get(*contract)
                         .and_then(|c| c.signature.result),
                 };
+                // Append runtime `TypeParameterKind::Value` arguments (e.g. `read_at::<count>(items)`
+                // or `read_at::<held.count>(items)`) matching the trailing runtime formals appended
+                // in `declarations.rs::lower_machine_signature`.
+                if let CallTarget::Machine(target_id) = callee
+                    && let Some(target_plan) = self
+                        .context
+                        .machine_plans
+                        .iter()
+                        .find(|plan| plan.machine_id == target_id)
+                    && let Some(target_decl) = self.context.machine_decl(target_plan.source)
+                {
+                    let target_tparams = self
+                        .context
+                        .syntax
+                        .items
+                        .type_parameters(target_decl.type_parameters);
+                    let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                        if !call.machine_arguments.is_empty() {
+                            call.machine_arguments.to_vec()
+                        } else if call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(application),
+                                ..
+                            } = self.context.syntax.expressions.expression(call.callee)
+                        {
+                            application.arguments.to_vec()
+                        } else {
+                            Vec::new()
+                        };
+                    for (tp_index, tparam) in target_tparams.iter().enumerate() {
+                        if !matches!(
+                            tparam.kind,
+                            syntax_trees::item::TypeParameterKind::Value { .. }
+                        ) {
+                            continue;
+                        }
+                        let expected_ty = callee_sig_info
+                            .as_ref()
+                            .and_then(|(params, _)| params.get(arguments.len()).copied());
+                        let Some(static_arg) = static_args.get(tp_index) else {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Call("missing runtime value generic argument at call"),
+                            ));
+                        };
+                        let lowered_val =
+                            self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                        arguments.push(lowered_val);
+                    }
+                }
                 let call_context = Some(terminal_psi::CallAcknowledgement {
                     origin: terminal_psi::CallOrigin::Authored,
                     suspend_modality: call.operational_acknowledgement.suspend_modality,
@@ -4446,6 +4513,128 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let matched = super::contracts::find_machine_by_fnv_tag(self.context, raw_arg)?;
         let matched_name = matched.name.as_str(self.context.syntax);
         self.context.machine_for_name(matched_name)
+    }
+
+    fn lower_runtime_value_static_arg(
+        &mut self,
+        static_arg: &syntax_trees::expression::StaticMachineArgument,
+        expected_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        if let Some(const_lit) = &static_arg.const_literal {
+            let is_signed = matches!(
+                expected_type,
+                Some(ValueType::Scalar(ScalarType::Integer(int_ty), _))
+                    if int_ty.sign() == IntegerSign::Signed
+            );
+            let int_val = if is_signed || const_lit.is_negative() {
+                IntegerValue::Signed(i128::from(const_lit.value_i64().ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("signed value generic literal out of range"),
+                    )
+                })?))
+            } else {
+                IntegerValue::Unsigned(u128::from(const_lit.value_u64().ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("unsigned value generic literal out of range"),
+                    )
+                })?))
+            };
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(int_val),
+                result: expected_type,
+                source,
+            });
+        }
+        if static_arg.type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) = self
+                .context
+                .syntax
+                .type_references
+                .type_reference(static_arg.type_reference)
+        {
+            return self.lower_expression(*expr_handle);
+        }
+        let members: Vec<String> = if let Some(proj) = &static_arg.evidence_projection {
+            vec![
+                proj.term.as_str(self.context.syntax).to_owned(),
+                proj.member.as_str(self.context.syntax).to_owned(),
+            ]
+        } else {
+            static_arg
+                .selected_members(self.context.syntax)
+                .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                .collect()
+        };
+        if let Some(root_name) = members.first() {
+            if let Some(slot) = self.scope.lookup_name(root_name) {
+                let mut current_ty = self.scope.slots.get(slot).copied();
+                let mut expr = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: current_ty,
+                    source,
+                };
+                for field_name in members.iter().skip(1) {
+                    let Some(ValueType::Record(record_id, _, _)) = current_ty else {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression(
+                                "non-record base in runtime value generic projection",
+                            ),
+                        ));
+                    };
+                    let field_index = self
+                        .context
+                        .record_metadata_for(record_id)
+                        .and_then(|meta| {
+                            meta.field_names.iter().position(|name| name == field_name)
+                        })
+                        .ok_or_else(|| {
+                            refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression(
+                                    "unknown field in runtime value generic projection",
+                                ),
+                            )
+                        })?;
+                    current_ty = self
+                        .context
+                        .records
+                        .get(record_id)
+                        .and_then(|record| record.fields().get(field_index))
+                        .map(|field| field.value_type);
+                    expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Field {
+                            base: Box::new(expr),
+                            field: field_index,
+                        },
+                        result: current_ty,
+                        source,
+                    };
+                }
+                return Ok(expr);
+            }
+            if members.len() == 1
+                && let Some(const_expr) =
+                    self.lookup_const_generic_param(root_name, expected_type, source)
+            {
+                return Ok(const_expr);
+            }
+        }
+        Err(refuse(
+            self.machine_id,
+            Construct::Machine,
+            Unserved::Expression("unresolved runtime value generic argument"),
+        ))
     }
 
     fn lookup_const_generic_param(
