@@ -1,0 +1,132 @@
+// operation_bounds.rs::operation_safety_goal on a suffix [start..].
+// Its end is the measurement just before the subslice, not the lower
+// bound established by a guard. Keep the live value on both conjuncts.
+use publication/canonical_publish.omg as publish;
+use integer_evidence.omg as integer;
+use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {wire}/codec_bytes.omg as bytes;
+
+public machine push_suffix(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    obligation: u64,
+    start: u64,
+    length: u64,
+    offset: |integer|::OperandFact,
+    extent: |integer|::OperandFact
+) -> bool {
+    let upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0, 18446744073709551615i128);
+    let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+    transition {
+        machine_id == 0 || obligation == 0 || start == 0 || length == 0 || start == length -> false,
+        !upper.known || !lower.known || lower.constant || upper.endpoint > lower.endpoint -> false,
+        input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        _ -> {
+            mutable payload: |integer|::Payload;
+            payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+            payload.carrier = |scalar|::unsigned_type(64);
+            payload.left = start;
+            payload.right = length;
+            encode(@mutable payload, input.evidence_seal_count + 1, upper, lower);
+            let used: u64 = payload.cursor.next_pos;
+            transition payload.cursor.ok && used <= payload.bytes.length {
+                true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
+                false -> false
+            }
+        }
+    }
+}
+
+machine comparison(
+    payload: @mutable |integer|::Payload,
+    left: u64,
+    right: u64,
+    equality: bool
+) {
+    |integer|::tag(
+        payload,
+        match equality {
+            true -> 4,
+            false -> 6
+        }
+    );
+    |integer|::term(payload, left, 0);
+    |integer|::term(payload, right, 0);
+}
+
+machine suffix_goal(
+    payload: @mutable |integer|::Payload
+) {
+    let start: u64 = payload.left;
+    let length: u64 = payload.right;
+    |integer|::count(payload, 3);
+    comparison(payload, start, length, false);
+    comparison(payload, length, length, false);
+    |integer|::tag(payload, 7);
+    |integer|::count(payload, 2);
+    |integer|::count(payload, 0);
+    |integer|::count(payload, 1);
+}
+
+machine encode(
+    payload: @mutable |integer|::Payload,
+    identity: u64,
+    upper: |integer|::Witness,
+    lower: |integer|::Witness
+) {
+    let start: u64 = payload.left;
+    let length: u64 = payload.right;
+    let offset: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: lower.endpoint, .. };
+    let extent: |goal|::ScalarBound = |goal|::ScalarBound { limit: lower.endpoint, .. };
+    suffix_goal(payload);
+    // A literal start contributes a definition. A bounded start needs
+    // an assumption before the one for the measured length.
+    match upper.constant {
+        true -> {
+            |integer|::count(payload, 1);
+            |integer|::hypothesis(payload, extent, lower);
+            |integer|::count(payload, 1);
+            |integer|::hypothesis(payload, offset, upper);
+        },
+        false -> {
+            |integer|::count(payload, 2);
+            |integer|::hypothesis(payload, offset, upper);
+            |integer|::hypothesis(payload, extent, lower);
+            |integer|::count(payload, 0);
+        }
+    };
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 8);
+    // Nodes 0..4 derive start <= minimum <= length.
+    |integer|::prove(payload, offset, upper, 0, 0);
+    |integer|::tag(payload, 4);
+    |integer|::word(
+        payload,
+        match upper.constant {
+            true -> 0,
+            false -> 1
+        }
+    );
+    |integer|::hypothesis(payload, extent, lower);
+    |integer|::tag(payload, 20);
+    |integer|::count(payload, 1);
+    comparison(payload, start, length, false);
+    |integer|::count(payload, 2);
+    |integer|::count(payload, 3);
+    // Nodes 5 and 6 weaken reflexive equality to length <= length.
+    |integer|::tag(payload, 2);
+    |integer|::tag(payload, 1);
+    |integer|::count(payload, 1);
+    comparison(payload, length, length, true);
+    |integer|::tag(payload, 13);
+    |integer|::count(payload, 1);
+    comparison(payload, length, length, false);
+    |integer|::count(payload, 5);
+    |integer|::tag(payload, 5);
+    |integer|::count(payload, 2);
+    suffix_goal(payload);
+    |integer|::count(payload, 4);
+    |integer|::count(payload, 6);
+}
