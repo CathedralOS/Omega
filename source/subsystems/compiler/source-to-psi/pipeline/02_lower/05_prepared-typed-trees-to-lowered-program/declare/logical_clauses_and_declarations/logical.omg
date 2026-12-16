@@ -135,15 +135,15 @@ public data LogicalTypeNode [copy] {
 }
 
 machine count_non_exact_loop(
-    policies: @[u64; 8],
+    policies: @[u64],
     count: u64,
     pos: u64,
     acc: u64
 ) -> u64
-    requires pos <= 8u64
-    terminates by 8u64 - pos
+    requires pos <= policies.length
+    terminates by policies.length - pos
 {
-    match (pos < count) && (pos < 8u64) && (acc < 1000u64) {
+    match (pos < count) && (pos < policies.length) && (acc < 1000u64) {
         false -> acc,
         true -> {
             let p: u64 = policies[pos];
@@ -157,15 +157,15 @@ machine count_non_exact_loop(
 }
 
 machine expanding_contains(
-    expanding: @[u64; 16],
+    expanding: @[u64],
     len: u64,
     sym: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= expanding.length
+    terminates by expanding.length - pos
 {
-    match (pos < len) && (pos < 16u64) {
+    match (pos < len) && (pos < expanding.length) {
         false -> false,
         true ->
             match expanding[pos] == sym {
@@ -182,11 +182,11 @@ public data UnwrapCarrierResult [copy] {
 }
 
 machine unwrap_carrier_loop(
-    nodes: @[LogicalTypeNode; 16],
+    nodes: @[LogicalTypeNode],
     node_count: u64,
     current: u64,
     non_exact: u64,
-    expanding: @mutable [u64; 16],
+    expanding: @mutable [u64],
     exp_len: u64,
     visited_mask: u64,
     rem_unvisited: u64
@@ -194,7 +194,7 @@ machine unwrap_carrier_loop(
     requires rem_unvisited <= 16u64
     terminates by rem_unvisited
 {
-    match (rem_unvisited > 0u64) && (current < node_count) && (current < 16u64) {
+    match (rem_unvisited > 0u64) && (current < node_count) && (current < nodes.length) && (current < 64u64) {
         false -> UnwrapCarrierResult {
                 status: policy_err_invalid_handle(),
                 atom_kind: 0u64,
@@ -244,7 +244,7 @@ machine unwrap_carrier_loop(
                         total_non_exact: non_exact
                     },
                 6u64 ->
-                    match expanding_contains(@$expanding, exp_len, node.symbol_id, 0u64) {
+                    match expanding_contains(@expanding[..], exp_len, node.symbol_id, 0u64) {
                         true -> UnwrapCarrierResult {
                                 status: policy_err_alias_cycle(),
                                 atom_kind: 0u64,
@@ -258,7 +258,7 @@ machine unwrap_carrier_loop(
                                         total_non_exact: non_exact
                                     },
                                 false ->
-                                    match exp_len < 16u64 {
+                                    match exp_len < expanding.length {
                                         true -> {
                                             expanding[exp_len] = node.symbol_id;
                                             unwrap_carrier_loop(
@@ -291,9 +291,9 @@ machine unwrap_carrier_loop(
 }
 
 public machine validate_arithmetic_policies(
-    policies: @[u64; 8],
+    policies: @[u64],
     policy_count: u64,
-    nodes: @[LogicalTypeNode; 16],
+    nodes: @[LogicalTypeNode],
     node_count: u64,
     base_type: u64
 ) -> u64 {
@@ -302,7 +302,7 @@ public machine validate_arithmetic_policies(
         true -> policy_ok(),
         false -> {
             mutable expanding: [u64; 16];
-            let unwrapped: UnwrapCarrierResult = unwrap_carrier_loop(nodes, node_count, base_type, non_exact, @mutable expanding, 0u64, 0u64, 16u64);
+            let unwrapped: UnwrapCarrierResult = unwrap_carrier_loop(nodes, node_count, base_type, non_exact, @mutable expanding[..], 0u64, 0u64, 16u64);
             match unwrapped.status != policy_ok() {
                 true -> unwrapped.status,
                 false ->
@@ -416,17 +416,17 @@ public data LogicalInputLookup [copy] {
 }
 
 machine find_leaf_loop(
-    leaves: @[LogicalLeaf; 16],
+    leaves: @[LogicalLeaf],
     leaf_count: u64,
     root_sym: u64,
     field_sym: u64,
     pos: u64
 ) -> u64
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= leaves.length
+    terminates by leaves.length - pos
 {
-    match (pos < leaf_count) && (pos < 16u64) {
-        false -> 16u64,
+    match (pos < leaf_count) && (pos < leaves.length) {
+        false -> leaves.length,
         true -> {
             let leaf: LogicalLeaf = leaves[pos];
             match (leaf.root_sym == root_sym) && (leaf.field_sym == field_sym) {
@@ -438,7 +438,7 @@ machine find_leaf_loop(
 }
 
 public machine resolve_logical_input(
-    leaves: @[LogicalLeaf; 16],
+    leaves: @[LogicalLeaf],
     leaf_count: u64,
     observation: u64,
     explicit_old: bool,
@@ -446,7 +446,7 @@ public machine resolve_logical_input(
     field_sym: u64
 ) -> LogicalInputLookup {
     let idx: u64 = find_leaf_loop(leaves, leaf_count, root_sym, field_sym, 0u64);
-    match idx < 16u64 {
+    match idx < leaves.length {
         false -> LogicalInputLookup { status: input_absent(), value_id: 0u64, scalar_type: 0u64 },
         true -> {
             let leaf: LogicalLeaf = leaves[idx];
@@ -467,15 +467,15 @@ public machine resolve_logical_input(
 }
 
 machine has_dup_in_slice_loop(
-    items: @[u64; 16],
+    items: @[u64],
     len: u64,
     target: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= items.length
+    terminates by items.length - pos
 {
-    match (pos < len) && (pos < 16u64) {
+    match (pos < len) && (pos < items.length) {
         false -> false,
         true ->
             match items[pos] == target {
@@ -486,14 +486,14 @@ machine has_dup_in_slice_loop(
 }
 
 machine check_pairwise_dups_loop(
-    items: @[u64; 16],
+    items: @[u64],
     len: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= items.length
+    terminates by items.length - pos
 {
-    match (pos < len) && (pos < 16u64) {
+    match (pos < len) && (pos < items.length) {
         false -> false,
         true ->
             match has_dup_in_slice_loop(items, pos, items[pos], 0u64) {
@@ -504,16 +504,16 @@ machine check_pairwise_dups_loop(
 }
 
 machine check_cross_dups_loop(
-    left: @[u64; 16],
+    left: @[u64],
     left_len: u64,
-    right: @[u64; 16],
+    right: @[u64],
     right_len: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= left.length
+    terminates by left.length - pos
 {
-    match (pos < left_len) && (pos < 16u64) {
+    match (pos < left_len) && (pos < left.length) {
         false -> false,
         true ->
             match has_dup_in_slice_loop(right, right_len, left[pos], 0u64) {
@@ -524,11 +524,11 @@ machine check_cross_dups_loop(
 }
 
 public machine formals_have_duplicate(
-    type_args: @[u64; 16],
+    type_args: @[u64],
     type_len: u64,
-    abstract_vals: @[u64; 16],
+    abstract_vals: @[u64],
     abstract_len: u64,
-    leaf_roots: @[u64; 16],
+    leaf_roots: @[u64],
     leaf_len: u64
 ) -> bool {
     check_pairwise_dups_loop(type_args, type_len, 0u64) || check_pairwise_dups_loop(abstract_vals, abstract_len, 0u64) || check_pairwise_dups_loop(

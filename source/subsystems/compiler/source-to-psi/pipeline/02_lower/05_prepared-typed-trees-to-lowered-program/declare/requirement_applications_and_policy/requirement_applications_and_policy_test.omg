@@ -93,12 +93,12 @@ public machine test_complete_callbacks_binary_search_and_prepare()
         behavior_bits: 16u64
     };
     let no_op_err: u64 = |req|::complete_callbacks(
-        @mutable empty_bounds,
+        @mutable empty_bounds[..],
         1u64,
-        @mutable contracts,
+        @mutable contracts[..],
         2u64,
         @mutable interner,
-        @mutable entries,
+        @mutable entries[..],
         @mutable entry_count,
         @mutable did_sort
     );
@@ -126,12 +126,12 @@ public machine test_complete_callbacks_binary_search_and_prepare()
         completed_args: completed_zero
     };
     let ok_err: u64 = |req|::complete_callbacks(
-        @mutable bounds,
+        @mutable bounds[..],
         1u64,
-        @mutable contracts,
+        @mutable contracts[..],
         2u64,
         @mutable interner,
-        @mutable entries,
+        @mutable entries[..],
         @mutable entry_count,
         @mutable did_sort
     );
@@ -143,12 +143,12 @@ public machine test_complete_callbacks_binary_search_and_prepare()
     bounds[0u64].app.args[2u64].b = 2u64;
     contracts[0u64].behavior_bits = 18u64;
     let bounds_err: u64 = |req|::complete_callbacks(
-        @mutable bounds,
+        @mutable bounds[..],
         1u64,
-        @mutable contracts,
+        @mutable contracts[..],
         2u64,
         @mutable interner,
-        @mutable entries,
+        @mutable entries[..],
         @mutable entry_count,
         @mutable did_sort
     );
@@ -158,12 +158,12 @@ public machine test_complete_callbacks_binary_search_and_prepare()
     contracts[0u64].behavior_bits = 16u64;
     contracts[1u64].symbol_key = 10u64;
     let dup_err: u64 = |req|::complete_callbacks(
-        @mutable bounds,
+        @mutable bounds[..],
         1u64,
-        @mutable contracts,
+        @mutable contracts[..],
         2u64,
         @mutable interner,
-        @mutable entries,
+        @mutable entries[..],
         @mutable entry_count,
         @mutable did_sort
     );

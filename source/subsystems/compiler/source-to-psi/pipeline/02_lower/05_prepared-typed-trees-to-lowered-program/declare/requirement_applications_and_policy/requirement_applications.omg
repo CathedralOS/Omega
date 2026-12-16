@@ -124,10 +124,10 @@ public machine app_has_machine_arg(
 machine header_args_loop(
     app: @ReqAppSource,
     interner: @mutable InternTable,
-    out: @mutable [ClosedReachArg; 6],
+    out: @mutable [ClosedReachArg],
     idx: u64
 ) -> bool
-    requires idx <= 6u64
+    requires idx <= 6u64 && out.length >= 6u64
     terminates by 6u64 - idx
 {
     match (idx < app.arg_count) && (idx < 6u64) {
@@ -179,7 +179,7 @@ public machine header_arguments(
                 error_code: 0u64
             },
         false -> {
-            let ok: bool = header_args_loop(app, interner, @mutable out, 0u64);
+            let ok: bool = header_args_loop(app, interner, @mutable out[..], 0u64);
             match ok {
                 true -> PublishedArgsResult {
                         ok: true,
@@ -201,13 +201,14 @@ public machine header_arguments(
 }
 
 machine insert_contract_down(
-    rows: @mutable [MachineContractRow; 8],
+    rows: @mutable [MachineContractRow],
     key: MachineContractRow,
     pos: u64
 ) -> bool
+    requires rows.length > 0u64
     terminates by pos
 {
-    match (pos > 0u64) && (pos < 8u64) {
+    match (pos > 0u64) && (pos < rows.length) {
         false -> {
             rows[0u64] = key;
             true
@@ -230,14 +231,14 @@ machine insert_contract_down(
 }
 
 machine sort_contracts_insertion(
-    rows: @mutable [MachineContractRow; 8],
+    rows: @mutable [MachineContractRow],
     len: u64,
     i: u64
 ) -> bool
-    requires i <= 8u64
-    terminates by 8u64 - i
+    requires rows.length > 0u64 && i <= rows.length
+    terminates by rows.length - i
 {
-    match (i < len) && (i < 8u64) {
+    match (i < len) && (i < rows.length) {
         false -> true,
         true -> {
             let key: MachineContractRow = rows[i];
@@ -248,7 +249,7 @@ machine sort_contracts_insertion(
 }
 
 machine lower_bound_contract(
-    rows: @[MachineContractRow; 8],
+    rows: @[MachineContractRow],
     key: u64,
     lo: u64,
     hi: u64,
@@ -256,12 +257,12 @@ machine lower_bound_contract(
 ) -> u64
     terminates by remaining_steps
 {
-    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
+    match (lo < hi) && (hi <= rows.length) && (remaining_steps > 0u64) {
         false -> lo,
         true -> {
             let half: u64 = (hi - lo) / 2u64;
             let mid: u64 = lo + half;
-            match mid < 8u64 {
+            match mid < rows.length {
                 false -> lo,
                 true ->
                     match rows[mid].symbol_key < key {
@@ -296,7 +297,7 @@ public machine callback_bounds_admits(
 // Error codes: 0 = ok, 1 = missing/ambiguous contract, 2 = bounds rejected, 3 = duplicate prepare entry, 4 = invalid prepare shape
 machine publish_callback_arg(
     arg: ReqArgSource,
-    contracts: @[MachineContractRow; 8],
+    contracts: @[MachineContractRow],
     contract_count: u64,
     is_prepare: bool,
     interner: @mutable InternTable,
@@ -328,11 +329,11 @@ machine publish_callback_arg(
         },
         3u64 -> {
             let start: u64 = lower_bound_contract(contracts, arg.a, 0u64, contract_count, contract_count);
-            match (start < contract_count) && (start < 8u64) {
+            match (start < contract_count) && (start < contracts.length) {
                 false -> 1u64,
                 true -> {
                     let row: MachineContractRow = contracts[start];
-                    let has_dup: bool = match (start + 1u64 < contract_count) && (start + 1u64 < 8u64) {
+                    let has_dup: bool = match (start + 1u64 < contract_count) && (start + 1u64 < contracts.length) {
                         true -> contracts[start + 1u64].symbol_key == arg.a,
                         false -> false
                     };
@@ -377,15 +378,15 @@ machine publish_callback_arg(
 
 machine publish_callback_args_loop(
     app: @ReqAppSource,
-    contracts: @[MachineContractRow; 8],
+    contracts: @[MachineContractRow],
     contract_count: u64,
     is_prepare: bool,
     interner: @mutable InternTable,
-    out: @mutable [ClosedReachArg; 6],
+    out: @mutable [ClosedReachArg],
     entry_machine: @mutable u64,
     idx: u64
 ) -> u64
-    requires idx <= 6u64
+    requires idx <= 6u64 && out.length >= 6u64
     terminates by 6u64 - idx
 {
     match (idx < app.arg_count) && (idx < 6u64) {
@@ -405,14 +406,14 @@ machine publish_callback_args_loop(
 }
 
 machine any_boundary_has_machine_loop(
-    boundaries: @[BoundaryCallbackRow; 4],
+    boundaries: @[BoundaryCallbackRow],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
 {
-    match (idx < count) && (idx < 4u64) {
+    match (idx < count) && (idx < boundaries.length) {
         false -> false,
         true -> {
             let row: BoundaryCallbackRow = boundaries[idx];
@@ -425,19 +426,19 @@ machine any_boundary_has_machine_loop(
 }
 
 machine complete_boundaries_loop(
-    boundaries: @mutable [BoundaryCallbackRow; 4],
+    boundaries: @mutable [BoundaryCallbackRow],
     boundary_count: u64,
-    contracts: @[MachineContractRow; 8],
+    contracts: @[MachineContractRow],
     contract_count: u64,
     interner: @mutable InternTable,
-    caller_entries: @mutable [PreparedActivationEntry; 4],
+    caller_entries: @mutable [PreparedActivationEntry],
     caller_entry_count: @mutable u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
 {
-    match (idx < boundary_count) && (idx < 4u64) {
+    match (idx < boundary_count) && (idx < boundaries.length) {
         false -> 0u64,
         true -> {
             let row: BoundaryCallbackRow = boundaries[idx];
@@ -453,7 +454,7 @@ machine complete_boundaries_loop(
                         contract_count,
                         row.is_prepare,
                         interner,
-                        @mutable out,
+                        @mutable out[..],
                         @mutable entry_machine,
                         0u64
                     );
@@ -470,7 +471,7 @@ machine complete_boundaries_loop(
                                             shape_err = 4u64;
                                         },
                                         true -> {
-                                            match $caller_entry_count < 4u64 {
+                                            match $caller_entry_count < caller_entries.length {
                                                 true -> {
                                                     let c: u64 = $caller_entry_count;
                                                     caller_entries[c] = PreparedActivationEntry {
@@ -521,27 +522,27 @@ machine complete_boundaries_loop(
 // Complete callback method_arguments for boundaries carrying Machine arguments.
 // Returns 0 on success or error_code (1..4); sets did_sort_contracts = true only when sorting ran.
 public machine complete_callbacks(
-    boundaries: @mutable [BoundaryCallbackRow; 4],
+    boundaries: @mutable [BoundaryCallbackRow],
     boundary_count: u64,
-    contracts: @mutable [MachineContractRow; 8],
+    contracts: @mutable [MachineContractRow],
     contract_count: u64,
     interner: @mutable InternTable,
-    caller_entries: @mutable [PreparedActivationEntry; 4],
+    caller_entries: @mutable [PreparedActivationEntry],
     caller_entry_count: @mutable u64,
     did_sort_contracts: @mutable bool
 ) -> u64 {
     $did_sort_contracts = false;
-    match (boundary_count == 0u64) || (!any_boundary_has_machine_loop(@$boundaries, boundary_count, 0u64)) {
+    match (boundary_count == 0u64) || (!any_boundary_has_machine_loop(@boundaries[..], boundary_count, 0u64)) {
         true -> 0u64,
         false -> {
-            match (contract_count > 1u64) && (contract_count <= 8u64) {
+            match (contract_count > 1u64) && (contract_count <= contracts.length) {
                 true -> {
                     _ = sort_contracts_insertion(contracts, contract_count, 1u64);
                     $did_sort_contracts = true;
                 },
                 false -> {}
             };
-            complete_boundaries_loop(boundaries, boundary_count, @$contracts, contract_count, interner, caller_entries, caller_entry_count, 0u64)
+            complete_boundaries_loop(boundaries, boundary_count, @contracts[..], contract_count, interner, caller_entries, caller_entry_count, 0u64)
         }
     }
 }
