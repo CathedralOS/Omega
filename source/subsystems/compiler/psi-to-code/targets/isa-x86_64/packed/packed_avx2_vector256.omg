@@ -593,7 +593,7 @@ public machine encode_avx_vnni_signed_byte_dot_vex(
     }
 }
 
-// Mirrors `PackedConvertF32x8ToI32x8SaturatingReg` (11 or 12 VEX instructions).
+// Mirrors `PackedConvertF32x8ToI32x8SaturatingReg` (6 or 7 VEX instructions, #19154).
 public machine encode_avx2_saturating_f32x8_to_i32x8(
     source_ymm: u8,
     destination_ymm: u8,
@@ -611,20 +611,15 @@ public machine encode_avx2_saturating_f32x8_to_i32x8(
             transition prefix.ok {
                 false -> prefix,
                 true -> {
-                    let body: [|ps|::VexSpec; 11] = [
+                    let body: [|ps|::VexSpec; 6] = [
                         |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, false, 91u8, 1u8, 0u8, 0u8),
                         |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 2u8, 0u8, 0u8, 0u8),
                         |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 1u8, 1u8, 2u8),
-                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 118u8, 2u8, 2u8, 2u8),
-                        |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 2u8, 3u8, 2u8, 30u8),
-                        |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, 3u8, 3u8, 28u8),
-                        |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 2u8, 2u8, 2u8, 25u8),
-                        |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, 2u8, 2u8, 24u8),
-                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 250u8, 2u8, 2u8, 3u8),
-                        |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 2u8, 2u8, 0u8, 2u8),
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 2u8, 0u8, 1u8),
+                        |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, 2u8, 2u8, 31u8),
                         |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_ymm, 1u8, 2u8)
                     ];
-                    append_vex_sequence(output, prefix.next_len, @body[..], 0u64, 11u64)
+                    append_vex_sequence(output, prefix.next_len, @body[..], 0u64, 6u64)
                 }
             }
         }

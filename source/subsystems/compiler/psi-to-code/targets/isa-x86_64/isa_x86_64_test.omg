@@ -79,6 +79,34 @@ machine assert_true(
     }
 }
 
+machine bytes_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx < a.length {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                true -> bytes_eq_loop(a, b, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        true -> bytes_eq_loop(a, b, 0u64),
+        false -> false
+    }
+}
+
 machine test_mxcsr_and_hosted_kernel(
     bufs: @mutable IsaX86Bufs
 )
@@ -1197,9 +1225,37 @@ machine test_packed_width_changes(
     satisfies IsaX86Tests::run
     crashes? Trap
 {
-    // Saturating f32x4 -> i32x4 sequence (11 VEX instructions into xmm0).
+    // Saturating f32x4 -> i32x4 sequence (6 VEX instructions, 26 bytes, #19154 GNU as reference bytes).
     let sat: |sfe|::AppendResult = |pwc|::encode_saturating_f32x4_to_i32x4(0u8, @mutable bufs.sel_buf[..]);
-    assert_true(sat.ok && sat.next_len == 50u64 && bufs.sel_buf[0u64] == 197u8 && bufs.sel_buf[2u64] == 91u8 && bufs.sel_buf[48u64] == 239u8);
+    let expected_f32x4_sat: [u8; 26] = [
+        0xc5u8,
+        0xfau8,
+        0x5bu8,
+        0xc8u8,
+        0xc5u8,
+        0xf8u8,
+        0xc2u8,
+        0xd0u8,
+        0x00u8,
+        0xc5u8,
+        0xf1u8,
+        0xdbu8,
+        0xcau8,
+        0xc5u8,
+        0xf9u8,
+        0xdfu8,
+        0xd1u8,
+        0xc5u8,
+        0xe9u8,
+        0x72u8,
+        0xe2u8,
+        0x1fu8,
+        0xc5u8,
+        0xf1u8,
+        0xefu8,
+        0xc2u8
+    ];
+    assert_true(sat.ok && sat.next_len == 26u64 && bytes_eq(@bufs.sel_buf[0u64..26u64], @expected_f32x4_sat[..]));
     assert_true(!|pwc|::encode_saturating_f32x4_to_i32x4(16u8, @mutable bufs.sel_buf[..]).ok);
 
     // Width-change unary register forms: widen, widen-high, duplicate-bytes, zero-extending narrow, and rounding shift.
@@ -1416,11 +1472,41 @@ machine test_packed_avx2_vector256(
     let sdot_vnni: |sfe|::AppendResult = |pa256|::encode_avx_vnni_signed_byte_dot_vex(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..]);
     assert_true(sdot_vnni.ok && sdot_vnni.next_len == 35u64 && bufs.sel_buf[3u64] == 8u8 && bufs.sel_buf[33u64] == 80u8);
 
-    // Saturating f32x8 -> i32x8 (11 insns when src==ymm0 vs 12 insns when src!=ymm0).
+    // Saturating f32x8 -> i32x8 (6 insns / 26 bytes when src==ymm0 vs 7 insns / 30 bytes when src!=ymm0, #19154).
+    let sat_alias: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(0u8, 0u8, @mutable bufs.sel_buf[..]);
+    let expected_f32x8_sat: [u8; 26] = [
+        0xc5u8,
+        0xfeu8,
+        0x5bu8,
+        0xc8u8,
+        0xc5u8,
+        0xfcu8,
+        0xc2u8,
+        0xd0u8,
+        0x00u8,
+        0xc5u8,
+        0xf5u8,
+        0xdbu8,
+        0xcau8,
+        0xc5u8,
+        0xfdu8,
+        0xdfu8,
+        0xd1u8,
+        0xc5u8,
+        0xedu8,
+        0x72u8,
+        0xe2u8,
+        0x1fu8,
+        0xc5u8,
+        0xf5u8,
+        0xefu8,
+        0xc2u8
+    ];
+    assert_true(sat_alias.ok && sat_alias.next_len == 26u64 && bytes_eq(@bufs.sel_buf[0u64..26u64], @expected_f32x8_sat[..]));
     let sat0: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(0u8, 4u8, @mutable bufs.sel_buf[..]);
-    assert_true(sat0.ok && sat0.next_len == 50u64);
+    assert_true(sat0.ok && sat0.next_len == 26u64);
     let sat5: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(5u8, 4u8, @mutable bufs.sel_buf[..]);
-    assert_true(sat5.ok && sat5.next_len == 54u64 && bufs.sel_buf[2u64] == 40u8);
+    assert_true(sat5.ok && sat5.next_len == 30u64 && bufs.sel_buf[2u64] == 40u8);
 
     // IEEE minNum / maxNum f32x8: in-place (l=0, r=1 => 8 insns, 34 bytes) vs swapped (l=1, r=0 => 3+8=11 insns, 46 bytes).
     let min_in_place: |sfe|::AppendResult = |pa256|::encode_avx2_minmax_f32x8(false, 0u8, 1u8, 4u8, @mutable bufs.sel_buf[..]);
@@ -1593,7 +1679,7 @@ machine test_packed_memory_ops(
     let negf: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_NEG_F32X4, 7u8, 6u8, @mutable bufs.sel_buf[..]);
     assert_true(negf.ok && negf.next_len == 21u64);
     let cvtsat: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_CVT_F32X4_TO_I32X4_SAT, 7u8, 6u8, @mutable bufs.sel_buf[..]);
-    assert_true(cvtsat.ok && cvtsat.next_len > 40u64);
+    assert_true(cvtsat.ok && cvtsat.next_len == 34u64);
     let widen8: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_WIDEN_U8X8_TO_I16X8, 7u8, 6u8, @mutable bufs.sel_buf[..]);
     assert_true(widen8.ok && widen8.next_len == 16u64);
     let zext: |sfe|::AppendResult = |pmo|::encode_packed_mem_unary(|pmo|::MEM_UNARY_LOAD_I16X4_ZEXT, 7u8, 6u8, @mutable bufs.sel_buf[..]);
