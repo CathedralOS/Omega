@@ -56,7 +56,6 @@ fn helpers_match(module: &TerminalModule) -> bool {
                 let helper = helpers[i];
                 if helper.entry_admitted
                     || helper.boundary.is_some()
-                    || helper.published_contract != helper.body.contract
                     || !selections(callable)
                         .nth(ordinal as usize)
                         .is_some_and(|arg| selected(arg, helper))
@@ -81,15 +80,31 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
     let mut bodies: Vec<_> = module
         .machines
         .iter()
-        .filter_map(|m| m.declaration.as_ref())
+        .filter_map(|m| m.declaration.as_ref().map(|decl| (decl, m)))
         .collect();
-    bodies.sort_unstable();
+    bodies.sort_unstable_by_key(|&(decl, _)| decl);
     let local = |cb: &TerminalCallbackApplication| {
-        let i = bodies.partition_point(|decl| *decl < &cb.body);
-        bodies.get(i).copied() == Some(&cb.body) && bodies.get(i + 1).copied() != Some(&cb.body)
+        let i = bodies.partition_point(|&(decl, _)| decl < &cb.body);
+        let &(decl, body) = bodies.get(i)?;
+        (decl == &cb.body && bodies.get(i + 1).is_none_or(|&(next, _)| next != decl))
+            .then_some(body)
     };
-    if !module.interfaces.callback_applications.iter().all(local) {
-        return false;
+    for helper in &module.interfaces.callback_applications {
+        let Some(body) = local(helper) else {
+            return false;
+        };
+        // A helper carries the original contract. Lowering commits its
+        // inferred writes into the selected body and closed machine argument.
+        let Ok(frame) =
+            terminal_semantics::borrowed_storage::portable_write_frame(module, &body.contract)
+        else {
+            return false;
+        };
+        if terminal_psi::commit_published_write_frame(helper.published_contract, frame.as_deref())
+            != helper.body.contract
+        {
+            return false;
+        }
     }
     for registration in registrations {
         let Some(registrar) = module
@@ -103,7 +118,7 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
             let Some(inbound) = cb.boundary.and_then(|id| module.boundary_machine(id)) else {
                 return false;
             };
-            if !local(cb)
+            if local(cb).is_none()
                 || cb.static_machine_ordinal as usize != ordinal
                 || !entries.next().is_some_and(|arg| selected(arg, cb))
                 || module.identities.text(inbound.identity) != Some(cb.requirement.as_str())

@@ -720,6 +720,7 @@ terminates?
     refuse(|module| module.interfaces.callback_applications[0].entry_admitted = true);
     refuse(|module| module.interfaces.callback_applications[0].static_machine_ordinal = 99);
     refuse(|module| module.interfaces.callback_applications[0].body.contract[0] ^= 1);
+    refuse(|module| module.interfaces.callback_applications[0].published_contract[0] ^= 1);
     refuse(|module| {
         module.interfaces.installed_interrupt_registrations[0].callbacks[0].registrar_machine =
             semantic_vocabulary::MachineId::new(999_999).unwrap();
