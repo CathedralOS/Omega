@@ -313,7 +313,7 @@ machine select_projection(
                         true -> |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]),
                         false -> 0
                     };
-                    let domain: u64 = |declarations|::attached_domain(resolved, name, resolved.symbol_name[owner - 1], resolved.domain_count) as u64;
+                    let domain: u64 = |declarations|::attached_domain(resolved, name, owner as u32, resolved.domain_count) as u64;
                     match domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module
                             && |tside|::type_data_a(@typed.pool, |type_declarations|::get_sym_type(typed, domain as u32)) as u64 == owner {
                         true -> {

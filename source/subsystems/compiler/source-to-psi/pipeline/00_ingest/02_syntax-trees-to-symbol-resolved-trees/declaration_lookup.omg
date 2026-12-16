@@ -728,6 +728,91 @@ public machine byte_view_domain(
     }
 }
 
+// File scopes are installed before declarations are indexed. Keep the
+// selected carrier's scope even if its data declaration is on a later page.
+// Visibility is checked when the type reference is resolved.
+public machine domain_carrier(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    reference: |rel|::PageHandle,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> ImportedMember {
+    let at: u64 = reference.arena_index as u64;
+    transition {
+        at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length -> ImportedMember { .. },
+        reference.generation == 0 || reference.generation != tables.text.sources[0].generation -> ImportedMember { .. },
+        _ ->
+            match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Named { name } -> selected(source, tables, name, resolved),
+                |types|::TypeReferenceNode::Generic { base_name,.. } ->
+                    match base_name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
+                        true -> selected(source, tables, base_name, resolved),
+                        false -> ImportedMember { .. }
+                    },
+                _ -> ImportedMember { .. }
+            }
+    }
+
+    machine selected(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        name: |types|::StaticName,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    ) -> ImportedMember {
+        let at: u64 = name.path.start.arena_index as u64;
+        transition {
+            name.path.count != 1 || at == 0 || at > tables.type_references.used || at > tables.type_references.names.length -> ImportedMember { .. },
+            name.path.start.generation != tables.text.sources[0].generation -> ImportedMember { .. },
+            _ -> {
+                let leaf: |ids|::Identifier = tables.type_references.names[at - 1];
+                let id: u32 = identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
+                transition {
+                    id == 0 -> ImportedMember { .. },
+                    name.qualifier.kind == |ids|::IDENT_KIND_MISSING ->
+                        ImportedMember {
+                            file: |rside|::FileAlias { scope: resolved.active_module, .. },
+                            name: id
+                        },
+                    !resolved.has_file_selection || name.qualifier.source_span.source_id != leaf.source_span.source_id || name.qualifier.source_gen != leaf.source_gen ->
+                        ImportedMember { .. },
+                    _ -> {
+                        let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
+                        let file: |rside|::FileAlias = imported_scope(resolved, leaf.source_span.source_id, alias, 0);
+                        transition alias != 0 && file.scope != 0 {
+                            true -> ImportedMember { file: file, name: id },
+                            false -> ImportedMember { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine constraint_carrier(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    scope: u32,
+    carrier: ImportedMember
+) -> u32 {
+    let symbol: u32 = match {
+        carrier.name == 0 || carrier.file.scope == 0 -> |rside|::SYMBOL_NONE,
+        carrier.file.name != 0 -> visible_symbol(resolved, carrier.file, carrier.name, |rside|::NS_TYPE),
+        _ -> |rside|::lookup_lexical(resolved, scope, carrier.name, |rside|::NS_TYPE)
+    };
+    transition symbol > 0 && (symbol as u64) <= |rside|::MAX_SYMBOLS {
+        false -> |rside|::SYMBOL_NONE,
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            let kind: u8 = resolved.symbol_kind[slot];
+            transition {
+                resolved.symbol_parent[slot] != carrier.file.scope -> |rside|::SYMBOL_NONE,
+                carrier.file.name != 0 && kind != |rside|::KIND_DATA && kind != |rside|::KIND_TYPE_ALIAS -> |rside|::SYMBOL_NONE,
+                _ -> symbol
+            }
+        }
+    }
+}
+
 // Variant collisions and carrier constraints ask for the fixed owner only.
 public machine attached_domain(
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -737,11 +822,14 @@ public machine attached_domain(
 ) -> u32
     terminates by remaining
 {
-    transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS && leaf != 0 && owner != 0 {
+    transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS && leaf != 0 && owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
         false -> |rside|::SYMBOL_NONE,
         true -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
-            transition item.leaf_name == leaf && item.owner_name == owner {
+            let domain: u64 = item.symbol as u64;
+            let slot: u64 = (owner - 1) as u64;
+            transition item.leaf_name == leaf && item.owner_name == resolved.symbol_name[slot] && item.owner_scope == resolved.symbol_parent[slot]
+                    && domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module {
                 true -> item.symbol,
                 false -> attached_domain(resolved, leaf, owner, remaining - 1)
             }

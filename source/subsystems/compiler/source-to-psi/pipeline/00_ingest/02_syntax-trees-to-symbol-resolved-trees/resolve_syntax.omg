@@ -720,8 +720,7 @@ public machine index_data_definition(
                                 // An attached domain may precede its data declaration.
                                 match data_sym > 0 && (data_sym as u64) <= MAX_SYMBOLS {
                                     true -> {
-                                        let owner: u32 = resolved.symbol_name[(data_sym - 1) as u64];
-                                        let prior: u32 = |declarations|::attached_domain(resolved, variant_name, owner, resolved.domain_count);
+                                        let prior: u32 = |declarations|::attached_domain(resolved, variant_name, data_sym, resolved.domain_count);
                                         match prior != SYMBOL_NONE {
                                             true ->
                                                 record_refusal(
@@ -862,21 +861,22 @@ public machine index_domain_declaration(
                     match slot < MAX_SYMBOLS && span.start < span.end && span.end <= source.length {
                         true -> {
                             let leaf: u32 = intern_name(@mutable resolved.names, @source[span.start..span.end]);
-                            let owner: u32 = match declaration.carrier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
-                                true -> intern_identifier(source, @tables.type_references.generated_names, declaration.carrier, resolved),
-                                false -> 0u32
+                            let owner: |declarations|::ImportedMember = match declaration.carrier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                true -> |declarations|::domain_carrier(source, tables, declaration.target_type, resolved),
+                                false -> |declarations|::ImportedMember { .. }
                             };
                             let byte_slice: bool = |declarations|::direct_byte_domain(@resolved.names, name_id, leaf) && declaration.generics.type_parameters.count == 0
                                 && declaration.index_arguments.count == 0 && |declarations|::is_byte_slice(source, tables, declaration.target_type, resolved);
                             resolved.domains[slot] = |rside|::MembershipDomain {
                                 symbol: sym,
-                                owner_name: owner,
+                                owner_name: owner.name,
+                                owner_scope: owner.file.scope,
                                 leaf_name: leaf,
                                 generic: name_id == leaf,
                                 byte_slice: byte_slice
                             };
                             resolved.domain_count = slot + 1;
-                            let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, module_scope, owner, |rside|::KIND_DATA);
+                            let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner.file.scope, owner.name, |rside|::KIND_DATA);
                             let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, leaf, KIND_VARIANT);
                             match {
                                 leaf == 0 -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
@@ -3328,7 +3328,8 @@ machine enqueue_domain_constraints(
 ) {
     transition constraints_span.count > 0u32 && constraints_span.start.arena_index > 0u32 && is_ok(resolved) {
         true -> {
-            let owner: u32 = |declarations|::simple_type_name(source, tables, base_type, resolved);
+            let carrier: |declarations|::ImportedMember = |declarations|::domain_carrier(source, tables, base_type, resolved);
+            let owner: u32 = |declarations|::constraint_carrier(resolved, scope_symbol, carrier);
             let start_slot: u64 = (constraints_span.start.arena_index - 1u32) as u64;
             let count: u64 = constraints_span.count as u64;
             transition start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot {
@@ -3361,9 +3362,7 @@ machine enqueue_domain_constraints(
                 // carrier. Explicit, generic and builtin names keep their
                 // existing lookup and refusal sites.
                 let leaf: u32 = |declarations|::simple_static_name(source, tables, constraint.name, resolved);
-                let carrier: u32 = lookup_lexical(resolved, scope_symbol, owner, NS_TYPE);
-                let visible: bool = carrier > 0 && (carrier as u64) <= MAX_SYMBOLS && resolved.symbol_parent[(carrier - 1) as u64] == resolved.active_module;
-                match visible && |declarations|::attached_domain(resolved, leaf, owner, resolved.domain_count) != SYMBOL_NONE {
+                match |declarations|::attached_domain(resolved, leaf, owner, resolved.domain_count) != SYMBOL_NONE {
                     true -> {},
                     false -> {
                         _ = |declarations|::resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved);

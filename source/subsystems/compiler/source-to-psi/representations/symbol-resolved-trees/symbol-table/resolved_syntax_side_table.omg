@@ -136,6 +136,7 @@ public data ResolveRefusal [copy] {
 public data MembershipDomain [copy] {
     symbol: u32;
     owner_name: u32;
+    owner_scope: u32;
     leaf_name: u32;
     generic: bool;
     byte_slice: bool;
