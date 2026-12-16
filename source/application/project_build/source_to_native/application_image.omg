@@ -212,8 +212,18 @@ machine emit_verified_input(
                 |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
                 _ -> Outcome::PublicationFailed
             },
-        |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-            emit_image(artifact, target, summary.entry_machine_id, summary.program_fingerprint, backend, ids, @mutable verification.inspection, image)
+        |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
+            let emitted: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_program(
+                target,
+                @mutable verification.inspection.summary,
+                @mutable verification.scalar_parameters[..],
+                @mutable verification.scalar_operations[..],
+                @mutable verification.scalar_arguments[..],
+                backend,
+                image
+            );
+            native_outcome(emitted, target, summary.entry_machine_id, summary.program_fingerprint, image.length)
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 // Freestanding Wasm uses the stack driver. Register targets continue
 // through native admission, selection, rewriting, allocation and emission.
 use stack.omg;
+use {backend_wasm}/saved_psi_to_wasm.omg as wasm;
 use {native_optimization_unit}/proof_and_graph.omg as proof;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -980,91 +981,154 @@ public machine compile_with_inspection(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult {
-    let target_arch: u8 = arch_for_profile(selected_profile);
-    let max_reg_args: u64 = |frame_proto|::argument_register_count(|driver|::abi_for_profile(selected_profile));
+    let stack_target: bool = selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING;
+    let params: u64 = match stack_target {
+        true -> |wasm|::MAX_PARAMETERS,
+        false -> workspace.parameters.length
+    };
+    let ops: u64 = match stack_target {
+        true -> |wasm|::MAX_OPERATIONS,
+        false -> workspace.operations.length
+    };
+    let args: u64 = match stack_target {
+        true -> |wasm|::MAX_ARGUMENTS,
+        false -> workspace.arguments.length
+    };
     transition {
-        selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING ->
-            |stack|::compile_freestanding(artifact_bytes, load_limits, ids, scratch, image_output),
-        target_arch == 255u8 || max_reg_args == 0u64 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
-        _ -> {
+        !stack_target && arch_for_profile(selected_profile) == 255 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
+        params > workspace.parameters.length || ops > workspace.operations.length || args > workspace.arguments.length ->
+            failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, selected_profile),
+        _ ->
             match |scalar_inspection|::inspect_program(
                     artifact_bytes,
                     load_limits,
                     |target_profile_mod|::profile_target_name(selected_profile),
-                    @mutable workspace.parameters[..],
-                    @mutable workspace.operations[..],
-                    @mutable workspace.arguments[..],
+                    @mutable workspace.parameters[..params],
+                    @mutable workspace.operations[..ops],
+                    @mutable workspace.arguments[..args],
                     true,
                     ids,
                     scratch
                 ) {
-                |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile),
-                |scalar_inspection|::InspectionStatus::Program -> {
-                    let entry: |semantic_prefix|::CallableEntry = scratch.summary.entry;
-                    match entry {
-                        |semantic_prefix|::CallableEntry::Machine { id } -> {
-                            let m_idx: u64 = find_machine_index(@scratch.summary, id);
-                            transition m_idx >= 128u64 {
-                                true -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),
+                |scalar_inspection|::InspectionStatus::Program ->
+                    emit_program(
+                        selected_profile,
+                        @mutable scratch.summary,
+                        @mutable workspace.parameters[..params],
+                        @mutable workspace.operations[..ops],
+                        @mutable workspace.arguments[..args],
+                        @mutable workspace.input_program,
+                        @mutable workspace.pipeline_workspace,
+                        image_output
+                    ),
+                |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0, selected_profile),
+                |scalar_inspection|::InspectionStatus::UnsupportedShape -> {
+                    let code: u32 = match stack_target {
+                        true -> BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                        false -> BRIDGE_ERR_INVALID_PSIART
+                    };
+                    failed_bridge(code, 0, selected_profile)
+                },
+                _ -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile)
+            }
+    }
+}
+
+// A verified caller owns the inspected tables. Keep the choice of
+// backend workspaces inside the driver, just as for raw artifacts.
+public machine compile_program(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult {
+    emit_program(
+        selected_profile,
+        program,
+        parameters,
+        operations,
+        arguments,
+        @mutable workspace.input_program,
+        @mutable workspace.pipeline_workspace,
+        image_output
+    )
+}
+
+// Consume the selected program and the tables filled by its inspection.
+// Register selection compacts machine-local value IDs in place. The stack
+// target can borrow the same rows without renumbering them.
+machine emit_program(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    pipeline_workspace: @mutable |driver|::CanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult {
+    let target_arch: u8 = arch_for_profile(selected_profile);
+    let max_reg_args: u64 = |frame_proto|::argument_register_count(|driver|::abi_for_profile(selected_profile));
+    let machine_count: u64 = program.count;
+    let entry: |semantic_prefix|::CallableEntry = program.entry;
+    transition {
+        selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING ->
+            |stack|::compile_freestanding(program, @parameters[..], @operations[..], @arguments[..], image_output),
+        target_arch == 255 || max_reg_args == 0 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
+        _ ->
+            match entry {
+                |semantic_prefix|::CallableEntry::Machine { id } -> {
+                    transition {
+                        find_machine_index(program, id) >= 128 -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),
+                        machine_count == 0 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS ->
+                            failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),
+                        _ -> {
+                            input_program.bindings.count = 0;
+                            input_program.target_arch = target_arch;
+                            input_program.entry_machine_id = id;
+                            input_program.entry = |abstract_ir|::EntryInput::Published {
+                                entry: |publication|::PublishedEntry {
+                                    terminal: |fi|::TerminalPsiIdentity {
+                                        vocabulary_marker: program.identity.vocabulary_marker,
+                                        program_fingerprint: program.identity.program_fingerprint
+                                    },
+                                    target_profile: selected_profile,
+                                    contract_entry: program.contract.entry,
+                                    schema_declaration: program.contract.schema_declaration,
+                                    schema_application: program.contract.schema_application,
+                                    physical_source_digest: program.contract.physical_source_digest
+                                }
+                            };
+                            let translated: BlockTranslationStatus = translate_machines(
+                                program,
+                                parameters,
+                                operations,
+                                arguments,
+                                id,
+                                max_reg_args,
+                                0u64,
+                                machine_count,
+                                0u64,
+                                0u64,
+                                input_program
+                            );
+                            transition !translated.ok {
+                                true -> failed_bridge(translated.error_code, translated.error_site, selected_profile),
                                 false -> {
-                                    let machine_count: u64 = scratch.summary.count;
-                                    transition machine_count == 0u64 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
-                                        true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),
-                                        false -> {
-                                            workspace.input_program.bindings.count = 0;
-                                            workspace.input_program.target_arch = target_arch;
-                                            workspace.input_program.entry_machine_id = id;
-                                            workspace.input_program.entry = |abstract_ir|::EntryInput::Published {
-                                                entry: |publication|::PublishedEntry {
-                                                    terminal: |fi|::TerminalPsiIdentity {
-                                                        vocabulary_marker: scratch.summary.identity.vocabulary_marker,
-                                                        program_fingerprint: scratch.summary.identity.program_fingerprint
-                                                    },
-                                                    target_profile: selected_profile,
-                                                    contract_entry: scratch.summary.contract.entry,
-                                                    schema_declaration: scratch.summary.contract.schema_declaration,
-                                                    schema_application: scratch.summary.contract.schema_application,
-                                                    physical_source_digest: scratch.summary.contract.physical_source_digest
-                                                }
-                                            };
-                                            let translated: BlockTranslationStatus = translate_machines(
-                                                @mutable scratch.summary,
-                                                @mutable workspace.parameters[..],
-                                                @mutable workspace.operations[..],
-                                                @mutable workspace.arguments[..],
-                                                id,
-                                                max_reg_args,
-                                                0u64,
-                                                machine_count,
-                                                0u64,
-                                                0u64,
-                                                @mutable workspace.input_program
-                                            );
-                                            transition !translated.ok {
-                                                true -> failed_bridge(translated.error_code, translated.error_site, selected_profile),
-                                                false -> {
-                                                    workspace.input_program.function_count = machine_count;
-                                                    workspace.input_program.block_count = translated.total_blocks;
-                                                    workspace.input_program.operation_count = translated.total_ops;
-                                                    |driver|::run_canonical_native_pipeline(
-                                                        @workspace.input_program,
-                                                        selected_profile,
-                                                        @mutable workspace.pipeline_workspace,
-                                                        image_output
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    input_program.function_count = machine_count;
+                                    input_program.block_count = translated.total_blocks;
+                                    input_program.operation_count = translated.total_ops;
+                                    |driver|::run_canonical_native_pipeline(input_program, selected_profile, pipeline_workspace, image_output)
                                 }
                             }
-                        },
-                        _ -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile)
+                        }
                     }
                 },
-                _ -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, selected_profile)
+                _ -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0, selected_profile)
             }
-        }
     }
 }
 
