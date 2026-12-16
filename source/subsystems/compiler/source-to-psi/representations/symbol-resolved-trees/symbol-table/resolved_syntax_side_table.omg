@@ -350,8 +350,10 @@ machine file_scope(
     module_symbol: u32
 ) -> bool {
     let slot: u64 = (module_symbol as u64) -| 1;
-    module_symbol > ROOT_SYMBOL && module_symbol <= resolved.symbol_count && slot < MAX_SYMBOLS && resolved.symbol_kind[slot] == KIND_MODULE && resolved.symbol_name[slot] == 0
-        && resolved.symbol_parent[slot] == SYMBOL_NONE
+    transition {
+        slot >= MAX_SYMBOLS || module_symbol <= ROOT_SYMBOL || module_symbol > resolved.symbol_count -> false,
+        _ -> resolved.symbol_kind[slot] == KIND_MODULE && resolved.symbol_name[slot] == 0 && resolved.symbol_parent[slot] == SYMBOL_NONE
+    }
 }
 
 public machine contract_module(
@@ -359,7 +361,10 @@ public machine contract_module(
     module_symbol: u32
 ) -> bool {
     let slot: u64 = (module_symbol as u64) -| 1;
-    file_scope(resolved, module_symbol) && slot < resolved.module_contract.length && resolved.module_contract[slot]
+    transition slot < MAX_SYMBOLS {
+        true -> resolved.module_contract[slot] && file_scope(resolved, module_symbol),
+        false -> false
+    }
 }
 
 public machine retain_contract_module(
@@ -367,9 +372,10 @@ public machine retain_contract_module(
     module_symbol: u32
 ) -> bool {
     let slot: u64 = (module_symbol as u64) -| 1;
-    transition file_scope(resolved, module_symbol) && slot < resolved.module_contract.length && resolved.module_isa_file[slot] == 0 {
-        false -> false,
-        true -> {
+    transition {
+        slot >= MAX_SYMBOLS -> false,
+        !file_scope(resolved, module_symbol) || resolved.module_isa_file[slot] != 0 -> false,
+        _ -> {
             resolved.module_contract[slot] = true;
             true
         }
