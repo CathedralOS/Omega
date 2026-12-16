@@ -1,5 +1,5 @@
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
-use {psi_artifact_wire}/codecs/machines/block_wire/block_wire.omg as ops;
+use {psi_wire_block_wire}/block_wire.omg as ops;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
