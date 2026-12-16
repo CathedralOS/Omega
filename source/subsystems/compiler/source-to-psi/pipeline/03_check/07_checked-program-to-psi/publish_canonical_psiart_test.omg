@@ -3061,8 +3061,13 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
     bufs.workspace.boundaries.collect_requests = true;
     bufs.workspace.input.structural_type_count = 2;
+    let coordinate: @[u8] = "named(name(nominal\\(toolchain-owner\\,path\\(BuildTarget\\)\\)))";
+    let type_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.workspace.input, coordinate);
     bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
         id: 1,
+        name_start: type_start,
+        name_len: coordinate.length,
+        has_type_coordinate: true,
         shape_tag: |type_wire|::TAG_SUM,
         multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
         descriptor_cleanup: true,
@@ -3160,6 +3165,7 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
         @mutable bufs.workspace.input
     ).ok);
     require_ok(!bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.pending_providers.count == 0);
+    require_ok(bufs.workspace.input.boundary_machine_count == 2 && bufs.workspace.input.boundary_machines[1].name_len == 1194);
     require_ok(bufs.workspace.boundaries.requests.providers.count == 1 && bufs.workspace.boundaries.requests.count == 0);
     typed.selection_names = zero_value::<|resolved_table|::NamePool>();
     let saved: |providers|::Binding = bufs.workspace.boundaries.requests.providers.rows[0];
@@ -3281,8 +3287,13 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
     bufs.workspace.boundaries.collect_requests = true;
     bufs.workspace.input.structural_type_count = 2;
+    let coordinate: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(12),integer(5),integer(0))";
+    let type_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.workspace.input, coordinate);
     bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
         id: 1,
+        name_start: type_start,
+        name_len: coordinate.length,
+        has_type_coordinate: true,
         shape_tag: |type_wire|::TAG_SUM,
         multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
         descriptor_cleanup: true,
@@ -3366,6 +3377,7 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
         @mutable bufs.workspace.input
     ).ok);
     require_ok(!bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.pending_native.count == 0);
+    require_ok(bufs.workspace.input.boundary_machine_count == 2 && bufs.workspace.input.boundary_machines[1].name_len == 1516);
     require_ok(bufs.workspace.boundaries.requests.count == 2);
     typed.selection_names = zero_value::<|resolved_table|::NamePool>();
     match bufs.workspace.boundaries.requests.calls[0].request {

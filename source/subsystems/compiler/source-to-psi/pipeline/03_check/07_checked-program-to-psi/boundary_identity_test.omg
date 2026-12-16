@@ -1,0 +1,116 @@
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use production/boundary_identity.omg as identities;
+use publish_canonical_psiart_test.omg as fixtures;
+
+public trait BoundaryIdentityTests {
+    machine run(
+        bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+    )
+        crashes? Trap;
+}
+
+machine locator(
+    input: @mutable |codec|::CanonicalPublishInput,
+    coordinate: @[u8],
+    id: u64
+) -> u64 {
+    let first: u64 = |codec|::push_name_bytes(input, coordinate);
+    transition id > 0 && id <= input.structural_types.length {
+        false -> |codec|::CANONICAL_MAX_NAMES,
+        true -> {
+            input.structural_types[id - 1] = |codec|::PublishedStructuralTypeSpec {
+                id: id,
+                name_start: first,
+                name_len: coordinate.length,
+                has_type_coordinate: true,
+                ..
+            };
+            input.structural_type_count = id;
+            input.boundary_scalar_param_count = 2;
+            input.boundary_struct_param_count = 1;
+            input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam { structural_type: id, access: |tags|::ACCESS_OWNED, .. };
+            let owner: u64 = |codec|::push_name_bytes(input, "BuildBindingOperations");
+            let member: u64 = |codec|::push_name_bytes(input, "::bind_native");
+            |identities|::append_application(input, owner, member, 0, 0)
+        }
+    }
+}
+
+// One requirement has two locator widths in the installed Darwin bindings.
+// Its closed identity tracks both the local argument and the substituted
+// parameter. Reassigning the storage slot alone cannot change either.
+public machine test_distinguish_same_member_with_different_locator_applications(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies BoundaryIdentityTests::run
+    crashes? Trap
+{
+    let get: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
+    let register: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(17),integer(0))";
+    |codec|::reset_publish_input(@mutable bufs.workspace.input);
+    let a: u64 = locator(@mutable bufs.workspace.input, get, 1);
+    let a_end: u64 = bufs.workspace.input.name_len;
+    let b: u64 = locator(@mutable bufs.workspace.input, register, 2);
+    let b_end: u64 = bufs.workspace.input.name_len;
+    let c: u64 = locator(@mutable bufs.workspace.input, get, 3);
+    let c_end: u64 = bufs.workspace.input.name_len;
+    |fixtures|::require_ok(a < a_end && a_end <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(b < b_end && b_end <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(c < c_end && c_end <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(|fixtures|::slices_equal(@bufs.workspace.input.name_pool[a..a_end], @bufs.workspace.input.name_pool[c..c_end]));
+    |fixtures|::require_ok(!|fixtures|::slices_equal(@bufs.workspace.input.name_pool[a..a_end], @bufs.workspace.input.name_pool[b..b_end]));
+    verify_identity(@bufs.workspace.input.name_pool[a..a_end])
+
+    machine verify_identity(
+        value: @[u8]
+    )
+        crashes? Trap
+    {
+        transition value.length >= 1518 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                |fixtures|::require_ok(value.length == 1518);
+                |fixtures|::require_ok(|fixtures|::slices_equal(
+                    @value[..134],
+                    "named-callable(path(nominal\\(toolchain-owner\\,path\\(BuildBindingOperations::bind_native\\)\\)),parameters(closed-requirement\\(template\\("
+                ));
+                |fixtures|::require_ok(|fixtures|::slices_equal(
+                    @value[934..1078],
+                    "local-arguments\\(generic\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(ForeignBinding\\\\\\)\\\\\\)\\)\\,integer\\(24\\)\\,integer\\(14\\)\\,integer\\(0\\)\\)\\)\\,"
+                ));
+                |fixtures|::require_ok(|fixtures|::slices_equal(
+                    @value[1422..],
+                    "\\)\\\\\\,integer\\\\\\(24\\\\\\)\\\\\\,integer\\\\\\(14\\\\\\)\\\\\\,integer\\\\\\(0\\\\\\)\\\\\\)\\\\\\)\\)\\)),result-dispatch())"
+                ))
+            }
+        }
+    }
+}
+
+public machine test_reject_missing_or_borrowed_argument_identity(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies BoundaryIdentityTests::run
+    crashes? Trap
+{
+    |codec|::reset_publish_input(@mutable bufs.workspace.input);
+    let coordinate: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
+    let end: u64 = locator(@mutable bufs.workspace.input, coordinate, 1);
+    |fixtures|::require_ok(end < bufs.workspace.input.name_len);
+    let owner: u64 = |codec|::push_name_bytes(@mutable bufs.workspace.input, "BuildBindingOperations");
+    let member: u64 = |codec|::push_name_bytes(@mutable bufs.workspace.input, "::bind_native");
+    let before: u64 = bufs.workspace.input.name_len;
+    let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
+    bufs.workspace.input.structural_types[0].has_type_coordinate = false;
+    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
+    bufs.workspace.input.structural_types[0].has_type_coordinate = true;
+    bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
+    bufs.workspace.input.boundary_struct_params[0].access = |tags|::ACCESS_OWNED;
+    bufs.workspace.input.structural_types[0].id = 2;
+    |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
+    |fixtures|::require_ok(bufs.workspace.input.name_len == before)
+}

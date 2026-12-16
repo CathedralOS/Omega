@@ -1752,7 +1752,7 @@ CLI_DEPENDENCIES = {
     'stage06_storage_reaching': (),
     'stage06_verdict_checks': ('compiler_checked_output',),
     'checked_program_to_psi': (
-        'checked_program', 'lowered_program_names', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_wire_block_wire',
+        'checked_program', 'lowered_program_names', 'psi_application_identity', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_wire_block_wire',
         'compiler_foundation', 'psi_wire_structural_type_wire', 'psi_wire_structural_field_wire',
         'psi_wire_storage_operations', 'syntax_trees_text',
         'symbol_table', 'typed_trees_type_system_indices',
