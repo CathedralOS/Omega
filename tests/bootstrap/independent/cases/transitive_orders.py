@@ -20008,6 +20008,246 @@ machine bad(bump: u64) -> u64 {
     )
 
 
+def scalar_alias_guard_unsigned_interval_and_narrow_signed_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = b"""
+machine count_down(limit: u64, cur: u64) -> u64
+    requires cur <= limit
+    terminates?
+{
+    let next_cur: u64 = cur;
+    match next_cur < limit {
+        true -> {
+            let rem: u64 = limit - cur;
+            rem
+        },
+        false -> 0u64
+    }
+}
+
+machine alias_local(a: u64, b: u64) -> u64
+    requires a <= 100u64, b <= 100u64
+{
+    let base: u64 = a + 1u64;
+    let snap: u64 = base;
+    match snap <= b {
+        true -> b - base,
+        false -> 0u64
+    }
+}
+
+machine need_len_16(buf: @[u8]) -> u64
+    requires buf.length == 16u64
+{
+    buf[15u64] as u64
+}
+
+machine check_disj_len(buf: @[u8], flag: bool) -> u64 {
+    match flag || buf.length != 16u64 {
+        true -> 0u64,
+        false -> need_len_16(buf)
+    }
+}
+
+machine narrow_signed_ops(enc: u8) -> i8
+    requires enc < 32u8
+{
+    let neg: bool = (enc & 16u8) != 0u8;
+    let exp: u8 = (enc >> 2u8) & 3u8;
+    let frac: u8 = enc & 3u8;
+    match exp == 3u8 {
+        true -> 0i8,
+        false -> {
+            let mag: u8 = match exp == 0u8 {
+                true -> frac,
+                false -> (4u8 + frac) << (exp - 1u8)
+            };
+            match neg {
+                true -> 0i8 - (mag as i8),
+                false -> mag as i8
+            }
+        }
+    }
+}
+
+machine narrow_i8_i16_arith(x: i8, y: i16) -> i16
+    requires x >= -10i8, x <= 10i8, y >= -100i16, y <= 100i16
+{
+    let prod: i8 = x * 3i8;
+    let sum8: i8 = prod + 5i8;
+    let q8: i8 = sum8 / 2i8;
+    let scaled: i16 = (sum8 as i16) * 2i16;
+    let diff16: i16 = (0i16 - y) + scaled;
+    match q8 == -3i8 {
+        true -> diff16,
+        false -> 0i16
+    }
+}
+
+machine main() -> u8 {
+    let r1: u64 = count_down(10u64, 3u64);
+    let r2: u64 = alias_local(4u64, 9u64);
+    let arr: [u8; 16] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 12u8
+    ];
+    let r3: u64 = check_disj_len(@arr[..], false);
+    // enc = 16 | (2 << 2) | 3 = 27 => neg=true, exp=2, frac=3 => mag = (4+3)<<1 = 14 => -14i8
+    let q_neg: i8 = narrow_signed_ops(27u8);
+    // enc = (1 << 2) | 2 = 6 => neg=false, exp=1, frac=2 => mag = (4+2)<<0 = 6 => 6i8
+    let q_pos: i8 = narrow_signed_ops(6u8);
+    // x = -4 => prod=-12, sum8=-7, q8=-3, scaled=-14; y=-20 => 20 + (-14) = 6
+    let r4: i16 = narrow_i8_i16_arith(-4i8, -20i16);
+    transition r1 == 7u64 && r2 == 4u64 && r3 == 12u64 &&
+        q_neg == -14i8 && q_pos == 6i8 && r4 == 6i16 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "mutable-scalar-alias-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(limit: u64, cur: u64) -> u64 {
+    mutable next_cur: u64 = cur;
+    match next_cur < limit {
+        true -> limit - cur,
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"- cur",
+        ),
+        neg_case(
+            "mutable-source-scalar-alias-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(limit: u64, cur: u64) -> u64 {
+    mutable base: u64 = cur;
+    let snap: u64 = base;
+    match snap < limit {
+        true -> limit - base,
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"- base",
+        ),
+        neg_case(
+            "unsigned-interval-only-lower-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_len_16(buf: @[u8]) -> u64
+    requires buf.length == 16u64
+{
+    0u64
+}
+machine bad(buf: @[u8], flag: bool) -> u64 {
+    match flag || buf.length < 16u64 {
+        true -> 0u64,
+        false -> need_len_16(buf)
+    }
+}
+""",
+            2,
+            b"need_len_16(buf)",
+        ),
+        neg_case(
+            "u8-to-i8-unguarded-cast-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: u8) -> i8 {
+    x as i8
+}
+""",
+            2,
+            b"x as i8",
+        ),
+        neg_case(
+            "u8-to-i8-128-cast-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: u8) -> i8
+    requires x <= 128u8
+{
+    x as i8
+}
+""",
+            2,
+            b"x as i8",
+        ),
+        neg_case(
+            "u16-to-i16-32768-cast-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: u16) -> i16
+    requires x <= 32768u16
+{
+    x as i16
+}
+""",
+            2,
+            b"x as i16",
+        ),
+        neg_case(
+            "i8-sub-from-zero-min-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i8) -> i8 {
+    0i8 - x
+}
+""",
+            2,
+            b"- x",
+        ),
+        neg_case(
+            "i8-add-overflow-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i8) -> i8
+    requires x <= 100i8
+{
+    x + 30i8
+}
+""",
+            2,
+            b"+ 30i8",
+        ),
+        neg_case(
+            "i8-mul-overflow-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i8, y: i8) -> i8
+    requires x >= -12i8, x <= 12i8, y >= -12i8, y <= 12i8
+{
+    x * y
+}
+""",
+            2,
+            b"* y",
+        ),
+        neg_case(
+            "i8-div-neg1-unguarded-min-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i8) -> i8 {
+    x / -1i8
+}
+""",
+            2,
+            b"/ -1i8",
+        ),
+    ]
+
+    return (
+        [
+            ("scalar-alias-guard-unsigned-interval-and-narrow-signed",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -20338,6 +20578,9 @@ if __name__ == "__main__":
     cf_pr109_pos, cf_pr109_neg = conditional_result_field_and_machine_shadowing_cases()
     programs.extend(cf_pr109_pos)
     refusals.extend(cf_pr109_neg)
+    sa_pr110_pos, sa_pr110_neg = scalar_alias_guard_unsigned_interval_and_narrow_signed_cases()
+    programs.extend(sa_pr110_pos)
+    refusals.extend(sa_pr110_neg)
     run_cases(__doc__, programs, refusals)
 
 
