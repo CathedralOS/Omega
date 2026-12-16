@@ -1,0 +1,140 @@
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public trait ImportedDomainTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check_domain(
+    bytes: @[u8],
+    split: u64,
+    refusal_at: u64,
+    imported: bool
+)
+    crashes? Trap
+{
+    check(split <= bytes.length);
+    let files: [|custody|::SourceFile; 3] = [
+        file(0, 0, split),
+        file(1, split, 21),
+        file(2, split +| 21, bytes.length -| (split +| 21))
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 2] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 0,
+            declaration_source_id: 1
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 1,
+            declaration_source_id: 2
+        }
+    ];
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+        @bytes[..split],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
+    match refusal_at == 0 {
+        true -> {
+            check(result in |resolve_batch|::ModuleResult::Complete);
+            let owner: u32 = match imported {
+                true -> bindings[0].module_scope,
+                false -> first.module_scope
+            };
+            check(owner != 0 && owner != bindings[1].module_scope);
+            check(symbols.domain_count == 1 && symbols.domains[0].owner_scope == owner);
+        },
+        false ->
+            match result {
+                |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                    check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE && refusal.span_start == refusal_at);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+    }
+}
+
+public machine test_unqualified_domains_require_their_selected_carrier()
+    satisfies ImportedDomainTests::run
+    crashes? Trap
+{
+    check_domain(
+        "use left.omg as left; use also.omg as also; public domain |left|::Device::Live; public boundary trait Ops { machine read(device: |left|::Device in Live) reaches none; }public data Device {}public data Device {}",
+        168,
+        0,
+        true
+    );
+    check_domain(
+        "use left.omg as left; use also.omg as also; public domain |left|::Device::Live; public boundary trait Ops { machine read(device: |also|::Device in Live) reaches none; }public data Device {}public data Device {}",
+        168,
+        147,
+        true
+    );
+    check_domain(
+        "use left.omg as left; use also.omg as also; public data Device {} public domain |left|::Device::Live; public boundary trait Ops { machine read(device: Device in Live) reaches none; }public data Device {}public data Device {}",
+        182,
+        161,
+        false
+    );
+    check_domain(
+        "use left.omg as left; use also.omg as also; public data Device {} public domain Device::Live; public boundary trait Ops { machine read(device: Device in Live) reaches none; }public data Device {}public data Device {}",
+        174,
+        0,
+        false
+    );
+    // The carrier's file cannot implicitly supply a foreign domain.
+    check_domain(
+        "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |also|::Device in Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
+        132,
+        111,
+        true
+    );
+}
