@@ -79,3 +79,30 @@ public machine pair(
     byte(t, out, a);
     byte(t, out, b);
 }
+
+// Local branches within an instruction expansion use absolute tape offsets.
+// Reserve a word in both passes. Backpatch it only when writing the tape.
+public machine forward(
+    t: @mutable Tape,
+    out: @mutable [u8]
+) -> u64 {
+    let at: u64 = t.length;
+    word(t, out, 0);
+    at
+}
+
+public machine resolve(
+    t: @mutable Tape,
+    out: @mutable [u8],
+    at: u64
+) {
+    match t.writing {
+        true -> {
+            let next: u64 = t.length;
+            t.length = at;
+            word(t, out, next);
+            t.length = next;
+        },
+        false -> {}
+    };
+}
