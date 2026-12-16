@@ -1942,11 +1942,14 @@ fn close_specializations(
 
                 // Collect explicit static type/const arguments from `call.machine_arguments`
                 // and (if present) from an applied `call.callee` name.
+                let caller_type_params = syntax.items.type_parameters(machine.type_parameters);
                 call_type_args.clear();
                 collect_static_call_args(
                     &call.machine_arguments,
+                    syntax,
                     dense_index,
                     typed,
+                    caller_type_params,
                     &active_spec_args,
                     &mut call_type_args,
                 );
@@ -1959,8 +1962,10 @@ fn close_specializations(
                 {
                     collect_static_call_args(
                         &application.arguments,
+                        syntax,
                         dense_index,
                         typed,
+                        caller_type_params,
                         &active_spec_args,
                         &mut call_type_args,
                     );
@@ -2078,8 +2083,10 @@ fn close_specializations(
 
 fn collect_static_call_args(
     arguments: &[StaticMachineArgument],
+    syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     typed: &TypedSideTable,
+    caller_type_params: &[syntax_trees::item::TypeParameter],
     active_spec_args: &[u32],
     out: &mut Vec<u32>,
 ) {
@@ -2097,7 +2104,78 @@ fn collect_static_call_args(
                 .map(|value| (value as u32).max(1))
                 .unwrap_or(1);
             out.push(encoded);
+        } else if let Some(last_ident) = static_arg.path.last() {
+            let name = last_ident.as_str(syntax);
+            if let Some(resolved_arg) = resolve_static_type_argument_name(
+                name,
+                syntax,
+                dense_index,
+                typed,
+                caller_type_params,
+                active_spec_args,
+            ) {
+                out.push(resolved_arg);
+            }
         }
+    }
+}
+
+fn resolve_static_type_argument_name(
+    name: &str,
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    typed: &TypedSideTable,
+    caller_type_params: &[syntax_trees::item::TypeParameter],
+    active_spec_args: &[u32],
+) -> Option<u32> {
+    if let Some(ordinal) = caller_type_params
+        .iter()
+        .position(|param| param.name.as_str(syntax) == name)
+        && let Some(&concrete_type_id) = active_spec_args.get(ordinal)
+        && concrete_type_id != NONE_SENTINEL
+    {
+        return Some(concrete_type_id);
+    }
+    if let Some(builtin) = builtin_type_id_from_name(name) {
+        return Some(builtin.raw());
+    }
+    for &item_handle in &syntax.roots.items {
+        let item_name = match syntax.items.item(item_handle) {
+            Item::Data(data) => data.name.as_str(syntax),
+            Item::Domain(domain) => domain.name.as_str(syntax),
+            Item::TypeAlias(alias) => alias.name.as_str(syntax),
+            _ => continue,
+        };
+        if item_name == name
+            && let Some(item_slot) = dense_index.item_slot(item_handle)
+            && let Some(type_id) = typed.item_type(item_slot)
+        {
+            return Some(type_id.raw());
+        }
+    }
+    None
+}
+
+fn builtin_type_id_from_name(name: &str) -> Option<TypeId> {
+    match name {
+        "unit" | "()" => Some(TypeId::UNIT),
+        "bool" => Some(TypeId::BOOL),
+        "never" => Some(TypeId::NEVER),
+        "str" => Some(TypeId::STR),
+        "u8" => Some(TypeId::U8),
+        "u16" => Some(TypeId::U16),
+        "u32" => Some(TypeId::U32),
+        "u64" => Some(TypeId::U64),
+        "i8" => Some(TypeId::I8),
+        "i16" => Some(TypeId::I16),
+        "i32" => Some(TypeId::I32),
+        "i64" => Some(TypeId::I64),
+        "address" => Some(TypeId::ADDRESS),
+        "usize" => Some(TypeId::USIZE),
+        "isize" => Some(TypeId::ISIZE),
+        "f32" => Some(TypeId::F32),
+        "f64" => Some(TypeId::F64),
+        _ => None,
     }
 }
 

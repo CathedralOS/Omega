@@ -44,8 +44,61 @@ pub struct SideTablePipelineRequest {
 
 /// Default bundled `omega::language::core` files preloaded by
 /// [`SideTablePipelineRequest::with_bundled_core`] so ordinary programs using
-/// array/slice indexing compile without manual toolchain wiring.
-pub const DEFAULT_BUNDLED_CORE_FILES: &[BundledFile] = &[BundledFile::CoreIndexing];
+/// array/slice indexing or `Nat::BoundedDistance` termination ranking compile
+/// without manual toolchain wiring.
+pub const DEFAULT_BUNDLED_CORE_FILES: &[BundledFile] =
+    &[BundledFile::CoreIndexing, BundledFile::CoreNat];
+
+/// Bundled `core/proof/algebra.omg` source required by `core/math/nat.omg`
+/// (`CommutativeSemiring` conformances for `Nat`).
+const BUNDLED_CORE_ALGEBRA_SOURCE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../source/library/core/proof/algebra.omg"
+));
+
+fn append_toolchain_core_unit(
+    syntax: &mut syntax_trees::SyntaxTrees,
+    sources: &mut crate::source_inputs::SourceMap,
+    scratch: &mut tokens::TokenScratch,
+    relative: &str,
+    source_text: &str,
+) -> Result<(), Vec<Diagnostic>> {
+    let core_root = Path::new("core");
+    let path = core_root.join(relative);
+    if sources
+        .files()
+        .any(|file| file.origin == source_admission::SourceOrigin::Toolchain && file.path == path)
+    {
+        return Ok(());
+    }
+    let source_id = sources
+        .add_with_metadata(
+            path,
+            source_text.to_owned(),
+            core_root.to_path_buf(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+        )
+        .source_id;
+    let lexed = source_lexer::lex_unit_reusing(source_text, scratch).map_err(|error| {
+        vec![Diagnostic::error(format!(
+            "bundled core file `{relative}` failed to lex: {error:?}"
+        ))]
+    })?;
+    source_parser::parse_with_origin(
+        syntax,
+        source_id,
+        Arc::from(source_text),
+        Some(true),
+        &lexed,
+    )
+    .map_err(|error| {
+        vec![Diagnostic::error(format!(
+            "bundled core file `{relative}` failed to parse: {error:?}"
+        ))]
+    })?;
+    Ok(())
+}
 
 /// Parses and appends bundled `omega::language::core` files as
 /// `SourceOrigin::Toolchain` units under the `core` package root into `syntax`
@@ -55,42 +108,38 @@ pub fn append_bundled_core_files(
     sources: &mut crate::source_inputs::SourceMap,
     files: &[BundledFile],
 ) -> Result<(), Vec<Diagnostic>> {
-    let core_root = Path::new("core");
     let mut scratch = tokens::TokenScratch::default();
     for &file in files {
+        if file == BundledFile::CoreNat {
+            let foundation_source =
+                std::str::from_utf8(bundled_declarations::bytes(BundledFile::CoreFoundation))
+                    .map_err(|_| {
+                        vec![Diagnostic::error(
+                            "bundled core file `proof/foundation.omg` is not valid UTF-8",
+                        )]
+                    })?;
+            append_toolchain_core_unit(
+                syntax,
+                sources,
+                &mut scratch,
+                BundledFile::CoreFoundation.core_relative_path(),
+                foundation_source,
+            )?;
+            append_toolchain_core_unit(
+                syntax,
+                sources,
+                &mut scratch,
+                "proof/algebra.omg",
+                BUNDLED_CORE_ALGEBRA_SOURCE,
+            )?;
+        }
         let relative = file.core_relative_path();
-        let path = core_root.join(relative);
         let source_text = std::str::from_utf8(bundled_declarations::bytes(file)).map_err(|_| {
             vec![Diagnostic::error(format!(
                 "bundled core file `{relative}` is not valid UTF-8"
             ))]
         })?;
-        let source_id = sources
-            .add_with_metadata(
-                path,
-                source_text.to_owned(),
-                core_root.to_path_buf(),
-                None,
-                source_admission::SourceOrigin::Toolchain,
-            )
-            .source_id;
-        let lexed = source_lexer::lex_unit_reusing(source_text, &mut scratch).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "bundled core file `{relative}` failed to lex: {error:?}"
-            ))]
-        })?;
-        source_parser::parse_with_origin(
-            syntax,
-            source_id,
-            Arc::from(source_text),
-            Some(true),
-            &lexed,
-        )
-        .map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "bundled core file `{relative}` failed to parse: {error:?}"
-            ))]
-        })?;
+        append_toolchain_core_unit(syntax, sources, &mut scratch, relative, source_text)?;
     }
     Ok(())
 }

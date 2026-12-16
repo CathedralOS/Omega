@@ -1007,3 +1007,159 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
     );
     assert!(prepared.metrics.domain_checks_count >= 2);
 }
+
+#[test]
+fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // machine same<T>() -> bool { false }
+    let same_type_param = syntax.items.append_type_parameter(TypeParameter {
+        name: Identifier::generated("T"),
+        ..Default::default()
+    });
+    let same_body_expr = syntax.expressions.insert(ExpressionNode::Boolean(false));
+    let same_body_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(same_body_expr));
+    let same_stmt_ref = syntax.items.append_statement_handle(same_body_stmt);
+    let same_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(same_stmt_ref, 1),
+        ..Default::default()
+    });
+    let same_state_ref = syntax.items.append_state_handle(same_state);
+    let same_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("same"),
+        type_parameters: HandleSpan::from_parts(same_type_param, 1),
+        states: HandleSpan::from_parts(same_state_ref, 1),
+        ..Default::default()
+    }));
+
+    // machine compare<T>() -> bool { same::<T>() }
+    let compare_type_param = syntax.items.append_type_parameter(TypeParameter {
+        name: Identifier::generated("T"),
+        ..Default::default()
+    });
+    let call_same =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: Identifier::generated("same"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([StaticMachineArgument {
+                    path: Box::new([Identifier::generated("T")]),
+                    ..Default::default()
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let compare_body_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(call_same));
+    let compare_stmt_ref = syntax.items.append_statement_handle(compare_body_stmt);
+    let compare_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(compare_stmt_ref, 1),
+        ..Default::default()
+    });
+    let compare_state_ref = syntax.items.append_state_handle(compare_state);
+    let compare_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("compare"),
+        type_parameters: HandleSpan::from_parts(compare_type_param, 1),
+        states: HandleSpan::from_parts(compare_state_ref, 1),
+        ..Default::default()
+    }));
+
+    // machine main() -> bool { compare::<u64>() }
+    let call_compare =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: Identifier::generated("compare"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([StaticMachineArgument {
+                    path: Box::new([Identifier::generated("u64")]),
+                    ..Default::default()
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let main_body_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(call_compare));
+    let main_stmt_ref = syntax.items.append_statement_handle(main_body_stmt);
+    let main_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(main_stmt_ref, 1),
+        ..Default::default()
+    });
+    let main_state_ref = syntax.items.append_state_handle(main_state);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("main"),
+        states: HandleSpan::from_parts(main_state_ref, 1),
+        ..Default::default()
+    }));
+
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let sym_same = SymbolId::from_zero_based(1);
+    let sym_compare = SymbolId::from_zero_based(2);
+    let sym_main = SymbolId::from_zero_based(3);
+    resolved.bind_item_symbol(&dense_index, same_item, sym_same);
+    resolved.bind_item_symbol(&dense_index, compare_item, sym_compare);
+    resolved.bind_item_symbol(&dense_index, main_item, sym_main);
+    resolved.bind_expression_symbol(&dense_index, call_same, sym_same);
+    resolved.bind_expression_symbol(&dense_index, call_compare, sym_compare);
+
+    let typed = build_typed_side_table(&syntax, 10);
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+    assert!(
+        prepared.is_ok(),
+        "expected path-based static type arguments to close cleanly, got {:?}",
+        prepared.refusals()
+    );
+
+    let main_spec = prepared
+        .find_monomorphic_specialization(sym_main.raw())
+        .expect("main registered");
+    let compare_call_local = prepared
+        .local_expression_index(
+            main_spec,
+            dense_index.expression_slot(call_compare).unwrap(),
+        )
+        .unwrap();
+    let Some(PreparedCallTarget::Machine {
+        spec_id: compare_spec,
+    }) = prepared.closed_call_target(main_spec, compare_call_local)
+    else {
+        panic!("expected compare::<u64>() to close to a concrete machine specialization");
+    };
+    assert_eq!(
+        prepared.specialization_type_args(compare_spec),
+        &[TypeId::U64.raw()]
+    );
+
+    let same_call_local = prepared
+        .local_expression_index(
+            compare_spec,
+            dense_index.expression_slot(call_same).unwrap(),
+        )
+        .unwrap();
+    let Some(PreparedCallTarget::Machine { spec_id: same_spec }) =
+        prepared.closed_call_target(compare_spec, same_call_local)
+    else {
+        panic!("expected same::<T>() inside compare::<u64>() to close to same::<u64>");
+    };
+    assert_eq!(
+        prepared.specialization_type_args(same_spec),
+        &[TypeId::U64.raw()]
+    );
+}

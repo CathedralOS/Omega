@@ -669,6 +669,14 @@ fn representative_samples_publish_parity_audit() {
             }),
         "alias_fact_transfer real sample must publish end-to-end with matching machine count"
     );
+    assert!(
+        passed_both
+            .iter()
+            .any(|(category, _, legacy_machines, additive_machines, _)| {
+                *category == "generics" && legacy_machines == additive_machines
+            }),
+        "generic_comparison_body real sample must publish end-to-end with matching machine count"
+    );
 }
 
 #[test]
@@ -693,5 +701,12 @@ fn with_bundled_core_preloads_toolchain_indexing_declarations() {
                 && file.path.ends_with("collections/indexing.omg")
         }),
         "bundled core SourceMap must register core/collections/indexing.omg as Toolchain"
+    );
+    assert!(
+        sources.files().any(|file| {
+            file.origin == source_admission::SourceOrigin::Toolchain
+                && file.path.ends_with("math/nat.omg")
+        }),
+        "bundled core SourceMap must register core/math/nat.omg as Toolchain"
     );
 }
