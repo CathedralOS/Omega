@@ -428,3 +428,87 @@ fn foreign_shared_library_rejects_bss_and_ordinal_exports() {
         .is_err()
     );
 }
+
+#[test]
+fn validate_export_trie_checks_header_dyld_info_linkedit_and_signature() {
+    let (img, exports) = image(target::NativeTarget::macos_arm64());
+    let emitted = emit_macho_shared_component(img, exports).expect("shared component emits");
+    let base = emitted.contents().to_vec();
+    let shared_exports: Vec<image::SharedLibraryExport> = emitted
+        .exports()
+        .iter()
+        .map(|export| image::SharedLibraryExport {
+            symbol: export.symbol,
+            name: export.name.clone(),
+            ordinal: None,
+        })
+        .collect();
+    let mut text_offset = 0usize;
+    let mut dyld_offset = None;
+    let mut linkedit_offset = None;
+    let mut sig_offset = None;
+    let cmd_count = word(&base, 16) as usize;
+    let mut cursor = 32usize;
+    for _ in 0..cmd_count {
+        let cmd = word(&base, cursor);
+        let size = word(&base, cursor + 4) as usize;
+        if cmd == 0x19 && &base[cursor + 8..cursor + 24] == b"__TEXT\0\0\0\0\0\0\0\0\0\0" {
+            text_offset = word(&base, cursor + 72 + 48) as usize;
+        } else if cmd == 0x19 && &base[cursor + 8..cursor + 24] == b"__LINKEDIT\0\0\0\0\0\0" {
+            linkedit_offset = Some(cursor);
+        } else if cmd == 0x8000_0022 {
+            dyld_offset = Some(cursor);
+        } else if cmd == 0x1d {
+            sig_offset = Some(cursor);
+        }
+        cursor += size;
+    }
+    let dyld_at = dyld_offset.expect("dyld info command");
+    let linkedit_at = linkedit_offset.expect("linkedit segment");
+    let sig_at = sig_offset.expect("code signature command");
+
+    // Positive twin: baseline image and rebase-only LC_DYLD_INFO_ONLY with bind_off = 0.
+    super::validate_export_trie(&base, emitted.image(), &shared_exports, text_offset, 0)
+        .expect("baseline dylib passes");
+    let mut rebase_only = base.clone();
+    assert_eq!(word(&rebase_only, dyld_at + 20), 0, "fixture has no binds");
+    rebase_only[dyld_at + 16..dyld_at + 20].copy_from_slice(&0u32.to_le_bytes());
+    super::validate_export_trie(
+        &rebase_only,
+        emitted.image(),
+        &shared_exports,
+        text_offset,
+        0,
+    )
+    .expect("rebase-only dylib with bind_off = 0 passes");
+
+    // Negative twin: wrong magic or filetype (MH_EXECUTE instead of MH_DYLIB).
+    let mut bad = base.clone();
+    bad[0..4].copy_from_slice(&0xfeed_faceu32.to_le_bytes());
+    assert!(
+        super::validate_export_trie(&bad, emitted.image(), &shared_exports, text_offset, 0)
+            .is_err()
+    );
+    let mut bad = base.clone();
+    bad[12..16].copy_from_slice(&2u32.to_le_bytes());
+    assert!(
+        super::validate_export_trie(&bad, emitted.image(), &shared_exports, text_offset, 0)
+            .is_err()
+    );
+
+    // Negative twin: empty code signature size (sig_size = 0).
+    let mut bad = base.clone();
+    bad[sig_at + 12..sig_at + 16].copy_from_slice(&0u32.to_le_bytes());
+    assert!(
+        super::validate_export_trie(&bad, emitted.image(), &shared_exports, text_offset, 0)
+            .is_err()
+    );
+
+    // Negative twin: __LINKEDIT filesize shrunk so code signature falls outside __LINKEDIT.
+    let mut bad = base.clone();
+    bad[linkedit_at + 48..linkedit_at + 56].copy_from_slice(&8u64.to_le_bytes());
+    assert!(
+        super::validate_export_trie(&bad, emitted.image(), &shared_exports, text_offset, 0)
+            .is_err()
+    );
+}

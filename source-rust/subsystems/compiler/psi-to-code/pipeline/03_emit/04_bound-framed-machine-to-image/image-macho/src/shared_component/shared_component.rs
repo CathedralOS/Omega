@@ -360,6 +360,9 @@ pub(super) fn validate_export_trie(
     data_offset: usize,
 ) -> Result<(), Diagnostic> {
     use crate::dyld_linking::loader_mapping::{region, wide, word};
+    if word(bytes, 0)? != 0xfeed_facf || word(bytes, 12)? != 6 {
+        return Err(invalid("export trie requires a 64-bit Mach-O MH_DYLIB"));
+    }
     let commands = region(
         bytes,
         32,
@@ -367,6 +370,7 @@ pub(super) fn validate_export_trie(
     )?;
     let mut cursor = 0usize;
     let mut selected = None;
+    let mut seen_dyld_info = false;
     let mut fixup_end = None;
     let mut linkedit = None;
     let mut signature = None;
@@ -393,26 +397,64 @@ pub(super) fn validate_export_trie(
                 }
             }
             0x8000_0022 => {
-                let end = (word(command, 16)? as usize)
-                    .checked_add(word(command, 20)? as usize)
-                    .ok_or_else(|| invalid("fixup extent overflows"))?;
-                if fixup_end.replace(end).is_some() {
-                    return Err(invalid("duplicate fixup command"));
+                if size != 48 || seen_dyld_info {
+                    return Err(invalid("duplicate or malformed fixup command"));
+                }
+                seen_dyld_info = true;
+                let rebase_off = word(command, 8)? as usize;
+                let rebase_size = word(command, 12)? as usize;
+                let bind_off = word(command, 16)? as usize;
+                let bind_size = word(command, 20)? as usize;
+                let rebase_end = if rebase_size > 0 {
+                    rebase_off
+                        .checked_add(rebase_size)
+                        .ok_or_else(|| invalid("fixup extent overflows"))?
+                } else {
+                    0
+                };
+                let bind_end = if bind_size > 0 {
+                    bind_off
+                        .checked_add(bind_size)
+                        .ok_or_else(|| invalid("fixup extent overflows"))?
+                } else {
+                    0
+                };
+                if rebase_size > 0 || bind_size > 0 {
+                    fixup_end = Some(rebase_end.max(bind_end));
                 }
             }
-            0x19 if region(command, 8, 16)? == b"__LINKEDIT\0\0\0\0\0\0" => {
-                if linkedit
-                    .replace(
-                        usize::try_from(wide(command, 40)?)
-                            .map_err(|_| invalid("linkedit offset overflows"))?,
-                    )
-                    .is_some()
-                {
+            0x19 if size >= 24 && region(command, 8, 16)? == b"__LINKEDIT\0\0\0\0\0\0" => {
+                if size < 72 {
+                    return Err(invalid("malformed linkedit segment"));
+                }
+                let linkedit_off = usize::try_from(wide(command, 40)?)
+                    .map_err(|_| invalid("linkedit offset overflows"))?;
+                let linkedit_size = usize::try_from(wide(command, 48)?)
+                    .map_err(|_| invalid("linkedit size overflows"))?;
+                let linkedit_end = linkedit_off
+                    .checked_add(linkedit_size)
+                    .filter(|&end| end <= bytes.len())
+                    .ok_or_else(|| invalid("linkedit extent exceeds image"))?;
+                if linkedit.replace((linkedit_off, linkedit_end)).is_some() {
                     return Err(invalid("duplicate linkedit segment"));
                 }
             }
-            0x1d if signature.replace(word(command, 8)? as usize).is_some() => {
-                return Err(invalid("duplicate signature command"));
+            0x1d => {
+                if size != 16 {
+                    return Err(invalid("malformed signature command"));
+                }
+                let sig_off = word(command, 8)? as usize;
+                let sig_size = word(command, 12)? as usize;
+                if sig_size == 0
+                    || sig_off
+                        .checked_add(sig_size)
+                        .is_none_or(|end| end > bytes.len())
+                {
+                    return Err(invalid("signature extent is empty or exceeds image"));
+                }
+                if signature.replace(sig_off).is_some() {
+                    return Err(invalid("duplicate signature command"));
+                }
             }
             _ => {}
         }
@@ -424,14 +466,17 @@ pub(super) fn validate_export_trie(
         return Err(invalid("trailing load-command bytes"));
     }
     let (offset, count) = selected.ok_or_else(|| invalid("missing export trie"))?;
-    let start = fixup_end
-        .or(linkedit)
-        .ok_or_else(|| invalid("missing linkedit interval"))?;
+    let (linkedit_off, linkedit_end) =
+        linkedit.ok_or_else(|| invalid("missing linkedit interval"))?;
+    let start = fixup_end.unwrap_or(linkedit_off);
     let end = offset
         .checked_add(count)
         .ok_or_else(|| invalid("export extent overflows"))?;
     let signed_end = signature.ok_or_else(|| invalid("missing signature interval"))?;
-    if offset < start
+    if count == 0
+        || start < linkedit_off
+        || signed_end > linkedit_end
+        || offset < start
         || offset - start >= 8
         || !offset.is_multiple_of(8)
         || end > signed_end
