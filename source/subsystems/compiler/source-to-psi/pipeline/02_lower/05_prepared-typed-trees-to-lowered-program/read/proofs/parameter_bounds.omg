@@ -85,7 +85,7 @@ machine visit(
                         Target::Machine { .. } -> false,
                         Target::Record { symbol, subject } -> {
                             let value: |rel|::PageHandle = typed.fact_values[slot];
-                            transition slot < typed.fact_targets.length && slot < resolved.fact_syms.length && value.arena_index == test.value.arena_index
+                            match slot < typed.fact_targets.length && slot < resolved.fact_syms.length && value.arena_index == test.value.arena_index
                                     && value.generation == test.value.generation && typed.fact_targets[slot] == resolved.fact_syms[slot] {
                                 true -> |data_bounds|::retain_membership(tables, resolved, typed, test, typed.fact_targets[slot], symbol, subject, program),
                                 false -> false
