@@ -56,6 +56,7 @@ use {system}/virtual_memory.omg as vm;
 
 public data SourceCheck [copy] {
     case Pending;
+    case InvalidImports;
     case Finished(outcome: |frontend|::ParseThroughCheckResult, position: |diagnostics|::Position);
 }
 
@@ -306,7 +307,18 @@ public machine load(
                     );
                     match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
                         true -> {
-                            project.source_check = check_source(source, @mutable project.workspace);
+                            project.source_check = match prefix.length <= manifest_path.length {
+                                false -> SourceCheck::InvalidImports,
+                                true ->
+                                    blocks? check_product(
+                                        source,
+                                        @manifest_path[prefix.length..],
+                                        prefix,
+                                        inventory,
+                                        @mutable project.build_inputs,
+                                        @mutable project.workspace
+                                    )
+                            };
                         },
                         false -> {}
                     };
@@ -357,7 +369,7 @@ public machine retain_build(
     crashes? Trap
     crashes? Abort
 {
-    transition blocks? |build_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs) {
+    transition blocks? |build_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs, false) {
         |batch|::BatchResult::Complete { .. } -> true,
         |batch|::BatchResult::Refused { source_id, error } -> {
             report_build_input_error(command, display_path, BuildInputResult::ParseFailed { source_id: source_id, error: error }, inputs, "");
@@ -375,9 +387,143 @@ machine check_source(
     crashes? Trap
 {
     let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, workspace);
+    finished(source, checked, @workspace.lowered)
+}
+
+public machine accepted(
+    result: SourceCheck
+) -> bool {
+    match result {
+        SourceCheck::Finished { outcome,.. } -> outcome in |frontend|::ParseThroughCheckResult::Complete,
+        _ -> false
+    }
+}
+
+machine finished(
+    source: @[u8],
+    outcome: |frontend|::ParseThroughCheckResult,
+    lowered: @|ir|::LoweredProgram
+) -> SourceCheck {
     SourceCheck::Finished {
-        outcome: checked,
-        position: |diagnostics|::position(source, checked, @workspace.lowered)
+        outcome: outcome,
+        position: |diagnostics|::position(source, outcome, lowered)
+    }
+}
+
+public machine check_product(
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    workspace.verdict.admitted = false;
+    transition {
+        workspace.parsed.roots.import_count == 0 -> check_source(source, workspace),
+        logical_path.length == 0 -> SourceCheck::InvalidImports,
+        !(blocks? |build_sources|::retain(source, @workspace.parsed, logical_path, prefix, inventory, inputs, true) in |batch|::BatchResult::Complete) ->
+            SourceCheck::InvalidImports,
+        !|build_sources|::prepare_product(logical_path, inputs) -> SourceCheck::InvalidImports,
+        !(|build_sources|::resolve_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved) in |resolver|::ModuleResult::Complete) ->
+            SourceCheck::InvalidImports,
+        !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
+            finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered),
+        _ -> {
+            let outcome: |frontend|::ParseThroughCheckResult = match lower_batch(inputs, workspace) {
+                BatchStep::Failed { reason } ->
+                    match reason {
+                        BuildInputResult::Preparation { .. } -> |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
+                        _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                    },
+                BatchStep::Ready ->
+                    match |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) {
+                        false -> |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal },
+                        true -> |frontend|::ParseThroughCheckResult::Complete
+                    }
+            };
+            match outcome {
+                |frontend|::ParseThroughCheckResult::Complete -> {
+                    unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+                    warn_pages(inputs, 1);
+                },
+                _ -> {}
+            };
+            finished(source, outcome, @workspace.lowered)
+        }
+    }
+}
+
+// The parser groups every qualified use under its own import. A local
+// Product has no later Build stage that could consume a remaining alias.
+machine unused_imports(
+    source: @[u8],
+    path: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+)
+    requires index <= roots.imports.length
+    reaches |process|::StandardError
+    terminates by roots.imports.length - index
+{
+    transition index < roots.import_count && index < roots.imports.length {
+        false -> {},
+        true -> {
+            let start: u64 = roots.imports[index].alias.source_span.span.start;
+            let end: u64 = roots.imports[index].alias.source_span.span.end;
+            let at: u64 = roots.imports[index].span.span.start;
+            match roots.imports[index].qualifiers.count == 0 && start < end && end <= source.length && at <= source.length {
+                true -> {
+                    mutable position: [u8; 42];
+                    let length: u64 = |src|::format_source_position(source, at, @mutable position[..]);
+                    |err|::ErrorConsole::write("warning: unused file import `");
+                    |err|::ErrorConsole::write(@source[start..end]);
+                    |err|::ErrorConsole::write_line("`");
+                    |err|::ErrorConsole::write("    at ");
+                    |err|::ErrorConsole::write(path);
+                    match length <= position.length {
+                        true -> |err|::ErrorConsole::write_line(@position[..length]),
+                        false -> |err|::ErrorConsole::write_line("")
+                    };
+                },
+                false -> {}
+            };
+            unused_imports(source, path, roots, index + 1)
+        }
+    }
+}
+
+machine warn_pages(
+    inputs: @|build_sources|::Workspace,
+    index: u64
+)
+    requires index <= inputs.files.length
+    reaches |process|::StandardError
+    terminates by inputs.files.length - index
+{
+    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length && index <= inputs.additional.length {
+        false -> {},
+        true -> {
+            let path: |custody|::TextSpan = inputs.files[index].path;
+            let body: |custody|::TextSpan = inputs.files[index].source;
+            match body.start <= inputs.pool.length && body.len <= inputs.pool.length - body.start && path.start <= inputs.pool.length && path.len <= inputs.pool.length - path.start {
+                true ->
+                    unused_imports(
+                        @inputs.pool[body.start..body.start + body.len],
+                        @inputs.pool[path.start..path.start + path.len],
+                        @inputs.additional[index - 1].parsed.roots,
+                        0
+                    ),
+                false -> {}
+            };
+            warn_pages(inputs, index + 1)
+        }
     }
 }
 
@@ -759,13 +905,47 @@ machine prepare_selected(
     crashes? Trap
 {
     let entry: |execution|::BuildMachineSelectResult = |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed);
+    transition entry.status != |execution|::ADMIT_OK {
+        true -> BuildInputResult::Selection { entry: entry },
+        false -> {
+            transition lower_batch(inputs, frontend_workspace) {
+                BatchStep::Ready ->
+                    check_selected(
+                        entry.symbol_id,
+                        inputs.child || inputs.successor_name.len != 0,
+                        arguments,
+                        @inputs.entry_binding,
+                        frontend_workspace,
+                        publication,
+                        artifact,
+                        runtime
+                    ),
+                BatchStep::Failed { reason } -> reason
+            }
+        }
+    }
+}
+
+data BatchStep [copy] {
+    case Ready;
+    case Failed(reason: BuildInputResult);
+}
+
+// The root selection differs between a Build and a standalone Product.
+// Both must lower the same pages that were parsed, resolved and typed.
+machine lower_batch(
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> BatchStep
+    terminates?
+    crashes? Trap
+{
     let count: u64 = |build_sources|::additional_count(inputs);
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     transition {
-        entry.status != |execution|::ADMIT_OK -> BuildInputResult::Selection { entry: entry },
-        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BuildInputResult::InvalidSelection,
-        count > inputs.additional.length || count > inputs.additional_bindings.length -> BuildInputResult::Capacity,
+        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
+        count > inputs.additional.length || count > inputs.additional_bindings.length -> BatchStep::Failed { reason: BuildInputResult::Capacity },
         _ -> {
             let result: |preparation|::ModuleResult = |preparation|::prepare_with_entry(
                 @frontend_workspace.parsed.roots,
@@ -795,21 +975,11 @@ machine prepare_selected(
                         @mutable frontend_workspace.lowered
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
-                        true ->
-                            check_selected(
-                                entry.symbol_id,
-                                inputs.child || inputs.successor_name.len != 0,
-                                arguments,
-                                @inputs.entry_binding,
-                                frontend_workspace,
-                                publication,
-                                artifact,
-                                runtime
-                            ),
-                        false -> BuildInputResult::Lowering { result: lowered }
+                        true -> BatchStep::Ready,
+                        false -> BatchStep::Failed { reason: BuildInputResult::Lowering { result: lowered } }
                     }
                 },
-                false -> BuildInputResult::Preparation { result: result }
+                false -> BatchStep::Failed { reason: BuildInputResult::Preparation { result: result } }
             }
         }
     }
@@ -1543,7 +1713,7 @@ public machine continue_build(
 
 // Check Product source before requiring any target entry. Package checks
 // need no program entry. A named Application gets no implicit main binding.
-machine check_product(
+machine check_named_product(
     product: @mutable |subject|::Subject,
     verbose: bool
 ) -> bool
@@ -1621,6 +1791,7 @@ public machine plan_target(
     let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
     let check_error: @[u8] = match project.source_check {
         SourceCheck::Pending -> "omega: could not check the selected source",
+        SourceCheck::InvalidImports -> "omega: cannot resolve the selected local Product sources",
         SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
     };
     transition {
@@ -1655,7 +1826,7 @@ public machine plan_target(
                 _ -> false
             };
             transition selected {
-                true -> check_product(@mutable project.product, request.verbose),
+                true -> check_named_product(@mutable project.product, request.verbose),
                 false -> {
                     blocks? continue_build(
                         SourceCommand::Build { verbose: false },
@@ -1678,7 +1849,6 @@ public machine plan_target(
         plan_request.check_only -> {
             transition {
                 check_error.length != 0 -> report_check_failure(project.source_check, manifest_path, "", @project.workspace, check_error),
-                project.workspace.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
                 slot.exists && !|executable|::check_default_application(@project.workspace, slot) -> failure("omega: unsupported program entry contract"),
                 _ -> true
             }
