@@ -298,18 +298,30 @@ public machine empty_slot(
     }
 }
 
+machine is_valid_sign(
+    sign: u8
+) -> bool {
+    sign == SIGN_UNSIGNED || sign == SIGN_SIGNED
+}
+
+machine is_valid_fixed_int_type(
+    ty: IntType
+) -> bool {
+    ty.bits >= 1u16 && ty.bits <= 64u16 && is_valid_sign(ty.sign)
+}
+
 public machine int_type_is_computational(
     scalar_type: IntType
 ) -> bool {
     // IntType represents closed fixed integers, including non-word widths.
-    scalar_type.bits >= 1u16 && scalar_type.bits <= 4096u16 && (scalar_type.sign == SIGN_UNSIGNED || scalar_type.sign == SIGN_SIGNED)
+    scalar_type.bits >= 1u16 && scalar_type.bits <= 4096u16 && is_valid_sign(scalar_type.sign)
 }
 
 public machine int_type_admits(
     ty: IntType,
     v: IntVal
 ) -> bool {
-    transition ty.bits >= 1u16 && ty.bits <= 64u16 {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 && is_valid_sign(ty.sign) {
         true -> {
             let b: u64 = ty.bits as u64;
             transition ty.sign == SIGN_UNSIGNED {
@@ -352,14 +364,15 @@ public machine int_can_widen_to(
     source: IntType,
     target: IntType
 ) -> bool {
-    source.bits >= 1u16 && source.bits < target.bits && target.bits <= 64u16 && (source.sign == target.sign || (source.sign == SIGN_UNSIGNED && target.sign == SIGN_SIGNED))
+    is_valid_sign(source.sign) && is_valid_sign(target.sign) && source.bits >= 1u16 && source.bits < target.bits && target.bits <= 64u16 && (source.sign == target.sign
+        || (source.sign == SIGN_UNSIGNED && target.sign == SIGN_SIGNED))
 }
 
 public machine int_can_exact_cast_to(
     src: IntType,
     dst: IntType
 ) -> bool {
-    src.bits >= 1u16 && src.bits <= 64u16 && dst.bits >= 1u16 && dst.bits <= 64u16
+    is_valid_fixed_int_type(src) && is_valid_fixed_int_type(dst)
 }
 
 // IntType describes fixed integers. Rust handles address arithmetic separately.
@@ -368,7 +381,7 @@ machine matching_fixed_operands(
     left: IntType,
     right: IntType
 ) -> bool {
-    result_type.bits >= 1u16 && result_type.bits <= 64u16 && int_type_eq(left, result_type) && int_type_eq(right, result_type)
+    is_valid_fixed_int_type(result_type) && int_type_eq(left, result_type) && int_type_eq(right, result_type)
 }
 
 public machine admits_exact_add_operands(
@@ -761,7 +774,7 @@ public machine lower_integer_operation(
                         let s: ScalarSlot = vs[spec.left_idx];
                         transition {
                             s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.ty) ->
+                            !is_valid_fixed_int_type(spec.ty) || (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.ty) ->
                                 LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
                             s.kind == VAL_INT_IMM -> {
                                 let folded: OptIntVal = fold_bitwise_not(spec.ty, s.imm);
@@ -804,7 +817,7 @@ public machine lower_integer_operation(
                         let operand: ScalarSlot = vs[spec.left_idx];
                         transition {
                             operand.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                            (operand.kind != VAL_INT_IMM && operand.kind != VAL_INT_RUNTIME) || !int_type_eq(operand.ty, spec.ty) ->
+                            !is_valid_fixed_int_type(spec.ty) || spec.sub_op > BIT_OP_SWAP_BYTES || (operand.kind != VAL_INT_IMM && operand.kind != VAL_INT_RUNTIME) || !int_type_eq(operand.ty, spec.ty) ->
                                 LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
                             operand.kind == VAL_INT_IMM -> {
                                 let folded: OptIntVal = fold_bit_op(spec.sub_op, spec.ty, operand.imm);
@@ -929,6 +942,8 @@ public machine lower_integer_operation(
                 let count: ScalarSlot = values[spec.right_idx];
                 transition {
                     value.kind == VAL_ABSENT || count.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                    !is_valid_fixed_int_type(spec.ty) || !is_valid_fixed_int_type(spec.aux_ty) || spec.policy > SHIFT_POLICY_WRAPPING || spec.sub_op > SHIFT_RIGHT ->
+                        LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
                     (value.kind != VAL_INT_IMM && value.kind != VAL_INT_RUNTIME) || !int_type_eq(value.ty, spec.ty) ->
                         LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
                     (count.kind != VAL_INT_IMM && count.kind != VAL_INT_RUNTIME) || !int_type_eq(count.ty, spec.aux_ty) ->
@@ -1004,9 +1019,10 @@ public machine lower_integer_operation(
                 let left: ScalarSlot = values[spec.left_idx];
                 let right: ScalarSlot = values[spec.right_idx];
                 let arithmetic: bool = spec.op_kind == OP_ARITH;
+                let arith_valid: bool = !arithmetic || (spec.policy <= POLICY_SATURATING && spec.sub_op <= ARITH_MUL && ((spec.policy == POLICY_EXACT) == spec.has_obligation));
                 transition {
                     left.kind == VAL_ABSENT || right.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                    (left.kind != VAL_INT_IMM && left.kind != VAL_INT_RUNTIME) || (right.kind != VAL_INT_IMM && right.kind != VAL_INT_RUNTIME) || !binary_operands_match(spec, left.ty, right.ty) ->
+                    !is_valid_fixed_int_type(spec.ty) || !arith_valid || (left.kind != VAL_INT_IMM && left.kind != VAL_INT_RUNTIME) || (right.kind != VAL_INT_IMM && right.kind != VAL_INT_RUNTIME) || !binary_operands_match(spec, left.ty, right.ty) ->
                         LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
                     // Keep proof-bearing operations even when both operands are known.
                     (arithmetic && spec.has_obligation) || left.kind == VAL_INT_RUNTIME || right.kind == VAL_INT_RUNTIME ->
@@ -1025,8 +1041,7 @@ public machine lower_integer_operation(
                         let folded: OptIntVal = match {
                             !arithmetic -> fold_bitwise_binary(spec.op_kind, spec.ty, left.imm, right.imm),
                             spec.policy == POLICY_WRAPPING -> fold_wrapping_arithmetic(spec.sub_op, spec.ty, left.imm, right.imm),
-                            spec.policy == POLICY_SATURATING -> fold_saturating_arithmetic(spec.sub_op, spec.ty, left.imm, right.imm),
-                            _ -> OptIntVal { some: false, val: int_val_u(0u64) }
+                            _ -> fold_saturating_arithmetic(spec.sub_op, spec.ty, left.imm, right.imm)
                         };
                         transition folded.some {
                             true ->
