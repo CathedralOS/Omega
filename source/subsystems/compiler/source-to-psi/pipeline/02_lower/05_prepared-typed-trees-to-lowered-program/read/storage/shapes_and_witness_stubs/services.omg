@@ -16,15 +16,15 @@ public data FiniteReachResult [copy] {
 }
 
 machine active_contains(
-    active: @[u64; 8],
+    active: @[u64],
     len: u64,
     row: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= active.length
+    terminates by active.length - idx
 {
-    match (idx < len) && (idx < 8u64) {
+    match (idx < len) && (idx < active.length) {
         false -> false,
         true ->
             match active[idx] == row {
@@ -35,10 +35,10 @@ machine active_contains(
 }
 
 machine finite_reach_loop(
-    rows: @[ServiceReachRowSpec; 8],
+    rows: @[ServiceReachRowSpec],
     row_count: u64,
     cur_row: u64,
-    active: @mutable [u64; 8],
+    active: @mutable [u64],
     active_len: @mutable u64,
     steps: u64
 ) -> FiniteReachResult
@@ -59,7 +59,7 @@ machine finite_reach_loop(
                         allocated_active_set: $active_len > 0u64
                     },
                 false ->
-                    match (cur_row > row_count) || (cur_row > 8u64) {
+                    match (cur_row > row_count) || (cur_row > rows.length) {
                         true -> FiniteReachResult {
                                 error_code: 2u64,
                                 service_id: 0u64,
@@ -75,14 +75,14 @@ machine finite_reach_loop(
                                         allocated_active_set: $active_len > 0u64
                                     },
                                 false ->
-                                    match active_contains(@$active, $active_len, cur_row, 0u64) {
+                                    match active_contains(@active[..], $active_len, cur_row, 0u64) {
                                         true -> FiniteReachResult {
                                                 error_code: 2u64,
                                                 service_id: 0u64,
                                                 allocated_active_set: true
                                             },
                                         false ->
-                                            match $active_len < 8u64 {
+                                            match $active_len < active.length {
                                                 false -> FiniteReachResult {
                                                         error_code: 2u64,
                                                         service_id: 0u64,
@@ -104,13 +104,13 @@ machine finite_reach_loop(
 }
 
 public machine finite_reach(
-    rows: @[ServiceReachRowSpec; 8],
+    rows: @[ServiceReachRowSpec],
     row_count: u64,
     start_row: u64
 ) -> FiniteReachResult {
     mutable active: [u64; 8];
     mutable active_len: u64 = 0u64;
-    finite_reach_loop(rows, row_count, start_row, @mutable active, @mutable active_len, 0u64)
+    finite_reach_loop(rows, row_count, start_row, @mutable active[..], @mutable active_len, 0u64)
 }
 
 // AuthoredInvocationTarget kind:
@@ -136,15 +136,15 @@ public data InvocationsResult [copy] {
 }
 
 machine count_relevant_before(
-    params: @[StateParamSpec; 8],
+    params: @[StateParamSpec],
     limit: u64,
     idx: u64,
     acc: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= params.length
+    terminates by params.length - idx
 {
-    match (idx < limit) && (idx < 8u64) {
+    match (idx < limit) && (idx < params.length) {
         false -> acc,
         true -> {
             let next_acc: u64 = match params[idx].is_relevant && (acc < 100u64) {
@@ -157,13 +157,14 @@ machine count_relevant_before(
 }
 
 machine insert_target_down(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     key: u64,
     pos: u64
 ) -> bool
+    requires arr.length > 0u64
     terminates by pos
 {
-    match (pos > 0u64) && (pos < 8u64) {
+    match (pos > 0u64) && (pos < arr.length) {
         false -> {
             arr[0u64] = key;
             true
@@ -186,14 +187,15 @@ machine insert_target_down(
 }
 
 machine sort_targets_8(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     len: u64,
     i: u64
 ) -> bool
-    requires i <= 8u64
-    terminates by 8u64 - i
+    requires arr.length > 0u64
+    requires i <= arr.length
+    terminates by arr.length - i
 {
-    match (i < len) && (i < 8u64) {
+    match (i < len) && (i < arr.length) {
         false -> true,
         true -> {
             let key: u64 = arr[i];
@@ -204,19 +206,19 @@ machine sort_targets_8(
 }
 
 machine dedup_targets_8(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     len: u64,
     r: u64,
     w: u64
 ) -> u64
-    requires r <= 8u64
-    terminates by 8u64 - r
+    requires r <= arr.length
+    terminates by arr.length - r
 {
-    match (r < len) && (r < 8u64) && (w > 0u64) && (w <= 8u64) {
+    match (r < len) && (r < arr.length) && (w > 0u64) && (w <= arr.length) {
         false -> w,
         true -> {
             let val: u64 = arr[r];
-            match (arr[w - 1u64] != val) && (w < 8u64) {
+            match (arr[w - 1u64] != val) && (w < arr.length) {
                 true -> {
                     arr[w] = val;
                     dedup_targets_8(arr, len, r + 1u64, w + 1u64)
@@ -228,31 +230,31 @@ machine dedup_targets_8(
 }
 
 machine lower_invocations_loop(
-    authored: @[AuthoredInvocationSpec; 8],
+    authored: @[AuthoredInvocationSpec],
     authored_len: u64,
-    params: @[StateParamSpec; 8],
+    params: @[StateParamSpec],
     param_len: u64,
-    out: @mutable [u64; 8],
+    out: @mutable [u64],
     out_len: @mutable u64,
     idx: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= authored.length
+    terminates by authored.length - idx
 {
-    match (idx < authored_len) && (idx < 8u64) {
+    match (idx < authored_len) && (idx < authored.length) {
         false -> 0u64,
         true -> {
             let inv: AuthoredInvocationSpec = authored[idx];
             match inv.kind {
                 1u64 -> {
                     let ord: u64 = inv.ordinal_or_id;
-                    match (inv.symbol != 0u64) && (ord < param_len) && (ord < 8u64) && (params[ord].symbol == inv.symbol) {
+                    match (inv.symbol != 0u64) && (ord < param_len) && (ord < params.length) && (params[ord].symbol == inv.symbol) {
                         false -> 2u64,
                         true ->
                             match !params[ord].is_relevant {
                                 true -> 2u64,
                                 false ->
-                                    match $out_len < 8u64 {
+                                    match $out_len < out.length {
                                         false -> 2u64,
                                         true -> {
                                             let runtime: u64 = count_relevant_before(params, ord, 0u64, 0u64);
@@ -269,7 +271,7 @@ machine lower_invocations_loop(
                     }
                 },
                 2u64 ->
-                    match (inv.ordinal_or_id == 0u64) || (inv.ordinal_or_id > 1000u64) || ($out_len >= 8u64) {
+                    match (inv.ordinal_or_id == 0u64) || (inv.ordinal_or_id > 1000u64) || ($out_len >= out.length) {
                         true -> 2u64,
                         false -> {
                             let pos: u64 = $out_len;
@@ -279,7 +281,7 @@ machine lower_invocations_loop(
                         }
                     },
                 3u64 ->
-                    match (inv.symbol == 0u64) || (inv.symbol > 1000u64) || ($out_len >= 8u64) {
+                    match (inv.symbol == 0u64) || (inv.symbol > 1000u64) || ($out_len >= out.length) {
                         true -> 2u64,
                         false -> {
                             let pos: u64 = $out_len;
@@ -297,9 +299,9 @@ machine lower_invocations_loop(
 }
 
 public machine lower_invocations(
-    authored: @[AuthoredInvocationSpec; 8],
+    authored: @[AuthoredInvocationSpec],
     authored_len: u64,
-    params: @[StateParamSpec; 8],
+    params: @[StateParamSpec],
     param_len: u64
 ) -> InvocationsResult {
     mutable targets: [u64; 8];
@@ -312,7 +314,7 @@ public machine lower_invocations(
             },
         false -> {
             mutable out_len: u64 = 0u64;
-            let err: u64 = lower_invocations_loop(authored, authored_len, params, param_len, @mutable targets, @mutable out_len, 0u64);
+            let err: u64 = lower_invocations_loop(authored, authored_len, params, param_len, @mutable targets[..], @mutable out_len, 0u64);
             match err != 0u64 {
                 true -> InvocationsResult {
                         error_code: err,
@@ -324,8 +326,8 @@ public machine lower_invocations(
                     mutable sorted: bool = false;
                     match out_len > 1u64 {
                         true -> {
-                            _ = sort_targets_8(@mutable targets, out_len, 1u64);
-                            out_len = dedup_targets_8(@mutable targets, out_len, 1u64, 1u64);
+                            _ = sort_targets_8(@mutable targets[..], out_len, 1u64);
+                            out_len = dedup_targets_8(@mutable targets[..], out_len, 1u64, 1u64);
                             sorted = true;
                         },
                         false -> {}
@@ -352,7 +354,7 @@ public data CallbackBoundsResult [copy] {
 }
 
 machine scan_crash_causes_loop(
-    causes: @[u64; 8],
+    causes: @[u64],
     len: u64,
     idx: u64,
     trap: bool,
@@ -360,11 +362,11 @@ machine scan_crash_causes_loop(
     scanned: u64,
     terminates: bool
 ) -> CallbackBoundsResult
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= causes.length
+    terminates by causes.length - idx
 {
     // Early break once both Trap and Abort are already witnessed.
-    match (idx < len) && (idx < 8u64) && (!(trap && abort)) {
+    match (idx < len) && (idx < causes.length) && (!(trap && abort)) {
         false -> CallbackBoundsResult {
                 allows_trap: trap,
                 allows_abort: abort,
@@ -386,7 +388,7 @@ machine scan_crash_causes_loop(
 
 public machine static_callback_boolean_bounds(
     crash_axis: u64,
-    causes: @[u64; 8],
+    causes: @[u64],
     cause_len: u64,
     terminates: bool
 ) -> CallbackBoundsResult {

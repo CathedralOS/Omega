@@ -2,13 +2,14 @@
 // Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/places/shapes.rs
 
 machine insert_u64_down(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     key: u64,
     pos: u64
 ) -> bool
+    requires arr.length > 0u64
     terminates by pos
 {
-    match (pos > 0u64) && (pos < 8u64) {
+    match (pos > 0u64) && (pos < arr.length) {
         false -> {
             arr[0u64] = key;
             true
@@ -31,14 +32,15 @@ machine insert_u64_down(
 }
 
 machine sort_u64_8(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     len: u64,
     i: u64
 ) -> bool
-    requires i <= 8u64
-    terminates by 8u64 - i
+    requires arr.length > 0u64
+    requires i <= arr.length
+    terminates by arr.length - i
 {
-    match (i < len) && (i < 8u64) {
+    match (i < len) && (i < arr.length) {
         false -> true,
         true -> {
             let key: u64 = arr[i];
@@ -49,15 +51,15 @@ machine sort_u64_8(
 }
 
 machine copy_u64_8(
-    src: @[u64; 8],
-    dst: @mutable [u64; 8],
+    src: @[u64],
+    dst: @mutable [u64],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= src.length
+    terminates by src.length - idx
 {
-    match (idx < len) && (idx < 8u64) {
+    match (idx < len) && (idx < src.length) && (idx < dst.length) {
         false -> true,
         true -> {
             dst[idx] = src[idx];
@@ -67,14 +69,14 @@ machine copy_u64_8(
 }
 
 machine has_adjacent_dup_8(
-    arr: @[u64; 8],
+    arr: @[u64],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 7u64
-    terminates by 7u64 - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match (idx < 7u64) && (idx + 1u64 < len) {
+    match (arr.length > 1u64) && (idx < arr.length - 1u64) && (len > 1u64) && (idx < len - 1u64) {
         false -> false,
         true ->
             match arr[idx] == arr[idx + 1u64] {
@@ -85,7 +87,7 @@ machine has_adjacent_dup_8(
 }
 
 machine bsearch_u64_pos(
-    arr: @[u64; 8],
+    arr: @[u64],
     target: u64,
     lo: u64,
     hi: u64,
@@ -94,12 +96,12 @@ machine bsearch_u64_pos(
     terminates by remaining_steps
 {
     // Returns 1-indexed position if found, 0 if absent.
-    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
+    match (lo < hi) && (hi <= arr.length) && (remaining_steps > 0u64) {
         false -> 0u64,
         true -> {
             let half: u64 = (hi - lo) / 2u64;
             let mid: u64 = lo + half;
-            match mid < 8u64 {
+            match mid < arr.length {
                 false -> 0u64,
                 true -> {
                     let cur: u64 = arr[mid];
@@ -118,25 +120,25 @@ machine bsearch_u64_pos(
 }
 
 machine mark_roster_loop(
-    declared: @[u64; 8],
+    declared: @[u64],
     decl_len: u64,
-    roster: @[u64; 8],
+    roster: @[u64],
     roster_len: u64,
-    used: @mutable [bool; 8],
+    used: @mutable [bool],
     idx: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= roster.length
+    terminates by roster.length - idx
 {
-    match (idx < roster_len) && (idx < 8u64) {
+    match (idx < roster_len) && (idx < roster.length) {
         false -> 0u64,
         true -> {
             let field_sym: u64 = roster[idx];
             let pos1: u64 = match field_sym == 0u64 {
                 true -> 0u64,
-                false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len, 8u64)
+                false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len, declared.length)
             };
-            match (pos1 == 0u64) || (pos1 > 8u64) {
+            match (pos1 == 0u64) || (pos1 > used.length) {
                 true -> 2u64,
                 false -> {
                     let pos: u64 = pos1 - 1u64;
@@ -154,14 +156,14 @@ machine mark_roster_loop(
 }
 
 machine any_unused_8(
-    used: @[bool; 8],
+    used: @[bool],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= used.length
+    terminates by used.length - idx
 {
-    match (idx < len) && (idx < 8u64) {
+    match (idx < len) && (idx < used.length) {
         false -> false,
         true ->
             match !used[idx] {
@@ -173,27 +175,27 @@ machine any_unused_8(
 
 // Error codes: 0 = ok, 1 = Violation (repeated or omitted field), 2 = ForeignIdentity (ambiguous decl or missing field symbol)
 public machine record_roster_coverage(
-    fields: @[u64; 8],
+    fields: @[u64],
     field_len: u64,
-    roster: @[u64; 8],
+    roster: @[u64],
     roster_len: u64,
     waives_rest: bool
 ) -> u64 {
     match (field_len == 0u64) && (roster_len == 0u64) {
         true -> 0u64,
         false ->
-            match (field_len > 8u64) || (roster_len > 8u64) {
+            match (field_len > 8u64) || (field_len > fields.length) || (roster_len > 8u64) || (roster_len > roster.length) {
                 true -> 2u64,
                 false -> {
                     mutable declared: [u64; 8];
-                    _ = copy_u64_8(fields, @mutable declared, field_len, 0u64);
+                    _ = copy_u64_8(fields, @mutable declared[..], field_len, 0u64);
                     match field_len > 1u64 {
                         true -> {
-                            _ = sort_u64_8(@mutable declared, field_len, 1u64);
+                            _ = sort_u64_8(@mutable declared[..], field_len, 1u64);
                         },
                         false -> {}
                     };
-                    match (field_len > 1u64) && has_adjacent_dup_8(@declared, field_len, 0u64) {
+                    match (field_len > 1u64) && has_adjacent_dup_8(@declared[..], field_len, 0u64) {
                         true -> 2u64,
                         false ->
                             match roster_len == 0u64 {
@@ -204,11 +206,11 @@ public machine record_roster_coverage(
                                     },
                                 false -> {
                                     mutable used: [bool; 8];
-                                    let mark_err: u64 = mark_roster_loop(@declared, field_len, roster, roster_len, @mutable used, 0u64);
+                                    let mark_err: u64 = mark_roster_loop(@declared[..], field_len, roster, roster_len, @mutable used[..], 0u64);
                                     match mark_err != 0u64 {
                                         true -> mark_err,
                                         false ->
-                                            match (!waives_rest) && any_unused_8(@used, field_len, 0u64) {
+                                            match (!waives_rest) && any_unused_8(@used[..], field_len, 0u64) {
                                                 true -> 1u64,
                                                 false -> 0u64
                                             }
@@ -253,15 +255,15 @@ public machine record_shape_check(
 }
 
 machine binder_exists_before(
-    binders: @[u64; 8],
+    binders: @[u64],
     limit: u64,
     tag: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= binders.length
+    terminates by binders.length - idx
 {
-    match (idx < limit) && (idx < 8u64) {
+    match (idx < limit) && (idx < binders.length) {
         false -> false,
         true ->
             match binders[idx] == tag {
@@ -272,14 +274,14 @@ machine binder_exists_before(
 }
 
 machine check_binders_loop(
-    binders: @[u64; 8],
+    binders: @[u64],
     len: u64,
     pos: u64
 ) -> u64
-    requires pos <= 8u64
-    terminates by 8u64 - pos
+    requires pos <= binders.length
+    terminates by binders.length - pos
 {
-    match (pos < len) && (pos < 8u64) {
+    match (pos < len) && (pos < binders.length) {
         false -> 0u64,
         true -> {
             let tag: u64 = binders[pos];
@@ -297,10 +299,10 @@ machine check_binders_loop(
 
 // Error codes: 0 = ok, 1 = Violation (duplicate binder), 2 = ForeignIdentity (empty tag)
 public machine lifetime_binders_check(
-    binders: @[u64; 8],
+    binders: @[u64],
     len: u64
 ) -> u64 {
-    match (len == 0u64) || (len > 8u64) {
+    match (len == 0u64) || (len > binders.length) {
         true -> 0u64,
         false -> check_binders_loop(binders, len, 0u64)
     }
@@ -313,25 +315,25 @@ public data RetainedLifetimeRow [copy] {
 }
 
 machine check_lifetime_args_loop(
-    args: @[u64; 8],
+    args: @[u64],
     arg_len: u64,
-    retained: @[RetainedLifetimeRow; 8],
+    retained: @[RetainedLifetimeRow],
     retained_len: u64,
-    owner_binders: @[u64; 8],
+    owner_binders: @[u64],
     owner_len: u64,
     slot: u64
 ) -> u64
-    requires slot <= 8u64
-    terminates by 8u64 - slot
+    requires slot <= args.length
+    terminates by args.length - slot
 {
-    match (slot < arg_len) && (slot < 8u64) {
+    match (slot < arg_len) && (slot < args.length) {
         false -> 0u64,
         true -> {
             let tag: u64 = args[slot];
             match tag == 0u64 {
                 true -> 2u64,
                 false -> {
-                    let has_ret: bool = (slot < retained_len) && retained[slot].is_resolved;
+                    let has_ret: bool = (slot < retained_len) && (slot < retained.length) && retained[slot].is_resolved;
                     match has_ret {
                         true ->
                             match retained[slot].resolved_tag != tag {
@@ -353,11 +355,11 @@ machine check_lifetime_args_loop(
 // Error codes: 0 = ok, 1 = Violation (arity mismatch / undeclared tag), 2 = ForeignIdentity
 public machine lifetime_application_check(
     declared: u64,
-    args: @[u64; 8],
+    args: @[u64],
     arg_len: u64,
-    retained: @[RetainedLifetimeRow; 8],
+    retained: @[RetainedLifetimeRow],
     retained_len: u64,
-    owner_binders: @[u64; 8],
+    owner_binders: @[u64],
     owner_len: u64
 ) -> u64 {
     match arg_len != declared {

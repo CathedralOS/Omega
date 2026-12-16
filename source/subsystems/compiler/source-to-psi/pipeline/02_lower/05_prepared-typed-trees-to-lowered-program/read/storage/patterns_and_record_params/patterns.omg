@@ -140,33 +140,33 @@ public data ScalarDomainArmInput [copy] {
 }
 
 machine find_u64_4_loop(
-    items: @[u64; 4],
+    items: @[u64],
     count: u64,
     target: u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= items.length
+    terminates by items.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < items.length {
         true ->
             match items[idx] == target {
                 true -> idx,
                 false -> find_u64_4_loop(items, count, target, idx + 1u64)
             },
-        false -> 4u64
+        false -> items.length
     }
 }
 
 machine any_false_4_loop(
-    flags: @[bool; 4],
+    flags: @[bool],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= flags.length
+    terminates by flags.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < flags.length {
         true ->
             match flags[idx] {
                 false -> true,
@@ -179,8 +179,8 @@ machine any_false_4_loop(
 machine step_pattern_roster(
     input: @RecordPatternInput,
     cur: u64,
-    seen: @mutable [bool; 4],
-    erased_seen: @mutable [bool; 4],
+    seen: @mutable [bool],
+    erased_seen: @mutable [bool],
     status: @mutable u64
 ) -> bool {
     match cur < 4u64 {
@@ -200,10 +200,10 @@ machine step_pattern_roster(
                         },
                         true -> {
                             let e_pos: u64 = match input.erased_count > 0u64 && row.is_waive {
-                                true -> find_u64_4_loop(@input.erased_symbols, input.erased_count, row.symbol_id, 0u64),
-                                false -> 4u64
+                                true -> find_u64_4_loop(@input.erased_symbols[..], input.erased_count, row.symbol_id, 0u64),
+                                false -> erased_seen.length
                             };
-                            match e_pos < 4u64 {
+                            match e_pos < erased_seen.length {
                                 true ->
                                     match erased_seen[e_pos] {
                                         true -> {
@@ -216,8 +216,8 @@ machine step_pattern_roster(
                                         }
                                     },
                                 false -> {
-                                    let f_pos: u64 = find_u64_4_loop(@input.field_symbols, input.field_count, row.symbol_id, 0u64);
-                                    match f_pos < 4u64 {
+                                    let f_pos: u64 = find_u64_4_loop(@input.field_symbols[..], input.field_count, row.symbol_id, 0u64);
+                                    match f_pos < seen.length {
                                         false -> {
                                             $status = pat_err_unknown_field();
                                             false
@@ -245,8 +245,8 @@ machine step_pattern_roster(
 
 machine pattern_roster_loop(
     input: @RecordPatternInput,
-    seen: @mutable [bool; 4],
-    erased_seen: @mutable [bool; 4],
+    seen: @mutable [bool],
+    erased_seen: @mutable [bool],
     status: @mutable u64,
     idx: u64
 ) -> bool
@@ -317,7 +317,7 @@ public machine lower_record_pattern(
                                             mutable seen: [bool; 4];
                                             mutable erased_seen: [bool; 4];
                                             mutable status: u64 = pat_ok();
-                                            _ = pattern_roster_loop(input, @mutable seen, @mutable erased_seen, @mutable status, 0u64);
+                                            _ = pattern_roster_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable status, 0u64);
                                             match status == pat_ok() {
                                                 false ->
                                                     RecordPatternResult {
@@ -327,8 +327,8 @@ public machine lower_record_pattern(
                                                         skipped_erased_scan: skipped_erased
                                                     },
                                                 true ->
-                                                    match any_false_4_loop(@seen, input.field_count, 0u64) || any_false_4_loop(
-                                                            @erased_seen,
+                                                    match any_false_4_loop(@seen[..], input.field_count, 0u64) || any_false_4_loop(
+                                                            @erased_seen[..],
                                                             input.erased_count,
                                                             0u64
                                                         ) {
@@ -360,8 +360,8 @@ public machine lower_record_pattern(
 machine step_literal_authored(
     input: @RecordLiteralInput,
     cur: u64,
-    seen: @mutable [bool; 4],
-    erased_seen: @mutable [bool; 4],
+    seen: @mutable [bool],
+    erased_seen: @mutable [bool],
     written: @mutable u64,
     status: @mutable u64
 ) -> bool {
@@ -376,10 +376,10 @@ machine step_literal_authored(
                 true -> {
                     let sym: u64 = input.authored_symbols[cur];
                     let e_pos: u64 = match input.erased_count > 0u64 {
-                        true -> find_u64_4_loop(@input.erased_symbols, input.erased_count, sym, 0u64),
-                        false -> 4u64
+                        true -> find_u64_4_loop(@input.erased_symbols[..], input.erased_count, sym, 0u64),
+                        false -> erased_seen.length
                     };
-                    match e_pos < 4u64 {
+                    match e_pos < erased_seen.length {
                         true ->
                             match erased_seen[e_pos] {
                                 true -> {
@@ -392,8 +392,8 @@ machine step_literal_authored(
                                 }
                             },
                         false -> {
-                            let f_pos: u64 = find_u64_4_loop(@input.field_symbols, input.field_count, sym, 0u64);
-                            match f_pos < 4u64 {
+                            let f_pos: u64 = find_u64_4_loop(@input.field_symbols[..], input.field_count, sym, 0u64);
+                            match f_pos < seen.length {
                                 false -> {
                                     $status = pat_err_unknown_field();
                                     false
@@ -426,8 +426,8 @@ machine step_literal_authored(
 
 machine literal_authored_loop(
     input: @RecordLiteralInput,
-    seen: @mutable [bool; 4],
-    erased_seen: @mutable [bool; 4],
+    seen: @mutable [bool],
+    erased_seen: @mutable [bool],
     written: @mutable u64,
     status: @mutable u64,
     idx: u64
@@ -446,15 +446,15 @@ machine literal_authored_loop(
 }
 
 machine fill_determined_erased_loop(
-    determined: @[bool; 4],
+    determined: @[bool],
     erased_count: u64,
-    erased_seen: @mutable [bool; 4],
+    erased_seen: @mutable [bool],
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= determined.length
+    terminates by determined.length - idx
 {
-    match idx < erased_count && idx < 4u64 {
+    match idx < erased_count && idx < determined.length && idx < erased_seen.length {
         true -> {
             match !erased_seen[idx] && determined[idx] {
                 true -> {
@@ -469,17 +469,17 @@ machine fill_determined_erased_loop(
 }
 
 machine count_omitted_zero_loop(
-    seen: @[bool; 4],
-    has_zero: @[bool; 4],
+    seen: @[bool],
+    has_zero: @[bool],
     field_count: u64,
     mutable_omission: bool,
     idx: u64,
     acc: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= seen.length
+    terminates by seen.length - idx
 {
-    match idx < field_count && idx < 4u64 {
+    match idx < field_count && idx < seen.length && idx < has_zero.length {
         true -> {
             let add_one: bool = !seen[idx] && (!mutable_omission || has_zero[idx]);
             let next_acc: u64 = match add_one && acc < 100u64 {
@@ -528,7 +528,7 @@ public machine validate_record_literal(
                     mutable erased_seen: [bool; 4];
                     mutable written: u64 = 0u64;
                     mutable status: u64 = pat_ok();
-                    _ = literal_authored_loop(input, @mutable seen, @mutable erased_seen, @mutable written, @mutable status, 0u64);
+                    _ = literal_authored_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable written, @mutable status, 0u64);
                     match status == pat_ok() {
                         false ->
                             RecordLiteralResult {
@@ -540,8 +540,8 @@ public machine validate_record_literal(
                                 skipped_sub_alloc: skipped_sub
                             },
                         true -> {
-                            _ = fill_determined_erased_loop(@input.erased_determined, input.erased_count, @mutable erased_seen, 0u64);
-                            match any_false_4_loop(@erased_seen, input.erased_count, 0u64) {
+                            _ = fill_determined_erased_loop(@input.erased_determined[..], input.erased_count, @mutable erased_seen[..], 0u64);
+                            match any_false_4_loop(@erased_seen[..], input.erased_count, 0u64) {
                                 true ->
                                     RecordLiteralResult {
                                         status: pat_err_erased_omitted(),
@@ -552,7 +552,7 @@ public machine validate_record_literal(
                                         skipped_sub_alloc: skipped_sub
                                     },
                                 false -> {
-                                    let has_omissions: bool = any_false_4_loop(@seen, input.field_count, 0u64);
+                                    let has_omissions: bool = any_false_4_loop(@seen[..], input.field_count, 0u64);
                                     match has_omissions {
                                         false ->
                                             RecordLiteralResult {
@@ -577,8 +577,8 @@ public machine validate_record_literal(
                                                 true -> {
                                                     let mut_omission: bool = input.mutable_destination;
                                                     let zeros: u64 = count_omitted_zero_loop(
-                                                        @seen,
-                                                        @input.field_has_zero,
+                                                        @seen[..],
+                                                        @input.field_has_zero[..],
                                                         input.field_count,
                                                         mut_omission,
                                                         0u64,

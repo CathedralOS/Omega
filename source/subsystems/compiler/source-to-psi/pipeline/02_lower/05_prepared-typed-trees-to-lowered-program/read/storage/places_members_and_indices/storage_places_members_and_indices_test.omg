@@ -77,9 +77,9 @@ public machine test_declared_erased_and_member_resolution()
     // Substitution skipped when empty, applied when non-empty.
     mutable ft: [u64; 4];
     ft[0] = 500u64;
-    let no_sub: |mem|::FieldTypeResult = |mem|::resolve_substituted_field_type(@ft, 1u64, 0u64, 0u64, 7u64);
+    let no_sub: |mem|::FieldTypeResult = |mem|::resolve_substituted_field_type(@ft[..], 1u64, 0u64, 0u64, 7u64);
     assert_true(no_sub.status == |mem|::mem_ok() && no_sub.value_type_id == 500u64 && no_sub.skipped_substitution);
-    let with_sub: |mem|::FieldTypeResult = |mem|::resolve_substituted_field_type(@ft, 1u64, 0u64, 1u64, 7u64);
+    let with_sub: |mem|::FieldTypeResult = |mem|::resolve_substituted_field_type(@ft[..], 1u64, 0u64, 1u64, 7u64);
     assert_true(with_sub.status == |mem|::mem_ok() && with_sub.value_type_id == 507u64 && !with_sub.skipped_substitution);
 }
 

@@ -75,7 +75,7 @@ public data ReqLookupResult [copy] {
 }
 
 machine walk_lexical_scope_loop(
-    nodes: @[ScopeParentNode; 8],
+    nodes: @[ScopeParentNode],
     cur: u64,
     known_owner: u64,
     steps: u64
@@ -86,7 +86,7 @@ machine walk_lexical_scope_loop(
     match cur == known_owner {
         true -> rp_ok(),
         false ->
-            match steps < 8u64 && cur < 8u64 && nodes[cur].valid {
+            match steps < 8u64 && cur < nodes.length && nodes[cur].valid {
                 true -> walk_lexical_scope_loop(nodes, nodes[cur].parent, known_owner, steps + 1u64),
                 false -> rp_err_lexical_outside()
             }
@@ -94,7 +94,7 @@ machine walk_lexical_scope_loop(
 }
 
 public machine verify_lexical_visibility(
-    nodes: @[ScopeParentNode; 8],
+    nodes: @[ScopeParentNode],
     caller_owner: u64,
     known_owner: u64
 ) -> u64 {
@@ -102,34 +102,34 @@ public machine verify_lexical_visibility(
 }
 
 machine find_req_member_loop(
-    req_syms: @[u64; 4],
+    req_syms: @[u64],
     count: u64,
     target: u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= req_syms.length
+    terminates by req_syms.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < req_syms.length {
         true ->
             match req_syms[idx] == target {
                 true -> idx,
                 false -> find_req_member_loop(req_syms, count, target, idx + 1u64)
             },
-        false -> 4u64
+        false -> req_syms.length
     }
 }
 
 machine step_merge_trait_req(
-    incoming: @[TraitReqEntry; 4],
+    incoming: @[TraitReqEntry],
     cur: u64,
-    req_syms: @mutable [u64; 4],
-    decl_traits: @mutable [u64; 4],
-    app_ids: @mutable [u64; 4],
+    req_syms: @mutable [u64],
+    decl_traits: @mutable [u64],
+    app_ids: @mutable [u64],
     merged_count: @mutable u64,
     status: @mutable u64
 ) -> bool {
-    match cur < 4u64 {
+    match cur < incoming.length {
         false -> false,
         true -> {
             let row: TraitReqEntry = incoming[cur];
@@ -140,8 +140,8 @@ machine step_merge_trait_req(
                 },
                 false -> {
                     let mc: u64 = $merged_count;
-                    let existing: u64 = find_req_member_loop(@$req_syms, mc, row.requirement_symbol, 0u64);
-                    match existing < 4u64 {
+                    let existing: u64 = find_req_member_loop(@req_syms[..], mc, row.requirement_symbol, 0u64);
+                    match existing < req_syms.length && existing < decl_traits.length && existing < app_ids.length {
                         true ->
                             match decl_traits[existing] == row.declaring_trait && app_ids[existing] == row.application_id {
                                 true -> true,
@@ -151,7 +151,7 @@ machine step_merge_trait_req(
                                 }
                             },
                         false -> {
-                            match mc < 4u64 {
+                            match mc < req_syms.length && mc < decl_traits.length && mc < app_ids.length {
                                 true -> {
                                     req_syms[mc] = row.requirement_symbol;
                                     decl_traits[mc] = row.declaring_trait;
@@ -170,19 +170,19 @@ machine step_merge_trait_req(
 }
 
 machine merge_trait_reqs_loop(
-    incoming: @[TraitReqEntry; 4],
+    incoming: @[TraitReqEntry],
     count: u64,
-    req_syms: @mutable [u64; 4],
-    decl_traits: @mutable [u64; 4],
-    app_ids: @mutable [u64; 4],
+    req_syms: @mutable [u64],
+    decl_traits: @mutable [u64],
+    app_ids: @mutable [u64],
     merged_count: @mutable u64,
     status: @mutable u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= incoming.length
+    terminates by incoming.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < incoming.length {
         true ->
             match step_merge_trait_req(incoming, idx, req_syms, decl_traits, app_ids, merged_count, status) {
                 true -> merge_trait_reqs_loop(incoming, count, req_syms, decl_traits, app_ids, merged_count, status, idx + 1u64),
@@ -193,7 +193,7 @@ machine merge_trait_reqs_loop(
 }
 
 public machine merge_trait_requirement_members(
-    incoming: @[TraitReqEntry; 4],
+    incoming: @[TraitReqEntry],
     count: u64,
     has_property_bounds: bool
 ) -> SchemaMergeResult {
@@ -205,24 +205,33 @@ public machine merge_trait_requirement_members(
             mutable app_ids: [u64; 4];
             mutable merged_count: u64 = 0u64;
             mutable status: u64 = rp_ok();
-            _ = merge_trait_reqs_loop(incoming, count, @mutable req_syms, @mutable decl_traits, @mutable app_ids, @mutable merged_count, @mutable status, 0u64);
+            _ = merge_trait_reqs_loop(
+                incoming,
+                count,
+                @mutable req_syms[..],
+                @mutable decl_traits[..],
+                @mutable app_ids[..],
+                @mutable merged_count,
+                @mutable status,
+                0u64
+            );
             SchemaMergeResult { status: status, merged_count: merged_count }
         }
     }
 }
 
 machine find_scope_instance_loop(
-    instances: @[ReqInstanceRow; 4],
+    instances: @[ReqInstanceRow],
     count: u64,
     sig: u64,
     args_hash: u64,
     scope_id: u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= instances.length
+    terminates by instances.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < instances.length {
         true -> {
             let row: ReqInstanceRow = instances[idx];
             match row.signature_symbol == sig && row.arguments_hash == args_hash && row.scope_id == scope_id {
@@ -230,22 +239,22 @@ machine find_scope_instance_loop(
                 false -> find_scope_instance_loop(instances, count, sig, args_hash, scope_id, idx + 1u64)
             }
         },
-        false -> 4u64
+        false -> instances.length
     }
 }
 
 machine find_header_instance_loop(
-    instances: @[ReqInstanceRow; 4],
+    instances: @[ReqInstanceRow],
     count: u64,
     sig: u64,
     args_hash: u64,
     header_hash: u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= instances.length
+    terminates by instances.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < instances.length {
         true -> {
             let row: ReqInstanceRow = instances[idx];
             match row.signature_symbol == sig && row.arguments_hash == args_hash && row.header_hash == header_hash {
@@ -253,7 +262,7 @@ machine find_header_instance_loop(
                 false -> find_header_instance_loop(instances, count, sig, args_hash, header_hash, idx + 1u64)
             }
         },
-        false -> 4u64
+        false -> instances.length
     }
 }
 
@@ -275,7 +284,7 @@ public machine lookup_or_reuse_requirement_instance(
             },
         true -> {
             let scope_hit: u64 = find_scope_instance_loop(
-                @input.instances,
+                @input.instances[..],
                 input.instance_count,
                 input.target_signature,
                 input.target_arguments_hash,
@@ -298,7 +307,7 @@ public machine lookup_or_reuse_requirement_instance(
                         false -> 0u64
                     };
                     let header_hit: u64 = find_header_instance_loop(
-                        @input.instances,
+                        @input.instances[..],
                         input.instance_count,
                         input.target_signature,
                         input.target_arguments_hash,

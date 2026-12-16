@@ -127,14 +127,14 @@ public data ZeroPlanResult [copy] {
 }
 
 machine any_value_index_loop(
-    erased: @[ErasedFieldRow; 4],
+    erased: @[ErasedFieldRow],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= erased.length
+    terminates by erased.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < erased.length {
         true ->
             match erased[idx].value_index {
                 true -> true,
@@ -150,22 +150,22 @@ public machine has_any_value_index(
 ) -> bool {
     match info.erased_count == 0u64 {
         true -> false,
-        false -> any_value_index_loop(@info.erased, info.erased_count, 0u64)
+        false -> any_value_index_loop(@info.erased[..], info.erased_count, 0u64)
     }
 }
 
 machine collect_indices_loop(
-    erased: @[ErasedFieldRow; 4],
+    erased: @[ErasedFieldRow],
     count: u64,
-    out_ids: @mutable [u64; 4],
+    out_ids: @mutable [u64],
     out_count: @mutable u64,
     status: @mutable u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= erased.length
+    terminates by erased.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < erased.length {
         true -> {
             let row: ErasedFieldRow = erased[idx];
             match row.value_index {
@@ -178,7 +178,7 @@ machine collect_indices_loop(
                         },
                         true -> {
                             let cur: u64 = $out_count;
-                            match cur < 4u64 {
+                            match cur < out_ids.length {
                                 true -> {
                                     out_ids[cur] = row.field_id;
                                     $out_count = cur + 1u64;
@@ -209,7 +209,7 @@ public machine collect_record_value_indices(
         false -> {
             mutable out_count: u64 = 0u64;
             mutable status: u64 = vi_ok();
-            _ = collect_indices_loop(@info.erased, info.erased_count, @mutable ids, @mutable out_count, @mutable status, 0u64);
+            _ = collect_indices_loop(@info.erased[..], info.erased_count, @mutable ids[..], @mutable out_count, @mutable status, 0u64);
             ValueIndexCollectResult {
                 status: status,
                 index_count: out_count,
@@ -221,16 +221,16 @@ public machine collect_record_value_indices(
 }
 
 machine erased_hits_case_loop(
-    erased: @[ErasedFieldRow; 4],
+    erased: @[ErasedFieldRow],
     count: u64,
     want_case: bool,
     case_id: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= erased.length
+    terminates by erased.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < erased.length {
         true -> {
             let row: ErasedFieldRow = erased[idx];
             let matches_case: bool = match want_case {
@@ -256,10 +256,16 @@ public machine is_nullary_constructor(
         false ->
             match want_case {
                 false ->
-                    info.shape_kind == shape_record() && info.field_count == 0u64 && !erased_hits_case_loop(@info.erased, info.erased_count, false, 0u64, 0u64),
+                    info.shape_kind == shape_record() && info.field_count == 0u64 && !erased_hits_case_loop(
+                        @info.erased[..],
+                        info.erased_count,
+                        false,
+                        0u64,
+                        0u64
+                    ),
                 true ->
                     info.shape_kind == shape_sum() && case_id < info.case_count && case_id < 4u64 && info.case_field_counts[case_id] == 0u64 && !erased_hits_case_loop(
-                        @info.erased,
+                        @info.erased[..],
                         info.erased_count,
                         true,
                         case_id,
@@ -373,7 +379,7 @@ public machine plan_field_zero(
                                     },
                                 true -> {
                                     let is_sum: bool = input.shape.shape_kind == shape_sum() && input.shape.case_count > 0u64;
-                                    match erased_hits_case_loop(@input.shape.erased, input.shape.erased_count, is_sum, 0u64, 0u64) {
+                                    match erased_hits_case_loop(@input.shape.erased[..], input.shape.erased_count, is_sum, 0u64, 0u64) {
                                         true ->
                                             ZeroPlanResult {
                                                 status: vi_err_erased_zero(),

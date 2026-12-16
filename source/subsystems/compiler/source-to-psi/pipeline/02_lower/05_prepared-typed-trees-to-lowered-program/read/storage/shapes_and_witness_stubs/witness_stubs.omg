@@ -14,9 +14,9 @@ public data RecordShapeRow [copy] {
 }
 
 machine borrowed_leaf_loop(
-    records: @[RecordShapeRow; 8],
+    records: @[RecordShapeRow],
     rec_count: u64,
-    stack: @mutable [u64; 8],
+    stack: @mutable [u64],
     top: @mutable u64,
     steps: u64
 ) -> bool
@@ -26,12 +26,12 @@ machine borrowed_leaf_loop(
     match $top == 0u64 {
         true -> false,
         false ->
-            match (steps < 24u64) && ($top <= 8u64) {
+            match (steps < 24u64) && ($top <= stack.length) {
                 false -> true,
                 true -> {
                     let idx: u64 = $top - 1u64;
                     let rec_id: u64 = stack[idx];
-                    match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > 8u64) {
+                    match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > records.length) {
                         true -> true,
                         false -> {
                             let row: RecordShapeRow = records[rec_id - 1u64];
@@ -45,7 +45,7 @@ machine borrowed_leaf_loop(
                                     borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
                                 },
                                 5u64 ->
-                                    match idx < 7u64 {
+                                    match (stack.length > 1u64) && (idx < stack.length - 1u64) {
                                         false -> true,
                                         true -> {
                                             stack[idx] = row.child_a;
@@ -65,20 +65,20 @@ machine borrowed_leaf_loop(
 }
 
 public machine record_has_borrowed_leaf(
-    records: @[RecordShapeRow; 8],
+    records: @[RecordShapeRow],
     rec_count: u64,
     rec_id: u64
 ) -> bool {
     mutable stack: [u64; 8];
     mutable top: u64 = 1u64;
     stack[0u64] = rec_id;
-    borrowed_leaf_loop(records, rec_count, @mutable stack, @mutable top, 0u64)
+    borrowed_leaf_loop(records, rec_count, @mutable stack[..], @mutable top, 0u64)
 }
 
 machine shared_byte_only_loop(
-    records: @[RecordShapeRow; 8],
+    records: @[RecordShapeRow],
     rec_count: u64,
-    stack: @mutable [u64; 8],
+    stack: @mutable [u64],
     top: @mutable u64,
     steps: u64
 ) -> bool
@@ -88,12 +88,12 @@ machine shared_byte_only_loop(
     match $top == 0u64 {
         true -> true,
         false ->
-            match (steps < 24u64) && ($top <= 8u64) {
+            match (steps < 24u64) && ($top <= stack.length) {
                 false -> false,
                 true -> {
                     let idx: u64 = $top - 1u64;
                     let rec_id: u64 = stack[idx];
-                    match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > 8u64) {
+                    match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > records.length) {
                         true -> false,
                         false -> {
                             let row: RecordShapeRow = records[rec_id - 1u64];
@@ -111,7 +111,7 @@ machine shared_byte_only_loop(
                                     shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
                                 },
                                 5u64 ->
-                                    match idx < 7u64 {
+                                    match (stack.length > 1u64) && (idx < stack.length - 1u64) {
                                         false -> false,
                                         true -> {
                                             stack[idx] = row.child_a;
@@ -131,14 +131,14 @@ machine shared_byte_only_loop(
 }
 
 public machine record_borrowed_leaves_are_shared_byte_views(
-    records: @[RecordShapeRow; 8],
+    records: @[RecordShapeRow],
     rec_count: u64,
     rec_id: u64
 ) -> bool {
     mutable stack: [u64; 8];
     mutable top: u64 = 1u64;
     stack[0u64] = rec_id;
-    shared_byte_only_loop(records, rec_count, @mutable stack, @mutable top, 0u64)
+    shared_byte_only_loop(records, rec_count, @mutable stack[..], @mutable top, 0u64)
 }
 
 public data StubCandidate [copy] {
@@ -175,7 +175,7 @@ public data StubOutcome [copy] {
 // only reads existing_policy when either reaches or invokes is NOT inferred.
 public machine evaluate_stub_witness_callee(
     cand: StubCandidate,
-    records: @[RecordShapeRow; 8],
+    records: @[RecordShapeRow],
     rec_count: u64
 ) -> StubOutcome {
     let nope: StubOutcome = StubOutcome {
