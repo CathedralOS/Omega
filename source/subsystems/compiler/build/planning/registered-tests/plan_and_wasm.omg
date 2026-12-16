@@ -7,6 +7,8 @@
 // binary scanner (LEB128 + Import/Memory section inspection + component core-module scan),
 // and wasmtime trap stderr classification.
 
+use {backend_target}/target_profile.omg as profile;
+
 public const ENGINE_POLICY_DISABLED: u8 = 0u8;
 public const ENGINE_POLICY_IF_AVAILABLE: u8 = 1u8;
 public const ENGINE_POLICY_REQUIRED: u8 = 2u8;
@@ -42,18 +44,18 @@ public machine test_group_selected(
         && (requested.excluded_tags & matched.excluded_tags) == 0u32
 }
 
-public const TARGET_PROFILE_LINUX_X64: u8 = 0u8;
-public const TARGET_PROFILE_LINUX_ARM64: u8 = 1u8;
-public const TARGET_PROFILE_MACOS_ARM64: u8 = 2u8;
-public const TARGET_PROFILE_MACOS_X64: u8 = 3u8;
-public const TARGET_PROFILE_WINDOWS_X64: u8 = 4u8;
-public const TARGET_PROFILE_WINDOWS_ARM64: u8 = 5u8;
-public const TARGET_PROFILE_WASM32_WASI: u8 = 6u8;
-public const TARGET_PROFILE_WASM64_WASI: u8 = 7u8;
-public const TARGET_PROFILE_WASM32_WASI_P2: u8 = 8u8;
-public const TARGET_PROFILE_WASM32_FREESTANDING: u8 = 9u8;
-public const TARGET_PROFILE_WASM64_FREESTANDING: u8 = 10u8;
-public const TARGET_PROFILE_UEFI_X64: u8 = 11u8;
+public const TARGET_PROFILE_LINUX_X64: u8 = |profile|::PROFILE_LINUX_X64;
+public const TARGET_PROFILE_LINUX_ARM64: u8 = |profile|::PROFILE_LINUX_ARM64;
+public const TARGET_PROFILE_MACOS_ARM64: u8 = |profile|::PROFILE_MACOS_ARM64;
+public const TARGET_PROFILE_MACOS_X64: u8 = |profile|::PROFILE_MACOS_X64;
+public const TARGET_PROFILE_WINDOWS_X64: u8 = |profile|::PROFILE_WINDOWS_X64;
+public const TARGET_PROFILE_WINDOWS_ARM64: u8 = |profile|::PROFILE_WINDOWS_ARM64;
+public const TARGET_PROFILE_WASM32_WASI: u8 = |profile|::PROFILE_WASM32_WASI;
+public const TARGET_PROFILE_WASM64_WASI: u8 = |profile|::PROFILE_WASM64_WASI;
+public const TARGET_PROFILE_WASM32_WASI_P2: u8 = |profile|::PROFILE_WASM32_WASI_P2;
+public const TARGET_PROFILE_WASM32_FREESTANDING: u8 = |profile|::PROFILE_WASM32_FREESTANDING;
+public const TARGET_PROFILE_WASM64_FREESTANDING: u8 = |profile|::PROFILE_WASM64_FREESTANDING;
+public const TARGET_PROFILE_UEFI_X64: u8 = |profile|::PROFILE_UEFI_X64;
 
 public const ENGINE_UNAVAILABLE_NONE: u8 = 0u8;
 public const ENGINE_UNAVAILABLE_NO_PRIVATE_FS: u8 = 1u8;
@@ -149,6 +151,12 @@ public machine clamp_cohort_worker_count(
     }
 }
 
+machine supported_test_profile(
+    target: u8
+) -> bool {
+    target_is_linux(target) || target_is_darwin(target) || target_is_windows(target) || target_is_wasm(target) || target == TARGET_PROFILE_UEFI_X64
+}
+
 public machine plan_test_engines(
     target_profile: u8,
     has_supported_host: bool,
@@ -162,8 +170,8 @@ public machine plan_test_engines(
     let psi_policy_valid: bool = psi_policy <= ENGINE_POLICY_REQUIRED;
     let native_policy_valid: bool = native_policy <= ENGINE_POLICY_REQUIRED;
     let mode_valid: bool = execution_mode == EXECUTION_MODE_INTERPRET || execution_mode == EXECUTION_MODE_AVAILABLE || execution_mode == EXECUTION_MODE_COMPARE;
-    let target_valid: bool = target_profile <= TARGET_PROFILE_UEFI_X64;
-    let host_valid: bool = !has_supported_host || host_profile <= TARGET_PROFILE_UEFI_X64;
+    let target_valid: bool = supported_test_profile(target_profile);
+    let host_valid: bool = !has_supported_host || supported_test_profile(host_profile);
     match psi_policy_valid && native_policy_valid && mode_valid && target_valid && host_valid {
         false ->
             PlannedEnginesResult {
