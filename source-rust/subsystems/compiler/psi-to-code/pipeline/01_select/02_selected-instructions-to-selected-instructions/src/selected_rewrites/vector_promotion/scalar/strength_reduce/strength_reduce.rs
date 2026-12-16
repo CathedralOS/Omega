@@ -380,6 +380,45 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
     consts
 }
 
+fn spill_register_of_memory_access(
+    role: selected_instructions::SelectedMemoryAccessRole,
+) -> Option<VirtualRegisterId> {
+    use selected_instructions::{LocalStorageSlotId, SelectedMemoryAccessRole as R};
+    match role {
+        R::ReadLocal {
+            slot: LocalStorageSlotId::Spill { register },
+        }
+        | R::WriteLocal {
+            slot: LocalStorageSlotId::Spill { register },
+        }
+        | R::AddressLocal {
+            slot: LocalStorageSlotId::Spill { register },
+        } => Some(register),
+        R::ReadLocal { .. }
+        | R::WriteLocal { .. }
+        | R::AddressLocal { .. }
+        | R::ReadReturnedView { .. }
+        | R::ReadByteSpan { .. }
+        | R::WriteByteSpan { .. }
+        | R::WriteByteSequence { .. }
+        | R::ReadByteSequence { .. }
+        | R::ReadMeasuredSpan { .. }
+        | R::WriteIndexedPrimitive { .. }
+        | R::WriteIndexedStructural { .. }
+        | R::ReadIndexedPrimitive { .. }
+        | R::ReadElementView { .. }
+        | R::WriteElementView { .. }
+        | R::ReadPlace
+        | R::WritePlace
+        | R::ReadBacking
+        | R::WriteBacking
+        | R::ReadBackingSpan
+        | R::WriteBackingSpan
+        | R::WriteOutgoing { .. }
+        | R::AddressOutgoing { .. } => None,
+    }
+}
+
 fn collect_vreg_gpr_and_uses(
     function: &SelectedFunction,
     gpr64_class: RegisterClassId,
@@ -399,11 +438,41 @@ fn collect_vreg_gpr_and_uses(
         if vr.class == gpr64_class {
             is_gpr64[idx] = true;
         }
-        if vr.origin.is_entry_defined() || vr.entry_fixed_view.is_some() {
+        if vr.origin.is_entry_defined()
+            || vr.entry_fixed_view.is_some()
+            || matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. })
+        {
             defs[idx] = defs[idx].saturating_add(1);
         }
         if vr.entry_fixed_view.is_some() {
             pinned_or_tied[idx] = true;
+        }
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
+            uses[idx] = uses[idx].saturating_add(1);
+            pinned_or_tied[idx] = true;
+            let target = register.0 as usize;
+            if target < vreg_count {
+                uses[target] = uses[target].saturating_add(1);
+                pinned_or_tied[target] = true;
+            }
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let selected_instructions::LocalStorageSlotId::Spill { register } = slot.id {
+            let idx = register.0 as usize;
+            if idx < vreg_count {
+                uses[idx] = uses[idx].saturating_add(1);
+                pinned_or_tied[idx] = true;
+            }
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role) {
+            let idx = register.0 as usize;
+            if idx < vreg_count {
+                uses[idx] = uses[idx].saturating_add(1);
+                pinned_or_tied[idx] = true;
+            }
         }
     }
     for block in &function.blocks {
@@ -518,7 +587,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
     use selected_instructions::scratch::{StampMap, StampSet};
 
     let global_consts = collect_single_def_constants(function);
-    let (is_gpr64, _, vreg_uses, _) = collect_vreg_gpr_and_uses(function, gpr64_class);
+    let (is_gpr64, vreg_defs, vreg_uses, vreg_pinned) =
+        collect_vreg_gpr_and_uses(function, gpr64_class);
     let mut mem_access_insts = StampSet::new();
     for access in &function.memory_accesses {
         mem_access_insts.insert(access.instruction.0);
@@ -533,7 +603,9 @@ pub(crate) fn strength_reduce_constant_multiplies(
             keys,
             gpr64_class,
             &global_consts,
+            &vreg_defs,
             &vreg_uses,
+            &vreg_pinned,
             &mem_access_insts,
             &mut next_inst,
             &mut next_vreg,
@@ -2158,11 +2230,100 @@ fn inst_writes_flags(inst: &SelectedInstruction, flag_units: &[RegisterUnitId]) 
         || inst.clobbers.iter().any(|u| flag_units.contains(u))
 }
 
+/// Returns a per-block table where `live_in[b]` is `true` if any path from the
+/// entry of block `b` may read a flag unit in `flag_units` before overwriting
+/// or clobbering it. Fails closed (`true`) when block IDs are sparse or
+/// out-of-order.
+pub(super) fn compute_flags_live_on_entry(
+    blocks: &SelectedBlocks,
+    flag_units: &[RegisterUnitId],
+) -> Vec<bool> {
+    let n = blocks.len();
+    if flag_units.is_empty() {
+        return vec![false; n];
+    }
+    if blocks.iter().enumerate().any(|(i, b)| i != b.id.0 as usize) {
+        return vec![true; n];
+    }
+    let mut live_in = vec![false; n];
+    let mut passes = vec![false; n];
+    let mut pending = Vec::new();
+    for (idx, block) in blocks.iter().enumerate() {
+        let mut reads_before_write = false;
+        let mut block_passes = true;
+        for inst in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            if inst_reads_flags(inst, flag_units) {
+                reads_before_write = true;
+                block_passes = false;
+                break;
+            }
+            if inst_writes_flags(inst, flag_units) {
+                block_passes = false;
+                break;
+            }
+        }
+        if block_passes {
+            for succ in terminator_successors(&block.terminator) {
+                if (succ.block.0 as usize) >= n {
+                    reads_before_write = true;
+                    block_passes = false;
+                    break;
+                }
+            }
+        }
+        live_in[idx] = reads_before_write;
+        passes[idx] = block_passes;
+        if reads_before_write {
+            pending.push(idx);
+        }
+    }
+    if !pending.is_empty() {
+        let mut preds = vec![Vec::new(); n];
+        for (idx, block) in blocks.iter().enumerate() {
+            if !passes[idx] {
+                continue;
+            }
+            for succ in terminator_successors(&block.terminator) {
+                let target = succ.block.0 as usize;
+                if target < n {
+                    preds[target].push(idx);
+                }
+            }
+        }
+        while let Some(idx) = pending.pop() {
+            for &pred in &preds[idx] {
+                if !live_in[pred] {
+                    live_in[pred] = true;
+                    pending.push(pred);
+                }
+            }
+        }
+    }
+    live_in
+}
+
+pub(super) fn flags_dead_into_successors(
+    terminator: &SelectedTerminator,
+    flags_live_on_entry: &[bool],
+) -> bool {
+    terminator_successors(terminator).into_iter().all(|succ| {
+        !flags_live_on_entry
+            .get(succ.block.0 as usize)
+            .copied()
+            .unwrap_or(true)
+    })
+}
+
 fn flags_dead_after(
     instructions: &[SelectedInstruction],
     terminator: &SelectedTerminator,
     idx: usize,
     flag_units: &[RegisterUnitId],
+    flags_live_on_entry: &[bool],
 ) -> bool {
     for inst in &instructions[idx + 1..] {
         if inst_reads_flags(inst, flag_units) {
@@ -2172,7 +2333,14 @@ fn flags_dead_after(
             return true;
         }
     }
-    !inst_reads_flags(terminator_instruction(terminator), flag_units)
+    let term_inst = terminator_instruction(terminator);
+    if inst_reads_flags(term_inst, flag_units) {
+        return false;
+    }
+    if inst_writes_flags(term_inst, flag_units) {
+        return true;
+    }
+    flags_dead_into_successors(terminator, flags_live_on_entry)
 }
 
 /// Converts a single comparison `(cond, imm)` into a half-open stay bound
@@ -2272,6 +2440,30 @@ fn fold_select_range_checks(
         max_vreg = max_vreg.max(vr.id.0 as usize);
     }
     let mut use_counts = vec![0usize; max_vreg + 1];
+    for vr in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
+            if (vr.id.0 as usize) < use_counts.len() {
+                use_counts[vr.id.0 as usize] += 1;
+            }
+            if (register.0 as usize) < use_counts.len() {
+                use_counts[register.0 as usize] += 1;
+            }
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let selected_instructions::LocalStorageSlotId::Spill { register } = slot.id
+            && (register.0 as usize) < use_counts.len()
+        {
+            use_counts[register.0 as usize] += 1;
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role)
+            && (register.0 as usize) < use_counts.len()
+        {
+            use_counts[register.0 as usize] += 1;
+        }
+    }
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -2314,6 +2506,7 @@ fn fold_select_range_checks(
         mem_access_insts.insert(access.instruction.0);
     }
     let has_mem_accesses = !function.memory_accesses.is_empty();
+    let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, flag_units);
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let global_consts = collect_single_def_constants(function);
@@ -2396,6 +2589,7 @@ fn fold_select_range_checks(
                     &function.blocks[block_idx].terminator,
                     i,
                     flag_units,
+                    &flags_live_on_entry,
                 )
                 && !origin_index.has_any(function.blocks[block_idx].instructions[cmp1_idx].id)
                 && !origin_index
@@ -3310,6 +3504,274 @@ mod tests {
         assert_eq!(
             defs[1], 1,
             "plain InstructionScratch written once has 1 def"
+        );
+    }
+
+    #[test]
+    fn collect_vreg_gpr_and_uses_marks_spill_address_and_spill_slots_used_and_pinned() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let u64_ty = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let mk_inst = |id: u32,
+                       key: register_model::RegisterConstraintKey,
+                       kind: SelectedInstructionKind,
+                       operands: Vec<SelectedOperand>| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: vec![],
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(2),
+                    },
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::SpillAddress {
+                            instruction: SelectedInstructionId(0),
+                            register: VirtualRegisterId(0),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        0,
+                        keys.return_unit,
+                        SelectedInstructionKind::ReturnUnit,
+                        vec![],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        let (_is_gpr, _defs, uses, pinned) = collect_vreg_gpr_and_uses(&func, gpr_class);
+        assert!(
+            uses[0] >= 1 && pinned[0],
+            "SpillAddress target must be used and pinned"
+        );
+        assert!(
+            uses[1] >= 1 && pinned[1],
+            "SpillAddress vreg must be used and pinned"
+        );
+        assert!(
+            uses[2] >= 1 && pinned[2],
+            "Spill local slot register must be used and pinned"
+        );
+    }
+
+    #[test]
+    fn flags_dead_after_respects_cross_block_flag_readers() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let flag_units = &cmp_row.implicit_defs;
+        assert!(!flag_units.is_empty(), "AArch64 compare must define flags");
+
+        let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let def_op = |vreg: u32| SelectedOperand {
+            operand: 0,
+            virtual_register: VirtualRegisterId(vreg),
+            access: RegisterOperandAccess::Def,
+            class: gpr_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32,
+                       key: register_model::RegisterConstraintKey,
+                       kind: SelectedInstructionKind,
+                       operands: Vec<SelectedOperand>,
+                       implicit_uses: Vec<register_model::RegisterUnitId>,
+                       implicit_defs: Vec<register_model::RegisterUnitId>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands,
+                implicit_uses,
+                implicit_defs,
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        let jump_to = |target: u32| SelectedTerminator::Jump {
+            instruction: mk_inst(
+                10,
+                keys.jump,
+                SelectedInstructionKind::Jump,
+                vec![],
+                vec![],
+                vec![],
+            ),
+            successor: SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                block: SelectedBlockId(target),
+                source_target: BlockId::new(u64::from(target) + 1).unwrap(),
+                bindings: vec![],
+                structural_bindings: vec![],
+                structural_case: None,
+                work: vec![],
+            },
+        };
+
+        let reader_block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![mk_inst(
+                2,
+                keys.materialize_boolean,
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                vec![def_op(0)],
+                flag_units.clone(),
+                vec![],
+            )],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(
+                    3,
+                    keys.return_unit,
+                    SelectedInstructionKind::ReturnUnit,
+                    vec![],
+                    vec![],
+                    vec![],
+                ),
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        };
+        let clobber_block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![mk_inst(
+                2,
+                keys.compare_i64,
+                SelectedInstructionKind::CompareI64Zero,
+                vec![],
+                vec![],
+                flag_units.clone(),
+            )],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(
+                    3,
+                    keys.return_unit,
+                    SelectedInstructionKind::ReturnUnit,
+                    vec![],
+                    vec![],
+                    vec![],
+                ),
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        };
+
+        let entry_block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![mk_inst(
+                0,
+                keys.materialize_i64,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                },
+                vec![def_op(0)],
+                vec![],
+                vec![],
+            )],
+            terminator: jump_to(1),
+        };
+
+        let blocks_live: SelectedBlocks = vec![entry_block.clone(), reader_block].into();
+        let live_table = super::compute_flags_live_on_entry(&blocks_live, flag_units);
+        assert!(
+            live_table[1],
+            "successor reading flags must mark entry live"
+        );
+        assert!(
+            !super::flags_dead_after(
+                &blocks_live[0].instructions,
+                &blocks_live[0].terminator,
+                0,
+                flag_units,
+                &live_table,
+            ),
+            "flags must not be considered dead when Jump successor reads them"
+        );
+
+        let blocks_dead: SelectedBlocks = vec![entry_block, clobber_block].into();
+        let dead_table = super::compute_flags_live_on_entry(&blocks_dead, flag_units);
+        assert!(
+            !dead_table[1],
+            "successor overwriting flags first must mark entry dead"
+        );
+        assert!(
+            super::flags_dead_after(
+                &blocks_dead[0].instructions,
+                &blocks_dead[0].terminator,
+                0,
+                flag_units,
+                &dead_table,
+            ),
+            "flags are dead when every successor overwrites flags before any read"
         );
     }
 }
