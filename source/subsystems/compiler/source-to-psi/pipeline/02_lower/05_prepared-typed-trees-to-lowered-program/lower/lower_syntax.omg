@@ -3400,19 +3400,21 @@ machine lower_instance(
                     |service_ceilings|::retain(@tables.type_references, resolved, @declaration, mslot, program);
                     program.impossible_return[mslot] = |record_storage|::uninhabited(@typed.pool, program, ret_ty);
                     program.progress[mslot] = |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start);
-                    program.machines[mslot] = |lpir|::LoweredMachine {
-                        sym_id: machine_sym,
-                        spec_id: spec_id,
-                        param_start: local_start,
-                        param_count: pspan.count,
-                        return_type: ret_ty,
-                        entry_block: entry_block,
-                        block_start: block_start,
-                        block_count: block_count,
-                        local_start: local_start,
-                        local_count: local_count
-                    };
-                    program.machine_count = (mslot + 1u64) as u32;
+                    _ = |lpir|::append_machine(
+                        program,
+                        |lpir|::LoweredMachine {
+                            sym_id: machine_sym,
+                            spec_id: spec_id,
+                            param_start: local_start,
+                            param_count: pspan.count,
+                            return_type: ret_ty,
+                            entry_block: entry_block,
+                            block_start: block_start,
+                            block_count: block_count,
+                            local_start: local_start,
+                            local_count: local_count
+                        }
+                    );
                     // A nested machine has its own clauses on the same syntax
                     // page. Assign routes before advancing to another machine.
                     match declaration.clauses.count > 0 && |lpir|::is_ok(program) {

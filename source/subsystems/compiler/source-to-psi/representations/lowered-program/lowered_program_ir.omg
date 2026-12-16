@@ -5,6 +5,9 @@
 // never import each other (`check-boundary`).
 
 public const MAX_LOWERED_MACHINES: u64 = 128u64;
+// Open-addressed 2x bucket table keeps load factor <= 50% for O(1) spec lookup.
+const MACHINE_SPEC_BUCKETS: u64 = 256u64;
+const MACHINE_SPEC_MASK: u64 = 255u64;
 public const MAX_LOWERED_LOCALS: u64 = 512u64;
 public const MAX_LOWERED_BLOCKS: u64 = 512u64;
 // One instruction stream and one argument pool cover the entire program.
@@ -377,6 +380,11 @@ public data LoweredProgram {
     zeroable_records: [bool; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
+    // Epoch-stamped open-addressed spec_id -> machine_id index (upper 16 bits
+    // hold epoch, lower 16 bits hold 1-based machine_id). Stale epochs read empty in O(1).
+    machine_spec_buckets: [u32; MACHINE_SPEC_BUCKETS];
+    machine_spec_epoch: u16;
+    machine_spec_indexed_count: u32;
     locals: [LoweredLocal; MAX_LOWERED_LOCALS];
     local_count: u32;
     blocks: [LoweredBlock; MAX_LOWERED_BLOCKS];
@@ -450,6 +458,8 @@ public machine init_lowered_program(
     program.entries.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
     program.literal_count = 0;
     program.machine_count = 0u32;
+    bump_machine_spec_epoch(program);
+    program.machine_spec_indexed_count = 0u32;
     program.identity_count = 0;
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
@@ -474,6 +484,183 @@ public machine init_lowered_program(
         span_end: 0u64,
         related_symbol: 0u32
     };
+}
+
+machine mix_machine_spec_u64(
+    value: u64
+) -> u64 {
+    let a: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
+    let b: u64 = (a ^ (a >> 33u64)) *% 14181476777654086739u64;
+    b ^ (b >> 33u64)
+}
+
+machine machine_spec_bucket(
+    spec_id: u32
+) -> u64
+    ensures result < MACHINE_SPEC_BUCKETS
+{
+    mix_machine_spec_u64(spec_id as u64) & MACHINE_SPEC_MASK
+}
+
+machine machine_spec_index_fresh(
+    program: @LoweredProgram
+) -> bool {
+    program.machine_spec_epoch != 0u16 && program.machine_spec_indexed_count == program.machine_count
+}
+
+machine machine_spec_bucket_entry(
+    buckets: @[u32],
+    epoch: u16,
+    bucket: u64
+) -> u16
+    requires bucket < buckets.length
+{
+    let word: u32 = buckets[bucket];
+    transition (word >> 16u32) == (epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_machine_spec_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.machine_spec_epoch < 65535u16 {
+        true -> {
+            program.machine_spec_epoch = program.machine_spec_epoch + 1u16;
+        },
+        false -> {
+            program.machine_spec_buckets = zero_value::<[u32; MACHINE_SPEC_BUCKETS]>();
+            program.machine_spec_epoch = 1u16;
+        }
+    };
+}
+
+machine insert_machine_spec_bucket(
+    buckets: @mutable [u32],
+    epoch: u16,
+    start_bucket: u64,
+    machine_id: u32
+)
+    requires buckets.length == MACHINE_SPEC_BUCKETS && start_bucket < MACHINE_SPEC_BUCKETS
+{
+    place(buckets, epoch, machine_id, start_bucket, 0u64)
+
+    machine place(
+        buckets: @mutable [u32],
+        epoch: u16,
+        machine_id: u32,
+        bucket: u64,
+        steps: u64
+    )
+        requires buckets.length == MACHINE_SPEC_BUCKETS && bucket < MACHINE_SPEC_BUCKETS && steps <= MACHINE_SPEC_BUCKETS
+        terminates by MACHINE_SPEC_BUCKETS - steps
+    {
+        transition steps == MACHINE_SPEC_BUCKETS {
+            true -> {},
+            false -> {
+                let word: u32 = buckets[bucket];
+                let occupied: bool = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                transition occupied {
+                    false -> {
+                        buckets[bucket] = ((epoch as u32) << 16u32) | (machine_id & 65535u32);
+                    },
+                    true -> place(buckets, epoch, machine_id, (bucket + 1u64) & MACHINE_SPEC_MASK, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_machine_spec_index(
+    program: @mutable LoweredProgram
+) {
+    bump_machine_spec_epoch(program);
+    let raw_count: u64 = program.machine_count as u64;
+    let limit: u64 = match raw_count <= MAX_LOWERED_MACHINES {
+        true -> raw_count,
+        false -> MAX_LOWERED_MACHINES
+    };
+    reindex(program, 0u64, limit);
+    program.machine_spec_indexed_count = limit as u32;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_LOWERED_MACHINES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let spec_id: u32 = program.machines[slot].spec_id;
+                match spec_id != 0u32 {
+                    true -> {
+                        let epoch: u16 = program.machine_spec_epoch;
+                        let start_bucket: u64 = machine_spec_bucket(spec_id);
+                        insert_machine_spec_bucket(@mutable program.machine_spec_buckets[..], epoch, start_bucket, (slot + 1u64) as u32);
+                    },
+                    false -> {}
+                };
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_machine(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    machine_id: u32,
+    spec_id: u32
+) {
+    transition {
+        program.machine_spec_epoch == 0u16 && slot == 0u64 -> {
+            program.machine_spec_epoch = 1u16;
+            match spec_id != 0u32 {
+                true -> {
+                    let start_bucket: u64 = machine_spec_bucket(spec_id);
+                    insert_machine_spec_bucket(@mutable program.machine_spec_buckets[..], 1u16, start_bucket, machine_id);
+                },
+                false -> {}
+            };
+            program.machine_spec_indexed_count = machine_id;
+        },
+        program.machine_spec_epoch != 0u16 && (program.machine_spec_indexed_count as u64) == slot -> {
+            let epoch: u16 = program.machine_spec_epoch;
+            match spec_id != 0u32 {
+                true -> {
+                    let start_bucket: u64 = machine_spec_bucket(spec_id);
+                    insert_machine_spec_bucket(@mutable program.machine_spec_buckets[..], epoch, start_bucket, machine_id);
+                },
+                false -> {}
+            };
+            program.machine_spec_indexed_count = machine_id;
+        },
+        _ -> rebuild_machine_spec_index(program)
+    }
+}
+
+public machine append_machine(
+    program: @mutable LoweredProgram,
+    row: LoweredMachine
+) -> u32 {
+    let slot: u64 = program.machine_count as u64;
+    transition slot < MAX_LOWERED_MACHINES {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.sym_id);
+            MACHINE_NONE
+        },
+        true -> {
+            let machine_id: u32 = (slot + 1u64) as u32;
+            program.machines[slot] = row;
+            program.machine_count = machine_id;
+            index_appended_machine(program, slot, machine_id, row.spec_id);
+            machine_id
+        }
+    }
 }
 
 public machine append_local(
@@ -736,9 +923,38 @@ public machine find_machine_by_spec(
     spec_id: u32
 ) -> u32 {
     let limit: u64 = program.machine_count as u64;
-    transition spec_id != 0u32 && limit <= MAX_LOWERED_MACHINES {
-        true -> scan(program, 0u64, limit, spec_id),
-        false -> MACHINE_NONE
+    transition {
+        spec_id == 0u32 || limit > MAX_LOWERED_MACHINES -> MACHINE_NONE,
+        machine_spec_index_fresh(program) -> probe(program, spec_id, limit, machine_spec_bucket(spec_id), 0u64),
+        _ -> scan(program, 0u64, limit, spec_id)
+    }
+
+    machine probe(
+        program: @LoweredProgram,
+        spec_id: u32,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> u32
+        requires limit <= MAX_LOWERED_MACHINES && bucket < MACHINE_SPEC_BUCKETS && steps <= MACHINE_SPEC_BUCKETS
+        terminates by MACHINE_SPEC_BUCKETS - steps
+    {
+        transition steps == MACHINE_SPEC_BUCKETS {
+            true -> MACHINE_NONE,
+            false -> {
+                let entry: u16 = machine_spec_bucket_entry(@program.machine_spec_buckets[..], program.machine_spec_epoch, bucket);
+                transition entry == 0u16 {
+                    true -> MACHINE_NONE,
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        transition slot < limit && program.machines[slot].spec_id == spec_id {
+                            true -> entry as u32,
+                            false -> probe(program, spec_id, limit, (bucket + 1u64) & MACHINE_SPEC_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan(
