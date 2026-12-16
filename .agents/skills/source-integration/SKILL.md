@@ -27,15 +27,17 @@ Derive each temporary manifest from its own root. For all retained packages,
 keep the original direct dependencies between them, even without a matching
 import. Accessing a field through another package can require its declaring
 package. For example, compiler_build reads BuildSourceSelection.source_id
-through the planner and needs inputs/anonymous-owner. Verify every retained
-path exists before compiling the group. Include the root in this check.
+through the planner and needs
+[inputs/source/anonymous-owner](../../../source/subsystems/compiler/build/inputs/source/anonymous-owner).
+Verify every retained path exists before compiling the group. Include the root in this check.
 For ParameterBoundsTests the lower_source_batch walk reads SourceId.index,
 so the source-to-psi root must keep its direct foundation/source-text edge.
 Compare the original direct edges whose endpoints remain against the scoped
 manifest after adding the test registration and provider grants.
 Preserve provider selections, bindings and bundled grants in dependency
-manifests. For the CLI, keep application/host_cpu/build.omg intact. Its
-HostCpu::capture implementation needs Build::select_provider even when
+manifests. For the CLI, keep the
+[host CPU providers](../../../source/application/execution/host_cpu/build.omg).
+The HostCpu::capture implementation needs Build::select_provider even when
 every imported file is present.
 
 Before launching native comparisons for a changed shared implementation,
@@ -88,7 +90,7 @@ git grep -nE '::(prepare_build_sources|parse_selected|run_project_build_driver|p
    only in tests leaves the project blocked. Keep the batch open until the
    command reaches the next real check or an external dependency blocks it.
 3. Run the smallest check that can reject an uncertain assumption. Combine
-   compatible checks. For installed Build failures, use the [two-case probe](troubleshooting.md#build-input-probe)
+   compatible checks. For installed Build failures, run the [Build input tests](troubleshooting.md#build-input-probe)
    before rebuilding the CLI. Then build the hosted compiler once for the edited
    inputs. Run both commands on the same project, its direct file and a
    broken twin. Run the emitted executable. Keep results for unchanged
@@ -198,7 +200,7 @@ the frontend in isolation. The second tests the public path.
 
 ```sh
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-time timeout 120s "$RUST_OMEGA" run --tests --group ResolvePipelineTests::run \
+time timeout 120s "$RUST_OMEGA" run --tests --group driver::source_batch::tests::resolution::ResolvePipelineTests::run \
   source/subsystems/compiler/source-to-psi/build.omg < /dev/null &&
 time timeout 30s "$HOSTED_OMEGA" run samples/programs/basics/standalone/main.omg < /dev/null
 ```

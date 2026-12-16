@@ -6,7 +6,7 @@ use production/field_projection.omg as projection;
 use production/storage_types.omg as storage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {psi_declaration_encoding}/tags.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 use members.omg;

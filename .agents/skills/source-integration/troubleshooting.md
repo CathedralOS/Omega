@@ -14,7 +14,8 @@ and callee against the same checkout before editing either. See the
 
 When scoping manifests, confirm a free Build declaration in each candidate.
 Include generic declarations such as `source/library/system/build.omg`.
-Keep `source/application/commands/build_command.omg` as implementation source.
+Keep the [project runner](../../../source/application/project_build/project_build.omg)
+as implementation source.
 The [shared planner preflight](https://github.com/CathedralOS/Omega/pull/16958)
 caught its former name `build.omg` being replaced by a filename-only filter.
 
@@ -29,39 +30,31 @@ absent from the previous scope.
 
 ## Build input probe
 
-Use [the probe](assets/build-inputs/probe.omg) when the hosted CLI repeatedly
-fails before executing a Build. It supplies a minimal application plan with a
-known entry span. It runs the current command workspace twice, first with
-an assignment alone and then with a local binding. It measures selected
-files, imports, names, name bytes and symbols. It does not check command
-parsing, product execution, native publication or the effect of imports
-authored by the user.
-
-Use a fresh staged source tree as described above. Set `stage` to its root
-and `RUST_OMEGA` to an absolute compiler path. The manifest is relative to
-`source/probe`. Keep it separate from `source/application`, whose other
-files would pull unrelated CLI dependencies into this build. From the worker
-root, with an unused probe directory in the stage, run the following.
+When the hosted CLI fails before executing a Build, start with the
+[Build input tests](../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/build_execution_inputs_test.omg).
+Run them from the worker root with the release Rust compiler.
 
 ```sh
-mkdir "$stage/source/probe" &&
-mkdir "$stage/source/probe/commands" &&
-cp .agents/skills/source-integration/assets/build-inputs/*.omg "$stage/source/probe/" &&
-cp source/application/commands/build_sources.omg "$stage/source/probe/commands/" &&
-cmp source/application/commands/build_sources.omg "$stage/source/probe/commands/build_sources.omg" &&
-(
-  cd "$stage" &&
-  output=$(mktemp -d) &&
-  timeout 570 "$RUST_OMEGA" build --no-opt --target linux_x86_64 --build-dir "$output" source/probe/build.omg </dev/null &&
-  timeout 35 "$output/omega-program" </dev/null
-)
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+timeout 2400 "$RUST_OMEGA" run --tests --group BuildExecutionInputsTests::run \
+  source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/build.omg </dev/null
 ```
 
-Read both reports even when the process exits zero. Look up resolution
-codes in `resolved_syntax_side_table.omg` and typing codes in
-`typed_syntax_side_table.omg`. File IDs index the prepared file list.
-An offset is local to that file. An entry status only reports selection.
-Always rerun the original commands before claiming a project works.
+These cases exercise source selection, import reachability and typed
+candidates. To check how the CLI uses those records, follow
+[`build_sources`](../../../source/application/project_build/build_sources.omg)
+from `prepare` to `resolve_entry` and `type_entry`. Compare the retained files
+and imports with the [batch driver](../../../source/subsystems/compiler/source-to-psi/driver/source_batch/).
+File IDs index the prepared file list. Byte offsets are local to each file.
+Rerun the failing command to verify the project.
+
+### Historical two-case probe
+
+The [original probe](assets/build-inputs/probe.omg) measured the installed
+prelude with an assignment and then a local binding. It uses the workspace
+and batch imports from the older tree. To reproduce its counts, use the
+[original setup instructions](https://github.com/CathedralOS/Omega/blob/cd181f8de4986bc1beee5ec2e06bcb54a187d664/.agents/skills/source-integration/troubleshooting.md#build-input-probe)
+with the recorded source revision.
 
 At `66648a06c73`, both cases selected 25 files and 34 imports. Both
 stopped at 512 symbols in memory/layout.omg with 432 names and spare name
@@ -79,7 +72,7 @@ claims below a directory.
 
 ```sh
 set -o pipefail
-path=source/application/commands/build_sources.omg
+path=source/application/project_build/build_sources.omg
 timeout 60 mbx xtask claims status </dev/null |
   jq -r --arg path "$path" '.claims[] | select(any(.paths[]?; . as $p |
     $p == $path or ($p | startswith($path + "/")) or ($path | startswith($p + "/")))) |
@@ -289,7 +282,7 @@ path segment. Check for a parameter shadowing `result` before binding the
 return subject. If both fail, separate lookup, typing and proof refusals.
 Then hold the returned value fixed and change only the promised limit at
 a caller that subtracts the result from 68. Run
-`--group source-syntax::ParameterBoundsTests::run` and give separate
+`--group driver::source_batch::tests::contracts::ParameterBoundsTests::run` and give separate
 failure cases distinct test names so a trap identifies the failing program.
 
 ## Exact casts in large functions

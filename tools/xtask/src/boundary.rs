@@ -1541,7 +1541,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "psi_callable_encoding",
             "psi_declaration_encoding",
         ],
-        "artifact wire may only read portable wire, selection and encoding packages",
+        "artifact wire may only read portable wire, selection, encoding and registered schema inputs",
     ),
     (
         "source/subsystems/compiler/psi/artifact/codec",
@@ -2150,7 +2150,9 @@ fn check_subsystems<'source>(
             };
             let provider = packages.provider(file, name);
             if (!allowed.contains(&name)
-                && !provider.is_some_and(|path| packages.permits_dependency(file, path)))
+                && !provider.is_some_and(|path| {
+                    packages.permits_dependency(file, path, Some(&import.path))
+                }))
                 || provider.is_some_and(|path| source_pipeline::forbidden_stage_edge(file, path))
             {
                 violations.push(format!(
@@ -2165,7 +2167,7 @@ fn check_subsystems<'source>(
                 && (source_pipeline::forbidden_stage_edge(file, directory)
                     || (!allowed.contains(&name)
                         && !source_pipeline::root_registration(file, directory)
-                        && !packages.permits_dependency(file, directory)
+                        && !packages.permits_dependency(file, directory, None)
                         && !BUILD_ONLY_REGISTRATIONS
                             .iter()
                             .any(|(build, paths)| *build == file && paths.contains(&directory))))

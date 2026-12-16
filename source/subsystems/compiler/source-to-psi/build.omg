@@ -51,8 +51,8 @@ use source-syntax/tests/declarations/constructors_test.omg;
 use source-syntax/tests/expressions/calls_test.omg;
 use source-syntax/tests/control_flow/match_test.omg;
 use source-syntax/tests/control_flow/transition_test.omg;
-use resolve_pipeline_test.omg;
-use symbol_resolution_pipeline_test.omg;
+use driver/source_batch/tests/resolution/resolve_pipeline_test.omg;
+use driver/source_batch/tests/resolution/symbol_resolution_pipeline_test.omg;
 
 machine build(
     builder: @mutable BuildPlan

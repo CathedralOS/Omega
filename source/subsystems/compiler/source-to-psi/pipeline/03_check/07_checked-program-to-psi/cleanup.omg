@@ -4,8 +4,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_declaration_encoding}/tags.omg;
-use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 
 // Both successors must discharge the same whole roots when the
@@ -264,9 +263,9 @@ machine complement(
             transition {
                 parent.id != id || parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup ->
                     false,
-                input.path_segs[leaf].tag != |places|::SEG_FIELD -> false,
+                input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
                 moved.seg_count == 1 -> selected < parent.field_count && siblings(input, moved, selected, parent.first_field, parent.field_count),
-                prefix.tag != |places|::SEG_CASE || prefix.u64_a == 0 || parent.field_count != 0 -> false,
+                prefix.tag != |tags|::SEG_CASE || prefix.u64_a == 0 || parent.field_count != 0 -> false,
                 index < parent.first_case || index -| parent.first_case >= parent.case_count || index >= input.structural_case_count || index >= input.structural_cases.length ->
                     false,
                 _ -> {

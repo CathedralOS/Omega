@@ -5,6 +5,10 @@ source and saved Psi. Start in [engine.omg](engine.omg) at
 `execute_compilation` for source or `execute_artifact` for a saved program.
 For a trusted manifest, follow `verify_trusted_manifest` before execution.
 
+The engine lends a buffer to the [artifact inspector](../compiler/psi/artifact/codec/inspection/module_inspection.omg).
+The inspector decodes the published entry and returns a module summary.
+Execution charges work against the [portable meter](../compiler/psi/semantics/work/meter.omg).
+
 | During execution | Follow |
 | --- | --- |
 | Enter a block, make a call or return | [Execution](instructions/execution) |

@@ -56,6 +56,17 @@ The [compiler foundation](foundation) holds identities and vocabulary shared
 by these areas. Cross-subsystem facilities live in [foundation](../../foundation).
 For the corresponding Rust entry points, see the [paired source map](../../README.md).
 
+## Trace an import across packages
+
+Start at the importing file's nearest `build.omg` and follow the registered
+path to the provider. The [package graph](../../../tools/xtask/src/boundary/source_packages.rs)
+checks direct registrations and follows dependency chains. The
+[shared inputs](../../../tools/xtask/src/boundary/source_packages/contracts.rs)
+identify which modules a particular consumer can read. For example,
+[Build activation](build/evaluation/activation/proof_policy.omg) reads the
+published layout. Only the [source publication stage](source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg)
+writes those records on the source pipeline.
+
 ## Synchronization at publication
 
 The [synchronization guide](psi/semantics/storage/synchronization/README.md)

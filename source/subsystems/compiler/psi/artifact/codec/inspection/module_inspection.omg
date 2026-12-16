@@ -13,6 +13,10 @@ use inspection/inspection_records.omg as records;
 use publication/closed_module.omg as closed;
 use envelope.omg;
 
+// Callers lend inspection its entry buffer. The codec owns the record layout
+// and performs the decoding and validation before execution.
+public data EntryMetadataBuffer = |publication|::PublishedEntryMetadata;
+
 public data ModuleSummary [copy] {
     identity: |loading|::TerminalPsiIdentity;
     optimization_identity: [u8; 32];

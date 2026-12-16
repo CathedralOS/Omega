@@ -18,7 +18,7 @@ use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use production/field_projection.omg as projection;
 use production/division.omg;
 use production/build_entry.omg;
-use {psi_declaration_encoding}/tags.omg as declaration;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
