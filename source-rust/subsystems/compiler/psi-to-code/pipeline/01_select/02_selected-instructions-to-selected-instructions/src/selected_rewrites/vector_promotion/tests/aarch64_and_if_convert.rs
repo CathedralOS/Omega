@@ -13531,3 +13531,517 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
         &mut neg, &env, &keys, gpr
     ));
 }
+
+#[test]
+fn edge_register_completeness_and_deep_local_escape_chain_guards() {
+    use selected_instructions::{
+        SelectedAddressBase, SelectedStructuralBinding, SelectedStructuralTransport,
+        SelectedSuccessor,
+    };
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .expect("aarch64 env");
+    let keys = env.selected_keys();
+    let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let copy_row = env.constraint(keys.copy_i64).unwrap();
+    let mat_row = env.constraint(keys.materialize_i64).unwrap();
+    let ao_key = keys.address_offset.unwrap();
+    let ao_row = env.constraint(ao_key).unwrap();
+    let load64_key = keys.load64.unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let store_key = keys.store.unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let frame_key = keys.frame_address.unwrap();
+    let frame_row = env.constraint(frame_key).unwrap();
+    let cmp_imm_row = env.constraint(keys.compare_i64_immediate).unwrap();
+    let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+    let select_key = keys.select_i64.unwrap();
+    let select_row = env.constraint(select_key).unwrap();
+    let jmp_row = env.constraint(keys.jump).unwrap();
+    let ret_row = env.constraint(keys.return_unit).unwrap();
+
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   constraint: RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   regs: &[VirtualRegisterId]| {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: cleanup::make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+    let mk_entry = |id: u32| VirtualRegister {
+        id: VirtualRegisterId(id),
+        class: gpr,
+        scalar_type: i64_ty(),
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            parameter_index: id as usize,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_tmp = |id: u32, def_inst: u32| VirtualRegister {
+        id: VirtualRegisterId(id),
+        class: gpr,
+        scalar_type: i64_ty(),
+        origin: VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(def_inst),
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let slot = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+    let structural_binding_for = |reg: VirtualRegisterId| SelectedStructuralBinding {
+        semantic: operation_operands::values::AbstractStructuralBinding {
+            parameter: PlaceId::new(2).unwrap(),
+            argument: terminal_psi::StructuralArgument::whole(
+                PlaceId::new(1).unwrap(),
+                terminal_psi::StructuralAccess::SharedBorrow,
+            ),
+        },
+        transport: SelectedStructuralTransport::Address {
+            base: SelectedAddressBase::Register(reg),
+            byte_offset: 0,
+            byte_count: 8,
+            destination: slot,
+        },
+        source_indices: Vec::new(),
+    };
+
+    let mk_fn = |machine_id: u64,
+                 entry_block: SelectedBlockId,
+                 local_storage_slots: Vec<SelectedLocalStorageSlot>,
+                 virtual_registers: Vec<VirtualRegister>,
+                 blocks: Vec<SelectedBlock>| SelectedFunction {
+        entry_block,
+        contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            machine: MachineId::new(machine_id).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots,
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            boundary_settlements: Vec::new(),
+            memory_accesses: Vec::new(),
+            virtual_registers,
+            structural_block_parameters: Vec::new(),
+        }),
+        blocks: SelectedBlocks::from(blocks),
+    };
+
+    // 1. `address_cse` (both AArch64 page-split and same-block CSE) must treat
+    //    `EdgeRegister::Structural` uses as escaping / nonlocal.
+    let build_address_cse_fn = |attach_structural_edge: bool| {
+        let b0 = SelectedBlockId(0);
+        let b1 = SelectedBlockId(1);
+        let src0 = BlockId::new(1).unwrap();
+        let src1 = BlockId::new(2).unwrap();
+        let structural_bindings = if attach_structural_edge {
+            vec![
+                structural_binding_for(VirtualRegisterId(1)),
+                structural_binding_for(VirtualRegisterId(4)),
+            ]
+        } else {
+            Vec::new()
+        };
+        mk_fn(
+            1,
+            b0,
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            }],
+            vec![
+                mk_entry(0),
+                mk_tmp(1, 0),
+                mk_tmp(2, 1),
+                mk_tmp(3, 2),
+                mk_tmp(4, 3),
+            ],
+            vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(src0),
+                    instructions: vec![
+                        mk_inst(
+                            0,
+                            SelectedInstructionKind::AddressOffset {
+                                byte_offset: 0x18008,
+                            },
+                            ao_key,
+                            ao_row,
+                            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                        ),
+                        mk_inst(
+                            1,
+                            SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            load64_key,
+                            load64_row,
+                            &[VirtualRegisterId(1), VirtualRegisterId(2)],
+                        ),
+                        mk_inst(
+                            2,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(7),
+                            },
+                            keys.materialize_i64,
+                            mat_row,
+                            &[VirtualRegisterId(3)],
+                        ),
+                        mk_inst(
+                            3,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(7),
+                            },
+                            keys.materialize_i64,
+                            mat_row,
+                            &[VirtualRegisterId(4)],
+                        ),
+                        mk_inst(
+                            4,
+                            SelectedInstructionKind::Store {
+                                byte_offset: 0,
+                                byte_size: 8,
+                            },
+                            store_key,
+                            store_row,
+                            &[VirtualRegisterId(0), VirtualRegisterId(4)],
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            5,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(EdgeId::new(1).unwrap()),
+                            block: b1,
+                            source_target: src1,
+                            bindings: Vec::new(),
+                            structural_bindings,
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: b1,
+                    origin: SelectedBlockOrigin::Source(src1),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            6,
+                            SelectedInstructionKind::ReturnUnit,
+                            keys.return_unit,
+                            ret_row,
+                            &[],
+                        ),
+                        psi_return_edge: EdgeId::new(2).unwrap(),
+                    },
+                },
+            ],
+        )
+    };
+    let mut cse_pos = build_address_cse_fn(false);
+    assert!(super::address_cse::split_aarch64_large_address_offsets(
+        &mut cse_pos,
+        &env
+    ));
+    assert!(super::address_cse::cse_same_block_address_offsets_and_immediates(&mut cse_pos));
+    let mut cse_neg = build_address_cse_fn(true);
+    assert!(!super::address_cse::split_aarch64_large_address_offsets(
+        &mut cse_neg,
+        &env
+    ));
+    assert!(!super::address_cse::cse_same_block_address_offsets_and_immediates(&mut cse_neg));
+
+    // 2. `pair_memory` must propagate local-slot pointer escapes past 4 copy hops.
+    let build_deep_escape_fn = |escape_leaf: bool| {
+        let b0 = SelectedBlockId(0);
+        let src0 = BlockId::new(1).unwrap();
+        let mut insts = vec![
+            mk_inst(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[VirtualRegisterId(2)], // p0
+            ),
+            mk_inst(
+                1,
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                copy_row,
+                &[VirtualRegisterId(2), VirtualRegisterId(3)], // p1
+            ),
+            mk_inst(
+                2,
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                copy_row,
+                &[VirtualRegisterId(3), VirtualRegisterId(4)], // p2
+            ),
+            mk_inst(
+                3,
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                copy_row,
+                &[VirtualRegisterId(4), VirtualRegisterId(5)], // p3
+            ),
+            mk_inst(
+                4,
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                copy_row,
+                &[VirtualRegisterId(5), VirtualRegisterId(6)], // p4
+            ),
+            mk_inst(
+                5,
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                copy_row,
+                &[VirtualRegisterId(6), VirtualRegisterId(7)], // p5 (5th hop!)
+            ),
+        ];
+        if escape_leaf {
+            insts.push(mk_inst(
+                6,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(7)], // escapes p5 into [ext_ptr]
+            ));
+        }
+        insts.extend([
+            mk_inst(
+                7,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[VirtualRegisterId(2), VirtualRegisterId(8)],
+            ),
+            mk_inst(
+                8,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[VirtualRegisterId(1), VirtualRegisterId(8)], // unknown store that may alias slot
+            ),
+            mk_inst(
+                9,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                load64_key,
+                load64_row,
+                &[VirtualRegisterId(2), VirtualRegisterId(9)],
+            ),
+            mk_inst(
+                10,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(9)],
+            ),
+        ]);
+        mk_fn(
+            2,
+            b0,
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 8,
+            }],
+            vec![
+                mk_entry(0),
+                mk_entry(1),
+                mk_tmp(2, 0),
+                mk_tmp(3, 1),
+                mk_tmp(4, 2),
+                mk_tmp(5, 3),
+                mk_tmp(6, 4),
+                mk_tmp(7, 5),
+                mk_tmp(8, 7),
+                mk_tmp(9, 9),
+            ],
+            vec![SelectedBlock {
+                id: b0,
+                origin: SelectedBlockOrigin::Source(src0),
+                instructions: insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        11,
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        ret_row,
+                        &[],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }],
+        )
+    };
+    let mut pair_pos = build_deep_escape_fn(false);
+    assert!(
+        super::pair_memory::pair_aarch64_loads_and_stores(&mut pair_pos, &env, &keys),
+        "non-escaping 5-hop local slot should still pair across unrelated external store"
+    );
+    let mut pair_neg = build_deep_escape_fn(true);
+    assert!(
+        !super::pair_memory::pair_aarch64_loads_and_stores(&mut pair_neg, &env, &keys),
+        "5-hop copy chain escape must mark local slot escaped and block pairing across external store"
+    );
+
+    // 3. `ccmp` must count `EdgeRegister::Structural` uses of intermediate booleans so it never
+    //    eliminates a compare/materialize whose result is passed on a structural edge.
+    let build_ccmp_fn = |use_intermediate_on_structural_edge: bool| {
+        let b0 = SelectedBlockId(0);
+        let b1 = SelectedBlockId(1);
+        let src0 = BlockId::new(1).unwrap();
+        let src1 = BlockId::new(2).unwrap();
+        let structural_bindings = if use_intermediate_on_structural_edge {
+            vec![structural_binding_for(VirtualRegisterId(2))]
+        } else {
+            Vec::new()
+        };
+        mk_fn(
+            3,
+            b0,
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            }],
+            vec![mk_entry(0), mk_tmp(1, 0), mk_tmp(2, 2), mk_tmp(3, 4)],
+            vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(src0),
+                    instructions: vec![
+                        mk_inst(
+                            0,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(1),
+                            },
+                            keys.materialize_i64,
+                            mat_row,
+                            &[VirtualRegisterId(1)],
+                        ),
+                        mk_inst(
+                            1,
+                            SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(10),
+                            },
+                            keys.compare_i64_immediate,
+                            cmp_imm_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        mk_inst(
+                            2,
+                            SelectedInstructionKind::MaterializeBooleanEqual,
+                            keys.materialize_boolean,
+                            mat_bool_row,
+                            &[VirtualRegisterId(2)],
+                        ),
+                        mk_inst(
+                            3,
+                            SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(13),
+                            },
+                            keys.compare_i64_immediate,
+                            cmp_imm_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        mk_inst(
+                            4,
+                            SelectedInstructionKind::SelectI64 {
+                                condition: selected_instructions::SelectI64Condition::Equal,
+                            },
+                            select_key,
+                            select_row,
+                            &[
+                                VirtualRegisterId(1),
+                                VirtualRegisterId(2),
+                                VirtualRegisterId(3),
+                            ],
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            6,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            jmp_row,
+                            &[],
+                        ),
+                        successor: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(EdgeId::new(1).unwrap()),
+                            block: b1,
+                            source_target: src1,
+                            bindings: Vec::new(),
+                            structural_bindings,
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: b1,
+                    origin: SelectedBlockOrigin::Source(src1),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            7,
+                            SelectedInstructionKind::ReturnUnit,
+                            keys.return_unit,
+                            ret_row,
+                            &[],
+                        ),
+                        psi_return_edge: EdgeId::new(2).unwrap(),
+                    },
+                },
+            ],
+        )
+    };
+    let mut ccmp_pos = build_ccmp_fn(false);
+    assert!(
+        super::ccmp::fold_select_chains_to_ccmp(&mut ccmp_pos, &env, &keys),
+        "single-use 2-condition OR chain should collapse to ccmp"
+    );
+    let mut ccmp_neg = build_ccmp_fn(true);
+    assert!(
+        !super::ccmp::fold_select_chains_to_ccmp(&mut ccmp_neg, &env, &keys),
+        "intermediate boolean referenced by EdgeRegister::Structural must block ccmp collapse"
+    );
+}

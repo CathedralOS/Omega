@@ -76,24 +76,21 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
         .unwrap_or(0);
 
     let mut def_counts: Vec<u8> = vec![0; max_vreg + 1];
+    let mut has_block_entry_def: Vec<bool> = vec![false; max_vreg + 1];
     let mut structural_obs_insts: Vec<SelectedInstructionId> = Vec::new();
     for r in &function.virtual_registers {
-        match r.origin {
-            VirtualRegisterOrigin::StructuralObservation { instruction, .. } => {
-                structural_obs_insts.push(instruction);
-            }
-            VirtualRegisterOrigin::EntryParameter { .. }
-            | VirtualRegisterOrigin::StructuralParameter { .. }
-            | VirtualRegisterOrigin::BlockParameter { .. } => {
-                let idx = r.id.0 as usize;
+        if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } = r.origin {
+            structural_obs_insts.push(instruction);
+        }
+        if r.origin.is_entry_defined() || r.entry_fixed_view.is_some() {
+            let idx = r.id.0 as usize;
+            def_counts[idx] = def_counts[idx].saturating_add(1);
+        } else if matches!(r.origin, VirtualRegisterOrigin::BlockParameter { .. }) {
+            let idx = r.id.0 as usize;
+            if !has_block_entry_def[idx] {
+                has_block_entry_def[idx] = true;
                 def_counts[idx] = def_counts[idx].saturating_add(1);
             }
-            VirtualRegisterOrigin::ActivationOwner
-            | VirtualRegisterOrigin::InstructionScratch { .. }
-            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-            | VirtualRegisterOrigin::SpillAddress { .. }
-            | VirtualRegisterOrigin::AbiTransport { .. }
-            | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
     if !structural_obs_insts.is_sorted() {
@@ -159,6 +156,23 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
                     def_counts[idx] = def_counts[idx].saturating_add(1);
                 }
             }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
+                    let idx = reg.0 as usize;
+                    if idx >= def_counts.len() {
+                        def_counts.resize(idx + 1, 0);
+                    }
+                    if idx >= has_block_entry_def.len() {
+                        has_block_entry_def.resize(idx + 1, false);
+                    }
+                    if !has_block_entry_def[idx] {
+                        has_block_entry_def[idx] = true;
+                        def_counts[idx] = def_counts[idx].saturating_add(1);
+                    }
+                }
+            });
         }
     }
 
@@ -388,7 +402,10 @@ pub(super) fn split_aarch64_large_address_offsets(
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Argument) {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) {
                     disqualify(&cand_by_vreg, &mut candidates, reg);
                 }
             });
@@ -542,7 +559,10 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Argument) {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) {
                     mark_nonlocal(&mut use_scope, reg);
                 }
             });

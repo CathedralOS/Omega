@@ -273,12 +273,7 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
         defs[idx] = defs[idx].saturating_add(1);
     };
     for reg in &function.virtual_registers {
-        if matches!(
-            reg.origin,
-            VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-        ) {
+        if reg.origin.is_entry_defined() || reg.entry_fixed_view.is_some() {
             bump_def(&mut def_counts, reg.id);
         }
     }
@@ -315,9 +310,12 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
             }
         }
         for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Argument) {
+            successor_registers(succ, |role, reg| match role {
+                EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case => {
                     bump_use(reg);
+                }
+                EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
+                    bump_def(&mut def_counts, reg);
                 }
             });
         }

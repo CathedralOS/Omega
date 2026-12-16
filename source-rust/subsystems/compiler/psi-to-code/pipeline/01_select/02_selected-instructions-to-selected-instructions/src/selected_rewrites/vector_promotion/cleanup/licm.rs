@@ -1653,7 +1653,13 @@ fn hoist_invariants(
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
-                if matches!(role, EdgeRegister::Argument | EdgeRegister::Parameter) {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument
+                        | EdgeRegister::Parameter
+                        | EdgeRegister::Case
+                        | EdgeRegister::CaseParameter
+                ) {
                     protected_same_home_vregs.insert(register.0);
                 }
             });
