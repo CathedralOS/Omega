@@ -11,6 +11,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
 
 public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
@@ -711,40 +712,6 @@ machine decode_canonical_structural_field_stream(
 // and ProofEvidence decoders (`declaration-encoding/src/terms/*`, `proof_evidence.rs`)
 // =========================================================================
 
-machine integer_literal_admits(
-    integer_type: |places|::ScalarTypeWire,
-    sign_tag: u8,
-    low_word: u64,
-    high_word: u64
-) -> bool {
-    let is_signed: bool = sign_tag == 1u8;
-    let width_bits: u16 = integer_type.width_bits;
-    transition {
-        is_signed != (integer_type.sub_tag == 1u8 || integer_type.sub_tag == 4u8) -> false,
-        integer_type.sub_tag == 4u8 || integer_type.sub_tag == 5u8 || width_bits >= 128u16 -> true,
-        width_bits == 0u16 -> false,
-        _ -> {
-            let value_bits: u16 = match is_signed {
-                true -> width_bits - 1u16,
-                false -> width_bits
-            };
-            let is_negative: bool = is_signed && high_word >= 9223372036854775808u64;
-            let normalized_high: u64 = match is_negative {
-                true -> ~high_word,
-                false -> high_word
-            };
-            let normalized_low: u64 = match is_negative {
-                true -> ~low_word,
-                false -> low_word
-            };
-            transition {
-                value_bits < 64u16 -> (normalized_high == 0u64 && (normalized_low >>(value_bits as u32)) == 0u64),
-                _ -> (normalized_high >>((value_bits - 64u16) as u32)) == 0u64
-            }
-        }
-    }
-}
-
 machine decode_wide_integer_words(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -827,28 +794,15 @@ machine decode_scalar_term_row(
                 row_tag == 2u8 -> |wire|::read_bool(reader, bytes).status,
                 row_tag == 3u8 -> {
                     let integer_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-                    match integer_type.status != |codec|::CODEC_OK {
-                        true -> integer_type.status,
-                        false -> {
-                            let sign_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    transition integer_type.status == |codec|::CODEC_OK {
+                        false -> integer_type.status,
+                        true -> {
+                            mutable literal: |integers|::IntegerValue;
+                            let status: u8 = |integers|::read_value(reader, bytes, @mutable literal);
                             transition {
-                                sign_result.status != |codec|::CODEC_OK -> sign_result.status,
-                                sign_result.value != 1u8 && sign_result.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                                _ -> {
-                                    let low_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                                    match low_result.status != |codec|::CODEC_OK {
-                                        true -> low_result.status,
-                                        false -> {
-                                            let high_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                                            transition {
-                                                high_result.status != |codec|::CODEC_OK -> high_result.status,
-                                                !integer_literal_admits(integer_type.value, sign_result.value, low_result.value, high_result.value) ->
-                                                    |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                                                _ -> |codec|::CODEC_OK
-                                            }
-                                        }
-                                    }
-                                }
+                                status != |codec|::CODEC_OK -> status,
+                                !|integers|::admits(integer_type.value, literal) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                                _ -> |codec|::CODEC_OK
                             }
                         }
                     }
@@ -1022,7 +976,7 @@ machine decode_scalar_term_rows(
     }
 }
 
-machine decode_scalar_term(
+public machine decode_scalar_term(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -4989,7 +4943,23 @@ machine decode_callable_contracts_loop(
     }
 }
 
-machine decode_refinement_evidence_loop(
+public machine decode_proof_evidence_list(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU64Result {
+    // Each envelope starts with a nonzero ID and proof system marker.
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10);
+    let status: u8 = match count.status == |codec|::CODEC_OK {
+        true -> decode_proof_envelopes(reader, bytes, count.value),
+        false -> count.status
+    };
+    match status == |codec|::CODEC_OK {
+        true -> count,
+        false -> |wire|::ReadU64Result { status: status, value: 0 }
+    }
+}
+
+machine decode_proof_envelopes(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_evidence: u64
@@ -5002,7 +4972,7 @@ machine decode_refinement_evidence_loop(
             let envelope: ProofEnvelope = decode_proof_evidence_envelope(reader, bytes);
             match envelope.status != |codec|::CODEC_OK {
                 true -> envelope.status,
-                false -> decode_refinement_evidence_loop(reader, bytes, remaining_evidence - 1u64)
+                false -> decode_proof_envelopes(reader, bytes, remaining_evidence - 1u64)
             }
         }
     }
@@ -5044,15 +5014,11 @@ machine decode_machine_descriptor_row(
         false -> |wire|::ReadU64Result { status: requirement_index.status, value: 0u64 }
     };
     let evidence_count: |wire|::ReadU64Result = match obligations.status == |codec|::CODEC_OK {
-        true -> |wire|::read_bounded_count(reader, bytes, 10u64),
-        false -> |wire|::ReadU64Result { status: obligations.status, value: 0u64 }
+        true -> decode_proof_evidence_list(reader, bytes),
+        false -> |wire|::ReadU64Result { status: obligations.status, value: 0 }
     };
-    let evidence_status: u8 = match evidence_count.status == |codec|::CODEC_OK {
-        true -> decode_refinement_evidence_loop(reader, bytes, evidence_count.value),
-        false -> evidence_count.status
-    };
-    match evidence_status != |codec|::CODEC_OK {
-        true -> evidence_status,
+    match evidence_count.status != |codec|::CODEC_OK {
+        true -> evidence_count.status,
         false -> {
             out_row.start = start_offset;
             out_row.end = reader.offset;

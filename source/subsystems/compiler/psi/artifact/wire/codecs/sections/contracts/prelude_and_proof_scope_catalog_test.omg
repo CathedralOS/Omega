@@ -4,7 +4,6 @@
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 
 public trait PreludeAndProofScopeCatalogTests {
     machine run()
@@ -1151,13 +1150,11 @@ public machine test_empty_prelude_at_nonzero_offset()
     let total_length: u64 = writer.offset;
     require_in_bounds(total_length, buffer.length);
 
-    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
     mutable parameter_scratch: [u32; 4];
     let result: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
         @buffer[0u64..total_length],
         start_offset,
         2u64,
-        @mutable path_scratch[..],
         @mutable parameter_scratch[..]
     );
     require_true(result.status == |codec|::CODEC_OK);
@@ -1195,13 +1192,11 @@ public machine test_populated_combined_prelude_and_proof_scope()
     let total_length: u64 = writer.offset;
     require_in_bounds(total_length, buffer.length);
 
-    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
     mutable parameter_scratch: [u32; 4];
     let result: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
         @buffer[0u64..total_length],
         start_offset,
         8u64,
-        @mutable path_scratch[..],
         @mutable parameter_scratch[..]
     );
     require_true(result.status == |codec|::CODEC_OK);
@@ -1264,7 +1259,7 @@ public machine test_streaming_small_scratch_buffers()
     );
     require_true(theorem_result.status == |codec|::CODEC_OK && theorem_result.count == 1u64 && theorem_result.next == theorem_end);
 
-    // 2. `theorem_parameters` containing a 4-segment structural path decoded using 1-slot path scratch.
+    // 2. `theorem_parameters` containing a 4-segment structural path decoded without a path buffer.
     mutable parameter_bytes: [u8; 256];
     mutable parameter_writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 1u32);
@@ -1277,7 +1272,7 @@ public machine test_streaming_small_scratch_buffers()
     put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 1u32);
     put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 13u8);
     put_id(@mutable parameter_writer, @mutable parameter_bytes[..], 55u64); // root_place
-    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 4u32); // 4 segments (> scratch len 1)
+    put_u32(@mutable parameter_writer, @mutable parameter_bytes[..], 4u32); // 4 segments
     put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 1u8); // Field
     put_id(@mutable parameter_writer, @mutable parameter_bytes[..], 1u64);
     put_u8(@mutable parameter_writer, @mutable parameter_bytes[..], 2u8); // FixedIndex
@@ -1291,13 +1286,55 @@ public machine test_streaming_small_scratch_buffers()
     let parameter_end: u64 = parameter_writer.offset;
     require_in_bounds(parameter_end, parameter_bytes.length);
 
-    mutable tiny_path_scratch: [|paths|::CanonicalStructuralSegment; 1];
-    let parameter_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(
-        @parameter_bytes[0u64..parameter_end],
-        0u64,
-        @mutable tiny_path_scratch[..]
-    );
+    let parameter_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(@parameter_bytes[0u64..parameter_end], 0u64);
     require_true(parameter_result.status == |codec|::CODEC_OK && parameter_result.count == 1u64 && parameter_result.next == parameter_end);
+}
+
+public machine test_theorem_citation_checks_the_proof_root_handles()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 128];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_id(@mutable writer, @mutable data [..], 1);
+    put_u8(@mutable writer, @mutable data [..], 0);
+    put_id(@mutable writer, @mutable data [..], 2);
+    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u8(@mutable writer, @mutable data [..], 2);
+    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_id(@mutable writer, @mutable data [..], 9);
+    put_u16(@mutable writer, @mutable data [..], 11);
+    put_u32(@mutable writer, @mutable data [..], 2);
+    put_u8(@mutable writer, @mutable data [..], 2);
+    put_u8(@mutable writer, @mutable data [..], 0);
+    put_proposition_truth(@mutable writer, @mutable data [..]);
+    // Conjunction introduction over the previous proof row.
+    put_u8(@mutable writer, @mutable data [..], 5);
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_u32(@mutable writer, @mutable data [..], 2);
+    put_u8(@mutable writer, @mutable data [..], 1);
+    put_u8(@mutable writer, @mutable data [..], 7);
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_u32(@mutable writer, @mutable data [..], 0);
+    let premise: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u32(@mutable writer, @mutable data [..], 0);
+    let end: u64 = writer.offset;
+    require_in_bounds(end, data.length);
+    let accepted: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data [..end], 0);
+    require_true(accepted.status == |codec|::CODEC_OK && accepted.count == 1 && accepted.next == end);
+    match premise < data.length {
+        true -> {
+            data [premise] = 1;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let rejected: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data [..end], 0);
+    require_true(rejected.status == |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF && rejected.count == 0 && rejected.next == 0);
 }
 
 public machine test_individual_section_decoders()
@@ -1368,7 +1405,6 @@ public machine test_truncation_and_rollback()
     let full_end: u64 = writer.offset;
     require_true(start_offset < after_section_six && after_section_six < after_section_nine && after_section_nine < full_end && full_end <= buffer.length);
 
-    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
     mutable parameter_scratch: [u32; 4];
 
     // Truncate right after start_offset (inside section 1)
@@ -1376,7 +1412,6 @@ public machine test_truncation_and_rollback()
         @buffer[0u64..start_offset + 2u64],
         start_offset,
         8u64,
-        @mutable path_scratch[..],
         @mutable parameter_scratch[..]
     );
     assert_prelude_rolled_back(cut_section_one, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
@@ -1386,7 +1421,6 @@ public machine test_truncation_and_rollback()
         @buffer[0u64..after_section_six],
         start_offset,
         8u64,
-        @mutable path_scratch[..],
         @mutable parameter_scratch[..]
     );
     assert_prelude_rolled_back(cut_section_six, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
@@ -1396,7 +1430,6 @@ public machine test_truncation_and_rollback()
         @buffer[0u64..after_section_nine - 1u64],
         start_offset,
         8u64,
-        @mutable path_scratch[..],
         @mutable parameter_scratch[..]
     );
     assert_prelude_rolled_back(cut_section_nine, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
@@ -1406,7 +1439,6 @@ public machine test_truncation_and_rollback()
         @buffer[0u64..full_end - 1u64],
         start_offset,
         8u64,
-        @mutable path_scratch[..],
         @mutable parameter_scratch[..]
     );
     assert_prelude_rolled_back(cut_end, |codec|::CODEC_ERR_UNEXPECTED_END, start_offset);
@@ -1416,7 +1448,6 @@ public machine test_invalid_tags_and_booleans()
     satisfies PreludeAndProofScopeCatalogTests::run
     crashes? Trap
 {
-    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
     mutable parameter_scratch: [u32; 4];
 
     // 1. Invalid TheoremSource tag (3) in theorem_applications
@@ -1429,11 +1460,7 @@ public machine test_invalid_tags_and_booleans()
     put_u8(@mutable application_writer, @mutable application_bytes[..], 3u8); // invalid TheoremSource tag
     let application_end: u64 = application_writer.offset;
     require_in_bounds(application_end, application_bytes.length);
-    let application_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_applications(
-        @application_bytes[0u64..application_end],
-        0u64,
-        @mutable path_scratch[..]
-    );
+    let application_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_applications(@application_bytes[0u64..application_end], 0u64);
     require_true(application_result.status == |codec|::CODEC_ERR_INVALID_TAG && application_result.count == 0u64 && application_result.next == 0u64);
 
     // 2. Invalid InvocationSite tag (4) in theorem_citations
@@ -1445,11 +1472,7 @@ public machine test_invalid_tags_and_booleans()
     put_id(@mutable citation_writer, @mutable citation_bytes[..], 2u64);
     let citation_end: u64 = citation_writer.offset;
     require_in_bounds(citation_end, citation_bytes.length);
-    let citation_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(
-        @citation_bytes[0u64..citation_end],
-        0u64,
-        @mutable path_scratch[..]
-    );
+    let citation_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@citation_bytes[0u64..citation_end], 0u64);
     require_true(citation_result.status == |codec|::CODEC_ERR_INVALID_TAG && citation_result.count == 0u64 && citation_result.next == 0u64);
 
     // 3. Bad PSICORE magic and unsupported PSICORE format marker in mathematical_carriers
@@ -1566,11 +1589,7 @@ public machine test_invalid_tags_and_booleans()
     put_u16(@mutable evidence_writer, @mutable evidence_bytes[..], 10u16); // invalid proof marker != 11
     let evidence_end: u64 = evidence_writer.offset;
     require_in_bounds(evidence_end, evidence_bytes.length);
-    let evidence_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(
-        @evidence_bytes[0u64..evidence_end],
-        0u64,
-        @mutable path_scratch[..]
-    );
+    let evidence_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@evidence_bytes[0u64..evidence_end], 0u64);
     require_true(evidence_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && evidence_result.count == 0u64 && evidence_result.next == 0u64);
 }
 
@@ -1578,7 +1597,6 @@ public machine test_zero_ids_and_identity_bounds()
     satisfies PreludeAndProofScopeCatalogTests::run
     crashes? Trap
 {
-    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
     mutable parameter_scratch: [u32; 4];
 
     // 1. Zero 64-bit machine_id in theorem_parameters
@@ -1589,7 +1607,7 @@ public machine test_zero_ids_and_identity_bounds()
     put_u32(@mutable param_writer, @mutable param_bytes[..], 0u32);
     let param_end: u64 = param_writer.offset;
     require_in_bounds(param_end, param_bytes.length);
-    let param_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(@param_bytes[0u64..param_end], 0u64, @mutable path_scratch[..]);
+    let param_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(@param_bytes[0u64..param_end], 0u64);
     require_true(param_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && param_result.count == 0u64 && param_result.next == 0u64);
 
     // 2. Zero 64-bit domain_id in scalar_qualifications
@@ -1599,12 +1617,7 @@ public machine test_zero_ids_and_identity_bounds()
     put_u64(@mutable domain_writer, @mutable domain_bytes[..], 0u64); // zero domain_id
     let domain_end: u64 = domain_writer.offset;
     require_in_bounds(domain_end, domain_bytes.length);
-    let domain_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
-        @domain_bytes[0u64..domain_end],
-        0u64,
-        4u64,
-        @mutable path_scratch[..]
-    );
+    let domain_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@domain_bytes[0u64..domain_end], 0u64, 4u64);
     require_true(domain_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && domain_result.domain_count == 0u64 && domain_result.next == 0u64);
 
     // 3. Zero 64-bit boundary_id in folded_constants candidate
@@ -1767,8 +1780,6 @@ machine check_non_canonical_theorems_and_formations()
 machine check_non_canonical_scalar_qualifications()
     crashes? Trap
 {
-    mutable path_scratch: [|paths|::CanonicalStructuralSegment; 4];
-
     // 4. scalar_qualifications: non-increasing domains [20, 10]
     mutable domain_order_bytes: [u8; 128];
     mutable domain_order_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1787,8 +1798,7 @@ machine check_non_canonical_scalar_qualifications()
     let domain_order_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
         @domain_order_bytes[0u64..domain_order_end],
         0u64,
-        4u64,
-        @mutable path_scratch[..]
+        4u64
     );
     require_true(domain_order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && domain_order_result.domain_count == 0u64 && domain_order_result.next == 0u64);
 
@@ -1820,12 +1830,7 @@ machine check_non_canonical_scalar_qualifications()
     put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u8);
     let obs_demand_end: u64 = obs_demand_writer.offset;
     require_in_bounds(obs_demand_end, obs_demand_bytes.length);
-    let obs_demand_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
-        @obs_demand_bytes[0u64..obs_demand_end],
-        0u64,
-        4u64,
-        @mutable path_scratch[..]
-    );
+    let obs_demand_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@obs_demand_bytes[0u64..obs_demand_end], 0u64, 4u64);
     require_true(obs_demand_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && obs_demand_result.domain_count == 0u64 && obs_demand_result.next == 0u64);
 
     // 6. scalar_qualifications: zero set_id in sets
@@ -1837,12 +1842,7 @@ machine check_non_canonical_scalar_qualifications()
     put_u64(@mutable zero_set_writer, @mutable zero_set_bytes[..], 0u64); // zero set_id
     let zero_set_end: u64 = zero_set_writer.offset;
     require_in_bounds(zero_set_end, zero_set_bytes.length);
-    let zero_set_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
-        @zero_set_bytes[0u64..zero_set_end],
-        0u64,
-        4u64,
-        @mutable path_scratch[..]
-    );
+    let zero_set_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@zero_set_bytes[0u64..zero_set_end], 0u64, 4u64);
     require_true(zero_set_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && zero_set_result.set_count == 0u64 && zero_set_result.next == 0u64);
 
     // 7. scalar_qualifications: mismatched float formats (f32 min vs f64 max)
@@ -1867,8 +1867,7 @@ machine check_non_canonical_scalar_qualifications()
     let float_mismatch_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
         @float_mismatch_bytes[0u64..float_mismatch_end],
         0u64,
-        4u64,
-        @mutable path_scratch[..]
+        4u64
     );
     require_true(float_mismatch_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && float_mismatch_result.float_entry_range_count == 0u64
         && float_mismatch_result.next == 0u64);
@@ -1900,20 +1899,14 @@ machine check_non_canonical_scalar_qualifications()
     let inverted_range_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
         @int_range_bytes[0u64..int_range_end],
         0u64,
-        4u64,
-        @mutable path_scratch[..]
+        4u64
     );
     require_true(inverted_range_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && inverted_range_result.integer_entry_range_count == 0u64
         && inverted_range_result.next == 0u64);
 
     // Address integer type (sub_tag == 3) is also forbidden in integer_entry_ranges
     int_range_bytes[integer_kind_offset] = 3u8;
-    let address_range_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(
-        @int_range_bytes[0u64..int_range_end],
-        0u64,
-        4u64,
-        @mutable path_scratch[..]
-    );
+    let address_range_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@int_range_bytes[0u64..int_range_end], 0u64, 4u64);
     require_true(address_range_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && address_range_result.integer_entry_range_count == 0u64
         && address_range_result.next == 0u64);
 }
