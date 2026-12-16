@@ -459,3 +459,59 @@ public machine test_field_application_o1_index_epoch_and_fallback()
     require_true(recv_fresh == recv_a);
     require_true(|side|::applied_field_type(@typed, recv_fresh, 10u32) == |side|::TYPE_NONE);
 }
+
+public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable = zero_value::<|side|::TypedSyntaxSideTable>();
+    |side|::init_typed_side_table(@mutable typed);
+
+    let ref_u32: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32);
+    let slice_u64: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U64, 0u32, 0u32);
+    require_true(ref_u32 != |side|::TYPE_NONE && slice_u64 != |side|::TYPE_NONE);
+
+    // O(1) find_type hits and misses.
+    require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32) == ref_u32);
+    require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U64, 0u32, 0u32) == slice_u64);
+    require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U64, 1u32, 0u32) == |side|::TYPE_NONE);
+
+    // O(1) find_generic_instance independent of slice offset.
+    let arg_start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
+    let inst_id: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 42u32, arg_start, 2u32);
+    require_true(inst_id != |side|::TYPE_NONE);
+
+    let query_hit: [u32; 2] = [|side|::TYPE_U32, |side|::TYPE_BOOL];
+    let query_miss: [u32; 2] = [|side|::TYPE_BOOL, |side|::TYPE_U32];
+    require_true(|side|::find_generic_instance(@typed.pool, 42u32, @query_hit[..]) == inst_id);
+    require_true(|side|::find_generic_instance(@typed.pool, 42u32, @query_miss[..]) == |side|::TYPE_NONE);
+    require_true(|side|::find_generic_instance(@typed.pool, 99u32, @query_hit[..]) == |side|::TYPE_NONE);
+
+    // External raw append desyncs indexed_count; read-only lookups must fall back cleanly.
+    let raw_slot: u64 = typed.pool.count as u64;
+    let raw_arg_start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_I64));
+    transition raw_slot < |side|::MAX_TYPES {
+        false -> require_true(false),
+        true -> {
+            let expected_raw: u32 = (raw_slot + 1u64) as u32;
+            typed.pool.kind[raw_slot] = |side|::TY_KIND_GENERIC_INSTANCE;
+            typed.pool.data_a[raw_slot] = 77u32;
+            typed.pool.data_b[raw_slot] = raw_arg_start;
+            typed.pool.data_c[raw_slot] = 1u32;
+            typed.pool.count = expected_raw;
+            require_true(typed.pool.indexed_count != typed.pool.count);
+
+            let query_raw: [u32; 1] = [|side|::TYPE_I64];
+            require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32) == ref_u32);
+            require_true(|side|::find_generic_instance(@typed.pool, 77u32, @query_raw[..]) == expected_raw);
+
+            // Rebuilding re-enables O(1) probing for the externally appended row.
+            |side|::rebuild_type_index(@mutable typed.pool);
+            require_true(typed.pool.indexed_count == typed.pool.count);
+            require_true(|side|::find_generic_instance(@typed.pool, 77u32, @query_raw[..]) == expected_raw);
+        }
+    }
+}

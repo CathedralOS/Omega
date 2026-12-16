@@ -1869,6 +1869,163 @@ public machine intern_type(
     }
 }
 
+public machine find_type(
+    pool: @TypePool,
+    kind: u8,
+    data_a: u32,
+    data_b: u32,
+    data_c: u32
+) -> u32 {
+    let limit: u64 = pool.count as u64;
+    transition limit <= MAX_TYPES {
+        false -> TYPE_NONE,
+        true ->
+            match pool.indexed_count == pool.count && pool.epoch != 0u16 {
+                true -> {
+                    let hash: u32 = hash_type_row(pool, kind, data_a, data_b, data_c);
+                    let probe: TypeProbeResult = probe_type_row(pool, kind, data_a, data_b, data_c, hash, limit);
+                    match probe.found {
+                        true -> probe.type_id,
+                        false -> TYPE_NONE
+                    }
+                },
+                false -> scan(pool, kind, data_a, data_b, data_c, 0u64, limit)
+            }
+    }
+
+    machine scan(
+        pool: @TypePool,
+        kind: u8,
+        data_a: u32,
+        data_b: u32,
+        data_c: u32,
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> TYPE_NONE,
+            true ->
+                match same_type(pool, slot, kind, data_a, data_b, data_c) {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(pool, kind, data_a, data_b, data_c, slot + 1u64, limit)
+                }
+        }
+    }
+}
+
+public machine find_generic_instance(
+    pool: @TypePool,
+    owner: u32,
+    args: @[u32]
+) -> u32 {
+    let limit: u64 = pool.count as u64;
+    let count: u64 = args.length;
+    transition limit <= MAX_TYPES && count <= MAX_TYPE_ARGS {
+        false -> TYPE_NONE,
+        true ->
+            match pool.indexed_count == pool.count && pool.epoch != 0u16 {
+                true -> {
+                    let seed: u64 = mix_type_hash(TY_KIND_GENERIC_INSTANCE as u64);
+                    let acc: u64 = mix_type_hash(mix_type_hash(seed ^ (owner as u64)) ^ count);
+                    let full: u64 = hash_type_words(acc, args, 0u64);
+                    let hash: u32 = ((full ^ (full >> 32u64)) & 4294967295u64) as u32;
+                    probe(pool, owner, args, hash, limit, (hash as u64) & TYPE_HASH_MASK, 0u64)
+                },
+                false -> scan(pool, owner, args, 0u64, limit)
+            }
+    }
+
+    machine matches_args(
+        pool: @TypePool,
+        start: u64,
+        args: @[u32]
+    ) -> bool {
+        let count: u64 = args.length;
+        let used: u64 = pool.args_count as u64;
+        transition start <= pool.args.length && count <= pool.args.length - start && start + count <= used {
+            false -> false,
+            true -> compare(pool, start, args, 0u64)
+        }
+
+        machine compare(
+            pool: @TypePool,
+            start: u64,
+            args: @[u32],
+            offset: u64
+        ) -> bool
+            requires offset <= args.length && start <= pool.args.length && args.length <= pool.args.length - start
+            terminates by args.length - offset
+        {
+            transition offset < args.length {
+                false -> true,
+                true ->
+                    match pool.args[start + offset] == args[offset] {
+                        true -> compare(pool, start, args, offset + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+
+    machine probe(
+        pool: @TypePool,
+        owner: u32,
+        args: @[u32],
+        hash: u32,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> u32
+        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
+        terminates by TYPE_HASH_BUCKETS - steps
+    {
+        transition steps == TYPE_HASH_BUCKETS {
+            true -> TYPE_NONE,
+            false -> {
+                let entry: u16 = type_bucket_entry(pool, bucket);
+                transition entry == 0u16 {
+                    true -> TYPE_NONE,
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        transition slot < limit && pool.hashes[slot] == hash && pool.kind[slot] == TY_KIND_GENERIC_INSTANCE && pool.data_a[slot] == owner
+                                && (pool.data_c[slot] as u64) == args.length && matches_args(pool, pool.data_b[slot] as u64, args) {
+                            true -> entry as u32,
+                            false -> probe(pool, owner, args, hash, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan(
+        pool: @TypePool,
+        owner: u32,
+        args: @[u32],
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> TYPE_NONE,
+            true ->
+                match pool.kind[slot] == TY_KIND_GENERIC_INSTANCE && pool.data_a[slot] == owner && (pool.data_c[slot] as u64) == args.length && matches_args(
+                        pool,
+                        pool.data_b[slot] as u64,
+                        args
+                    ) {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(pool, owner, args, slot + 1u64, limit)
+                }
+        }
+    }
+}
+
 public machine append_type_arg(
     pool: @mutable TypePool,
     arg_type: u32

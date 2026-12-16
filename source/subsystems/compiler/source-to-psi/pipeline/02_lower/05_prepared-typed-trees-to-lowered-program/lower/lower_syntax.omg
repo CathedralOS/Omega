@@ -893,28 +893,121 @@ machine emit_literal(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+    {
+        match slot == 0 && |rside|::child_list_ready(resolved) {
+            true ->
+                walk_children(
+                    tables,
+                    resolved,
+                    typed,
+                    block,
+                    owner,
+                    variant,
+                    zero_omitted,
+                    operands,
+                    |rside|::first_child_symbol(resolved, owner),
+                    limit,
+                    limit,
+                    program
+                ),
+            false -> emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, limit, program)
+        }
+    }
+
+    machine emit_field(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block: u32,
+        owner: u32,
+        variant: bool,
+        zero_omitted: bool,
+        operands: @[u32; |rside|::MAX_SYMBOLS],
+        slot: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires slot < |rside|::MAX_SYMBOLS
+    {
+        let operand: u32 = match {
+            operands[slot] != |lpir|::VALUE_NONE -> operands[slot],
+            zero_omitted -> scalar_zero(tables, resolved, typed, block, variant, slot, program),
+            _ -> |lpir|::VALUE_NONE
+        };
+        match operand == |lpir|::VALUE_NONE {
+            true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, owner),
+            false -> {
+                _ = |lpir|::append_arg(program, operand);
+            }
+        };
+    }
+
+    machine walk_children(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block: u32,
+        owner: u32,
+        variant: bool,
+        zero_omitted: bool,
+        operands: @[u32; |rside|::MAX_SYMBOLS],
+        symbol: u32,
+        remaining: u64,
+        limit: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires limit <= |rside|::MAX_SYMBOLS
+        terminates by remaining
+    {
+        transition symbol != |rside|::SYMBOL_NONE && remaining > 0 && |lpir|::is_ok(program) {
+            false -> {},
+            true -> {
+                let slot: u64 = (symbol - 1) as u64;
+                match slot < limit && resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
+                    false -> {}
+                };
+                walk_children(
+                    tables,
+                    resolved,
+                    typed,
+                    block,
+                    owner,
+                    variant,
+                    zero_omitted,
+                    operands,
+                    |rside|::next_sibling_symbol(resolved, symbol),
+                    remaining - 1,
+                    limit,
+                    program
+                )
+            }
+        }
+    }
+
+    machine emit_scan(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block: u32,
+        owner: u32,
+        variant: bool,
+        zero_omitted: bool,
+        operands: @[u32; |rside|::MAX_SYMBOLS],
+        slot: u64,
+        limit: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
         terminates by limit - slot
     {
         transition slot < limit && |lpir|::is_ok(program) {
             false -> {},
             true -> {
                 match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
-                    true -> {
-                        let operand: u32 = match {
-                            operands[slot] != |lpir|::VALUE_NONE -> operands[slot],
-                            zero_omitted -> scalar_zero(tables, resolved, typed, block, variant, slot, program),
-                            _ -> |lpir|::VALUE_NONE
-                        };
-                        match operand == |lpir|::VALUE_NONE {
-                            true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, owner),
-                            false -> {
-                                _ = |lpir|::append_arg(program, operand);
-                            }
-                        };
-                    },
+                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
                     false -> {}
                 };
-                emit(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot + 1, limit, program)
+                emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot + 1, limit, program)
             }
         }
     }
