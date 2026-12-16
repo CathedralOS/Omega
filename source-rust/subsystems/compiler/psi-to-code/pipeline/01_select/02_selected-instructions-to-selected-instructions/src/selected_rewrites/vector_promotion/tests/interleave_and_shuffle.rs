@@ -2322,10 +2322,10 @@ fn x86_masked_table_indices_require_a_low_nibble_in_every_lane() {
             &mut function,
             &env,
             &keys,
+            None,
             vector_class,
             |v| multiple_defs && v == VirtualRegisterId(3),
-            &mut next_instruction,
-            &mut next_register
+            (&mut next_instruction, &mut next_register)
         ));
         let block = &function.blocks[0];
         assert_eq!(
@@ -2340,6 +2340,135 @@ fn x86_masked_table_indices_require_a_low_nibble_in_every_lane() {
         assert_eq!(
             lookup.operands[1].virtual_register,
             VirtualRegisterId(if needs_check { 6 } else { 4 })
+        );
+    }
+}
+
+#[test]
+fn x86_table_indices_require_sixteen_proved_literal_bytes() {
+    use operation_evidence::provenance::PsiProvenance;
+    use selected_instructions::SelectedImageAddressReference as Image;
+    use semantic_vocabulary::{OperationId, PlaceId};
+    use target_vocabulary::{NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let table_key = keys.packed_tbl_u8x16_reg.unwrap();
+    let vector_class = env.constraint(table_key).unwrap().operands[0].class;
+    let operation = OperationId::new(1).unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let owner = MachineId::new(2).unwrap();
+    let direct = Image::ByteLiteral { operation, place };
+    let inlined = Image::InlinedByteLiteral {
+        owner,
+        operation,
+        place,
+    };
+    let wrong = Image::ByteLiteral {
+        operation,
+        place: PlaceId::new(2).unwrap(),
+    };
+    // The same operation number in the callee has a different selector.
+    let source = |id, last| {
+        let mut bytes = [15u8; 17];
+        bytes[16] = last;
+        NativeFunctionPublication {
+            machine: MachineId::new(id).unwrap(),
+            operation_count: 1,
+            sites: vec![(PsiProvenance::Operation(operation), 0)],
+            byte_literals: vec![NativeByteLiteral {
+                operation,
+                place,
+                alignment: 1,
+                bytes: Arc::from(bytes),
+            }],
+            call_targets: Vec::new(),
+        }
+    };
+    let facts =
+        NativePublicationFacts::seal(vec![source(1, 128), source(2, 16)], Default::default())
+            .unwrap();
+    for (reference, byte_offset, multi, check) in [
+        (direct, 1, None, false),
+        (inlined, 1, None, true),
+        (inlined, 0, None, false),
+        (direct, 2, None, true),
+        (direct, u32::MAX, None, true),
+        (wrong, 0, None, true),
+        (direct, 0, Some(0), true),
+    ] {
+        let mut registers = Vec::new();
+        let mut instructions = Vec::new();
+        for (kind, key, ids) in [
+            (
+                SelectedInstructionKind::ImageAddress { reference },
+                keys.byte_literal_image_address.unwrap(),
+                &[0u32][..],
+            ),
+            (
+                SelectedInstructionKind::PackedLoad128 { byte_offset },
+                keys.packed_load_128.unwrap(),
+                &[0, 1],
+            ),
+            (
+                SelectedInstructionKind::PackedTblU8x16Reg,
+                table_key,
+                &[1, 1, 2],
+            ),
+        ] {
+            let row = env.constraint(key).unwrap();
+            let id = SelectedInstructionId(instructions.len() as u32);
+            let operands: Vec<_> = ids
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, VirtualRegisterId(v)))
+                .collect();
+            let dst = operands.last().unwrap();
+            let mut register = make_vreg(dst.virtual_register, dst.class, id, dst.operand);
+            if dst.class == vector_class {
+                register.scalar_type = packed_vector_scalar_type();
+            }
+            registers.push(register);
+            instructions.push(SelectedInstruction {
+                id,
+                kind,
+                constraint: key,
+                operands,
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+        let mut function = base_function(
+            vec![],
+            registers,
+            instructions,
+            SelectedInstructionId(3),
+            keys.return_unit,
+        );
+        assert!(cleanup::split_x86_tbl_u8x16(
+            &mut function,
+            &env,
+            &keys,
+            Some(&facts),
+            vector_class,
+            |v| multi == Some(v.0),
+            (&mut 4, &mut 3)
+        ));
+        let instructions = &function.blocks[0].instructions;
+        assert_eq!(
+            instructions
+                .iter()
+                .any(|inst| inst.kind == SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg),
+            check
+        );
+        let lookup = instructions.last().unwrap();
+        assert_eq!(lookup.kind, SelectedInstructionKind::PackedTblU8x16RawReg);
+        assert_eq!(
+            lookup.operands[1].virtual_register,
+            VirtualRegisterId(if check { 3 } else { 1 })
         );
     }
 }

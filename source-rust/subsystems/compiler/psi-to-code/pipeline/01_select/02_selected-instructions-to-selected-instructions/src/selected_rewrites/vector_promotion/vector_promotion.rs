@@ -85,6 +85,7 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
 
 pub(crate) fn promote_packed_functions(
     functions: &mut [SelectedFunction],
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), StructuralRewriteError> {
     let keys = environment.selected_keys();
@@ -109,7 +110,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    PromotionMode::Baseline,
+                    PromotionMode::Baseline(publication),
                 )?;
             }
             Ok(())
@@ -124,7 +125,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    PromotionMode::Baseline,
+                    PromotionMode::Baseline(publication),
                 )?;
             }
         }
@@ -187,7 +188,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             &packed_keys,
             vec128_class,
             gpr64_class,
-            PromotionMode::Explicit(ranges),
+            PromotionMode::Explicit(ranges, contracts.map(|c| c.publication())),
         )
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
@@ -1681,8 +1682,11 @@ fn ensure_edge_arg_source_value(
 }
 
 enum PromotionMode<'a> {
-    Baseline,
-    Explicit(Option<crate::aegraph::EntryRanges<'a>>),
+    Baseline(Option<&'a target_vocabulary::NativePublicationFacts>),
+    Explicit(
+        Option<crate::aegraph::EntryRanges<'a>>,
+        Option<&'a target_vocabulary::NativePublicationFacts>,
+    ),
 }
 
 fn promote_function(
@@ -1694,9 +1698,9 @@ fn promote_function(
     gpr64_class: RegisterClassId,
     mode: PromotionMode<'_>,
 ) -> Result<(), StructuralRewriteError> {
-    let (proved_value_ranges, fold_rotates) = match mode {
-        PromotionMode::Baseline => (None, false),
-        PromotionMode::Explicit(ranges) => (ranges, true),
+    let (proved_value_ranges, fold_rotates, publication) = match mode {
+        PromotionMode::Baseline(facts) => (None, false, facts),
+        PromotionMode::Explicit(ranges, facts) => (ranges, true, facts),
     };
     if function.blocks.is_empty() {
         return Ok(());
@@ -2653,10 +2657,10 @@ fn promote_function(
         function,
         environment,
         keys,
+        publication,
         vec128_class,
         |v| post_multi_def.contains(&v),
-        &mut next_inst_id,
-        &mut next_vreg_id,
+        (&mut next_inst_id, &mut next_vreg_id),
     );
     cleanup::fold_scalar_immediates(function, environment, keys, |v| post_multi_def.contains(&v));
     cleanup::fold_boolean_branches(function, environment, |v| post_multi_def.contains(&v));

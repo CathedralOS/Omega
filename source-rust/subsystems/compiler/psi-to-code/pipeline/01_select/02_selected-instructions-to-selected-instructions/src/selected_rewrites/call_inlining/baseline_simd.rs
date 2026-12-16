@@ -502,7 +502,7 @@ pub(crate) fn normalize_baseline_simd(
         )?;
     }
     if run_promote {
-        promote_packed_functions(&mut functions, environment)?;
+        promote_packed_functions(&mut functions, Some(contracts.publication()), environment)?;
     }
     if functions.len() > 1 && !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
