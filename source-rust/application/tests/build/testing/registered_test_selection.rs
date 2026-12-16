@@ -154,3 +154,52 @@ fn selectors_require_test_mode() {
         }
     }
 }
+
+#[test]
+fn explicit_psi_work_limit_applies_to_single_tests_and_each_cohort_member() {
+    let arithmetic = ["--group", "Suite::arithmetic"];
+    let storage = ["--group", "Suite::storage"];
+    for (mode, groups, count) in [
+        (["run", "--tests"], arithmetic.to_vec(), 1),
+        (["build", "--tests"], [arithmetic, storage].concat(), 2),
+    ] {
+        let run = |limit| {
+            let options = [&mode[..], &groups, &["--psi-work-budget", limit]].concat();
+            project::status(&invoke(&options))
+        };
+        let (success, report) = run("1");
+        assert!(!success, "{report}");
+        assert_eq!(
+            report.matches("Work budget exhausted").count(),
+            count,
+            "{report}"
+        );
+        let (success, report) = run("1000000");
+        assert!(success, "{report}");
+        assert_eq!(
+            report.matches("passed on Psi interpreter").count(),
+            count,
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn a_build_accepts_one_positive_psi_limit_only_in_test_mode() {
+    for arguments in [
+        &["build", "--psi-work-budget", "1"][..],
+        &["build", "--tests", "--psi-work-budget", "0"],
+        &[
+            "build",
+            "--compare-tests",
+            "--psi-work-budget",
+            "5",
+            "--psi-work-budget",
+            "6",
+        ],
+    ] {
+        let output = invoke(arguments);
+        assert_eq!(output.status.code(), Some(64), "{output:?}");
+        assert!(project::status(&output).1.contains("--psi-work-budget"));
+    }
+}

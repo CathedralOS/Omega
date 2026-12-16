@@ -117,6 +117,7 @@ impl std::error::Error for RunError {}
 fn prepare_program(
     artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
     input: compilation::ProjectInput,
+    test_psi_work_budget: Option<std::num::NonZeroU64>,
     mut present_test: impl FnMut(&str),
 ) -> Result<Option<compilation::RunProduct>, RunError> {
     match compilation::compile(artifact, input).map_err(RunError::Compilation)? {
@@ -125,7 +126,11 @@ fn prepare_program(
             for row in plan.rows() {
                 present_test(&row);
             }
-            for verdict in plan.execute().map_err(RunError::Compilation)? {
+            for verdict in plan
+                .with_psi_work_budget(test_psi_work_budget)
+                .execute()
+                .map_err(RunError::Compilation)?
+            {
                 present_test(&verdict);
             }
             Ok(None)
@@ -171,6 +176,7 @@ pub fn prepare_project(
             target_name: request.target_name,
             test_selection: request.test_selection.as_ref(),
         },
+        request.psi_work_budget,
         present_test,
     )?;
     Ok(PreparedProjectRun {

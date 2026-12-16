@@ -72,6 +72,8 @@ pub struct ProjectBuildRequest {
     pub mode: ProjectBuildMode,
     pub offline: bool,
     pub compare_tests: bool,
+    /// Optional work limit per interpreted test. Native execution keeps its own limits.
+    pub test_psi_work_budget: Option<std::num::NonZeroU64>,
     pub test_selection: Option<compiler::TestSelection>,
     pub programs: BuildProgramInvocation,
     pub network: BuildNetworkInvocation,
@@ -95,6 +97,7 @@ impl ProjectBuildRequest {
             mode: ProjectBuildMode::Build,
             offline: false,
             compare_tests: false,
+            test_psi_work_budget: None,
             test_selection: None,
             programs: BuildProgramInvocation::default(),
             network: BuildNetworkInvocation::Offline,
