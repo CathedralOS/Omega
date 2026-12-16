@@ -156,6 +156,7 @@ machine read_parts(
                     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(reader, bytes);
                     transition {
                         proof.status != |codec|::CODEC_OK -> proof.status,
+                        !proof.propositional_rules_match -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
                             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,

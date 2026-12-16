@@ -68,7 +68,12 @@ public const PRIM_JUDGMENT_INT_CARRIER_BOUND: u8 = 3u8;
 public const PRIM_JUDGMENT_CLOSED_IEEE_REL: u8 = 4u8;
 public const PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL: u8 = 5u8;
 
-// Rules that directly cite or introduce hypotheses.
+// Primitive and propositional proof rules.
+public const RULE_PRIMITIVE: u8 = 2;
+public const RULE_CONJUNCTION_INTRODUCTION: u8 = 5;
+public const RULE_CONJUNCTION_ELIMINATION: u8 = 6;
+public const RULE_DISJUNCTION_INTRODUCTION: u8 = 7;
+public const RULE_IMPLICATION_ELIMINATION: u8 = 10;
 public const RULE_SEMANTIC_AXIOM: u8 = 3;
 public const RULE_ASSUMPTION: u8 = 4;
 public const RULE_DISJUNCTION_ELIMINATION: u8 = 8;
@@ -601,11 +606,12 @@ public machine proof_rule_layout(
     match {
         tag == 0 || tag == RULE_DISJUNCTION_ELIMINATION -> layout(PAYLOAD_CHILD_COUNT, 1),
         tag == 1 || tag == RULE_IMPLICATION_INTRODUCTION || tag == 12 || tag == 13 || tag == 14 || tag == 28 -> layout(PAYLOAD_NONE, 1),
-        tag == 2 -> layout(PAYLOAD_JUDGMENT, 0),
+        tag == RULE_PRIMITIVE -> layout(PAYLOAD_JUDGMENT, 0),
         tag == RULE_SEMANTIC_AXIOM || tag == RULE_ASSUMPTION -> layout(PAYLOAD_INDEX, 0),
-        tag == 5 || tag == 29 || tag == 30 -> layout(PAYLOAD_CHILD_COUNT, 0),
-        tag == 6 || tag == 7 -> layout(PAYLOAD_INDEX, 1),
-        tag == 10 || tag == 11 || tag == 16 || tag == 17 || tag == 18 || tag == 20 || tag == 21 || tag == 34 -> layout(PAYLOAD_NONE, 2),
+        tag == RULE_CONJUNCTION_INTRODUCTION || tag == 29 || tag == 30 -> layout(PAYLOAD_CHILD_COUNT, 0),
+        tag == RULE_CONJUNCTION_ELIMINATION || tag == RULE_DISJUNCTION_INTRODUCTION -> layout(PAYLOAD_INDEX, 1),
+        tag == RULE_IMPLICATION_ELIMINATION || tag == 11 || tag == 16 || tag == 17 || tag == 18 || tag == 20 || tag == 21 || tag == 34 ->
+            layout(PAYLOAD_NONE, 2),
         tag == 15 -> layout(PAYLOAD_ADDEND, 1),
         tag == 19 -> layout(PAYLOAD_NONE, 3),
         tag == 22 || tag == 24 || tag == 25 -> layout(PAYLOAD_INDEX, 2),
