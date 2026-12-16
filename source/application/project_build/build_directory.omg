@@ -218,6 +218,7 @@ public machine native_path(
 ) -> |names|::WriteNameResult {
     let leaf: @[u8] = match {
         target == |profile|::PROFILE_ALPHA_BOOTSTRAP -> "omega-program.tape",
+        target == |profile|::PROFILE_WASM32_FREESTANDING -> "program.wasm",
         target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 -> "omega-program.exe",
         _ -> "omega-program"
     };
@@ -237,6 +238,7 @@ machine install(
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
     let alpha: bool = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
+    let module: bool = target == |profile|::PROFILE_WASM32_FREESTANDING;
     mutable temporary: [u8; 16896];
     mutable destination: [u8; 16896];
     let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, @mutable temporary[..]);
@@ -245,7 +247,7 @@ machine install(
         false -> false,
         true -> {
             let path: @[u8] = @destination[..final_name.len];
-            let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows && !alpha, image);
+            let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows && !alpha && !module, image);
             match installed {
                 true -> {
                     match {

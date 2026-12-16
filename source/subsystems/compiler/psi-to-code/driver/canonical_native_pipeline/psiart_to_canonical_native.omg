@@ -1,11 +1,7 @@
-// Bridge from canonical sealed `PSIART` v4 (`PSITERM\0`) wire artifacts into
-// the full 5-stage canonical Omega-written `psi-to-code` pipeline:
-//   `PSIART` v4 -> `{psi_artifact_codec}/scalar_inspection`
-//     -> `AdmittedNativeInputProgram`
-//     -> Stage 00 (`admit`) -> Stage 01 (`select`) -> Stage 02 (`rewrite`)
-//     -> Stage 03 (`allocate`) -> Stage 04 (`emit`)
-//     -> ELF64 / PE64 / ad-hoc signed Mach-O executable image.
-
+// Hosted source builds and saved programs share target selection here.
+// Freestanding Wasm uses the stack driver. Register targets continue
+// through native admission, selection, rewriting, allocation and emission.
+use stack.omg;
 use {native_optimization_unit}/proof_and_graph.omg as proof;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -986,9 +982,10 @@ public machine compile_with_inspection(
 ) -> |driver|::CanonicalNativeResult {
     let target_arch: u8 = arch_for_profile(selected_profile);
     let max_reg_args: u64 = |frame_proto|::argument_register_count(|driver|::abi_for_profile(selected_profile));
-    transition target_arch == 255u8 || max_reg_args == 0u64 {
-        true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
-        false -> {
+    transition {
+        selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING -> |stack|::compile_freestanding(artifact_bytes, load_limits, image_output),
+        target_arch == 255u8 || max_reg_args == 0u64 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
+        _ -> {
             match |scalar_inspection|::inspect_program(
                     artifact_bytes,
                     load_limits,
