@@ -1,4 +1,5 @@
 use access_lifecycles.omg as al;
+use image_transfer.omg as it;
 use resource_profile.omg as rp;
 
 public trait AccessLifecyclesTests {
@@ -614,4 +615,211 @@ public machine test_resource_profile_run_relocation_assessment()
         |rp|::SUPPLY_DESTINATION
     );
     assert_true(dst_mixed.ok && dst_mixed.well_formed && !dst_mixed.compatible);
+}
+
+public machine test_scalar_image_codec_placement_and_aggregate_chunks()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    let at_single: [|it|::LayoutPlacementSpec; 1] = [|it|::LayoutPlacementSpec { kind: |it|::PLACEMENT_AT, byte_offset: 12u64, container: 0u64, container_width: 0u64, destination_lsb: 0u64, source_lsb: 0u64, bit_width: 0u64 }];
+    let c_at: |it|::ScalarImageCodecResult = |it|::validate_scalar_image_codec_placement(4u32, @at_single[..]);
+    assert_true(c_at.ok && c_at.codec_kind == |it|::CODEC_BYTES && c_at.byte_offset == 12u32 && c_at.byte_width == 4u32);
+    // Out-of-range scalar byte widths (0 or 9) fail closed.
+    assert_true(!|it|::validate_scalar_image_codec_placement(0u32, @at_single[..]).ok);
+    assert_true(!|it|::validate_scalar_image_codec_placement(9u32, @at_single[..]).ok);
+
+    // Valid 2-fragment bit placement for a 4-byte (32-bit) scalar.
+    let bits_ok: [|it|::LayoutPlacementSpec; 2] = [
+        |it|::LayoutPlacementSpec {
+            kind: |it|::PLACEMENT_BITS,
+            byte_offset: 0u64,
+            container: 0u64,
+            container_width: 32u64,
+            destination_lsb: 4u64,
+            source_lsb: 0u64,
+            bit_width: 16u64
+        },
+        |it|::LayoutPlacementSpec {
+            kind: |it|::PLACEMENT_BITS,
+            byte_offset: 0u64,
+            container: 4u64,
+            container_width: 32u64,
+            destination_lsb: 0u64,
+            source_lsb: 16u64,
+            bit_width: 16u64
+        }
+    ];
+    let c_bits: |it|::ScalarImageCodecResult = |it|::validate_scalar_image_codec_placement(4u32, @bits_ok[..]);
+    assert_true(c_bits.ok && c_bits.codec_kind == |it|::CODEC_FRAGMENTS && c_bits.fragment_count == 2u64);
+
+    // Mixed At + Bits fails closed; bit slice exceeding carrier bits fails closed.
+    let bits_mixed: [|it|::LayoutPlacementSpec; 2] = [at_single[0u64], bits_ok[1u64]];
+    assert_true(!|it|::validate_scalar_image_codec_placement(4u32, @bits_mixed[..]).ok);
+    assert_true(!|it|::validate_scalar_image_codec_placement(2u32, @bits_ok[..]).ok);
+
+    // Aggregate chunks: non-array record at offset 12, 24 bytes.
+    mutable scratch_offs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable chunks: [|it|::ImageChunk; 4] = [
+        |it|::ImageChunk {
+            source_offset: 0u32,
+            destination_offset: 0u32,
+            byte_count: 0u32
+        },
+        |it|::ImageChunk {
+            source_offset: 0u32,
+            destination_offset: 0u32,
+            byte_count: 0u32
+        },
+        |it|::ImageChunk {
+            source_offset: 0u32,
+            destination_offset: 0u32,
+            byte_count: 0u32
+        },
+        |it|::ImageChunk {
+            source_offset: 0u32,
+            destination_offset: 0u32,
+            byte_count: 0u32
+        }
+    ];
+    let r_rec: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @at_single[..],
+        24u64,
+        false,
+        0u64,
+        0u32,
+        0u32,
+        false,
+        0u64,
+        @mutable scratch_offs[..],
+        @mutable chunks[..]
+    );
+    assert_true(r_rec.ok && r_rec.count == 1u64 && chunks[0u64].source_offset == 12u32 && chunks[0u64].destination_offset == 0u32 && chunks[0u64].byte_count == 24u32);
+
+    // Fixed array of 3 elements (element_size=6, align=4 -> native_stride=8), authored dst_stride=16 (byte_count=48), single At offset 12.
+    let r_arr_strided: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @at_single[..],
+        48u64,
+        true,
+        3u64,
+        6u32,
+        4u32,
+        true,
+        16u64,
+        @mutable scratch_offs[..],
+        @mutable chunks[..]
+    );
+    assert_true(r_arr_strided.ok && r_arr_strided.count == 3u64);
+    assert_true(chunks[0u64].source_offset == 12u32 && chunks[0u64].destination_offset == 0u32 && chunks[0u64].byte_count == 6u32);
+    assert_true(chunks[1u64].source_offset == 20u32 && chunks[1u64].destination_offset == 16u32 && chunks[1u64].byte_count == 6u32);
+    assert_true(chunks[2u64].source_offset == 28u32 && chunks[2u64].destination_offset == 32u32 && chunks[2u64].byte_count == 6u32);
+
+    // Fixed array with unsorted per-element At offsets -> sorted ascending.
+    let per_elem: [|it|::LayoutPlacementSpec; 3] = [
+        |it|::LayoutPlacementSpec {
+            kind: |it|::PLACEMENT_AT,
+            byte_offset: 40u64,
+            container: 0u64,
+            container_width: 0u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            bit_width: 0u64
+        },
+        |it|::LayoutPlacementSpec {
+            kind: |it|::PLACEMENT_AT,
+            byte_offset: 8u64,
+            container: 0u64,
+            container_width: 0u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            bit_width: 0u64
+        },
+        |it|::LayoutPlacementSpec {
+            kind: |it|::PLACEMENT_AT,
+            byte_offset: 24u64,
+            container: 0u64,
+            container_width: 0u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            bit_width: 0u64
+        }
+    ];
+    let r_arr_per: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @per_elem[..],
+        24u64,
+        true,
+        3u64,
+        8u32,
+        8u32,
+        false,
+        0u64,
+        @mutable scratch_offs[..],
+        @mutable chunks[..]
+    );
+    assert_true(r_arr_per.ok && r_arr_per.count == 3u64);
+    assert_true(chunks[0u64].source_offset == 8u32 && chunks[1u64].source_offset == 24u32 && chunks[2u64].source_offset == 40u32);
+
+    // Mismatched byte_count fails closed.
+    let r_bad_cnt: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @per_elem[..],
+        20u64,
+        true,
+        3u64,
+        8u32,
+        8u32,
+        false,
+        0u64,
+        @mutable scratch_offs[..],
+        @mutable chunks[..]
+    );
+    assert_true(!r_bad_cnt.ok);
+}
+
+public machine test_lifecycle_init_relocate_move_out_and_view_decisions()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    let compat_ok: |rp|::CompatibilityResult = |rp|::CompatibilityResult {
+        ok: true,
+        well_formed: true,
+        compatible: true,
+        modulus: 8u64,
+        residue: 0u64
+    };
+    // Extent allows available=64 > image_length=32.
+    let init_ext: |it|::InitScratchPlan = |it|::plan_initialization_decision(|al|::OWNER_EXTENT, 16u64, 64u64, 32u64, compat_ok);
+    assert_true(init_ext.ok && init_ext.scratch_bytes == 232u32 && init_ext.staged_offset == 200u32 && init_ext.decision.ready == 1u64 && init_ext.decision.copy_length == 32u64);
+
+    // Run requires exact available == image_length (64 != 32 -> rejected with IncompatibleSupply).
+    let init_run_bad: |it|::InitScratchPlan = |it|::plan_initialization_decision(|al|::OWNER_RUN, 16u64, 64u64, 32u64, compat_ok);
+    assert_true(init_run_bad.ok && init_run_bad.decision.ready == 0u64 && init_run_bad.decision.failure_tag == |al|::FAILURE_TAG_INCOMPATIBLE_SUPPLY);
+    let init_run_ok: |it|::InitScratchPlan = |it|::plan_initialization_decision(|al|::OWNER_RUN, 16u64, 32u64, 32u64, compat_ok);
+    assert_true(init_run_ok.ok && init_run_ok.decision.ready == 1u64 && init_run_ok.decision.copy_length == 32u64);
+
+    // Relocation disjointness + zero-length exception.
+    let rel_disjoint: |al|::PlacementDecision = |it|::decide_relocation_outcome(100u64, 64u64, 164u64, 64u64, true, true);
+    assert_true(rel_disjoint.ready == 1u64 && rel_disjoint.outcome_tag == |al|::OUTCOME_TAG_READY && rel_disjoint.copy_length == 64u64);
+    let rel_overlap: |al|::PlacementDecision = |it|::decide_relocation_outcome(100u64, 64u64, 150u64, 64u64, true, true);
+    assert_true(rel_overlap.ready == 0u64 && rel_overlap.outcome_tag == |al|::OUTCOME_TAG_REJECTED && rel_overlap.failure_tag == |al|::FAILURE_TAG_INCOMPATIBLE_SUPPLY
+        && rel_overlap.copy_length == 0u64);
+    let rel_empty: |al|::PlacementDecision = |it|::decide_relocation_outcome(100u64, 0u64, 100u64, 0u64, true, true);
+    assert_true(rel_empty.ready == 1u64 && rel_empty.copy_length == 0u64);
+
+    // MoveOut result validation & operand index partitioning.
+    let mo_ok: |it|::MoveOutResultSpec = |it|::MoveOutResultSpec {
+        case_count: 1u64,
+        moved_field_count: 2u64,
+        owner_field_type: 10u64,
+        value_field_type: 20u64,
+        plan_storage_carrier: 10u64,
+        plan_schema: 20u64
+    };
+    assert_true(|it|::validate_move_out_result(mo_ok));
+    mutable mo_bad: |it|::MoveOutResultSpec = mo_ok;
+    mo_bad.value_field_type = 21u64;
+    assert_true(!|it|::validate_move_out_result(mo_bad));
+
+    let p1: |it|::OperandPartitionResult = |it|::partition_operand_indices(2u64, 5u64);
+    assert_true(p1.ok && p1.consumed == 2u64 && p1.remaining == 3u64);
+    let p_bad: |it|::OperandPartitionResult = |it|::partition_operand_indices(6u64, 5u64);
+    assert_true(!p_bad.ok);
 }
