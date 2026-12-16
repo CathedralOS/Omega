@@ -284,6 +284,15 @@ struct SpecLookupIndex {
     indexed_specs: usize,
 }
 
+/// Open-addressed hash table indexing [`PreparedSideTable::closed_calls`] by
+/// `(caller_spec, local_expression_index)` in O(1) without hash maps or `Vec::insert`.
+#[derive(Debug, Clone, Default)]
+struct ClosedCallIndex {
+    /// 1-based indices into [`PreparedSideTable::closed_calls`] (`0` = empty slot).
+    buckets: Vec<u32>,
+    indexed_calls: usize,
+}
+
 /// Fail-closed Stage 04 preparation refusal kinds (mirrors `PREP_REFUSAL_*` in Omega).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -382,9 +391,11 @@ pub struct PreparedSideTable {
     /// Flat contiguous per-specialization `ConstValueId` slices (`0 = NONE`).
     pub spec_expr_consts: Vec<u32>,
 
-    /// Sparse sorted per-specialization resolved call targets keyed by
+    /// Per-specialization resolved call targets keyed by
     /// `(caller_spec, local_expression_index)`.
     pub closed_calls: Vec<ClosedCallEntry>,
+    /// Open-addressed hash index over [`Self::closed_calls`] for O(1) lookup and update.
+    closed_call_index: ClosedCallIndex,
     /// Flat sorted provider bindings keyed by `(requirement_symbol_id, specialization)`.
     pub provider_bindings: Vec<ProviderBindingEntry>,
     /// Fail-closed Stage 04 preparation refusals in insertion order.
@@ -1047,8 +1058,42 @@ impl PreparedSideTable {
     // Closed call targets
     // -------------------------------------------------------------------------
 
-    /// Records or updates the resolved call target for `(caller_spec, local_expression_index)`,
-    /// keeping `closed_calls` sorted for O(log K) lookup.
+    fn rebuild_closed_call_index(&mut self, min_capacity: usize) {
+        let capacity = min_capacity
+            .max(self.closed_calls.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        let mask = capacity - 1;
+        let mut buckets = vec![0u32; capacity];
+        for (slot_index, entry) in self.closed_calls.iter().enumerate() {
+            let mut bucket =
+                hash_closed_call_key(entry.caller_spec, entry.local_expression_index) & mask;
+            loop {
+                let raw = buckets[bucket];
+                if raw == 0 {
+                    buckets[bucket] =
+                        u32::try_from(slot_index + 1).expect("closed call index exceeds u32");
+                    break;
+                }
+                let existing = &self.closed_calls[(raw - 1) as usize];
+                if existing.caller_spec == entry.caller_spec
+                    && existing.local_expression_index == entry.local_expression_index
+                {
+                    buckets[bucket] =
+                        u32::try_from(slot_index + 1).expect("closed call index exceeds u32");
+                    break;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        self.closed_call_index = ClosedCallIndex {
+            buckets,
+            indexed_calls: self.closed_calls.len(),
+        };
+    }
+
+    /// Records or updates the resolved call target for `(caller_spec, local_expression_index)`
+    /// in O(1) amortized time using the flat open-addressed index (zero `Vec::insert` memmoves).
     pub fn record_closed_call(
         &mut self,
         caller_spec: SpecId,
@@ -1066,46 +1111,78 @@ impl PreparedSideTable {
             local_expression_index,
             target,
         };
-        let key = (caller_spec, local_expression_index);
-        if self
-            .closed_calls
-            .last()
-            .is_none_or(|last| (last.caller_spec, last.local_expression_index) < key)
+        let next_len = self.closed_calls.len().saturating_add(1);
+        if self.closed_call_index.indexed_calls != self.closed_calls.len()
+            || self.closed_call_index.buckets.is_empty()
+            || next_len.saturating_mul(2) > self.closed_call_index.buckets.len()
         {
-            self.closed_calls.push(record);
-            self.metrics.call_sites_bound_count =
-                self.metrics.call_sites_bound_count.saturating_add(1);
-            return true;
+            self.rebuild_closed_call_index(next_len.saturating_mul(2));
         }
-        match self.closed_calls.binary_search_by_key(&key, |existing| {
-            (existing.caller_spec, existing.local_expression_index)
-        }) {
-            Ok(position) => self.closed_calls[position] = record,
-            Err(position) => {
-                self.closed_calls.insert(position, record);
+        let mask = self.closed_call_index.buckets.len() - 1;
+        let mut bucket = hash_closed_call_key(caller_spec, local_expression_index) & mask;
+        loop {
+            let raw = self.closed_call_index.buckets[bucket];
+            if raw == 0 {
+                let slot_index = self.closed_calls.len();
+                self.closed_calls.push(record);
+                self.closed_call_index.buckets[bucket] =
+                    u32::try_from(slot_index + 1).expect("closed call index exceeds u32");
+                self.closed_call_index.indexed_calls = self.closed_calls.len();
                 self.metrics.call_sites_bound_count =
                     self.metrics.call_sites_bound_count.saturating_add(1);
+                return true;
             }
+            let slot_index = (raw - 1) as usize;
+            let existing = &self.closed_calls[slot_index];
+            if existing.caller_spec == caller_spec
+                && existing.local_expression_index == local_expression_index
+            {
+                self.closed_calls[slot_index] = record;
+                return true;
+            }
+            bucket = (bucket + 1) & mask;
         }
-        true
     }
 
     /// Looks up the resolved [`PreparedCallTarget`] for `(caller_spec, local_expression_index)`
-    /// in O(log K).
+    /// in O(1) using the open-addressed index (falling back to a reverse linear scan if
+    /// [`Self::closed_calls`] was mutated externally).
     #[inline]
     pub fn closed_call_target(
         &self,
         caller_spec: SpecId,
         local_expression_index: u32,
     ) -> Option<PreparedCallTarget> {
-        let key = (caller_spec, local_expression_index);
-        let position = self
-            .closed_calls
-            .binary_search_by_key(&key, |entry| {
-                (entry.caller_spec, entry.local_expression_index)
+        if self.closed_calls.is_empty() {
+            return None;
+        }
+        if self.closed_call_index.indexed_calls == self.closed_calls.len()
+            && !self.closed_call_index.buckets.is_empty()
+        {
+            let mask = self.closed_call_index.buckets.len() - 1;
+            let mut bucket = hash_closed_call_key(caller_spec, local_expression_index) & mask;
+            loop {
+                let raw = self.closed_call_index.buckets[bucket];
+                if raw == 0 {
+                    return None;
+                }
+                let entry = &self.closed_calls[(raw - 1) as usize];
+                if entry.caller_spec == caller_spec
+                    && entry.local_expression_index == local_expression_index
+                {
+                    return Some(entry.target);
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        self.closed_calls
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry.caller_spec == caller_spec
+                    && entry.local_expression_index == local_expression_index
             })
-            .ok()?;
-        Some(self.closed_calls[position].target)
+            .map(|entry| entry.target)
     }
 
     // -------------------------------------------------------------------------
@@ -1229,9 +1306,72 @@ const fn provider_binding_key(
     (requirement_symbol_id, spec_raw)
 }
 
+#[inline]
+const fn hash_closed_call_key(caller_spec: SpecId, local_expression_index: u32) -> usize {
+    let mixed = (caller_spec.raw() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (local_expression_index as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (mixed ^ (mixed >> 30)) as usize
+}
+
 #[cfg(test)]
 mod spec_lookup_index_tests {
     use super::*;
+
+    #[test]
+    fn closed_call_index_handles_rehashes_updates_and_external_mutation() {
+        let mut table = PreparedSideTable::new();
+        let spec_a = table
+            .register_monomorphic_specialization(10, 0, false, 0, 200)
+            .unwrap();
+        let spec_b = table
+            .register_monomorphic_specialization(20, 1, false, 200, 200)
+            .unwrap();
+
+        // Insert out-of-order closed calls across multiple rehashes.
+        for site in (0..150u32).rev() {
+            assert!(table.record_closed_call(
+                spec_b,
+                site,
+                PreparedCallTarget::Boundary {
+                    application_id: site + 1000,
+                },
+            ));
+            assert!(table.record_closed_call(
+                spec_a,
+                site,
+                PreparedCallTarget::Selection { request_id: site },
+            ));
+        }
+        assert_eq!(table.closed_calls.len(), 300);
+        assert_eq!(table.metrics.call_sites_bound_count, 300);
+
+        // In-place update preserves count and updates the resolved target.
+        let replacement = PreparedCallTarget::Provider { binding_index: 77 };
+        assert!(table.record_closed_call(spec_a, 42, replacement));
+        assert_eq!(table.closed_calls.len(), 300);
+        assert_eq!(table.metrics.call_sites_bound_count, 300);
+        assert_eq!(table.closed_call_target(spec_a, 42), Some(replacement));
+        assert_eq!(
+            table.closed_call_target(spec_b, 42),
+            Some(PreparedCallTarget::Boundary {
+                application_id: 1042,
+            })
+        );
+        assert_eq!(table.closed_call_target(spec_a, 199), None);
+
+        // External mutation falls back cleanly and self-heals on next record_closed_call.
+        let manual_target = PreparedCallTarget::Machine { spec_id: spec_b };
+        table.closed_calls.push(ClosedCallEntry {
+            caller_spec: spec_a,
+            local_expression_index: 180,
+            target: manual_target,
+        });
+        assert_eq!(table.closed_call_target(spec_a, 180), Some(manual_target));
+        let healed_target = PreparedCallTarget::Selection { request_id: 999 };
+        assert!(table.record_closed_call(spec_a, 181, healed_target));
+        assert_eq!(table.closed_call_target(spec_a, 180), Some(manual_target));
+        assert_eq!(table.closed_call_target(spec_a, 181), Some(healed_target));
+    }
 
     #[test]
     fn specialization_index_deduplicates_across_rehashes_and_external_mutation() {
