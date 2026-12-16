@@ -219,6 +219,93 @@ public machine test_service_descriptions_share_tickets_but_never_execute_roots()
     check(!|tickets|::install_service(@mutable host, prepare, describe, 1, 3));
 }
 
+public machine test_product_service_tickets_issue_only_the_performed_path()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 1, boundary_id: 1 };
+    let describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 2, boundary_id: 2 };
+    let other: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 3, boundary_id: 1 };
+    let repeated: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 4, boundary_id: 2 };
+    |tickets|::begin(@mutable host, owner, original);
+    check(!|tickets|::install_product_service(@mutable host, prepare, describe, 0, "|io|::Read"));
+    check(!|tickets|::install_product_service(@mutable host, prepare, describe, 1, ""));
+    host.service_bytes = host.service_paths.length;
+    check(!|tickets|::install_product_service(@mutable host, prepare, describe, 1, "|io|::Read"));
+    host.service_bytes = 0;
+    check(|tickets|::install_product_service(@mutable host, prepare, describe, 1, "|io|::Read"));
+    check(!|tickets|::install_product_service(@mutable host, prepare, repeated, 2, "|io|::Other"));
+    check(host.service_bytes == 10 && host.deferred_count == 0 && host.count == 1);
+    check(|tickets|::install_product_service(@mutable host, other, repeated, 2, "|io|::Read"));
+    check(|tickets|::dispatch(@mutable host, owner, prepare, receiver) in |tickets|::Result::Ticket);
+    let zero: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
+    check(|tickets|::dispatch(@mutable host, owner, repeated, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+    check(host.deferred_count == 0 && host.consumed == 0);
+    let marker: u64 = match |tickets|::dispatch(@mutable host, owner, describe, zero) {
+        |tickets|::Result::Service { opaque_identity } -> opaque_identity,
+        _ -> 0
+    };
+    check(marker == |options|::DEFERRED_SERVICE_BASE && host.deferred_count == 1 && host.service_count == 0 && host.catalog.count == 0);
+    check(|tickets|::dispatch(@mutable host, owner, describe, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, other, receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, repeated, |tickets|::Arguments::Describe { ticket: 1, structural_type: 20 }) in |tickets|::Result::Refused);
+    check(host.deferred_count == 1 && host.consumed == 1);
+    let one: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1, structural_type: 19 };
+    match |tickets|::dispatch(@mutable host, owner, repeated, one) {
+        |tickets|::Result::Service { opaque_identity } -> check(opaque_identity == marker),
+        _ -> check(false)
+    };
+    check(host.deferred_count == 1 && host.consumed == 2 && host.committed == 0);
+    let extension: |options|::OptionIssueResult = |options|::extend_service_option(
+        @host.catalog.services[..],
+        host.catalog.count,
+        @host.services[..],
+        host.service_count,
+        @host.deferred[..],
+        host.deferred_count,
+        @mutable host.options[..],
+        @mutable host.option_count,
+        0,
+        12,
+        marker,
+        19,
+        12
+    );
+    check(extension.status == |options|::OPT_OK && host.option_count == 1);
+    check(host.options[0].kind == |options|::OPTION_DEFERRED_SERVICE && host.options[0].span_a.offset == 0 && host.options[0].span_a.len == 10);
+    check(same_path(@host.service_paths[..10], "|io|::Read", 0));
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(host.deferred_count == 1 && host.service_bytes == 20);
+    |tickets|::begin(@mutable host, owner, original);
+    check(host.deferred_count == 0 && host.service_bytes == 0 && host.option_count == 0);
+    check(|tickets|::install_product_service(@mutable host, prepare, describe, 1, "|io|::Write"));
+    check(|tickets|::dispatch(@mutable host, owner, prepare, receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, describe, zero) in |tickets|::Result::Service);
+    check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
+    check(host.deferred_count == 0 && host.service_bytes == 0);
+
+    machine same_path(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= expected.length
+        terminates by expected.length - index
+    {
+        transition {
+            actual.length != expected.length -> false,
+            index == expected.length -> true,
+            actual[index] != expected[index] -> false,
+            _ -> same_path(actual, expected, index + 1)
+        }
+    }
+}
+
 public machine test_reflected_service_catalog_admits_only_complete_graphs()
     satisfies BindingTests::run
     crashes? Trap

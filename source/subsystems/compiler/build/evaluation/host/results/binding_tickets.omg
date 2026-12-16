@@ -3,6 +3,7 @@
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use service_catalog.omg as reflection;
+use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 
 public data Owner [copy] {
@@ -80,6 +81,7 @@ public data Selection [copy] {
     case Provider(index: u64, form: ProviderForm);
     case Root(index: u64);
     case Service(occurrence: u32, identity: u32);
+    case ProductService(occurrence: u32, path: |paths|::PathSpan);
     case EnableUnsafe(occurrence: u32, atom: u8);
 }
 
@@ -111,6 +113,10 @@ public data Activation {
     options: [|options|::IssuedOptionRow; 512];
     option_count: u64;
     service_count: u64;
+    deferred: [|options|::DeferredServiceRow; 128];
+    deferred_count: u64;
+    service_paths: [u8; 32768];
+    service_bytes: u64;
     // Product policy, kept separate from the running Build's services.
     enabled_unsafe_atoms: |vocabulary|::UnsafeAtomSet;
     provider_sites: u64;
@@ -156,6 +162,8 @@ public machine begin(
     host.catalog.count = 0;
     host.catalog.parent_count = 0;
     host.service_count = 0;
+    host.deferred_count = 0;
+    host.service_bytes = 0;
     host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
     host.option_count = 0;
     host.provider_count = 0;
@@ -254,6 +262,47 @@ public machine install_service(
             selection: Selection::Service { occurrence: occurrence, identity: identity }
         }
     )
+}
+
+// A Product declaration may belong to a dependency this Build is about
+// to register. Retain the authored path without issuing its marker. Only a
+// performed description may introduce it into a reach ceiling.
+public machine install_product_service(
+    host: @mutable Activation,
+    prepare: Site,
+    describe: Site,
+    occurrence: u32,
+    path: @[u8]
+) -> bool {
+    let start: u64 = host.service_bytes;
+    let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
+    transition {
+        occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
+        !register(host, Pair { prepare: prepare, commit: describe, selection: Selection::ProductService { occurrence: occurrence, path: span } }) -> false,
+        _ -> {
+            let end: u64 = start + path.length;
+            copy(@mutable host.service_paths[start..end], path, 0);
+            host.service_bytes = end;
+            true
+        }
+    }
+
+    machine copy(
+        output: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && output.length == source.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            true -> {
+                output[index] = source[index];
+                copy(output, source, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine install_unsafe(
@@ -497,6 +546,34 @@ machine commit(
                 _ -> Result::Refused
             }
         },
+        Selection::ProductService { occurrence, path } -> {
+            let structural_type: u64 = match arguments {
+                Arguments::Describe { structural_type as ty,.. } -> ty,
+                _ -> 0
+            };
+            transition pending {
+                Selection::ProductService { occurrence as origin, path as prepared } -> {
+                    transition {
+                        structural_type == 0 || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len -> Result::Refused,
+                        host.service_bytes > host.service_paths.length || path.len == 0 -> Result::Refused,
+                        _ -> {
+                            let issued: |options|::OptionIssueResult = |options|::issue_deferred_service(
+                                @host.service_paths[..host.service_bytes],
+                                @mutable host.deferred[..],
+                                @mutable host.deferred_count,
+                                path,
+                                structural_type
+                            );
+                            match issued.status == |options|::OPT_OK && issued.structural_type == structural_type {
+                                true -> Result::Service { opaque_identity: issued.opaque_identity },
+                                false -> Result::Refused
+                            }
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
         Selection::Service { occurrence, identity } -> {
             let structural_type: u64 = match arguments {
                 Arguments::Describe { structural_type as ty,.. } -> ty,
@@ -581,6 +658,8 @@ public machine finish(
         false -> {
             host.committed = 0;
             host.service_count = 0;
+            host.deferred_count = 0;
+            host.service_bytes = 0;
             host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
             host.option_count = 0;
             host.provider_count = 0;
