@@ -314,7 +314,7 @@ public machine lower(
     transition {
         // The reader proved a straight-line owned move and the
         // destination's exact DiscardRoot. No storage escapes.
-        |body|::local_sum_move(op.kind) -> FieldStep {
+        |body|::local_move(op.kind) -> FieldStep {
                 ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0,
                 next_dest: dest
             },

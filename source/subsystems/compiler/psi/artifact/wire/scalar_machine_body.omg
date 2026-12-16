@@ -50,7 +50,7 @@ public machine case_constructor(
     kind == |structural|::OP_ESTABLISH_SCALAR_CASE || kind == |structural|::OP_ESTABLISH_STRUCTURAL_CASE
 }
 
-public machine local_sum_move(
+public machine local_move(
     kind: u8
 ) -> bool {
     kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT
@@ -60,7 +60,7 @@ public machine local_record_operation(
     kind: u8
 ) -> bool {
     kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
-        || case_constructor(kind) || local_sum_move(kind) || kind == |structural|::OP_ESTABLISH_RECORD || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        || case_constructor(kind) || local_move(kind) || kind == |structural|::OP_ESTABLISH_RECORD || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
 }
 
 public machine direct_call(
@@ -1011,7 +1011,7 @@ machine read_operands(
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
-        locals.closed && (case_constructor(op.kind) || local_sum_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
+        locals.closed && (case_constructor(op.kind) || local_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
@@ -1019,11 +1019,11 @@ machine read_operands(
             op.right = home.storage;
             locals.vacant = op.left;
             locals.ordered = true;
-            home.live && home.case_count > 0
+            home.live && (home.case_count > 0 || home.count > 0)
         },
         op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> {
             op.left = locals.vacant;
-            op.right = |local_records|::move_sum(bytes, pos, locals);
+            op.right = |local_records|::move_local(bytes, pos, locals);
             op.right != 0
         },
         case_constructor(op.kind) -> {
