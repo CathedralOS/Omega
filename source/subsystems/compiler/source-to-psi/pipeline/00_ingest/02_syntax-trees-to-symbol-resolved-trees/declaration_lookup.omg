@@ -293,25 +293,78 @@ machine candidates(
     parent: u32,
     name: u32,
     public_only: bool,
-    slot: u32,
+    start_slot: u32,
     limit: u32,
     found: |lookup|::SymbolLookup
-) -> |lookup|::SymbolLookup
-    terminates by 4294967295u32 - slot
-{
+) -> |lookup|::SymbolLookup {
     transition {
-        parent == 0 || name == 0 || slot >= limit || slot >= resolved.symbol_count || (slot as u64) >= |rside|::MAX_SYMBOLS || found.tag == |lookup|::LOOKUP_AMBIGUOUS ->
-            found,
-        _ -> {
-            let at: u64 = slot as u64;
-            let kind: u8 = resolved.symbol_kind[at];
-            let selected: bool = resolved.symbol_parent[at] == parent && resolved.symbol_name[at] == name && (kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_MEASURE)
-                && (!public_only || resolved.symbol_is_public[at]);
-            let next: |lookup|::SymbolLookup = match selected {
-                true -> |lookup|::lookup_push_candidate(found, slot + 1),
-                false -> found
-            };
-            candidates(resolved, parent, name, public_only, slot + 1, limit, next)
+        parent == 0 || name == 0 || start_slot >= limit || found.tag == |lookup|::LOOKUP_AMBIGUOUS -> found,
+        |rside|::child_list_ready(resolved) ->
+            walk_indexed(resolved, |rside|::first_parent_name_symbol(resolved, parent, name), public_only, start_slot, limit, found, |rside|::MAX_SYMBOLS),
+        _ -> scan(resolved, parent, name, public_only, start_slot, limit, found)
+    }
+
+    machine walk_indexed(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        cursor: u32,
+        public_only: bool,
+        start_slot: u32,
+        limit: u32,
+        found: |lookup|::SymbolLookup,
+        fuel: u64
+    ) -> |lookup|::SymbolLookup
+        terminates by fuel
+    {
+        transition cursor == |rside|::SYMBOL_NONE || fuel == 0u64 || found.tag == |lookup|::LOOKUP_AMBIGUOUS {
+            true -> found,
+            false -> {
+                let slot_u32: u32 = cursor - 1u32;
+                let at: u64 = slot_u32 as u64;
+                transition slot_u32 >= limit || slot_u32 >= resolved.symbol_count || at >= |rside|::MAX_SYMBOLS {
+                    true -> found,
+                    false -> {
+                        let next_found: |lookup|::SymbolLookup = match slot_u32 >= start_slot {
+                            false -> found,
+                            true -> {
+                                let kind: u8 = resolved.symbol_kind[at];
+                                let selected: bool = (kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_MEASURE) && (!public_only || resolved.symbol_is_public[at]);
+                                match selected {
+                                    true -> |lookup|::lookup_push_candidate(found, cursor),
+                                    false -> found
+                                }
+                            }
+                        };
+                        walk_indexed(resolved, |rside|::next_parent_name_symbol(resolved, cursor), public_only, start_slot, limit, next_found, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parent: u32,
+        name: u32,
+        public_only: bool,
+        slot: u32,
+        limit: u32,
+        found: |lookup|::SymbolLookup
+    ) -> |lookup|::SymbolLookup
+        terminates by 4294967295u32 - slot
+    {
+        transition {
+            slot >= limit || slot >= resolved.symbol_count || (slot as u64) >= |rside|::MAX_SYMBOLS || found.tag == |lookup|::LOOKUP_AMBIGUOUS -> found,
+            _ -> {
+                let at: u64 = slot as u64;
+                let kind: u8 = resolved.symbol_kind[at];
+                let selected: bool = resolved.symbol_parent[at] == parent && resolved.symbol_name[at] == name && (kind == |rside|::KIND_MACHINE
+                    || kind == |rside|::KIND_MEASURE) && (!public_only || resolved.symbol_is_public[at]);
+                let next: |lookup|::SymbolLookup = match selected {
+                    true -> |lookup|::lookup_push_candidate(found, slot + 1),
+                    false -> found
+                };
+                scan(resolved, parent, name, public_only, slot + 1, limit, next)
+            }
         }
     }
 }
