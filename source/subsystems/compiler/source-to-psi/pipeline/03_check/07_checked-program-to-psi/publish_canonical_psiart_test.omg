@@ -6727,6 +6727,18 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
     );
     require_ok(ok_trap.ok && ok_trap.written > 0u64);
     require_ok(bufs.workspace.input.machines[0].contract_require_count == 1u32 && bufs.workspace.input.machines[0].contract_ensure_count == 0u32);
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Unrestricted;
+    let ok_trap_unrestricted: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_trap_unrestricted.ok && ok_trap_unrestricted.written > 0u64);
+    program.crash_route_count = 0u64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 
     // Positive 3: `bool`-returning machine with checked `ScalarGuarantee::Other` (`ensures result == false`) publishes cleanly.
     mutable resolved_b: |resolved_table|::ResolvedSyntaxSideTable;
