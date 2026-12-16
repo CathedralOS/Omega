@@ -1002,8 +1002,9 @@ public machine test_selected_record_layout_and_projected_carrier()
     bytes[148] = 1;
     bytes[156] = 2;
     mutable locals: |homes|::Locals;
+    mutable parameter: |homes|::RecordParameter;
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 135 };
-    require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals) && pos.offset == bytes.length);
+    require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals, @mutable parameter) && pos.offset == bytes.length);
     require_true(|homes|::field_position(@locals, 1, 4, true) == locals.ids.length);
     locals.slots[0].live = true;
     require_true(|homes|::field_position(@locals, 1, 4, true) == 0);
@@ -1013,7 +1014,7 @@ public machine test_selected_record_layout_and_projected_carrier()
     // Same-width addresses cannot be used as unsigned integer carriers.
     pos.offset = 135;
     bytes[88] = 3;
-    require_true(!|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals));
+    require_true(!|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals, @mutable parameter));
 }
 
 // A field's identity is independent of the presence of a standalone
@@ -1057,8 +1058,9 @@ public machine test_integer_projection_without_inline_carrier()
         bytes[68] = 1;
         bytes[76] = 2;
         mutable locals: |homes|::Locals;
+        mutable parameter: |homes|::RecordParameter;
         mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 55 };
-        require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals) && pos.offset == bytes.length);
+        require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals, @mutable parameter) && pos.offset == bytes.length);
         require_true(locals.scalars[0].sub_tag == sign && locals.scalars[0].width_bits == (width as u16));
         require_true(|homes|::field_position(@locals, 1, 4, true) == locals.ids.length);
         locals.slots[0].live = true;
@@ -1097,8 +1099,9 @@ public machine test_boolean_field_projection_without_inline_carrier()
     bytes[65] = 1;
     bytes[73] = 2;
     mutable locals: |homes|::Locals;
+    mutable parameter: |homes|::RecordParameter;
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 52 };
-    require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals) && pos.offset == bytes.length);
+    require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals, @mutable parameter) && pos.offset == bytes.length);
     locals.slots[0].live = true;
     require_true(|homes|::field_position(@locals, 1, 4, true) == 0);
     require_true(|homes|::field_position(@locals, 1, 3, true) == locals.ids.length);
