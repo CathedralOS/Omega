@@ -25,7 +25,7 @@ impl BuildSourceSelection {
     pub fn is_default(self) -> bool {
         self.kind == BuildSourceKind::CompilerDefault
     }
-    pub(super) fn authored(entry: source_text::SourceSpan) -> Self {
+    pub(crate) fn authored(entry: source_text::SourceSpan) -> Self {
         Self {
             entry,
             kind: BuildSourceKind::Authored,

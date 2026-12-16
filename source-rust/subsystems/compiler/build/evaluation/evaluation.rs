@@ -50,7 +50,7 @@ mod frontend_fixture;
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 pub use package_compilation::build_execution::RestrictedBuildGrants;
-use package_compilation::build_execution::select_build_machine;
+use package_compilation::build_execution::select_build_machine_from_interval;
 use package_compilation::{
     BuildExecutionInputs, PackageCompilationInputs, PackageSourceConsumptionCommitment,
 };
@@ -313,7 +313,7 @@ pub fn prepare_build_evaluation(
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
         ]
     })?;
-    let selected_machine = select_build_machine(typed, build_source)?.symbol;
+    let selected_machine = select_build_machine_from_interval(interval, build_source)?;
     if build_source.is_default() && artifact_only {
         return Err(vec![Diagnostic::error(
             "an artifact-only application requires a build machine that completes at least one required output",
@@ -356,12 +356,21 @@ pub fn prepare_build_evaluation(
     } else {
         BuildSubjectValidation::Checked
     };
+    let interval_sources = interval.source_map();
     let capture = anonymous_source
         .filter(|owner| package_inputs.is_none() && std::ptr::eq(owner.sources().as_ref(), sources))
-        .and_then(|owner| owner.acquired_for(typed));
+        .and_then(|owner| {
+            interval_sources
+                .as_ref()
+                .and_then(|map| owner.acquired_for_sources(map))
+        });
     let libraries = match source_acquisition {
         Some(stage) => capture
-            .and_then(|capture| stage.supplied_libraries_for(capture, typed))
+            .and_then(|capture| {
+                interval_sources
+                    .as_ref()
+                    .and_then(|map| stage.supplied_libraries_for_sources(capture, map))
+            })
             .ok_or_else(|| {
                 vec![
                     Diagnostic::error(

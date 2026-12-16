@@ -308,6 +308,8 @@ pub struct TerminalBuildHost {
     default_source: bool,
     default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
     machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
+    entry_source_span: Option<source_text::SourceSpan>,
+    source_map: Option<Arc<source_compiler::representations::source_inputs::SourceMap>>,
 }
 
 impl TerminalBuildHost {
@@ -401,6 +403,8 @@ impl TerminalBuildHost {
             Some(account),
             requests.reflected_services(),
         )?;
+        let entry_source_span = accepted.source().symbols.symbol_source_span(machine.symbol);
+        let source_map = accepted.source().symbols.source_map();
         Ok(Arc::new(Self {
             arguments,
             original_sources,
@@ -418,6 +422,8 @@ impl TerminalBuildHost {
             default_source,
             default_sources,
             machine,
+            entry_source_span,
+            source_map,
         }))
     }
 
@@ -434,11 +440,7 @@ impl TerminalBuildHost {
         let refuse = |reason: String| {
             let mut error = diagnostics::Diagnostic::error(reason)
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
-            error.source_span = self
-                .accepted
-                .source()
-                .symbols
-                .symbol_source_span(self.machine.symbol);
+            error.source_span = self.entry_source_span;
             vec![error]
         };
         if self.started.swap(true, std::sync::atomic::Ordering::AcqRel) {
@@ -840,7 +842,7 @@ impl TerminalBuildActivation {
             let mut diagnostic = diagnostics::Diagnostic::error(message)
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
             let accepted = &self.host.accepted;
-            if let Some(files) = accepted.source().symbols.source_map() {
+            if let Some(files) = self.host.source_map.as_ref() {
                 // Build services run in toolchain helpers. Walk the actual callers
                 // so repeated uses of one helper still point at the call that ran.
                 use terminal_psi::CallSite;
@@ -858,7 +860,7 @@ impl TerminalBuildActivation {
                     });
                 package_compilation::attribute_diagnostics(
                     std::slice::from_mut(&mut diagnostic),
-                    &files,
+                    files,
                     None,
                 );
             }
