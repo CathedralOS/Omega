@@ -9,6 +9,24 @@ use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/source_selection.omg as sources;
 
+// Register the entry before discovering imports. Its path participates
+// in lookup without taking a slot in the queue of additional files.
+public machine begin(
+    path: @[u8],
+    imports: @mutable |authored|::EntryImports
+) -> bool {
+    transition {
+        imports.count != 0 || imports.local_count != 0 || imports.used != 0 || imports.entry_length != 0 -> false,
+        path.length == 0 || path.length > imports.paths.length || !|routes|::is_normal_relative_omg(path) -> false,
+        _ -> {
+            |authored|::copy_path(@mutable imports.paths[..], path, 0);
+            imports.entry_length = path.length;
+            imports.used = path.length;
+            true
+        }
+    }
+}
+
 public machine request(
     source: @[u8],
     source_id: u64,
@@ -48,7 +66,7 @@ public machine assemble(
             let edges: @[|authored|::Occurrence] = @chosen.edges[..chosen.count];
             transition {
                 !append(edges, files, bytes, @mutable pages, 0) -> false,
-                !bind(edges, @mutable output.imports[..chosen.count], requests.local_count, requests.count, @pages, 0, 0) -> false,
+                !bind(edges, @mutable output.imports[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, 0, 0) -> false,
                 _ -> {
                     output.file_count = pages.count;
                     output.byte_count = pages.used;
@@ -81,8 +99,8 @@ machine append(
         false -> {
             let edge: |authored|::Occurrence = edges[index];
             let key: u64 = match edge.target {
-                |authored|::Target::Local { .. } -> |authored|::FILE_COUNT,
-                |authored|::Target::Installed { slot } -> slot
+                |authored|::Target::Installed { slot } -> slot,
+                _ -> |authored|::FILE_COUNT
             };
             transition {
                 key == |authored|::FILE_COUNT -> append(edges, files, bytes, pages, index + 1),
@@ -144,7 +162,7 @@ public machine prepare(
         files.length == 0 || files.length > |sources|::SRC_MAX_FILES || requests.local_count != files.length - 1 -> false,
         count > requests.edges.length || count > output.imports.length -> false,
         !admitted(requests, files, bytes, 0) -> false,
-        !bind(@requests.edges[..count], @mutable output.imports[..count], requests.local_count, count, @pages, 0, 0) -> false,
+        !bind(@requests.edges[..count], @mutable output.imports[..count], requests.local_count, count, requests.entry_length > 0, @pages, 0, 0) -> false,
         _ -> {
             output.file_count = files.length;
             output.byte_count = bytes.length;
@@ -172,11 +190,14 @@ machine admitted(
                 file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
                 file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> false,
                 file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> false,
+                requests.entry_length > requests.used || requests.used > requests.paths.length -> false,
+                index == 0 && requests.entry_length > 0 && !|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: requests.entry_length }, @requests.paths[..requests.used]) ->
+                    false,
                 index == 0 -> admitted(requests, files, bytes, index + 1),
                 // Entry zero already owns this logical name. It cannot
                 // acquire a second declaration scope by importing itself.
                 |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> false,
-                index > requests.local_paths.length || requests.used > requests.paths.length -> false,
+                index > requests.local_paths.length -> false,
                 !|custody|::text_span_eq(file.path, bytes, requests.local_paths[index - 1], @requests.paths[..requests.used]) -> false,
                 _ -> admitted(requests, files, bytes, index + 1)
             }
@@ -191,6 +212,7 @@ machine bind(
     rows: @mutable [|sources|::SourceImportBinding],
     total: u64,
     authored_count: u64,
+    has_entry: bool,
     pages: @InstalledPages,
     reached: u64,
     index: u64
@@ -216,19 +238,24 @@ machine bind(
                     }
             };
             let target: u64 = match edge.target {
+                |authored|::Target::Entry ->
+                    match has_entry && index < authored_count {
+                        true -> 0,
+                        false -> |sources|::SRC_MAX_FILES
+                    },
                 |authored|::Target::Local { slot } ->
                     match slot <= reached && slot < total && index < authored_count {
                         true -> slot + 1,
-                        false -> 0
+                        false -> |sources|::SRC_MAX_FILES
                     },
                 |authored|::Target::Installed { slot } ->
-                    match slot < pages.ids.length {
+                    match slot < pages.ids.length && pages.ids[slot] > total {
                         true -> pages.ids[slot],
-                        false -> 0
+                        false -> |sources|::SRC_MAX_FILES
                     }
             };
             transition {
-                source >= |sources|::SRC_MAX_FILES || target == 0 || edge.ordinal >= |authored|::IMPORT_CAPACITY -> false,
+                source >= |sources|::SRC_MAX_FILES || target >= |sources|::SRC_MAX_FILES || edge.ordinal >= |authored|::IMPORT_CAPACITY -> false,
                 index > 0 && rows[index - 1].importer_source_id > source -> false,
                 index > 0 && rows[index - 1].importer_source_id == source && rows[index - 1].import_ordinal >= edge.ordinal -> false,
                 _ -> {
@@ -241,7 +268,7 @@ machine bind(
                         true -> target,
                         false -> reached
                     };
-                    bind(edges, rows, total, authored_count, pages, next, index + 1)
+                    bind(edges, rows, total, authored_count, has_entry, pages, next, index + 1)
                 }
             }
         }

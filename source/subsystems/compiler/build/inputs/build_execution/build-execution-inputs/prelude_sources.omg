@@ -409,6 +409,7 @@ machine retain_imports(
                         }
                 };
                 let target: u64 = match edge.target {
+                    |imports|::Target::Entry -> CATALOG_COUNT +| locals,
                     |imports|::Target::Installed { slot } -> slot,
                     |imports|::Target::Local { slot } -> CATALOG_COUNT +| slot
                 };
