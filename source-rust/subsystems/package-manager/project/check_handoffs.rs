@@ -27,10 +27,6 @@ pub struct OfflineCheckBatch {
 }
 
 impl OfflineCheckBatch {
-    pub fn reused_handoffs(&self) -> usize {
-        self.state.lock().map_or(0, |state| state.hits)
-    }
-
     pub fn open<'a>(
         &'a mut self,
         root: &Path,
@@ -66,7 +62,6 @@ struct State {
     entries: VecDeque<(Key, Box<[u8]>)>,
     bytes: usize,
     published: usize,
-    hits: usize,
 }
 
 impl State {
@@ -177,12 +172,11 @@ pub(super) struct Request<'a> {
 
 impl Request<'_> {
     pub(super) fn lookup(&self) -> Option<PackageBuildHandoff> {
-        let mut state = self.batch.state.lock().ok()?;
+        let state = self.batch.state.lock().ok()?;
         let mut reader =
             RecordReader::<()>::new(state.published_bytes(self.key)?, limits()).ok()?;
         let handoff = read_build_handoff(&mut reader).ok()?;
         reader.finish().ok()?;
-        state.hits += 1;
         Some(handoff)
     }
 
