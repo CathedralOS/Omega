@@ -18,6 +18,50 @@ pub(super) fn non_address_scalar(scalar: semantic_vocabulary::ScalarType) -> boo
     }
 }
 
+/// An element view lends any index to the provider. Only inline elements
+/// can be accounted for by a single query over the entire backing.
+pub(super) fn inline_view_elements(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    formal: &terminal_psi::StructuralParameterDeclaration,
+    query: Option<&DescriptorContentsQuery>,
+    access: terminal_psi::StructuralAccess,
+) -> Option<DescriptorContentsQuery> {
+    let declaration = types.find(formal.structural_type)?;
+    let StructuralTypeShape::ElementView {
+        element,
+        access: view_access,
+    } = declaration.shape
+    else {
+        return None;
+    };
+    // A slice parameter borrows the elements directly. Its access lives
+    // on the parameter, whereas an owned descriptor carries its own mode.
+    let declared = match (view_access, formal.access) {
+        (None, terminal_psi::StructuralAccess::MutableBorrow)
+            if formal.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted =>
+        {
+            Some(formal.access)
+        }
+        _ => crate::descriptor_results::descriptor_value_access_declaration(
+            declaration,
+            formal.multiplicity,
+        ),
+    };
+    if (formal.access != terminal_psi::StructuralAccess::Owned && formal.access != access)
+        || declared != Some(access)
+        || !inline_data(types, element)
+        || crate::shared_mutation_indexed(types, element, &[]) != crate::SharedMutation::None
+    {
+        return None;
+    }
+    let mut elements = query?.clone();
+    elements.steps.push(DescriptorContentsStep::Element {
+        element,
+        selector: None,
+    });
+    Some(elements)
+}
+
 /// Every runtime field belongs to this storage. A descriptor, address,
 /// callable, or alternate layout would need a separate backing account.
 fn inline_data(
@@ -624,30 +668,12 @@ impl Permissions<'_, '_> {
             {
                 return None;
             }
-            let parameter_type = types.find(formal.structural_type)?;
-            let shape = &parameter_type.shape;
-            // A shared slice lends its elements. The provider can choose any
-            // index, so charge a read of the full view at the call site. An
-            // element containing other loans needs separate backing checks.
-            if let StructuralTypeShape::ElementView { element, .. } = shape
-                && crate::descriptor_results::descriptor_value_access_declaration(
-                    parameter_type,
-                    formal.multiplicity,
-                ) == Some(terminal_psi::StructuralAccess::SharedBorrow)
-                && matches!(
-                    formal.access,
-                    terminal_psi::StructuralAccess::Owned
-                        | terminal_psi::StructuralAccess::SharedBorrow
-                )
-                && inline_data(types, *element)
-                && crate::shared_mutation_indexed(types, *element, &[])
-                    == crate::SharedMutation::None
-            {
-                let mut elements = query.clone()?;
-                elements.steps.push(DescriptorContentsStep::Element {
-                    element: *element,
-                    selector: None,
-                });
+            if let Some(elements) = inline_view_elements(
+                types,
+                formal,
+                query.as_ref(),
+                terminal_psi::StructuralAccess::SharedBorrow,
+            ) {
                 accesses.push(BoundaryAccess {
                     operation: AccessOperation::Read,
                     query: elements,
@@ -657,6 +683,7 @@ impl Permissions<'_, '_> {
             }
             // A byte-view operand is a descriptor. Its data access must also
             // follow the loan back to the storage that produced this view.
+            let shape = &types.find(formal.structural_type)?.shape;
             let (shared_can_write, bytes) = match shape {
                 StructuralTypeShape::AtomicCell(_) => (true, None),
                 StructuralTypeShape::PrimitiveScalar(scalar)

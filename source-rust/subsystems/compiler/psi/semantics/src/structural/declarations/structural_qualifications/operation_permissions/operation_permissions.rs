@@ -1937,12 +1937,24 @@ impl<'a> Permissions<'_, 'a> {
                     )
                     .any(|id| has_operation_rules(self.module, id))
                 || type_has_governed_scalar(self.module, formal.structural_type)
-                || !crate::borrowed_result_leaves(
-                    self.analysis.type_index(),
-                    formal.structural_type,
-                    formal.multiplicity,
-                    0,
-                )
+            {
+                return Ok(false);
+            }
+            // A mutable slice transfers one loan. Check every possible
+            // backing for writes before discharging that loan.
+            let types = self.analysis.type_index();
+            if let Some(elements) = boundary_accesses::inline_view_elements(
+                types,
+                formal,
+                query.as_ref(),
+                terminal_psi::StructuralAccess::MutableBorrow,
+            ) {
+                if !self.query_is_ungoverned(machine, position, &elements, true)? {
+                    return Ok(false);
+                }
+                continue;
+            }
+            if !crate::borrowed_result_leaves(types, formal.structural_type, formal.multiplicity, 0)
                 .is_ok_and(|leaves| leaves.is_empty())
             {
                 return Ok(false);

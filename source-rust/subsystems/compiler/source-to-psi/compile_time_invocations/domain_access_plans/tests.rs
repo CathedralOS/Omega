@@ -4224,11 +4224,13 @@ reaches SecretSink {
         .replace("value: u64", "value: [u64; 1]")
         .replace("value: 1u64", "value: [1u64]")
         .replace("s: @mutable Secret", "s: @mutable [u64]")
-        .replace("relay_secret(@mutable s)", "relay_secret(@mutable s.value[..])");
-    let unrestricted_view = guarded_view.replace(
-        "        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(launch_bad_secret)]);",
-        "",
-    );
+        .replace(
+            "relay_secret(@mutable s)",
+            "relay_secret(@mutable s.value[..])",
+        );
+    let unrestricted_view = guarded_view
+        .replace("Secret in Secret::Guarded", "Secret")
+        .replace(" as +Secret::Guarded", "");
     judge_activation_with_layouts(&unrestricted_view, &["launch_bad_secret"])
         .expect("the mutable field view is legal without a writer restriction");
     judge_activation_with_layouts(&guarded_view, &["launch_bad_secret"])
