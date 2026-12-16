@@ -1721,6 +1721,13 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
         }
     }
     machine check_add(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (self.same_split_delta(state, add_expr, b_row.right) == 1) &&
+            (self.prove_word_ceiling(source, state, before, b_row.left, maximum, cap_high, guard, truth) == 1) {
+            true -> return 1
+            _ -> check_add_kind(add_expr, a, b_row, retry)
+        }
+    }
+    machine check_add_kind(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition self.value_kinds[a] {
             OmegaCheckedValueKind::ExactAddition -> check_add_stable(add_expr, a,
                 self.parser.binary_expressions[self.value_payloads[a]], b_row, retry)
