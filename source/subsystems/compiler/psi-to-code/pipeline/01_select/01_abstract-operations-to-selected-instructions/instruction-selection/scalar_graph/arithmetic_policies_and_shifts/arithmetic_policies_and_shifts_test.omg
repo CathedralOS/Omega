@@ -478,6 +478,32 @@ public machine test_conversion_alias_plan_analysis()
     assert_true(|cap|::can_alias(@states[..], 8u64) && |cap|::can_alias_same_type(@states[..], 8u64));
     assert_true(!|cap|::can_alias(@states[..], 9u64) && !|cap|::can_alias_same_type(@states[..], |imf|::U64_MAX));
 
+    // A rejecting consumer with an out-of-bounds operand span must fail closed for all candidates.
+    let truncated_cross_consumers: [|cap|::AliasConsumerRow; 1] = [|cap|::AliasConsumerRow { is_dead_elidable_scalar: false, consumer_policy: |cap|::CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS, stored_value_id: 0u64, operand_start: 4u64, operand_count: 2u64 }];
+    let truncated_cross_remaining: u64 = |cap|::analyze_conversion_alias_plan(
+        @definitions[..],
+        @pinned[..],
+        @truncated_cross_consumers[..],
+        @operand_pool[..],
+        @terminators[..],
+        @mutable states[..]
+    );
+    assert_true(truncated_cross_remaining == 0u64 && states[0u64] == 0u8 && states[1u64] == 0u8);
+
+    let truncated_both_consumers: [|cap|::AliasConsumerRow; 1] = [|cap|::AliasConsumerRow { is_dead_elidable_scalar: false, consumer_policy: |cap|::CONSUMER_REJECT_BOTH_ALL_OPERANDS, stored_value_id: 0u64, operand_start: 6u64, operand_count: 1u64 }];
+    let truncated_both_remaining: u64 = |cap|::analyze_conversion_alias_plan(
+        @definitions[..],
+        @pinned[..],
+        @truncated_both_consumers[..],
+        @operand_pool[..],
+        @terminators[..],
+        @mutable states[..]
+    );
+    assert_true(truncated_both_remaining == 0u64 && states[0u64] == 0u8 && states[1u64] == 0u8);
+
+    // Unknown float comparison relation tag must fail closed.
+    assert_true(!|aps|::ieee_float_compare(6u64, false, 0u64, 1065353216u64));
+
     machine definition(
         value_id: u64,
         kind: u8,
