@@ -2873,7 +2873,7 @@ impl<'input> SideTableTyper<'input> {
                         {
                             if let (Some(expected), Some(actual)) =
                                 (expected_type, active.const_type)
-                                && expected != actual
+                                && !self.types_compatible_with_generic_expected(expected, actual, 0)
                             {
                                 self.record_refusal(
                                     TypeRefusalKind::TypeMismatch,
@@ -2917,7 +2917,7 @@ impl<'input> SideTableTyper<'input> {
                     .find(|param| param.is_const && param.param_name == name)
                 {
                     if let (Some(expected), Some(actual)) = (expected_type, active.const_type)
-                        && expected != actual
+                        && !self.types_compatible_with_generic_expected(expected, actual, 0)
                     {
                         self.record_refusal(
                             TypeRefusalKind::TypeMismatch,
@@ -5670,9 +5670,30 @@ impl<'input> SideTableTyper<'input> {
                         if active_param.is_const {
                             Some(active_param.const_type.unwrap_or(TypeId::U64))
                         } else {
+                            let canonical_sym = if let Some(existing) = self
+                                .generic_params
+                                .iter()
+                                .find(|entry| {
+                                    entry.owner_symbol == active_param.owner_symbol
+                                        && entry.param_index == active_param.param_index
+                                })
+                                .and_then(|entry| entry.param_symbol)
+                            {
+                                existing.raw()
+                            } else {
+                                for entry in &mut self.generic_params {
+                                    if entry.owner_symbol == active_param.owner_symbol
+                                        && entry.param_index == active_param.param_index
+                                        && entry.param_symbol.is_none()
+                                    {
+                                        entry.param_symbol = Some(symbol);
+                                    }
+                                }
+                                symbol.raw()
+                            };
                             Some(self.typed.type_pool.intern(
                                 TypeKind::GenericParam,
-                                symbol.raw(),
+                                canonical_sym,
                                 active_param.param_index,
                                 0,
                             ))
