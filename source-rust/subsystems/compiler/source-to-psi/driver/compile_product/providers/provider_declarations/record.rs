@@ -42,6 +42,28 @@ pub(crate) fn resolve_provider_operand_in_syntax(
     path: &str,
     is_subject: bool,
 ) -> Option<SideTableProviderSelectionIdentity> {
+    resolve_provider_operand_in_scope(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        source_provenance::DependencyScope::Product,
+        path,
+        is_subject,
+    )
+}
+
+/// Scope-parameterized side-table operand lookup over frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`.
+pub(crate) fn resolve_provider_operand_in_scope(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    path: &str,
+    is_subject: bool,
+) -> Option<SideTableProviderSelectionIdentity> {
     let tail_name = path.rsplit("::").next().unwrap_or(path);
     let mut matches = syntax
         .root_item_handles()
@@ -57,12 +79,24 @@ pub(crate) fn resolve_provider_operand_in_syntax(
                 {
                     definition.name.source_span()
                 }
+                Item::Machine(machine)
+                    if is_subject
+                        && (machine.boundary || machine.bodyless)
+                        && machine.name.as_str(syntax) == tail_name =>
+                {
+                    machine.name.source_span()
+                }
                 Item::Conformance(conformance) if !is_subject => {
                     let alias = conformance
                         .alias
                         .as_ref()
                         .filter(|alias| alias.as_str(syntax) == tail_name)?;
                     alias.source_span()
+                }
+                Item::Const(constant)
+                    if !is_subject && constant.declaration.name.as_str(syntax) == tail_name =>
+                {
+                    constant.declaration.name.source_span()
                 }
                 Item::Data(data) if !is_subject && data.name.as_str(syntax) == tail_name => {
                     data.name.source_span()
@@ -75,9 +109,7 @@ pub(crate) fn resolve_provider_operand_in_syntax(
                 _ => return None,
             };
             let file = sources.get(span.source_id)?;
-            if !sources.source_is_selected(span.source_id)
-                || file.dependency_scope != source_provenance::DependencyScope::Product
-            {
+            if !sources.source_is_selected(span.source_id) || file.dependency_scope != scope {
                 return None;
             }
             Some(SideTableProviderSelectionIdentity {
@@ -88,6 +120,150 @@ pub(crate) fn resolve_provider_operand_in_syntax(
     match (matches.next(), matches.next()) {
         (Some(found), None) => Some(found),
         _ => None,
+    }
+}
+
+/// Find the root item handle and source span for `symbol` within `scope`.
+pub(crate) fn item_in_scope(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    symbol: SymbolId,
+) -> Option<(syntax_trees::item::ItemHandle, source_text::SourceSpan)> {
+    for &handle in syntax.root_item_handles() {
+        if resolved.item_symbol(dense_index, handle) != Some(symbol) {
+            continue;
+        }
+        let span = match syntax.root_item(handle) {
+            Item::Trait(definition) => definition.name.source_span(),
+            Item::Conformance(conformance) => conformance.alias.as_ref().map_or_else(
+                || conformance.trait_name.source_span(),
+                |alias| alias.source_span(),
+            ),
+            Item::Machine(machine) => machine.name.source_span(),
+            Item::Data(data) => data.name.source_span(),
+            Item::Const(constant) => constant.declaration.name.source_span(),
+            Item::TypeAlias(alias) => alias.name.source_span(),
+            Item::Domain(domain) => domain.name.source_span(),
+            Item::Capability(capability) => capability.name.source_span(),
+            Item::Proposition(proposition) => proposition.name.source_span(),
+            Item::Measure(_) | Item::Package(_) | Item::Use(_) => return None,
+        };
+        let file = sources.get(span.source_id)?;
+        if sources.source_is_selected(span.source_id) && file.dependency_scope == scope {
+            return Some((handle, span));
+        }
+    }
+    None
+}
+
+/// Side-table counterpart of [`evaluate_provider_request_constants`]: collects
+/// every `Item::Const` provider operand referenced by `declared` or `executed`
+/// Build requests of `operation` within `scope`, refusing applied provider
+/// constants fail-closed.
+#[allow(dead_code)]
+pub(crate) fn collect_provider_request_constants_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+    operation: BuildOperation,
+) -> Result<Vec<SymbolId>, Vec<Diagnostic>> {
+    let mut constants = Vec::new();
+    for request in declared
+        .iter()
+        .map(Arc::as_ref)
+        .chain(executed.iter().map(|event| event.request.as_ref()))
+        .filter(|request| request.operation == operation)
+    {
+        let Some(provider_operand) = request.operands.get(1) else {
+            continue;
+        };
+        let Some(found) = resolve_provider_operand_in_scope(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            scope,
+            &provider_operand.path,
+            false,
+        ) else {
+            continue;
+        };
+        let Some((handle, _)) =
+            item_in_scope(syntax, dense_index, resolved, sources, scope, found.symbol)
+        else {
+            continue;
+        };
+        if matches!(syntax.root_item(handle), Item::Const(_)) {
+            if provider_operand.application.is_some() {
+                return Err(vec![
+                    Diagnostic::error("a provider constant takes no static arguments")
+                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid)
+                        .with_source_span(provider_operand.source_span),
+                ]);
+            }
+            if !constants.contains(&found.symbol) {
+                constants.push(found.symbol);
+            }
+        }
+    }
+    Ok(constants)
+}
+
+/// Side-table counterpart of [`for_slot`]: verifies that `provider` resolves to
+/// a named conformance in `scope` (never a `data` declaration, and never a
+/// `const` carrying static arguments) and returns its conformance item handle.
+#[allow(dead_code)]
+pub(super) fn validate_provider_for_slot_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    provider: &SideTableProviderSelectionIdentity,
+    provider_is_applied: bool,
+) -> Result<syntax_trees::item::ItemHandle, Diagnostic> {
+    let Some((handle, _)) = item_in_scope(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        scope,
+        provider.symbol,
+    ) else {
+        return Err(Diagnostic::error(format!(
+            "provider selection `{}` is outside the {:?} planning context",
+            provider.path, scope
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
+    };
+    match syntax.root_item(handle) {
+        Item::Conformance(conformance) if conformance.alias.is_some() => Ok(handle),
+        Item::Const(_) => {
+            if provider_is_applied {
+                Err(
+                    Diagnostic::error("a provider constant takes no static arguments")
+                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                )
+            } else {
+                Err(Diagnostic::error(format!(
+                    "provider `{}` requires compile-time record evaluation before selection",
+                    provider.path
+                ))
+                .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid))
+            }
+        }
+        _ => Err(Diagnostic::error(format!(
+            "provider selection `{}` is not a static operation record from a named implementation; a data type is not a provider value",
+            provider.path
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderNotNamedImplementation)),
     }
 }
 

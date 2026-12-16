@@ -6,7 +6,7 @@
 //! and where their names were declared. The receiver forms the application again
 //! and requires the same identity.
 
-use super::record::{SideTableProviderSelection, resolve_provider_operand_in_syntax};
+use super::record::SideTableProviderSelection;
 use super::{
     ProviderPlanningContext, ProviderSelection, ProviderSelectionIdentity,
     ProviderSelectionSubject, form, identity,
@@ -34,8 +34,47 @@ pub fn rejoin_provider_defaults_from_side_tables(
     sources: &crate::source_inputs::SourceMap,
     retained: &[RetainedProviderSelection],
 ) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
-    let mut rejoined = Vec::with_capacity(retained.len());
+    rejoin_in_scope_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        retained,
+        source_provenance::DependencyScope::Product,
+        false,
+    )
+}
+
+/// Side-table counterpart of [`rejoin_in_scope`]: rejoins retained provider
+/// selections in `scope` directly over frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`. When `defaults` is `true`, entries whose
+/// subject source file is not loaded in `scope` are skipped; otherwise every
+/// retained entry must resolve cleanly and re-anchor any retained applications.
+#[allow(dead_code)]
+pub(crate) fn rejoin_in_scope_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    retained: &[RetainedProviderSelection],
+    scope: source_provenance::DependencyScope,
+    defaults: bool,
+) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
+    if retained.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut rejoined = Vec::with_capacity(if defaults { 0 } else { retained.len() });
     for entry in retained {
+        if defaults {
+            let loaded = entry.subject.declarations().any(|member| {
+                sources
+                    .selected_files()
+                    .any(|file| file.dependency_scope == scope && file.path == member.source().path)
+            });
+            if !loaded {
+                continue;
+            }
+        }
         let subject_path = match &entry.subject {
             RetainedProviderSubject::Declaration {
                 identity,
@@ -43,10 +82,11 @@ pub fn rejoin_provider_defaults_from_side_tables(
                 ..
             } => {
                 if let Some(application) = application {
-                    retained_application::rejoin_retained_application_graph_from_side_tables(
+                    retained_application::reanchor_retained_application_for_receiving_sources(
                         application,
                         sources,
-                        source_provenance::DependencyScope::Product,
+                        identity,
+                        scope,
                     )
                     .map_err(|diagnostic| vec![diagnostic])?;
                 }
@@ -55,40 +95,44 @@ pub fn rejoin_provider_defaults_from_side_tables(
             RetainedProviderSubject::OperatorFamily(family) => family.canonical_path.as_str(),
         };
         if let Some(application) = &entry.provider_application {
-            retained_application::rejoin_retained_application_graph_from_side_tables(
+            retained_application::reanchor_retained_application_for_receiving_sources(
                 application,
                 sources,
-                source_provenance::DependencyScope::Product,
+                &entry.provider_identity,
+                scope,
             )
             .map_err(|diagnostic| vec![diagnostic])?;
         }
-        let Some(subject) = resolve_provider_operand_in_syntax(
+        let Some(subject) = super::record::resolve_provider_operand_in_scope(
             syntax,
             dense_index,
             resolved,
             sources,
+            scope,
             subject_path,
             true,
         ) else {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "retained default provider subject `{subject_path}` is absent from Product sources"
+                    "retained default provider subject `{subject_path}` is absent from {:?} sources",
+                    scope
                 ))
                 .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing),
             ]);
         };
-        let Some(provider) = resolve_provider_operand_in_syntax(
+        let Some(provider) = super::record::resolve_provider_operand_in_scope(
             syntax,
             dense_index,
             resolved,
             sources,
+            scope,
             &entry.provider_identity,
             false,
         ) else {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "retained default provider `{}` is absent from Product sources",
-                    entry.provider_identity
+                    "retained default provider `{}` is absent from {:?} sources",
+                    entry.provider_identity, scope
                 ))
                 .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing),
             ]);
@@ -101,6 +145,86 @@ pub fn rejoin_provider_defaults_from_side_tables(
         });
     }
     Ok(rejoined)
+}
+
+/// Side-table counterpart of [`capture_provider_selection`]: captures a
+/// [`SideTableProviderSelection`] (and optional static operand application
+/// graphs) into a [`RetainedProviderSelection`] directly over frozen
+/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(crate) fn capture_provider_selection_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    selection: &SideTableProviderSelection,
+    subject_application: Option<(
+        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+        String,
+    )>,
+    provider_application: Option<(
+        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+        String,
+    )>,
+    composition_mode: super::CompositionMode,
+    origin: crate::declaration_selection::BuildSelectionOrigin,
+) -> Result<RetainedProviderSelection, String> {
+    let anchor = |symbol: symbol_resolved_trees::side_table::SymbolId,
+                  label: &str|
+     -> Result<RetainedDeclaration, String> {
+        let Some((handle, span)) =
+            super::record::item_in_scope(syntax, dense_index, resolved, sources, scope, symbol)
+        else {
+            return Err(format!(
+                "provider selection `{label}` lost its declaration in {:?} sources",
+                scope
+            ));
+        };
+        let file = sources
+            .get(span.source_id)
+            .ok_or_else(|| format!("provider selection `{label}` lost its source file"))?;
+        let kind = match syntax.root_item(handle) {
+            syntax_trees::item::Item::Trait(_) => symbols::SymbolKind::Trait,
+            syntax_trees::item::Item::Conformance(_) => symbols::SymbolKind::Conformance,
+            syntax_trees::item::Item::Machine(_) => symbols::SymbolKind::Machine,
+            syntax_trees::item::Item::Const(_) => symbols::SymbolKind::Const,
+            syntax_trees::item::Item::Data(_) => symbols::SymbolKind::Data,
+            _ => {
+                return Err(format!(
+                    "provider selection `{label}` does not name a retainable declaration"
+                ));
+            }
+        };
+        RetainedDeclaration::from_retained_parts(file.clone(), span.span, kind)
+            .map_err(str::to_owned)
+    };
+    let subject_anchor = anchor(selection.subject.symbol, &selection.subject.path)?;
+    let provider_anchor = anchor(selection.provider.symbol, &selection.provider.path)?;
+    let captured_subject_app = subject_application
+        .map(|(graph, identity)| {
+            retained_application::capture_from_side_tables(graph, sources, identity)
+        })
+        .transpose()?;
+    let captured_provider_app = provider_application
+        .map(|(graph, identity)| {
+            retained_application::capture_from_side_tables(graph, sources, identity)
+        })
+        .transpose()?;
+    Ok(RetainedProviderSelection {
+        subject: RetainedProviderSubject::Declaration {
+            declaration: subject_anchor,
+            identity: selection.subject.path.clone(),
+            application: captured_subject_app,
+        },
+        provider: provider_anchor,
+        record_constants: Vec::new(),
+        provider_identity: selection.provider.path.clone(),
+        provider_application: captured_provider_app,
+        target: selection.target,
+        composition_mode,
+        origin,
+    })
 }
 
 /// The closed application `identity` carries, as a consumer can form it

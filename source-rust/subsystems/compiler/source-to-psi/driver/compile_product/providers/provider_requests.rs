@@ -38,6 +38,141 @@ pub fn admit_product_provider_requests_from_side_tables(
     )
 }
 
+/// Side-table counterpart of [`product_formation_authors`]: matches every
+/// declared [`ProductDeclarationRequest`] selected by `selects` to its
+/// authoritative Build-scope lexical owner [`SymbolId`] directly over frozen
+/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, failing closed if any
+/// request lacks a unique Build-scope lexical author.
+#[allow(dead_code)]
+pub(in super::super) fn product_formation_authors_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    declared: &[Arc<ProductDeclarationRequest>],
+    selects: impl Fn(&ProductDeclarationRequest) -> bool,
+) -> Result<Vec<(Arc<ProductDeclarationRequest>, SymbolId)>, Vec<Diagnostic>> {
+    let mut formations = Vec::new();
+    for request in declared.iter().filter(|request| selects(request)) {
+        let rejoined_span = sources
+            .get(request.source_span.source_id)
+            .and_then(|original| sources.rejoined_source_id(original))
+            .map_or(request.source_span, |source| {
+                source_text::SourceSpan::new(source, request.source_span.span)
+            });
+        let author =
+            crate::compile_product::declaration_lookup::authored_requests::resolve_build_author_in_syntax(
+                syntax,
+                dense_index,
+                resolved,
+                sources,
+                rejoined_span,
+            )
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "Product declaration recipe lost its original authored body occurrence",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing)
+                    .with_source_span(request.source_span),
+                ]
+            })?;
+        formations.push((Arc::clone(request), author));
+    }
+    Ok(formations)
+}
+
+/// Side-table counterpart of [`prepare_product_applications`]: validates
+/// operand roles, executed selecting-machine authors, and operand application
+/// graph source anchors directly over frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+#[allow(dead_code)]
+pub(in super::super) fn prepare_product_applications_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    formations: &[(Arc<ProductDeclarationRequest>, SymbolId)],
+    executed: &[ExecutedProductSelection],
+    select: impl Fn(BuildOperation) -> bool,
+) -> Result<(), Vec<Diagnostic>> {
+    let applies = |request: &ProductDeclarationRequest| {
+        select(request.operation) && has_product_application(request)
+    };
+    let validate_operands = |request: &ProductDeclarationRequest| -> Result<(), Vec<Diagnostic>> {
+        for (operand_index, operand) in request.operands.iter().enumerate() {
+            if request
+                .operation
+                .product_operand_role(operand_index)
+                .is_none()
+            {
+                return Err(vec![
+                    Diagnostic::error("Product application lost its operand role")
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid)
+                        .with_source_span(request.source_span),
+                ]);
+            }
+            if let Some(graph) = &operand.application {
+                let mut missing_anchor = false;
+                let mut check_graph = (**graph).clone();
+                check_graph.remap_source_spans(|span| {
+                    if sources.get(span.source_id).is_none() {
+                        missing_anchor = true;
+                    }
+                    span
+                });
+                if missing_anchor {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "Product application operand references an unloaded source file",
+                        )
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid)
+                        .with_source_span(operand.source_span),
+                    ]);
+                }
+            }
+        }
+        Ok(())
+    };
+    for (request, _) in formations.iter().filter(|(request, _)| applies(request)) {
+        validate_operands(request)?;
+    }
+    for event in executed.iter().filter(|event| applies(&event.request)) {
+        let selecting_span = event.selecting_machine.ok_or_else(|| {
+            vec![
+                Diagnostic::error("executed provider recipe lost its original author")
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid)
+                    .with_source_span(event.request.source_span),
+            ]
+        })?;
+        let rejoined_selecting = sources
+            .get(selecting_span.source_id)
+            .and_then(|original| sources.rejoined_source_id(original))
+            .map_or(selecting_span, |source| {
+                source_text::SourceSpan::new(source, selecting_span.span)
+            });
+        let author =
+            crate::compile_product::declaration_lookup::authored_requests::resolve_build_author_in_syntax(
+                syntax,
+                dense_index,
+                resolved,
+                sources,
+                rejoined_selecting,
+            );
+        if author.is_none() {
+            return Err(vec![
+                Diagnostic::error(
+                    "executed provider recipe lost its authoritative Build-scope author",
+                )
+                .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid)
+                .with_source_span(event.request.source_span),
+            ]);
+        }
+        validate_operands(&event.request)?;
+    }
+    Ok(())
+}
+
 pub(in super::super) fn admit_product_provider_requests(
     typed: &mut TypedTrees,
     activation: Option<SymbolHandle>,
@@ -316,6 +451,176 @@ mod tests {
             formation_authors(&typed, &[&request], &[]).unwrap_err()[0].refusal_kind,
             Some(diagnostics::RefusalKind::Driver(
                 DriverRefusalKind::BuildRequestOccurrenceMissing
+            ))
+        );
+    }
+
+    #[test]
+    fn side_table_formation_authors_and_applications_validate_and_fail_closed() {
+        use crate::declaration_selection::product_operands::{
+            ProductOperandName, ProductStaticOperand, ProductStaticOperandGraph,
+        };
+        use source_admission::{SourceOrigin, SourceResolutionStratum};
+        use source_provenance::DependencyScope;
+        use source_text::{SourceId, SourceSpan, Span};
+
+        let build_source = "machine build() {}\n";
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let build_id = sources
+            .add_checked_instance(
+                "pkg/build.omg".into(),
+                build_source,
+                "pkg".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(build_source)
+            .tokenize()
+            .unwrap();
+        let syntax =
+            crate::test_support::frontend_fixture::parse_syntax_trees_with_id(build_id, &tokens)
+                .unwrap();
+        let dense_index = syntax.dense_index();
+        let mut resolved = symbol_resolved_trees::side_table::ResolvedSideTable::from_counts(
+            syntax.table_counts(),
+        );
+        let build_symbol = SymbolId::from_zero_based(0);
+        resolved.bind_item_symbol(&dense_index, syntax.root_item_handles()[0], build_symbol);
+
+        let build_span = SourceSpan::new(build_id, Span::new(8, 13));
+        let mut valid_graph = ProductStaticOperandGraph::default();
+        let path = valid_graph.names.insert_many([ProductOperandName {
+            text: "Service".into(),
+            source_span: build_span,
+            declaration: Some(build_span),
+            ..Default::default()
+        }]);
+        valid_graph.root = valid_graph.operands.insert(ProductStaticOperand {
+            path,
+            declaration: Some(build_span),
+            ..Default::default()
+        });
+        let request = Arc::new(ProductDeclarationRequest {
+            operation: BuildOperation::ProviderSelection,
+            source_span: build_span,
+            operands: vec![
+                ProductDeclarationOperand {
+                    path: "Service".into(),
+                    source_span: build_span,
+                    application: Some(Arc::new(valid_graph)),
+                },
+                ProductDeclarationOperand {
+                    path: "Native".into(),
+                    source_span: build_span,
+                    application: None,
+                },
+            ]
+            .into(),
+        });
+
+        let formations = product_formation_authors_from_side_tables(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &sources,
+            std::slice::from_ref(&request),
+            |_| true,
+        )
+        .expect("valid Build request resolves its lexical owner");
+        assert_eq!(formations.len(), 1);
+        assert_eq!(formations[0].1, build_symbol);
+
+        let executed = ExecutedProductSelection {
+            test_group: None,
+            static_environment: None,
+            target: None,
+            request: Arc::clone(&request),
+            selecting_machine: Some(build_span),
+            composition: None,
+        };
+        prepare_product_applications_from_side_tables(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &sources,
+            &formations,
+            std::slice::from_ref(&executed),
+            |_| true,
+        )
+        .expect("valid anchored application passes");
+
+        // Negative twin 1: request pointing at an unloaded source fails closed.
+        let mut missing_request = (*request).clone();
+        missing_request.source_span = SourceSpan::new(SourceId(99), Span::new(0, 3));
+        let err = product_formation_authors_from_side_tables(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &sources,
+            &[Arc::new(missing_request)],
+            |_| true,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestOccurrenceMissing
+            ))
+        );
+
+        // Negative twin 2: executed event without selecting_machine fails closed.
+        let mut missing_author_event = executed.clone();
+        missing_author_event.selecting_machine = None;
+        let err = prepare_product_applications_from_side_tables(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &sources,
+            &formations,
+            &[missing_author_event],
+            |_| true,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestAuthorInvalid
+            ))
+        );
+
+        // Negative twin 3: application graph referencing an unloaded source fails closed.
+        let mut foreign_graph = ProductStaticOperandGraph::default();
+        let foreign_span = SourceSpan::new(SourceId(77), Span::new(0, 4));
+        let foreign_path = foreign_graph.names.insert_many([ProductOperandName {
+            text: "Ghost".into(),
+            source_span: foreign_span,
+            declaration: Some(foreign_span),
+            ..Default::default()
+        }]);
+        foreign_graph.root = foreign_graph.operands.insert(ProductStaticOperand {
+            path: foreign_path,
+            declaration: Some(foreign_span),
+            ..Default::default()
+        });
+        let mut foreign_request = (*request).clone();
+        foreign_request.operands[0].application = Some(Arc::new(foreign_graph));
+        let err = prepare_product_applications_from_side_tables(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &sources,
+            &[(Arc::new(foreign_request), build_symbol)],
+            &[],
+            |_| true,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestOperandInvalid
             ))
         );
     }

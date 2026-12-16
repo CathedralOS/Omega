@@ -847,3 +847,284 @@ fn a_provider_for_an_operator_must_include_the_exact_overload_in_its_record() {
     );
     assert!(error[0].message.contains(missing[0]), "{error:?}");
 }
+
+#[test]
+fn side_table_form_constants_capture_and_rejoin_validate_and_fail_closed() {
+    use super::{
+        SideTableProviderSelectionIdentity, SideTableProviderSubjectKind,
+        capture_provider_selection_from_side_tables,
+        collect_provider_request_constants_from_side_tables,
+        form_provider_selection_from_side_tables, rejoin_in_scope_from_side_tables,
+    };
+    use crate::declaration_selection::ProductDeclarationOperand;
+    use source_admission::{RetainedDeclaration, SourceResolutionStratum};
+    use source_text::{SourceSpan, Span};
+    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+
+    let product_text = r#"
+public boundary trait Service { machine tick() reaches none; }
+public boundary trait GenericService<T> { machine tick() reaches none; }
+public Native satisfies Service { machine tick() reaches none {} }
+public GenericNative<T> satisfies GenericService<T> { machine tick() reaches none {} }
+data NotProvider {}
+public const ComputedRecord: u64 = 1u64;
+"#;
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let product_id = sources
+        .add_checked_instance(
+            "pkg/main.omg".into(),
+            product_text,
+            "pkg".into(),
+            Some(package(9)),
+            SourceOrigin::User,
+            SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = crate::test_support::frontend_fixture::Lexer::new(product_text)
+        .tokenize()
+        .unwrap();
+    let syntax =
+        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(product_id, &tokens)
+            .unwrap();
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_counts(syntax.table_counts());
+    for (index, &handle) in syntax.root_item_handles().iter().enumerate() {
+        resolved.bind_item_symbol(&dense_index, handle, SymbolId::from_zero_based(index));
+    }
+    let service_sym = SymbolId::from_zero_based(0);
+    let generic_service_sym = SymbolId::from_zero_based(1);
+    let native_sym = SymbolId::from_zero_based(2);
+    let generic_native_sym = SymbolId::from_zero_based(3);
+    let not_provider_sym = SymbolId::from_zero_based(4);
+    let const_sym = SymbolId::from_zero_based(5);
+
+    let service_id = SideTableProviderSelectionIdentity {
+        symbol: service_sym,
+        path: "Service".to_owned(),
+    };
+    let native_id = SideTableProviderSelectionIdentity {
+        symbol: native_sym,
+        path: "Native".to_owned(),
+    };
+    let formed = form_provider_selection_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+        service_id.clone(),
+        None,
+        native_id.clone(),
+        None,
+        Some(ProductTarget::LinuxX86_64),
+        CompositionMode::Fused,
+        SourceSpan::new(product_id, Span::new(0, 1)),
+    )
+    .expect("named conformance for boundary trait must form");
+    assert_eq!(
+        formed.subject_kind,
+        SideTableProviderSubjectKind::BoundaryTrait
+    );
+
+    // Negative twin 1: data declaration cannot be a provider value.
+    let data_err = form_provider_selection_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+        service_id.clone(),
+        None,
+        SideTableProviderSelectionIdentity {
+            symbol: not_provider_sym,
+            path: "NotProvider".to_owned(),
+        },
+        None,
+        None,
+        CompositionMode::Fused,
+        SourceSpan::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        data_err.refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderNotNamedImplementation
+        ))
+    );
+
+    // Negative twin 2: bare generic slot or provider without application identity fails closed.
+    let generic_slot_err = form_provider_selection_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+        SideTableProviderSelectionIdentity {
+            symbol: generic_service_sym,
+            path: "GenericService".to_owned(),
+        },
+        None,
+        native_id.clone(),
+        None,
+        None,
+        CompositionMode::Fused,
+        SourceSpan::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        generic_slot_err.refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderApplicationMismatch
+        ))
+    );
+    let generic_provider_err = form_provider_selection_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+        service_id.clone(),
+        None,
+        SideTableProviderSelectionIdentity {
+            symbol: generic_native_sym,
+            path: "GenericNative".to_owned(),
+        },
+        None,
+        None,
+        CompositionMode::Fused,
+        SourceSpan::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        generic_provider_err.refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderApplicationMismatch
+        ))
+    );
+
+    // Provider request constants: positive collects const, negative refuses applied const.
+    let const_request = Arc::new(ProductDeclarationRequest {
+        operation: BuildOperation::ProviderSelection,
+        source_span: SourceSpan::new(product_id, Span::new(0, 1)),
+        operands: vec![
+            ProductDeclarationOperand {
+                path: "Service".into(),
+                source_span: SourceSpan::new(product_id, Span::new(0, 1)),
+                application: None,
+            },
+            ProductDeclarationOperand {
+                path: "ComputedRecord".into(),
+                source_span: SourceSpan::new(product_id, Span::new(0, 1)),
+                application: None,
+            },
+        ]
+        .into(),
+    });
+    let found_constants = collect_provider_request_constants_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+        std::slice::from_ref(&const_request),
+        &[],
+        BuildOperation::ProviderSelection,
+    )
+    .unwrap();
+    assert_eq!(found_constants, vec![const_sym]);
+
+    let mut applied_const_request = (*const_request).clone();
+    applied_const_request.operands[1].application = Some(Arc::new(
+        crate::declaration_selection::product_operands::ProductStaticOperandGraph::default(),
+    ));
+    let applied_const_err = collect_provider_request_constants_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+        &[Arc::new(applied_const_request)],
+        &[],
+        BuildOperation::ProviderSelection,
+    )
+    .unwrap_err();
+    assert_eq!(
+        applied_const_err[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderSelectionInvalid
+        ))
+    );
+
+    // Capture and rejoin roundtrip + negative twin for missing declaration.
+    let origin_file = sources.get(product_id).unwrap().clone();
+    let origin_decl = RetainedDeclaration::from_retained_parts(
+        origin_file,
+        Span::new(0, 1),
+        symbols::SymbolKind::Machine,
+    )
+    .unwrap();
+    let origin = crate::declaration_selection::BuildSelectionOrigin::from_retained_parts(
+        origin_decl.clone(),
+        origin_decl,
+        Span::new(0, 1),
+        Some(0),
+    )
+    .unwrap();
+    let retained = capture_provider_selection_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+        &formed.selection,
+        None,
+        None,
+        CompositionMode::Fused,
+        origin,
+    )
+    .expect("capture provider selection");
+    let rejoined = rejoin_in_scope_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        std::slice::from_ref(&retained),
+        DependencyScope::Product,
+        false,
+    )
+    .expect("rejoin captured selection");
+    assert_eq!(rejoined.len(), 1);
+    assert_eq!(rejoined[0].subject.symbol, service_sym);
+    assert_eq!(rejoined[0].provider.symbol, native_sym);
+
+    // Negative twin: explicit rejoin in Build scope (where Product declarations are absent) fails closed.
+    let missing_err = rejoin_in_scope_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        std::slice::from_ref(&retained),
+        DependencyScope::Build,
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(
+        missing_err[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::RetainedDeclarationMissing
+        ))
+    );
+    // Default rejoin skips unloaded dependency files instead of failing.
+    let skipped = rejoin_in_scope_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        std::slice::from_ref(&retained),
+        DependencyScope::Build,
+        true,
+    )
+    .unwrap();
+    assert!(skipped.is_empty());
+}
