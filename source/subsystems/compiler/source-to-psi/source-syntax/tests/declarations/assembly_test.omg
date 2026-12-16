@@ -26,13 +26,12 @@ public machine test_assembly_ranges_and_shared_operands()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f(x: u64) { asm clobbers rax, rflags { mov rax, x; add rax, x + 1; } asm { ret } }";
+    let source: @[u8] = "machine f(x: u64) { asm { mov rax, x; add rax, x + 1; } asm { ret } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 2u32 && file.roots.tables.statements.handle_count == 2u32);
     check(file.roots.tables.statements.statements[0] in |flow|::StatementNode::AuthoredAssembly);
     check(file.roots.tables.statements.assembly.used.graphs == 2u32 && file.roots.tables.statements.assembly.used.blocks == 2u32);
     check(!file.roots.tables.statements.assembly.graphs[0].is_machine_body);
-    check(file.roots.tables.statements.assembly.graphs[0].contract.clobbers.count == 2u32);
     check(file.roots.tables.statements.assembly.graphs[1].blocks.start.arena_index == 2u32);
     check(file.roots.tables.statements.assembly.blocks[0].instructions.count == 2u32);
     check(file.roots.tables.statements.assembly.blocks[1].instructions.start.arena_index == 3u32);
@@ -42,15 +41,13 @@ public machine test_assembly_ranges_and_shared_operands()
     check(file.roots.tables.statements.assembly.operands[3].arena_index > 0u32);
 }
 
-public machine test_labels_and_explicit_empty_clobbers()
+public machine test_labels_and_block_contracts()
     satisfies AssemblyTests::run
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f(x: u64) { asm requires x == 3 ensures x == 3 clobbers none { start requires x == 3 ensures x == 3: b.eq done; done: ret } }";
+    let source: @[u8] = "machine f(x: u64) { asm requires x == 3 ensures x == 3 { start requires x == 3 ensures x == 3: b.eq done; done: ret } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.assembly.graphs[0].contract.has_clobbers);
-    check(file.roots.tables.statements.assembly.graphs[0].contract.clobbers.count == 0u32);
     check(file.roots.tables.statements.assembly.graphs[0].contract.facts.count == 2u32);
     check(!file.roots.tables.statements.assembly.facts[0].is_ensures && file.roots.tables.statements.assembly.facts[1].is_ensures);
     check(file.roots.tables.statements.assembly.graphs[0].blocks.count == 2u32);
@@ -66,12 +63,13 @@ public machine test_invalid_assembly_rewinds_file_pages()
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { asm {} }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { asm clobbers { nop } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { asm clobbers none clobbers rax { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("asm machine f() clobbers none { ret; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("asm machine f() registers eax = 0 clobbers rax { ret; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("asm machine f() { transition -> end; asm machine end clobbers none { ret; } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { asm { mov a, b } asm { mov c, d ret } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.statements.count == 0u32);
     check(file.roots.tables.statements.assembly.used.graphs == 0u32 && file.roots.tables.statements.assembly.used.operands == 0u32);
     check(|syntax|::parse_text("machine f() { asm { nop } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(!file.roots.tables.statements.assembly.graphs[0].contract.has_clobbers);
 }
 
 public machine test_nested_assembly_blocks_keep_lexical_parents_and_edges()
@@ -111,7 +109,7 @@ public machine test_assembly_machine_retains_its_header_and_body_span()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "public asm machine f(x: u64) -> u64 requires x > 0 clobbers rax { mov rax, x; ret }";
+    let source: @[u8] = "public asm machine f(x: u64) -> u64 requires x > 0 { mov rax, x; ret }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 1);
     match file.roots.items[0] {
@@ -131,7 +129,6 @@ public machine test_assembly_machine_retains_its_header_and_body_span()
     check(file.roots.tables.statements.assembly.graphs[0].is_machine_body);
     check(file.roots.tables.statements.assembly.graphs[0].source_span.span.start == 51);
     check(file.roots.tables.statements.assembly.graphs[0].source_span.span.end == source.length);
-    check(file.roots.tables.statements.assembly.graphs[0].contract.clobbers.count == 1);
     check(file.roots.tables.statements.assembly.graphs[0].contract.facts.count == 0);
     check(file.roots.tables.statements.assembly.blocks[0].instructions.count == 2);
     check(file.roots.tables.statements.assembly.used.operands == 2);
@@ -142,7 +139,7 @@ public machine test_assembly_machine_and_inline_blocks_share_the_statement_page(
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine first() { asm { nop } } public asm machine f(x: u64) requires x != 0 clobbers none { transition -> done; asm machine done { ret } } machine last() {}";
+    let source: @[u8] = "machine first() { asm { nop } } public asm machine f(x: u64) requires x != 0 { transition -> done; asm machine done { ret } } machine last() {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 3 && file.roots.tables.statements.handle_count == 2);
     check(!file.roots.tables.statements.assembly.graphs[0].is_machine_body && file.roots.tables.statements.assembly.graphs[1].is_machine_body);
@@ -177,19 +174,18 @@ public machine test_assembly_entry_register_ranges_share_expressions()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "public asm machine f(x: u64) requires x > 0 registers eax = x, ecx = x + 1; clobbers edx requires x > 1 { ret } asm machine g() clobbers none registers rax = 3 { nop } machine plain() { asm { ret } }";
+    let source: @[u8] = "public asm machine f(x: u64) requires x > 0 registers eax = x, ecx = x + 1; requires x > 1 { ret } asm machine g() registers rax = 3 { nop } machine plain() { asm { ret } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.assembly.used.graphs == 3 && file.roots.tables.statements.assembly.used.registers == 3);
     check(file.roots.tables.statements.assembly.graphs[0].registers.start.arena_index == 1);
     check(file.roots.tables.statements.assembly.graphs[0].registers.count == 2);
     check(file.roots.tables.statements.assembly.graphs[0].contract.facts.count == 1);
-    check(file.roots.tables.statements.assembly.graphs[0].contract.clobbers.count == 1);
     check(file.roots.tables.statements.assembly.graphs[1].registers.start.arena_index == 3);
     check(file.roots.tables.statements.assembly.graphs[1].registers.count == 1);
     check(file.roots.tables.statements.assembly.graphs[2].registers.count == 0);
     check(file.roots.tables.statements.assembly.registers[0].name.source_span.span.start == 54);
     check(file.roots.tables.statements.assembly.registers[1].name.source_span.span.start == 63);
-    check(file.roots.tables.statements.assembly.registers[2].name.source_span.span.start == 152);
+    check(file.roots.tables.statements.assembly.registers[2].name.source_span.span.start == 125);
     let first: u64 = file.roots.tables.statements.assembly.registers[0].expression.arena_index as u64;
     let second: u64 = file.roots.tables.statements.assembly.registers[1].expression.arena_index as u64;
     check(first > 0 && first <= file.roots.tables.expressions.nodes.length && (file.roots.tables.expressions.nodes[first - 1] in |values|::ExpressionNode::Name));

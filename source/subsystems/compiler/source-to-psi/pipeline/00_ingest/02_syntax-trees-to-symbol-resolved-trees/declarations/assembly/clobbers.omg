@@ -1,13 +1,5 @@
-/*
-Stage 00_ingest/02_syntax-trees-to-symbol-resolved-trees/assembly/clobbers.omg:
-1:1 Omega port of sorted flat assembly register/clobber sets and contract
-validation from
-`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/declarations/assembly/assembly.rs`.
-
-Replaces `BTreeSet<String>` / `BTreeSet<&'static str>` with flat sorted slices
-over the register name pool and validates exact clobber contracts in a single
-O(N + M) sorted scan.
-*/
+// Infer the assembly register footprint by combining the sorted sets of
+// entry bindings, explicit writes and instruction catalog effects.
 
 public const ASM_MAX_CLOBBERS: u64 = 64u64;
 
@@ -19,12 +11,6 @@ public data RegSlice [copy] {
 public data ClobberSet [copy] {
     regs: [RegSlice; 64];
     len: u64;
-}
-
-public data ClobberContractVerdict [copy] {
-    ok: bool;
-    missing_count: u64;
-    extra_count: u64;
 }
 
 machine cs_bytes_cmp(
@@ -244,61 +230,5 @@ public machine clobber_union_from(
             cs_union_loop(dst, src, pool, 0u64, len);
         },
         _ -> {}
-    }
-}
-
-machine cs_validate_merge(
-    declared: @ClobberSet,
-    d_idx: u64,
-    d_len: u64,
-    realized: @ClobberSet,
-    r_idx: u64,
-    r_len: u64,
-    pool: @[u8],
-    missing: u64,
-    extra: u64
-) -> ClobberContractVerdict
-    requires d_idx <= d_len && d_len <= ASM_MAX_CLOBBERS && r_idx <= r_len && r_len <= ASM_MAX_CLOBBERS && missing <= r_idx && extra <= d_idx
-    reaches none
-    terminates by d_len - d_idx + (r_len - r_idx)
-{
-    transition d_idx < d_len && r_idx < r_len {
-        true -> {
-            let cmp: i8 = cs_cmp_reg(declared.regs[d_idx], realized.regs[r_idx], pool);
-            transition cmp == 0i8 {
-                true -> cs_validate_merge(declared, d_idx + 1u64, d_len, realized, r_idx + 1u64, r_len, pool, missing, extra),
-                _ -> {
-                    transition cmp < 0i8 {
-                        true -> cs_validate_merge(declared, d_idx + 1u64, d_len, realized, r_idx, r_len, pool, missing, extra + 1u64),
-                        _ -> cs_validate_merge(declared, d_idx, d_len, realized, r_idx + 1u64, r_len, pool, missing + 1u64, extra)
-                    }
-                }
-            }
-        },
-        _ -> {
-            let total_missing: u64 = missing + (r_len - r_idx);
-            let total_extra: u64 = extra + (d_len - d_idx);
-            ClobberContractVerdict {
-                ok: total_missing == 0u64 && total_extra == 0u64,
-                missing_count: total_missing,
-                extra_count: total_extra
-            }
-        }
-    }
-}
-
-// Validate `declared` against `realized` in a single O(N + M) sorted scan.
-public machine clobber_validate_contract(
-    declared: @ClobberSet,
-    realized: @ClobberSet,
-    pool: @[u8]
-) -> ClobberContractVerdict
-    reaches none
-{
-    let d_len: u64 = declared.len;
-    let r_len: u64 = realized.len;
-    transition d_len <= ASM_MAX_CLOBBERS && r_len <= ASM_MAX_CLOBBERS {
-        true -> cs_validate_merge(declared, 0u64, d_len, realized, 0u64, r_len, pool, 0u64, 0u64),
-        _ -> ClobberContractVerdict { ok: false, missing_count: 0u64, extra_count: 0u64 }
     }
 }

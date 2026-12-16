@@ -3,11 +3,11 @@ use syntax_trees::expression::ExpressionNode;
 use syntax_trees::statement::{AssemblyOperands, StatementNode};
 
 #[test]
-fn preserves_authored_mnemonics_operands_clobbers_and_facts() {
+fn preserves_authored_mnemonics_operands_and_facts() {
     let source = r#"
         data Main { port: u16; value: u8; ready: bool; }
         machine Main::main(main: @mutable Main) {
-            asm requires main.ready clobbers rdx, rax ensures main.ready {
+            asm requires main.ready ensures main.ready {
                 first requires main.ready:
                 vendor.op main.port, main.value;
                 jmp done()
@@ -49,14 +49,6 @@ fn preserves_authored_mnemonics_operands_clobbers_and_facts() {
             ExpressionNode::Member(_)
         ));
     }
-    let names: Vec<_> = authored
-        .clobbers
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|name| name.as_str(&tree))
-        .collect();
-    assert_eq!(names, ["rdx", "rax"]);
     let [op, jump] = block.instructions.as_ref() else {
         panic!("two authored instructions");
     };
@@ -89,8 +81,8 @@ fn rejects_malformed_asm_syntax_at_the_parser_boundary() {
             "asm requires true {}",
             "an asm block must contain at least one",
         ),
-        ("asm clobbers { hlt }", "spell `clobbers none`"),
-        ("asm where clobbers none { hlt }", "`clobbers <registers>`"),
+        ("asm clobbers { hlt }", "clobbers are inferred"),
+        ("asm clobbers none { hlt }", "clobbers are inferred"),
         (
             "asm terminates by eax -> |nat|::Nat::Descending { hlt }",
             "put `terminates by` on the cyclic nested `asm machine` block",
@@ -205,4 +197,16 @@ fn assembly_machine_can_implement_a_named_requirement() {
     };
     assert_eq!(member.name.as_str(&tree), "fence");
     assert_eq!(entry_state(&tree, member).statements.len(), 1);
+}
+
+#[test]
+fn rejects_clobber_lists_on_entries_and_continuations() {
+    for source in [
+        "asm machine f() clobbers none { ret; }",
+        "asm machine f() registers eax = 0 clobbers rax { ret; }",
+        "asm machine f() { transition -> end; asm machine end clobbers none { ret; } }",
+    ] {
+        let error = parse_error(source);
+        assert!(error.message.contains("clobbers are inferred"), "{error:?}");
+    }
 }

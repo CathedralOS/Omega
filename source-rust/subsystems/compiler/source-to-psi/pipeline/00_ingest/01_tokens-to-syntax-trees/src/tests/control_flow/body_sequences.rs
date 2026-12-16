@@ -261,8 +261,7 @@ fn nested_machine_layout_rejects_resumed_statements_and_package_exports() {
 
 #[test]
 fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
-    let body =
-        "let first: u64 = 1; asm clobbers none { lfence; sfence } transition { _ -> done() }";
+    let body = "let first: u64 = 1; asm { lfence; sfence } transition { _ -> done() }";
     for source in [
         format!("machine process() {{ {body} machine done() {{}} }}"),
         format!("machine process() {{ machine begin() {{ {body} }} machine done() {{}} }}"),
@@ -305,7 +304,6 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
             panic!("authored assembly");
         };
         let assembly = trees.statements.authored_assembly(*assembly);
-        assert!(assembly.clobbers.as_deref().is_some_and(<[_]>::is_empty));
         let [block] = assembly.blocks.as_ref() else {
             panic!("one implicit block");
         };

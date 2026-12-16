@@ -369,10 +369,6 @@ fn expand(
                 "an assembly machine block needs a complete explicit terminator",
             ));
         }
-        if let Some(clobbers) = &authored.clobbers {
-            let declared = sorted_unique_names(clobbers.iter().map(|name| name.as_str(source)));
-            validate_asm_clobber_contract(&declared, &block_clobbers, span)?;
-        }
         for &clobber in &block_clobbers {
             insert_sorted_unique(&mut realized_clobbers, clobber);
         }
@@ -482,14 +478,6 @@ fn expand(
         ));
     }
     last.ensures.extend(body_ensures);
-    if let Some(declared_clobbers) = &contract.clobbers {
-        let declared = sorted_unique_names(
-            declared_clobbers
-                .iter()
-                .map(|clobber| clobber.as_str(syntax_trees)),
-        );
-        validate_asm_clobber_contract(&declared, &realized_clobbers, span)?;
-    }
     // Place instructions run as ordinary assignments. Only an earlier write
     // in this region can supply a working register's value.
     if !contract.is_machine_body
@@ -543,6 +531,7 @@ fn expand(
         syntax_trees
             .statements
             .insert_assembly(syntax_trees::statement::AssemblyControlFlow {
+                realized_clobbers: realized_clobbers.into_iter().map(str::to_owned).collect(),
                 is_machine_body: contract.is_machine_body,
                 target_requirement,
                 blocks,
@@ -586,68 +575,4 @@ fn insert_sorted_unique<T: Ord>(items: &mut Vec<T>, value: T) {
     if let Err(index) = items.binary_search(&value) {
         items.insert(index, value);
     }
-}
-
-fn sorted_unique_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut out: Vec<&'a str> = names.into_iter().collect();
-    if out.len() > 1 && !out.windows(2).all(|pair| pair[0] < pair[1]) {
-        out.sort_unstable();
-        out.dedup();
-    }
-    out
-}
-
-fn validate_asm_clobber_contract(
-    declared: &[&str],
-    realized: &[&'static str],
-    span: SourceSpan,
-) -> Result<(), Diagnostic> {
-    if declared == realized {
-        return Ok(());
-    }
-    let mut missing = Vec::new();
-    let mut extra = Vec::new();
-    let (mut d_idx, mut r_idx) = (0usize, 0usize);
-    while d_idx < declared.len() && r_idx < realized.len() {
-        match declared[d_idx].cmp(realized[r_idx]) {
-            std::cmp::Ordering::Equal => {
-                d_idx += 1;
-                r_idx += 1;
-            }
-            std::cmp::Ordering::Less => {
-                extra.push(declared[d_idx]);
-                d_idx += 1;
-            }
-            std::cmp::Ordering::Greater => {
-                missing.push(realized[r_idx]);
-                r_idx += 1;
-            }
-        }
-    }
-    extra.extend_from_slice(&declared[d_idx..]);
-    missing.extend_from_slice(&realized[r_idx..]);
-
-    let mut details = Vec::new();
-    if !missing.is_empty() {
-        details.push(format!("missing {}", format_asm_registers(&missing)));
-    }
-    if !extra.is_empty() {
-        details.push(format!("not clobbered {}", format_asm_registers(&extra)));
-    }
-    Err(error(
-        span,
-        ResolutionRefusalKind::InvalidAssemblyClobber,
-        format!(
-            "asm `clobbers` must exactly match the realized instruction contract: {}",
-            details.join("; ")
-        ),
-    ))
-}
-
-fn format_asm_registers(registers: &[&str]) -> String {
-    registers
-        .iter()
-        .map(|register| format!("`{register}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }

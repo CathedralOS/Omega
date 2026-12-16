@@ -62,7 +62,7 @@ fn prepares_x86_memory_fences_as_zero_operand_intrinsics() {
         data Main {}
 
         machine Main::main(main: @mutable Main) {
-            asm clobbers none { lfence; sfence; mfence }
+            asm { lfence; sfence; mfence }
         }
         "#;
 
@@ -90,7 +90,7 @@ fn prepares_x86_interrupt_control_as_zero_operand_intrinsics() {
         data Main {}
 
         machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm clobbers none { cli; sti }
+            asm { cli; sti }
         }
         "#;
 
@@ -115,7 +115,7 @@ fn prepares_x86_flags_as_explicit_value_operations() {
         data Main { saved: u64; }
 
         machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm clobbers r10, r15 {
+            asm {
                 pushfq main.saved;
                 popfq main.saved
             }
@@ -149,7 +149,7 @@ fn prepares_x86_msr_as_structured_value_operations() {
         data Main { value: u64; }
 
         machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm clobbers rax, rcx, rdx, r10, r11, r15 {
+            asm {
                 rdmsr main.value, 3221225600;
                 wrmsr 3221225600, main.value
             }
@@ -183,7 +183,7 @@ fn prepares_x86_control_registers_as_structured_value_operations() {
         data Main { value: u64; }
 
         machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm clobbers rax, r10, r11, r15 {
+            asm {
                 read_cr0 main.value;
                 write_cr0 main.value;
                 read_cr2 main.value;
@@ -575,18 +575,37 @@ fn rejects_bracketed_memory_operands_on_register_moves() {
 }
 
 #[test]
-fn prepares_exact_asm_clobber_contracts() {
-    for block in [
-        "asm clobbers none { hlt }",
-        "asm clobbers r11, rax, rdx, r10, r15 { out main.port, main.value }",
+fn assembly_machines_infer_catalog_and_entry_register_clobbers() {
+    for (source, expected) in [
+        ("asm machine main() { lfence; ret; }", &[][..]),
+        (
+            "asm machine main() registers eax = 1 { ret; }",
+            &["rax"][..],
+        ),
+        (
+            "asm machine main() { out 0x20, 0x20; ret; }",
+            &["r10", "r11", "r15", "rax", "rdx"][..],
+        ),
     ] {
-        let source = format!(
-            r#"
-            data Main {{ port: u16; value: u8; }}
-            machine Main::main(main: @mutable Main) {{ {block} }}
-            "#
-        );
-        prepare_source(&source).expect("prepare exact assembly clobbers");
+        let tree = prepare_source(source).expect("prepare inferred clobbers");
+        let machine = root_machine(&tree);
+        let state = tree
+            .items
+            .state(tree.items.state_handles(machine.states)[0]);
+        let graph = tree
+            .items
+            .statements(state.statements)
+            .iter()
+            .find_map(|handle| {
+                if let StatementNode::Assembly(graph) = tree.statements.statement(*handle) {
+                    Some(tree.statements.assembly(*graph))
+                } else {
+                    None
+                }
+            })
+            .expect("checked assembly graph");
+        let names: Vec<&str> = graph.realized_clobbers.iter().map(String::as_str).collect();
+        assert_eq!(names, expected, "{source}");
     }
 }
 
@@ -597,7 +616,6 @@ fn prepares_asm_requires_facts_at_entry_and_exit() {
         machine Main::main(main: @mutable Main) {
             asm
                 requires main.ready
-                clobbers rax, rdx, r10, r11, r15
                 ensures main.ready
             { out main.port, main.value }
         }
@@ -773,18 +791,10 @@ fn prepares_asm_mnemonics_as_intrinsic_calls() {
 }
 
 #[test]
-fn refuses_inexact_clobbers_and_control_flow_contracts() {
+fn refuses_invalid_control_flow_contracts() {
     use diagnostics::{RefusalKind, ResolutionRefusalKind};
 
     for (block, expected_kind) in [
-        (
-            "asm clobbers rax, rdx, r10 { out main.port, main.value }",
-            ResolutionRefusalKind::InvalidAssemblyClobber,
-        ),
-        (
-            "asm clobbers rax { hlt }",
-            ResolutionRefusalKind::InvalidAssemblyClobber,
-        ),
         (
             "asm ensures true { hlt }",
             ResolutionRefusalKind::InvalidAssemblyControlFlow,
@@ -808,8 +818,7 @@ fn refuses_inexact_clobbers_and_control_flow_contracts() {
 
 #[test]
 fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
-    let body =
-        "let first: u64 = 1; asm clobbers none { lfence; sfence } transition { _ -> done() }";
+    let body = "let first: u64 = 1; asm { lfence; sfence } transition { _ -> done() }";
     for source in [
         format!("machine process() {{ {body} machine done() {{}} }}"),
         format!("machine process() {{ machine begin() {{ {body} }} machine done() {{}} }}"),

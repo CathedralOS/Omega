@@ -189,7 +189,7 @@ machine scan(
     let first: u32 = context.first;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let refinement: bool = context.owner in Owner::Refinement;
-    // Root register and clobber clauses belong to the assembly graph.
+    // Route register bindings and retired clobber syntax to the assembly parser.
     let assembly: bool = context.owner in Owner::Assembly;
     let graph: bool = assembly && |facts|::assembly_clause(source, stream, cursor);
     let end: bool = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);

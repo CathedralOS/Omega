@@ -1750,8 +1750,8 @@ public machine efi_main(
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn {
     let _bs: u64 = system_table.boot_services;
     mutable saved: FxSaveStorage;
-    asm clobbers r10 { fxsave64 @mutable saved.bytes }
-    asm clobbers r10 { fxrstor64 @saved.bytes }
+    asm { fxsave64 @mutable saved.bytes }
+    asm { fxrstor64 @saved.bytes }
     let status: u64 = match saved.bytes[0] != 0u8 || saved.bytes[1] != 0u8 {
         true -> 0u64,
         false -> 1u64,

@@ -447,6 +447,7 @@ impl SyntaxCopy<'_> {
                 }
                 let blocks = self.statements.insert_assembly_blocks(blocks);
                 StatementNode::Assembly(self.statements.insert_assembly(AssemblyControlFlow {
+                    realized_clobbers: graph.realized_clobbers.clone(),
                     is_machine_body: graph.is_machine_body,
                     target_requirement: graph.target_requirement,
                     blocks,

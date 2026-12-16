@@ -2613,10 +2613,10 @@ reaches |assembly|::PortIo + |assembly|::MachineControl
     asm { read_cr3 cr3 }
     asm { write_cr3 cr3 }
     asm { rdmsr efer, msr }
-    asm clobbers r10, r15 { pushfq saved }
+    asm { pushfq saved }
     mutable gdtr: [u8; 10];
-    asm clobbers r10 { sgdt @write gdtr }
-    asm clobbers r10 { lgdt @gdtr }
+    asm { sgdt @write gdtr }
+    asm { lgdt @gdtr }
     asm { hlt }
     cr0 ^ cr3 ^ efer ^ saved ^ (status as u64)
 }
@@ -2652,7 +2652,7 @@ machine main()
 reaches |assembly|::PortIo
 {
     mutable gdtr: [u8; 10];
-    asm clobbers r10 { sgdt @write gdtr }
+    asm { sgdt @write gdtr }
 }
 "#;
     let verdicts = check_source(missing_machine_control);
@@ -3583,9 +3583,9 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 requires align_of(saved) >= 16u64 && align_of(user) >= 16u64
 reaches none
 {
-    asm clobbers r10 { fxsave64 @mutable saved }
-    asm clobbers r10 { fxrstor64 @user }
-    asm clobbers r10 { fxrstor64 @saved }
+    asm { fxsave64 @mutable saved }
+    asm { fxrstor64 @user }
+    asm { fxrstor64 @saved }
 }
 "#,
     );
@@ -3597,7 +3597,7 @@ machine main(user: @[u8; 512])
 requires align_of(user) >= 16u64
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    asm clobbers r10 { fxrstor64 @user }
+    asm { fxrstor64 @user }
     let target_rip: u64 = 4096;
     let code_sel: u64 = 27;
     let rflags_val: u64 = 514;
@@ -3612,7 +3612,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         r#"machine main(buf: @mutable [u8; 512])
 reaches none
 {
-    asm clobbers r10 { fxsave64 @mutable buf }
+    asm { fxsave64 @mutable buf }
 }
 "#,
         Check::FxStateBufferAlignment,
@@ -3623,7 +3623,7 @@ reaches none
 reaches none
 {
     mutable buf: [u8; 512];
-    asm clobbers r10 { fxsave64 @mutable buf }
+    asm { fxsave64 @mutable buf }
 }
 "#,
         Check::FxStateBufferAlignment,
@@ -3634,7 +3634,7 @@ reaches none
 requires align_of(user) >= 16u64
 reaches none
 {
-    asm clobbers r10 { fxrstor64 @user }
+    asm { fxrstor64 @user }
 }
 "#,
     );
@@ -3644,10 +3644,10 @@ reaches none
 requires align_of(saved) >= 16u64 && align_of(user) >= 16u64
 reaches none
 {
-    asm clobbers r10 { fxsave64 @mutable saved }
-    asm clobbers r10 { fxrstor64 @user }
+    asm { fxsave64 @mutable saved }
+    asm { fxrstor64 @user }
     saved[0u64] = 0u8;
-    asm clobbers r10 { fxrstor64 @saved }
+    asm { fxrstor64 @saved }
 }
 "#,
     );
@@ -3682,7 +3682,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 requires align_of(buf) >= 16u64
 reaches none
 {
-    asm clobbers r10 { fxsave64 @mutable buf }
+    asm { fxsave64 @mutable buf }
 }
 "#,
     );
