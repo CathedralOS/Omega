@@ -67,12 +67,12 @@ machine lower_bound(
 
 machine index_publishers(
     rows: @[InstallationRowSpec],
-    publishers: @mutable [u8; 64],
+    publishers: @mutable [u8],
     row_index: u64,
     used: u64
 ) -> u64
-    requires used <= row_index && row_index <= rows.length && rows.length <= 64
-    ensures result <= 64
+    requires used <= row_index && row_index <= rows.length && rows.length <= publishers.length && rows.length <= 256u64
+    ensures result <= publishers.length
     terminates by rows.length - row_index
 {
     transition row_index < rows.length {
@@ -93,11 +93,11 @@ machine index_publishers(
     }
 
     machine make_room(
-        publishers: @mutable [u8; 64],
+        publishers: @mutable [u8],
         slot: u64,
         cursor: u64
     )
-        requires slot <= cursor && cursor < 64
+        requires slot <= cursor && cursor < publishers.length
         terminates by cursor - slot
     {
         transition slot < cursor {
@@ -105,8 +105,7 @@ machine index_publishers(
                 publishers[cursor] = publishers[cursor - 1];
                 make_room(publishers, slot, cursor - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -178,7 +177,7 @@ public machine resolve_installation_reach(
         _ -> {
             mutable publishers: [u8; 64];
             let used: u64 = match has_dependencies(rows, 0) {
-                true -> index_publishers(rows, @mutable publishers, 0, 0),
+                true -> index_publishers(rows, @mutable publishers[..], 0, 0),
                 _ -> 0
             };
             load_rows(workspace, rows, @publishers[0..used], fixed_pool, requirements, scratch, 0)
@@ -255,8 +254,7 @@ public machine resolve_installation_reach(
                 targets[dependency_index] = dependency_target(rows, publishers, requirements[start + dependency_index], owner_plan);
                 resolve_row_deps(rows, publishers, requirements, start, count, owner_plan, targets, dependency_index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

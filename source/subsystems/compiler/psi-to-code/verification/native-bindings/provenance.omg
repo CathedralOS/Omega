@@ -167,33 +167,42 @@ public machine structural_type_contains_in_graph(
                     match edges.length <= MAX_GRAPH_EDGES {
                         true -> {
                             mutable edge_offsets: [u64; 65];
-                            zero_offsets(@mutable edge_offsets, type_count + 1u64, 0u64);
-                            count_out_degrees(edges, type_count, @mutable edge_offsets, 0u64);
+                            zero_offsets(@mutable edge_offsets[..], type_count + 1u64, 0u64);
+                            count_out_degrees(edges, type_count, @mutable edge_offsets[..], 0u64);
                             mutable write_cursors: [u64; 64];
-                            prefix_sum_offsets(@mutable edge_offsets, @mutable write_cursors, type_count, 0u64);
+                            prefix_sum_offsets(@mutable edge_offsets[..], @mutable write_cursors[..], type_count, 0u64);
                             mutable edge_targets: [u32; 256];
-                            scatter_targets(edges, type_count, @mutable write_cursors, @mutable edge_targets, 0u64);
+                            scatter_targets(edges, type_count, @mutable write_cursors[..], @mutable edge_targets[..], 0u64);
                             mutable visited: [bool; 64];
                             mutable worklist: [u32; 64];
                             visited[root_type_id as u64] = true;
                             worklist[0u64] = root_type_id;
-                            bfs_reach_target(type_count, @edge_offsets, @edge_targets, @mutable visited, @mutable worklist, target_type_id, 0u64, 1u64)
+                            bfs_reach_target(
+                                type_count,
+                                @edge_offsets[..],
+                                @edge_targets[..],
+                                @mutable visited[..],
+                                @mutable worklist[..],
+                                target_type_id,
+                                0u64,
+                                1u64
+                            )
                         },
                         _ -> {
                             mutable reachable: [bool; 64];
                             reachable[root_type_id as u64] = true;
-                            relax_rounds(@mutable reachable, type_count, edges, target_type_id, 0u64)
+                            relax_rounds(@mutable reachable[..], type_count, edges, target_type_id, 0u64)
                         }
                     }
             }
     }
 
     machine zero_offsets(
-        offsets: @mutable [u64; 65],
+        offsets: @mutable [u64],
         limit: u64,
         slot_index: u64
     )
-        requires limit <= 65u64 && slot_index <= limit
+        requires limit <= offsets.length && slot_index <= limit
         terminates by limit - slot_index
     {
         transition slot_index < limit {
@@ -208,10 +217,10 @@ public machine structural_type_contains_in_graph(
     machine count_out_degrees(
         edge_rows: @[StructuralTypeEdge],
         n: u64,
-        offsets: @mutable [u64; 65],
+        offsets: @mutable [u64],
         edge_index: u64
     )
-        requires n <= MAX_GRAPH_NODES && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
+        requires n <= MAX_GRAPH_NODES && n < offsets.length && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
         terminates by edge_rows.length - edge_index
     {
         transition edge_index < edge_rows.length {
@@ -221,7 +230,7 @@ public machine structural_type_contains_in_graph(
                 match parent_slot < n && parent_slot < MAX_GRAPH_NODES && child_slot < n {
                     true -> {
                         let offset_slot: u64 = parent_slot + 1u64;
-                        match offset_slot < 65u64 {
+                        match offset_slot < offsets.length {
                             true -> {
                                 let current_degree: u64 = offsets[offset_slot];
                                 match current_degree < MAX_GRAPH_EDGES {
@@ -243,12 +252,12 @@ public machine structural_type_contains_in_graph(
     }
 
     machine prefix_sum_offsets(
-        offsets: @mutable [u64; 65],
-        cursors: @mutable [u64; 64],
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
         n: u64,
         slot_index: u64
     )
-        requires n <= MAX_GRAPH_NODES && slot_index <= n
+        requires n <= MAX_GRAPH_NODES && n < offsets.length && n <= cursors.length && slot_index <= n
         terminates by n - slot_index
     {
         transition slot_index < n {
@@ -270,21 +279,21 @@ public machine structural_type_contains_in_graph(
     machine scatter_targets(
         edge_rows: @[StructuralTypeEdge],
         n: u64,
-        cursors: @mutable [u64; 64],
-        targets: @mutable [u32; 256],
+        cursors: @mutable [u64],
+        targets: @mutable [u32],
         edge_index: u64
     )
-        requires n <= MAX_GRAPH_NODES && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
+        requires n <= MAX_GRAPH_NODES && n <= cursors.length && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
         terminates by edge_rows.length - edge_index
     {
         transition edge_index < edge_rows.length {
             true -> {
                 let parent_slot: u64 = edge_rows[edge_index].parent_type_id as u64;
                 let child_slot: u64 = edge_rows[edge_index].child_type_id as u64;
-                match parent_slot < n && parent_slot < MAX_GRAPH_NODES && child_slot < n {
+                match parent_slot < n && parent_slot < cursors.length && parent_slot < MAX_GRAPH_NODES && child_slot < n {
                     true -> {
                         let dst_index: u64 = cursors[parent_slot];
-                        match dst_index < MAX_GRAPH_EDGES {
+                        match dst_index < targets.length {
                             true -> {
                                 targets[dst_index] = child_slot as u32;
                                 cursors[parent_slot] = dst_index + 1u64;
@@ -302,15 +311,15 @@ public machine structural_type_contains_in_graph(
 
     machine bfs_reach_target(
         n: u64,
-        offsets: @[u64; 65],
-        targets: @[u32; 256],
-        visited: @mutable [bool; 64],
-        worklist: @mutable [u32; 64],
+        offsets: @[u64],
+        targets: @[u32],
+        visited: @mutable [bool],
+        worklist: @mutable [u32],
         target_id: u32,
         head_index: u64,
         tail_index: u64
     ) -> bool
-        requires n <= MAX_GRAPH_NODES && head_index <= tail_index && tail_index <= n
+        requires n <= MAX_GRAPH_NODES && n < offsets.length && n <= visited.length && n <= worklist.length && head_index <= tail_index && tail_index <= n
         terminates by n - head_index
     {
         transition head_index < tail_index {
@@ -320,7 +329,7 @@ public machine structural_type_contains_in_graph(
                     true -> {
                         let edge_start: u64 = offsets[current_slot];
                         let edge_end: u64 = offsets[current_slot + 1u64];
-                        match edge_start <= edge_end && edge_end <= MAX_GRAPH_EDGES {
+                        match edge_start <= edge_end && edge_end <= targets.length {
                             true -> {
                                 let next_tail: u64 = expand_children(n, targets, visited, worklist, edge_start, edge_end, tail_index);
                                 match (target_id as u64) < n && visited[target_id as u64] {
@@ -340,21 +349,21 @@ public machine structural_type_contains_in_graph(
 
     machine expand_children(
         n: u64,
-        targets: @[u32; 256],
-        visited: @mutable [bool; 64],
-        worklist: @mutable [u32; 64],
+        targets: @[u32],
+        visited: @mutable [bool],
+        worklist: @mutable [u32],
         edge_index: u64,
         edge_end: u64,
         tail_index: u64
     ) -> u64
-        requires n <= MAX_GRAPH_NODES && edge_index <= edge_end && edge_end <= MAX_GRAPH_EDGES && tail_index <= n
+        requires n <= MAX_GRAPH_NODES && n <= visited.length && n <= worklist.length && edge_index <= edge_end && edge_end <= targets.length && tail_index <= n
         ensures result >= tail_index && result <= n
         terminates by edge_end - edge_index
     {
         transition edge_index < edge_end {
             true -> {
                 let child_slot: u64 = targets[edge_index] as u64;
-                match child_slot < n && !visited[child_slot] && tail_index < n {
+                match child_slot < n && child_slot < visited.length && !visited[child_slot] && tail_index < n && tail_index < worklist.length {
                     true -> {
                         visited[child_slot] = true;
                         worklist[tail_index] = child_slot as u32;
@@ -368,13 +377,13 @@ public machine structural_type_contains_in_graph(
     }
 
     machine relax_rounds(
-        reachable: @mutable [bool; 64],
+        reachable: @mutable [bool],
         type_count: u64,
         edges: @[StructuralTypeEdge],
         target_type_id: u32,
         round_index: u64
     ) -> bool
-        requires type_count <= MAX_GRAPH_NODES && round_index <= type_count && (target_type_id as u64) < type_count
+        requires type_count <= reachable.length && round_index <= type_count && (target_type_id as u64) < type_count
         terminates by type_count - round_index
     {
         transition round_index < type_count {
@@ -394,13 +403,13 @@ public machine structural_type_contains_in_graph(
     }
 
     machine relax_edges(
-        reachable: @mutable [bool; 64],
+        reachable: @mutable [bool],
         type_count: u64,
         edges: @[StructuralTypeEdge],
         edge_index: u64,
         changed: bool
     ) -> bool
-        requires type_count <= MAX_GRAPH_NODES && edge_index <= edges.length
+        requires type_count <= reachable.length && edge_index <= edges.length
         terminates by edges.length - edge_index
     {
         transition edge_index < edges.length {
@@ -441,12 +450,12 @@ public machine wrapper_closure_only_views_input_extent_graph(
         _ -> {
             mutable reachable_machines: [bool; 64];
             reachable_machines[root_machine_id as u64] = true;
-            let all_callees_resolved: bool = expand_call_closure(@mutable reachable_machines, machine_count, call_edges, 0u64);
+            let all_callees_resolved: bool = expand_call_closure(@mutable reachable_machines[..], machine_count, call_edges, 0u64);
             match !all_callees_resolved {
                 true -> false,
                 _ ->
                     verify_reachable_operations(
-                        @reachable_machines,
+                        @reachable_machines[..],
                         machine_count,
                         operations,
                         type_count,
@@ -462,12 +471,12 @@ public machine wrapper_closure_only_views_input_extent_graph(
     }
 
     machine expand_call_closure(
-        reachable_machines: @mutable [bool; 64],
+        reachable_machines: @mutable [bool],
         machine_count: u64,
         call_edges: @[MachineCallEdge],
         round_index: u64
     ) -> bool
-        requires machine_count <= MAX_GRAPH_NODES && round_index <= machine_count
+        requires machine_count <= reachable_machines.length && round_index <= machine_count
         terminates by machine_count - round_index
     {
         transition round_index < machine_count {
@@ -485,13 +494,13 @@ public machine wrapper_closure_only_views_input_extent_graph(
 
     // Returns 0 = unchanged & valid, 1 = changed & valid, 2 = missing callee machine.
     machine step_call_edges(
-        reachable_machines: @mutable [bool; 64],
+        reachable_machines: @mutable [bool],
         machine_count: u64,
         call_edges: @[MachineCallEdge],
         edge_index: u64,
         changed: bool
     ) -> u8
-        requires machine_count <= MAX_GRAPH_NODES && edge_index <= call_edges.length
+        requires machine_count <= reachable_machines.length && edge_index <= call_edges.length
         terminates by call_edges.length - edge_index
     {
         transition edge_index < call_edges.length {
@@ -548,7 +557,7 @@ public machine wrapper_closure_only_views_input_extent_graph(
     }
 
     machine verify_reachable_operations(
-        reachable_machines: @[bool; 64],
+        reachable_machines: @[bool],
         machine_count: u64,
         operations: @[WrapperMachineOperation],
         type_count: u64,
@@ -559,7 +568,7 @@ public machine wrapper_closure_only_views_input_extent_graph(
         operation_index: u64,
         invoked_view_boundary: bool
     ) -> bool
-        requires machine_count <= MAX_GRAPH_NODES && operation_index <= operations.length
+        requires machine_count <= reachable_machines.length && operation_index <= operations.length
         terminates by operations.length - operation_index
     {
         transition operation_index < operations.length {

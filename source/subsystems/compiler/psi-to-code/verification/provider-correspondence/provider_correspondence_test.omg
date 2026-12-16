@@ -215,7 +215,7 @@ public machine test_full_publisher_index_resolves_last_input_row(
     crashes? Trap
 {
     mutable rows: [|ir|::InstallationRowSpec; 64];
-    fill_rows(@mutable rows, 0);
+    fill_rows(@mutable rows[..], 0);
     rows[0] = installation_row(64u32, 1, 0, 0, 1);
     rows[63] = installation_row(1u32, 2, 0, 1, 0);
     let services: [u32; 1] = [10u32];
@@ -231,15 +231,15 @@ public machine test_full_publisher_index_resolves_last_input_row(
     check_single_service(@buffers.ws, 0, 10u32);
 
     machine fill_rows(
-        rows: @mutable [|ir|::InstallationRowSpec; 64],
+        rows: @mutable [|ir|::InstallationRowSpec],
         position: u64
     )
-        requires position <= 64
-        terminates by 64u64 - position
+        requires position <= rows.length && rows.length <= 4294967295u64
+        terminates by rows.length - position
     {
-        transition position < 64 {
+        transition position < rows.length {
             true -> {
-                rows[position] = installation_row((64u64 - position) as u32, 2, 0, 0, 0);
+                rows[position] = installation_row((rows.length - position) as u32, 2, 0, 0, 0);
                 fill_rows(rows, position + 1)
             },
             _ -> {}
