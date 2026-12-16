@@ -695,6 +695,29 @@ terminates?
         1
     );
 
+    // Native publication must keep the checked interrupt selections intact.
+    // The portable interpreter still cannot dispatch hardware arrivals.
+    terminal_codec::admit_psi_publication(&decoded).unwrap();
+    assert_eq!(
+        terminal_codec::first_unreviewed_publication_row(&decoded, decoded.entry),
+        None
+    );
+    assert_eq!(
+        terminal_codec::first_unreviewed_row(&decoded, decoded.entry),
+        Some((0, 152))
+    );
+
+    let mut invalid = decoded.clone();
+    invalid.interfaces.callback_applications[0].entry_admitted = true;
+    assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
+    let mut invalid = decoded.clone();
+    invalid.interfaces.installed_interrupt_registrations[0].callbacks[0].registrar_machine =
+        semantic_vocabulary::MachineId::new(u64::MAX).unwrap();
+    assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
+    let mut invalid = decoded;
+    invalid.interfaces.installed_interrupt_registrations.clear();
+    assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
+
     // Negative twin: GdtEntries = 1 violates `requires GdtEntries >= 2 && GdtEntries <= 8192`.
     let bad_gdt = source
         .replace("gdt: @mutable [u64; 2],", "gdt: @mutable [u64; 1],")
