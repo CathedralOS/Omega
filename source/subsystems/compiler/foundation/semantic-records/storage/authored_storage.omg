@@ -380,9 +380,9 @@ public machine validate_authored_bit_fragments(
         mutable starts: [u64; 64];
         mutable ends: [u64; 64];
         let count: u64 = fragments.length;
-        match collect(fragments, 0u64, source_width, record_size, @mutable starts, @mutable ends) {
+        match collect(fragments, 0u64, source_width, record_size, @mutable starts[..], @mutable ends[..]) {
             false -> false,
-            true -> check_sorted_tiling(@mutable starts, @mutable ends, count, source_width)
+            true -> check_sorted_tiling(@mutable starts[..], @mutable ends[..], count, source_width)
         }
     }
 
@@ -391,10 +391,10 @@ public machine validate_authored_bit_fragments(
         fragment_index: u64,
         source_width: u64,
         record_size: u64,
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64]
+        starts: @mutable [u64],
+        ends: @mutable [u64]
     ) -> bool
-        requires fragment_index <= fragments.length && fragments.length <= 64u64
+        requires fragment_index <= fragments.length && fragments.length <= starts.length && fragments.length <= ends.length
         terminates by fragments.length - fragment_index
     {
         transition fragment_index < fragments.length {
@@ -420,15 +420,15 @@ public machine validate_authored_bit_fragments(
 
     // Sort intervals by `(start, end)` then verify contiguous tiling `[0, source_width)`.
     machine check_sorted_tiling(
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64],
+        starts: @mutable [u64],
+        ends: @mutable [u64],
         count: u64,
         source_width: u64
     ) -> bool
-        requires count > 0u64 && count <= 64u64
+        requires count > 0u64 && count <= starts.length && count <= ends.length
     {
         sort_intervals_heapsort(starts, ends, count);
-        verify_tile(starts, ends, count, 0u64, 0u64, source_width)
+        verify_tile(@starts[..], @ends[..], count, 0u64, 0u64, source_width)
     }
 
     machine interval_less_than(
@@ -441,12 +441,12 @@ public machine validate_authored_bit_fragments(
     }
 
     machine intervals_already_sorted(
-        starts: @[u64; 64],
-        ends: @[u64; 64],
+        starts: @[u64],
+        ends: @[u64],
         count: u64,
         item_index: u64
     ) -> bool
-        requires count <= 64u64 && item_index >= 1u64 && item_index <= count
+        requires count <= starts.length && count <= ends.length && item_index >= 1u64 && item_index <= count
         terminates by count - item_index
     {
         match item_index < count {
@@ -460,24 +460,24 @@ public machine validate_authored_bit_fragments(
     }
 
     machine sift_down_interval(
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64],
+        starts: @mutable [u64],
+        ends: @mutable [u64],
         heap_count: u64,
         root_index: u64,
         steps_remaining: u64
     )
-        requires heap_count <= 64u64 && root_index < heap_count
+        requires heap_count <= starts.length && heap_count <= ends.length && root_index < heap_count && root_index < starts.length && root_index < ends.length
         terminates by steps_remaining
     {
         match steps_remaining > 0u64 && root_index < 1073741824u64 {
             false -> {},
             true -> {
                 let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < 64u64 {
+                match left_child < heap_count && left_child < starts.length && left_child < ends.length {
                     false -> {},
                     true -> {
                         let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < 64u64 {
+                        let best_child: u64 = match right_child < heap_count && right_child < starts.length && right_child < ends.length {
                             true ->
                                 match interval_less_than(starts[left_child], ends[left_child], starts[right_child], ends[right_child]) {
                                     true -> right_child,
@@ -504,12 +504,12 @@ public machine validate_authored_bit_fragments(
     }
 
     machine heapify_intervals(
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64],
+        starts: @mutable [u64],
+        ends: @mutable [u64],
         count: u64,
         next_cursor: u64
     )
-        requires count <= 64u64 && next_cursor <= count
+        requires count <= starts.length && count <= ends.length && next_cursor <= count && next_cursor <= starts.length && next_cursor <= ends.length
         terminates by next_cursor
     {
         match next_cursor == 0u64 {
@@ -523,11 +523,11 @@ public machine validate_authored_bit_fragments(
     }
 
     machine extract_intervals(
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64],
+        starts: @mutable [u64],
+        ends: @mutable [u64],
         heap_count: u64
     )
-        requires heap_count <= 64u64
+        requires heap_count <= starts.length && heap_count <= ends.length
         terminates by heap_count
     {
         match heap_count <= 1u64 {
@@ -547,19 +547,23 @@ public machine validate_authored_bit_fragments(
     }
 
     machine sort_intervals_heapsort(
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64],
+        starts: @mutable [u64],
+        ends: @mutable [u64],
         count: u64
     )
-        requires count <= 64u64
+        requires count <= starts.length && count <= ends.length
     {
         match count <= 1u64 {
             true -> {},
             false ->
-                match intervals_already_sorted(starts, ends, count, 1u64) {
+                match intervals_already_sorted(@starts[..], @ends[..], count, 1u64) {
                     true -> {},
                     false -> {
-                        heapify_intervals(starts, ends, count, count / 2u64);
+                        let half: u64 = count / 2u64;
+                        match half <= starts.length && half <= ends.length {
+                            true -> heapify_intervals(starts, ends, count, half),
+                            false -> {}
+                        };
                         extract_intervals(starts, ends, count)
                     }
                 }
@@ -567,14 +571,14 @@ public machine validate_authored_bit_fragments(
     }
 
     machine verify_tile(
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64],
+        starts: @[u64],
+        ends: @[u64],
         count: u64,
         item_index: u64,
         cursor: u64,
         source_width: u64
     ) -> bool
-        requires count <= 64u64 && item_index <= count
+        requires count <= starts.length && count <= ends.length && item_index <= count
         terminates by count - item_index
     {
         transition item_index < count {

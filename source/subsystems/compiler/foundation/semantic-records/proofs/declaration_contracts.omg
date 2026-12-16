@@ -169,19 +169,19 @@ machine write_u64_decimal(
     requires pos <= out.length
 {
     mutable rev: [u8; 20];
-    let count: u64 = extract_digits(value, @mutable rev, 0u64);
+    let count: u64 = extract_digits(value, @mutable rev[..], 0u64);
     write_reversed(@rev[..], count, out, pos)
 
     machine extract_digits(
         rem: u64,
-        buf: @mutable [u8; 20],
+        buf: @mutable [u8],
         digit_count: u64
     ) -> u64
-        requires digit_count <= 20u64
-        ensures result <= 20u64
-        terminates by 20u64 - digit_count
+        requires digit_count <= buf.length
+        ensures result <= buf.length
+        terminates by buf.length - digit_count
     {
-        transition digit_count < 20u64 {
+        transition digit_count < buf.length {
             true -> {
                 buf[digit_count] = ((rem % 10u64) as u8) + 48u8;
                 let next: u64 = rem / 10u64;
