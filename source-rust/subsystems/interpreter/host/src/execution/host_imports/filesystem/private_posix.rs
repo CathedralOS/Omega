@@ -1,4 +1,8 @@
-//! Private in-memory POSIX libc adapters for Psi test execution.
+//! Confined POSIX libc adapters for Psi execution.
+//!
+//! On a matching Linux host, mapped runs use the guest directory resolver for
+//! realpath and a guest errno cell. Neither import calls the host's libc on
+//! a guest pointer or looks up a path in the process namespace.
 //!
 //! When a test group requests `private_filesystem = true`, this adapter answers:
 //! - Linux `libc.so.6` `realpath` and `__errno_location` against the invocation's
@@ -87,7 +91,7 @@ impl TerminalScalarBacking for ErrnoBacking {
     }
 }
 
-pub(in super::super) struct PrivatePosixLibcImport {
+pub(in super::super) struct ConfinedPosixLibcImport {
     signature: TerminalImportSignature,
     boundary: semantic_vocabulary::BoundaryMachineId,
     op: PrivatePosixOp,
@@ -170,18 +174,20 @@ fn result_scalar(
         return Ok(TerminalEffectResult::Unit);
     }
     let Some(ScalarType::Integer(carrier)) = signature.result.scalar() else {
-        return Err(rejection("private POSIX result lost its integer carrier"));
+        return Err(rejection("confined POSIX result lost its integer carrier"));
     };
     let integer = if unsigned {
         IntegerValue::Unsigned(
             u128::try_from(value)
-                .map_err(|_| rejection("private POSIX unsigned result overflowed"))?,
+                .map_err(|_| rejection("confined POSIX unsigned result overflowed"))?,
         )
     } else {
         IntegerValue::Signed(value)
     };
     if !carrier.admits(integer) {
-        return Err(rejection("private POSIX status exceeds its result carrier"));
+        return Err(rejection(
+            "confined POSIX status exceeds its result carrier",
+        ));
     }
     Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
         scalar_type: carrier,
@@ -189,7 +195,7 @@ fn result_scalar(
     }))
 }
 
-impl PrivatePosixLibcImport {
+impl ConfinedPosixLibcImport {
     pub(in super::super) fn admit(
         context: &FilesystemContext,
         program: &TerminalProgram,
@@ -197,15 +203,17 @@ impl PrivatePosixLibcImport {
         binding: &NormalizedForeignCallBinding,
         layouts: &[NativeBorrowedStorageLayout],
     ) -> Result<Option<Self>, TerminalRuntimeError> {
-        if context.private().is_none() {
-            return Ok(None);
-        }
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
         let target = locator.target();
         let linux = matches!(target, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64);
         let darwin = matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64);
+        let linux_mapped =
+            linux && context.is_mapped() && Some(target) == TargetProfile::host_if_supported();
+        if context.private().is_none() && !linux_mapped {
+            return Ok(None);
+        }
         if !linux && !darwin {
             return Ok(None);
         }
@@ -485,7 +493,7 @@ impl PrivatePosixLibcImport {
                     || referent.is_none()
                 {
                     return Err(TerminalRuntimeError::InvalidProvision(
-                        "private POSIX errno import differs from its complete OS contract",
+                        "confined POSIX errno import differs from its complete OS contract",
                     ));
                 }
                 errno_referent = referent;
@@ -500,7 +508,7 @@ impl PrivatePosixLibcImport {
                     };
                 if !shape_matches {
                     return Err(TerminalRuntimeError::InvalidProvision(
-                        "private POSIX filesystem import differs from its complete OS contract",
+                        "confined POSIX filesystem import differs from its complete OS contract",
                     ));
                 }
                 let mut structural_index = 0usize;
@@ -514,7 +522,7 @@ impl PrivatePosixLibcImport {
                                 .ok_or_else(|| {
                                     TerminalRuntimeError::missing(
                                         "runtime-filesystem",
-                                        "private POSIX filesystem buffer lost its produced layout",
+                                        "confined POSIX filesystem buffer lost its produced layout",
                                     )
                                 })?
                                 .clone();
@@ -554,7 +562,7 @@ impl PrivatePosixLibcImport {
         status: i64,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         if status < 0 {
-            if let Some(errno) = self.context.private_errno() {
+            if let Some(errno) = self.context.posix_errno() {
                 errno.set(PrivateLinuxFilesystem::darwin_errno(-status));
             }
             result_scalar(&self.signature, -1, false)
@@ -564,9 +572,9 @@ impl PrivatePosixLibcImport {
     }
 }
 
-import_signature_via_clone!(PrivatePosixLibcImport, contained: |_adapter| true);
+import_signature_via_clone!(ConfinedPosixLibcImport, contained: |_adapter| true);
 
-impl TerminalEffectHandler for PrivatePosixLibcImport {
+impl TerminalEffectHandler for ConfinedPosixLibcImport {
     fn accepts_reference_results(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
         boundary == self.boundary && matches!(self.op, PrivatePosixOp::Errno)
     }
@@ -583,7 +591,7 @@ impl TerminalEffectHandler for PrivatePosixLibcImport {
     }
 
     handle_effect_requires_dispatch!(
-        "private POSIX filesystem entry requires authenticated buffer dispatch"
+        "confined POSIX filesystem entry requires authenticated buffer dispatch"
     );
 
     fn handle_effect_with_buffers(
@@ -592,7 +600,7 @@ impl TerminalEffectHandler for PrivatePosixLibcImport {
         bytes: &mut [TerminalBoundaryByteBuffer],
         buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = || rejection("private POSIX invocation differs from its admitted signature");
+        let invalid = || rejection("confined POSIX invocation differs from its admitted signature");
         self.authority.map_err(rejection)?;
         let call = super::super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary
@@ -603,14 +611,10 @@ impl TerminalEffectHandler for PrivatePosixLibcImport {
         {
             return Err(invalid());
         }
-        let private = self
-            .context
-            .private()
-            .ok_or_else(|| rejection("private POSIX adapter lost its private namespace"))?;
         let errno_cell = self
             .context
-            .private_errno()
-            .ok_or_else(|| rejection("private POSIX adapter lost its errno slot"))?;
+            .posix_errno()
+            .ok_or_else(|| rejection("confined POSIX adapter lost its errno slot"))?;
 
         let s = |index: usize| -> Result<i64, TerminalEffectRejection> {
             scalar_i64(
@@ -633,7 +637,7 @@ impl TerminalEffectHandler for PrivatePosixLibcImport {
                     scalar_type,
                     value: IntegerValue::Signed(i128::from(errno_cell.get())),
                 };
-                Ok(TerminalEffectResult::Reference(TerminalReferenceResult {
+                return Ok(TerminalEffectResult::Reference(TerminalReferenceResult {
                     referent: TerminalReferencePayload::Resident {
                         aggregate: TerminalAggregateValue::from_scalars(
                             referent,
@@ -649,7 +653,7 @@ impl TerminalEffectHandler for PrivatePosixLibcImport {
                         }],
                     },
                     references: Vec::new(),
-                }))
+                }));
             }
             PrivatePosixOp::Realpath { darwin } => {
                 let input = path_at(0)?;
@@ -663,7 +667,17 @@ impl TerminalEffectHandler for PrivatePosixLibcImport {
                     usize::try_from(out_layout.byte_size).map_err(|_| invalid())?,
                     StorageTransfer::ReplacePrefix,
                 )?;
-                match private.borrow().realpath(input.to_bytes()) {
+                let resolved = if let Some(private) = self.context.private() {
+                    private.borrow().realpath(input.to_bytes())
+                } else {
+                    #[cfg(target_os = "linux")]
+                    {
+                        self.context.linux.borrow().mapped_realpath(&input)
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    return Err(invalid());
+                };
+                return match resolved {
                     Ok(resolved) => {
                         if resolved.len() + 1 > out_storage.bytes.len() {
                             let code = if darwin { 63 } else { 36 }; // ENAMETOOLONG
@@ -684,8 +698,16 @@ impl TerminalEffectHandler for PrivatePosixLibcImport {
                         errno_cell.set(code);
                         result_scalar(&self.signature, 0, true)
                     }
-                }
+                };
             }
+            _ => {}
+        }
+
+        // Only the private adapter handles Darwin operations here. Mapped
+        // Darwin calls are handled by the separate Darwin adapter.
+        let private = self.context.private().ok_or_else(invalid)?;
+        match self.op {
+            PrivatePosixOp::Errno | PrivatePosixOp::Realpath { .. } => Err(invalid()),
             PrivatePosixOp::DarwinOpen {
                 has_mode,
                 create_only,

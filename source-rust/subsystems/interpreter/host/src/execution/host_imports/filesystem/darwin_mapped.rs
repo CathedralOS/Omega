@@ -528,7 +528,7 @@ impl DarwinFilesystemImport {
         match outcome {
             Ok(value) => result_scalar(&self.signature, value, false),
             Err(error) => {
-                if let Some(errno) = self.context.darwin_errno() {
+                if let Some(errno) = self.context.posix_errno() {
                     errno.set(DarwinFilesystem::errno_code(&error));
                 }
                 result_scalar(&self.signature, -1, false)
@@ -595,7 +595,7 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                 .ok_or_else(|| rejection("Darwin mapped adapter lost its directory mappings"))?;
             let errno_cell = self
                 .context
-                .darwin_errno()
+                .posix_errno()
                 .ok_or_else(|| rejection("Darwin mapped adapter lost its errno slot"))?;
 
             let s = |index: usize| -> Result<i64, TerminalEffectRejection> {
