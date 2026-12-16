@@ -188,20 +188,20 @@ public data FamilyLawResult [copy] {
 }
 
 machine step_family_term(
-    terms: @[FamilyTermNode; 16],
+    terms: @[FamilyTermNode],
     term_count: u64,
     index_count: u64,
     payload_count: u64,
-    stack: @mutable [u64; 16],
+    stack: @mutable [u64],
     top: @mutable u64
 ) -> bool {
     let cur_top: u64 = $top;
-    match cur_top > 0u64 && cur_top <= 16u64 {
+    match cur_top > 0u64 && cur_top <= stack.length {
         true -> {
             let idx: u64 = cur_top - 1u64;
             let node_id: u64 = stack[idx];
             $top = idx;
-            match node_id < term_count && node_id < 16u64 {
+            match node_id < term_count && node_id < terms.length {
                 true -> {
                     let node: FamilyTermNode = terms[node_id];
                     match node.kind == term_kind_index() {
@@ -215,7 +215,7 @@ machine step_family_term(
                                         false ->
                                             match node.kind == term_kind_binary() {
                                                 true ->
-                                                    match node.arg0 < term_count && node.arg1 < term_count && idx < 15u64 {
+                                                    match node.arg0 < term_count && node.arg1 < term_count && stack.length > 1u64 && idx < stack.length - 1u64 {
                                                         true -> {
                                                             stack[idx] = node.arg0;
                                                             stack[idx + 1u64] = node.arg1;
@@ -238,11 +238,11 @@ machine step_family_term(
 }
 
 machine eval_family_term_loop(
-    terms: @[FamilyTermNode; 16],
+    terms: @[FamilyTermNode],
     term_count: u64,
     index_count: u64,
     payload_count: u64,
-    stack: @mutable [u64; 16],
+    stack: @mutable [u64],
     top: @mutable u64,
     steps: u64
 ) -> bool
@@ -265,33 +265,33 @@ machine eval_family_term_loop(
 }
 
 public machine eval_family_term_valid(
-    terms: @[FamilyTermNode; 16],
+    terms: @[FamilyTermNode],
     term_count: u64,
     root: u64,
     index_count: u64,
     payload_count: u64
 ) -> bool {
-    match root < term_count && root < 16u64 {
+    match root < term_count && root < terms.length {
         true -> {
             mutable stack: [u64; 16];
             stack[0] = root;
             mutable top: u64 = 1u64;
-            eval_family_term_loop(terms, term_count, index_count, payload_count, @mutable stack, @mutable top, 0u64)
+            eval_family_term_loop(terms, term_count, index_count, payload_count, @mutable stack[..], @mutable top, 0u64)
         },
         false -> false
     }
 }
 
 machine count_data_values_loop(
-    values: @[FamilyValueSpec; 4],
+    values: @[FamilyValueSpec],
     count: u64,
     idx: u64,
     acc: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= values.length
+    terminates by values.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < values.length {
         true -> {
             let next_acc: u64 = match values[idx].domain_kind == fam_domain_data() && acc < 1000u64 {
                 true -> acc + 1u64,
@@ -304,14 +304,14 @@ machine count_data_values_loop(
 }
 
 machine all_payload_have_fields_loop(
-    values: @[FamilyValueSpec; 4],
+    values: @[FamilyValueSpec],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= values.length
+    terminates by values.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < values.length {
         true ->
             match values[idx].has_field {
                 true -> all_payload_have_fields_loop(values, count, idx + 1u64),
@@ -323,16 +323,16 @@ machine all_payload_have_fields_loop(
 
 machine check_case_children_loop(
     case_spec: @FamilyCaseSpec,
-    terms: @[FamilyTermNode; 16],
+    terms: @[FamilyTermNode],
     term_count: u64,
     index_count: u64,
-    rank_valid: @mutable [bool; 4],
+    rank_valid: @mutable [bool],
     idx: u64
 ) -> bool
     requires idx <= 4u64
     terminates by 4u64 - idx
 {
-    match idx < case_spec.child_count && idx < 4u64 {
+    match idx < case_spec.child_count && idx < 4u64 && idx < rank_valid.length {
         true -> {
             let term_id: u64 = case_spec.child_terms[idx];
             match eval_family_term_valid(terms, term_count, term_id, index_count, case_spec.payload_count) {
@@ -362,17 +362,17 @@ machine empty_declared_family(
 
 machine step_declare_case(
     family: @FamilyRecordSpec,
-    terms: @[FamilyTermNode; 16],
+    terms: @[FamilyTermNode],
     term_count: u64,
     cur: u64,
-    out_cases: @mutable [FamilyDeclaredCase; 4],
+    out_cases: @mutable [FamilyDeclaredCase],
     status: @mutable u64,
     total_data_inputs: @mutable u64
 ) -> bool {
-    match cur < 4u64 {
+    match cur < 4u64 && cur < out_cases.length {
         true -> {
             let c: FamilyCaseSpec = family.cases[cur];
-            match all_payload_have_fields_loop(@c.payload, c.payload_count, 0u64) {
+            match all_payload_have_fields_loop(@c.payload[..], c.payload_count, 0u64) {
                 false -> {
                     $status = fam_err_missing_payload_field();
                     false
@@ -391,13 +391,13 @@ machine step_declare_case(
                                 },
                                 true -> {
                                     mutable rank_valid: [bool; 4];
-                                    match check_case_children_loop(@c, terms, term_count, family.index_count, @mutable rank_valid, 0u64) {
+                                    match check_case_children_loop(@c, terms, term_count, family.index_count, @mutable rank_valid[..], 0u64) {
                                         false -> {
                                             $status = fam_err_invalid_child_term();
                                             false
                                         },
                                         true -> {
-                                            let payload_data: u64 = count_data_values_loop(@c.payload, c.payload_count, 0u64, 0u64);
+                                            let payload_data: u64 = count_data_values_loop(@c.payload[..], c.payload_count, 0u64, 0u64);
                                             let cur_inputs: u64 = $total_data_inputs;
                                             match cur_inputs < 1000u64 && payload_data < 1000u64 {
                                                 true -> {
@@ -425,9 +425,9 @@ machine step_declare_case(
 
 machine declare_cases_loop(
     family: @FamilyRecordSpec,
-    terms: @[FamilyTermNode; 16],
+    terms: @[FamilyTermNode],
     term_count: u64,
-    out_cases: @mutable [FamilyDeclaredCase; 4],
+    out_cases: @mutable [FamilyDeclaredCase],
     status: @mutable u64,
     total_data_inputs: @mutable u64,
     idx: u64
@@ -447,7 +447,7 @@ machine declare_cases_loop(
 
 public machine declare_indexed_family(
     family: @FamilyRecordSpec,
-    terms: @[FamilyTermNode; 16],
+    terms: @[FamilyTermNode],
     term_count: u64,
     family_index: u64
 ) -> FamilyDeclareResult {
@@ -461,8 +461,8 @@ public machine declare_indexed_family(
         true -> {
             mutable out_cases: [FamilyDeclaredCase; 4];
             mutable status: u64 = fam_ok();
-            mutable total_data_inputs: u64 = count_data_values_loop(@family.indices, family.index_count, 0u64, 0u64);
-            _ = declare_cases_loop(family, terms, term_count, @mutable out_cases, @mutable status, @mutable total_data_inputs, 0u64);
+            mutable total_data_inputs: u64 = count_data_values_loop(@family.indices[..], family.index_count, 0u64, 0u64);
+            _ = declare_cases_loop(family, terms, term_count, @mutable out_cases[..], @mutable status, @mutable total_data_inputs, 0u64);
             match status == fam_ok() {
                 true ->
                     FamilyDeclareResult {
@@ -484,26 +484,26 @@ public machine declare_indexed_family(
 }
 
 machine find_declared_family_loop(
-    families: @[FamilyDeclared; 4],
+    families: @[FamilyDeclared],
     family_count: u64,
     record_id: u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= families.length
+    terminates by families.length - idx
 {
-    match idx < family_count && idx < 4u64 {
+    match idx < family_count && idx < families.length {
         true ->
             match families[idx].valid && families[idx].record_id == record_id {
                 true -> idx,
                 false -> find_declared_family_loop(families, family_count, record_id, idx + 1u64)
             },
-        false -> 4u64
+        false -> families.length
     }
 }
 
 machine step_evidence_construction(
-    families: @[FamilyDeclared; 4],
+    families: @[FamilyDeclared],
     family_count: u64,
     used: @EvidenceUseSpec,
     cur: u64,
@@ -514,7 +514,7 @@ machine step_evidence_construction(
         true -> {
             let c: EvidenceConstructionSpec = used.constructions[cur];
             let fam_idx: u64 = find_declared_family_loop(families, family_count, c.record_id, 0u64);
-            match fam_idx < 4u64 {
+            match fam_idx < families.length {
                 false -> {
                     $status = fam_err_undeclared_family();
                     false
@@ -554,7 +554,7 @@ machine step_evidence_construction(
 }
 
 machine collect_evidence_constructions_loop(
-    families: @[FamilyDeclared; 4],
+    families: @[FamilyDeclared],
     family_count: u64,
     used: @EvidenceUseSpec,
     emitted: @mutable u64,
@@ -577,7 +577,7 @@ machine collect_evidence_constructions_loop(
 // Lowers evidence laws for constructions and index equalities, indexing directly
 // into `families` without cloning `FamilyDeclared` and building formal names once.
 public machine collect_evidence_laws(
-    families: @[FamilyDeclared; 4],
+    families: @[FamilyDeclared],
     family_count: u64,
     used: @EvidenceUseSpec
 ) -> EvidenceLawResult {
@@ -611,15 +611,15 @@ public machine collect_evidence_laws(
 }
 
 machine count_unsigned_values_loop(
-    values: @[FamilyValueSpec; 4],
+    values: @[FamilyValueSpec],
     count: u64,
     idx: u64,
     acc: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= values.length
+    terminates by values.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < values.length {
         true -> {
             let v: FamilyValueSpec = values[idx];
             let next_acc: u64 = match v.domain_kind == fam_domain_integer() && v.is_unsigned && acc < 1000u64 {
@@ -702,7 +702,7 @@ machine step_family_theorem_case(
             let src_case: FamilyCaseSpec = source.cases[cur];
             let dec_case: FamilyDeclaredCase = fam.cases[cur];
             let thm_case: TheoremCaseRead = theorem.cases[cur];
-            let payload_unsigned: u64 = count_unsigned_values_loop(@src_case.payload, src_case.payload_count, 0u64, 0u64);
+            let payload_unsigned: u64 = count_unsigned_values_loop(@src_case.payload[..], src_case.payload_count, 0u64, 0u64);
             let case_unsigned: u64 = match index_unsigned < 1000u64 && payload_unsigned < 1000u64 {
                 true -> index_unsigned + payload_unsigned,
                 false -> 1000u64
@@ -788,13 +788,13 @@ machine check_theorem_ensures_loop(
 // Lowers theorem laws over an indexed family, hoisting integer vocabulary loads
 // once instead of reloading per unsigned variable or per cited child.
 public machine lower_family_laws(
-    families: @[FamilyDeclared; 4],
+    families: @[FamilyDeclared],
     family_count: u64,
     source: @FamilyRecordSpec,
     theorem: @FamilyTheoremSpec
 ) -> FamilyLawResult {
     let fam_idx: u64 = find_declared_family_loop(families, family_count, theorem.record_id, 0u64);
-    match fam_idx < 4u64 && source.record_id == theorem.record_id {
+    match fam_idx < families.length && source.record_id == theorem.record_id {
         false ->
             FamilyLawResult {
                 status: fam_err_undeclared_family(),
@@ -805,7 +805,7 @@ public machine lower_family_laws(
             },
         true -> {
             let fam: FamilyDeclared = families[fam_idx];
-            let index_unsigned: u64 = count_unsigned_values_loop(@source.indices, source.index_count, 0u64, 0u64);
+            let index_unsigned: u64 = count_unsigned_values_loop(@source.indices[..], source.index_count, 0u64, 0u64);
             mutable natural_bounds: u64 = 0u64;
             mutable descent_bounds: u64 = 0u64;
             mutable vocab_loaded: bool = false;

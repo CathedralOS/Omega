@@ -224,7 +224,7 @@ machine mentions_value_loop(
     node_args: @[u64],
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [bool; 128],
+    visited: @mutable [bool],
     rem_unvisited: u64
 ) -> bool
     requires stack.length <= 64u64
@@ -238,7 +238,7 @@ machine mentions_value_loop(
         false -> {
             let top_idx: u64 = sp - 1u64;
             let node_idx: u64 = stack[top_idx];
-            match node_idx >= nodes.length || node_idx >= 128u64 {
+            match node_idx >= nodes.length || node_idx >= visited.length {
                 true -> true,
                 false ->
                     match visited[node_idx] {
@@ -299,7 +299,7 @@ public machine mentions_value(
         false -> 128u64
     };
     stack[0u64] = node_idx;
-    mentions_value_loop(nodes, node_args, @mutable stack[..], 1u64, @mutable visited, init_rem)
+    mentions_value_loop(nodes, node_args, @mutable stack[..], 1u64, @mutable visited[..], init_rem)
 }
 
 data LowerScalarStepOut [copy] {
