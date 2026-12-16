@@ -6013,7 +6013,8 @@ machine stage_request(
                                                 scalar_count: args.scalars,
                                                 structural_count: args.structural,
                                                 result_place: site.place_id,
-                                                result_type: site.place_type
+                                                result_type: site.place_type,
+                                                ..
                                             };
                                             yield_op(RunEvent::Unavailable)
                                         }
