@@ -168,6 +168,9 @@ public machine append_path(
 // Its storage is the referent's declaration, not the enclosing record's.
 public data Place [copy] {
     id: u64;
+    // An immutable scalar is retained by its lowered value until read.
+    // It has no addressable place to pass, write through or return.
+    scalar_source: u32;
     storage: u64;
     access: u8;
     first_seg: u32;
@@ -285,7 +288,8 @@ public machine lend(
                                 storage: map.ids[key],
                                 access: access,
                                 first_seg: first as u32,
-                                seg_count: count as u32
+                                seg_count: count as u32,
+                                ..
                             }
                     }
                 }
