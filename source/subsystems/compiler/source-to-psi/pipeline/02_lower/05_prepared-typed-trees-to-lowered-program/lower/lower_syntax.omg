@@ -1,4 +1,5 @@
 use service_ceilings.omg;
+use lower/build_prelude_lower.omg as prelude_lower;
 use read/typing/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
 use read/coverage/match_rows.omg as rows;
@@ -2365,6 +2366,8 @@ machine finish_lower_expr(
                                                                 }
                                                             }
                                                         },
+                                                        |prelude_lower|::is_synthetic_build_prelude_constant(resolved, typed, sym, expr_ty) ->
+                                                            |prelude_lower|::emit_prelude_constant(program, block_id, expr_ty, sym),
                                                         kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT || is_callable_type_param || (kind == |rside|::KIND_CONSTANT && sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && resolved.symbol_decl_index[(sym - 1u32) as u64] == |rside|::NO_ROOT_DECLARATION) ->
                                                             |lpir|::VALUE_NONE,
                                                         _ -> {
@@ -2565,20 +2568,37 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::StructLiteral { value } -> {
                                     let constructor: u32 = resolved.expr_syms[slot];
-                                    emit_literal(
-                                        source,
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        block_id,
-                                        constructor,
-                                        expr_ty,
-                                        value.fields,
-                                        value.zero_omitted_fields,
-                                        val_map,
-                                        program
-                                    )
+                                    match |prelude_lower|::is_synthetic_prelude_variant(resolved, typed, constructor) {
+                                        true ->
+                                            |prelude_lower|::emit_prelude_variant_literal(
+                                                source,
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                block_id,
+                                                constructor,
+                                                expr_ty,
+                                                value.fields,
+                                                value.zero_omitted_fields,
+                                                @val_map.values,
+                                                program
+                                            ),
+                                        false ->
+                                            emit_literal(
+                                                source,
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                block_id,
+                                                constructor,
+                                                expr_ty,
+                                                value.fields,
+                                                value.zero_omitted_fields,
+                                                val_map,
+                                                program
+                                            )
+                                    }
                                 },
                                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
                                     let args_start: u32 = append_call_args_from_span(tables, typed, prepared, expr_ty, 0, elements, val_map, program);
@@ -4813,6 +4833,7 @@ public machine lower_machine(
     nested_stack.len = 0u64;
     enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
     drain_nested(source, decoded, tables, resolved, typed, prepared, parameters, clauses, @mutable nested_stack, program, 512u64);
+    |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, program);
 
     machine drain_nested(
         source: @[u8],
