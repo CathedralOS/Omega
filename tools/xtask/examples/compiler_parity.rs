@@ -1,4 +1,5 @@
-//! Linux x86-64. Run with cargo run -p xtask --example compiler_parity -- <rust-cli> <hosted-cli>.
+//! Linux x86-64. Run with mbx run -p xtask --example compiler_parity -- [--interchange] <rust-cli> <hosted-cli>.
+//! Use --interchange to test saved Psi in both directions instead of source calls and proofs.
 //! A generic rejection does not establish that a proof obligation failed.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() {
@@ -33,7 +34,7 @@ fn main() {
         )
     }
 
-    fn calls(dir: &Path, cli: &Path, depth: usize, wrong: bool) {
+    fn write_chain(dir: &Path, depth: usize, wrong: bool) {
         let mut source = String::new();
         let mut arg = "x".to_owned();
         for step in 0..depth {
@@ -54,6 +55,9 @@ fn main() {
             depth - 1
         ));
         fs::write(dir.join("chain.omg"), source).unwrap();
+    }
+
+    fn calls(dir: &Path, cli: &Path, depth: usize, wrong: bool) {
         let psi = run(dir, cli, &["run", "chain.omg"]);
         let build = run(
             dir,
@@ -88,10 +92,88 @@ fn main() {
         }
     }
 
-    let args: Vec<_> = env::args_os()
-        .skip(1)
-        .map(|p| fs::canonicalize(p).unwrap())
-        .collect();
+    fn interchange(dir: &Path, producer: &Path, compilers: &[PathBuf], wrong: bool) -> usize {
+        let emitted = run(
+            dir,
+            producer,
+            &[
+                "build",
+                "--target",
+                "linux_x86_64",
+                "--emit-psi",
+                "chain.psi",
+                "chain.omg",
+            ],
+        );
+        let stdout = String::from_utf8_lossy(&emitted.stdout);
+        let manifest = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("Psi manifest "))
+            .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        let artifact = dir.join("chain.psi");
+        let Some(id) = manifest.filter(|_| emitted.status.success() && artifact.is_file()) else {
+            eprintln!("{dir:?} {producer:?} failed to publish saved Psi: {emitted:?}");
+            return 1;
+        };
+
+        let mut failures = 0;
+        for (index, consumer) in compilers.iter().enumerate() {
+            // Give each reader only the artifact and its published identity.
+            let case = dir.join(format!("reader-{index}"));
+            fs::create_dir(&case).unwrap();
+            fs::copy(&artifact, case.join("chain.psi")).unwrap();
+            let psi = run(
+                &case,
+                consumer,
+                &["run", "--trusted-artifact", id, "chain.psi"],
+            );
+            let ok = if wrong {
+                psi.status.code() == Some(203) && psi.stderr == b"Psi crash: Trap\n"
+            } else {
+                psi.status.success() && psi.stderr.is_empty()
+            };
+            if !ok || !psi.stdout.is_empty() {
+                eprintln!("{case:?} {producer:?} -> {consumer:?} saved execution: {psi:?}");
+                failures += 1;
+            }
+            let build = run(
+                &case,
+                consumer,
+                &[
+                    "--trusted-artifact",
+                    id,
+                    "--target",
+                    "linux_x86_64",
+                    "--build-dir",
+                    "build",
+                    "chain.psi",
+                ],
+            );
+            let image = case.join("build/omega-program");
+            if !build.status.success() || !image.is_file() {
+                eprintln!("{case:?} {producer:?} -> {consumer:?} saved compilation: {build:?}");
+                failures += 1;
+                continue;
+            }
+            let native = run(&case, &image, &[]);
+            let ok = if wrong {
+                native.status.signal() == Some(libc::SIGILL)
+            } else {
+                native.status.success()
+            };
+            if !ok || !native.stdout.is_empty() || !native.stderr.is_empty() {
+                eprintln!(
+                    "{case:?} {producer:?} -> {consumer:?} saved native execution: {native:?}"
+                );
+                failures += 1;
+            }
+        }
+        failures
+    }
+
+    let mut paths = env::args_os().skip(1).peekable();
+    let saved = paths.next_if(|arg| arg == "--interchange").is_some();
+    let args: Vec<_> = paths.map(|p| fs::canonicalize(p).unwrap()).collect();
     assert_eq!(args.len(), 2, "supply Rust and hosted compiler paths");
     assert_ne!(args[0], args[1]);
     let root = Scratch(env::temp_dir().join(format!("omega-parity-{}", std::process::id())));
@@ -104,8 +186,16 @@ fn main() {
             for wrong in [false, true] {
                 let case = dir.join(format!("calls-{depth}-{wrong}"));
                 fs::create_dir(&case).unwrap();
-                calls(&case, cli, depth, wrong);
+                write_chain(&case, depth, wrong);
+                if saved {
+                    failures += interchange(&case, cli, &args, wrong);
+                } else {
+                    calls(&case, cli, depth, wrong);
+                }
             }
+        }
+        if saved {
+            continue;
         }
         println!("{cli:?}: 6 call comparisons passed");
         let mut checked = 0;
@@ -178,7 +268,10 @@ machine main() {{}}"
         }
         println!("{cli:?}: {checked}/20 proof checks passed");
     }
-    assert_eq!(failures, 0, "proof parity failures");
+    assert_eq!(failures, 0, "compiler parity failures");
+    if saved {
+        println!("12 saved Psi publications passed all 24 interpreter and native comparisons");
+    }
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
