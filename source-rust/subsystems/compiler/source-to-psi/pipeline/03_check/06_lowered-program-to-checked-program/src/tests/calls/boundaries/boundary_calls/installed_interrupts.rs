@@ -695,6 +695,42 @@ terminates?
         1
     );
 
+    // Native publication must keep the checked interrupt selections intact.
+    // The portable interpreter still cannot dispatch hardware arrivals.
+    accepted
+        .publish()
+        .expect("static interrupt scope must publish");
+    assert_eq!(
+        terminal_codec::first_unreviewed_publication_row(&decoded, decoded.entry),
+        None
+    );
+    assert_eq!(
+        terminal_codec::first_unreviewed_row(&decoded, decoded.entry),
+        Some((0, 152))
+    );
+
+    let refuse = |change: fn(&mut terminal_psi::TerminalModule)| {
+        let mut invalid = decoded.clone();
+        change(&mut invalid);
+        assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
+        assert!(
+            terminal_codec::first_unreviewed_publication_row(&invalid, invalid.entry).is_some()
+        );
+    };
+    refuse(|module| module.interfaces.callback_applications[0].entry_admitted = true);
+    refuse(|module| module.interfaces.callback_applications[0].static_machine_ordinal = 99);
+    refuse(|module| module.interfaces.callback_applications[0].body.contract[0] ^= 1);
+    refuse(|module| module.interfaces.callback_applications[0].published_contract[0] ^= 1);
+    refuse(|module| {
+        module.interfaces.installed_interrupt_registrations[0].callbacks[0].registrar_machine =
+            semantic_vocabulary::MachineId::new(999_999).unwrap();
+    });
+    refuse(|module| {
+        module.interfaces.installed_interrupt_registrations[0].callbacks[0].published_contract
+            [0] ^= 1;
+    });
+    refuse(|module| module.interfaces.installed_interrupt_registrations.clear());
+
     // Negative twin: GdtEntries = 1 violates `requires GdtEntries >= 2 && GdtEntries <= 8192`.
     let bad_gdt = source
         .replace("gdt: @mutable [u64; 2],", "gdt: @mutable [u64; 1],")

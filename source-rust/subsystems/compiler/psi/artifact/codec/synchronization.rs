@@ -2,6 +2,8 @@
 //! decode. No serialized flag or producer verdict is accepted as evidence.
 //! Tags use compiler Psi numbers, never saved PSITERM opcode numbers.
 
+mod interrupts;
+
 use semantic_vocabulary::{BoundaryMachineId, ExternalCompletionKind};
 use terminal_psi::{
     AtomicAccessEvent, OperationKind, TargetMachineCallable, TerminalModule, Terminator,
@@ -260,26 +262,27 @@ impl SynchronizationRow {
 
 // Boundary calls share the same wire tag. Classify the declaration as well
 // so activation, interrupts and reentry cannot hide behind an ordinary call.
-fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId, interrupts: bool) -> bool {
     use terminal_psi::CheckedBoundaryExecution::*;
     let Some(decl) = module.boundary_machine(id) else {
         return false;
     };
-    if !decl.published_synchronous_entries.is_empty() {
-        return false;
-    }
+    let reentrant = !decl.published_synchronous_entries.is_empty();
     // A requirement without a checked callable cannot select a sealed operation.
     // Its actual supply still needs independent installation admission.
     let Some(callable) = &decl.declaration else {
-        return true;
+        return !reentrant;
     };
     match callable.execution {
-        OwnedActivation(_)
-        | StaticInterruptInstall
-        | StaticInterruptContext
+        // Installation selects local validation and work helpers. No other
+        // interrupt primitive may introduce synchronous entries.
+        StaticInterruptInstall => interrupts,
+        _ if reentrant => false,
+        OwnedActivation(_) => false,
+        StaticInterruptContext
         | StaticInterruptBeginCompletion
         | StaticInterruptFinishCompletion
-        | StaticInterruptArrivalFrame => false,
+        | StaticInterruptArrivalFrame => interrupts,
         Provider
         | NumericPrimitive
         | LayoutTargetFacts
@@ -313,15 +316,47 @@ fn reviewed_for_publication(row: SynchronizationRow) -> bool {
     reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
 }
 
-/// An uninstalled artifact can carry a provider choice whose declared
-/// synchronous entries resolve to local leaf providers. The full scan
-/// inspects every candidate body. This evidence never selects a provider
-/// or authorizes an installed call.
-fn local_provider_choice(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+/// Portable publication scans all local candidates. Native lowering also
+/// requires a single checked selection across the module's targets. Neither
+/// screen grants permission to execute a provider in the interpreter.
+fn local_provider_choice(
+    module: &TerminalModule,
+    id: BoundaryMachineId,
+    admission: Admission,
+    interrupts: bool,
+) -> bool {
+    use terminal_semantics::descriptor_results::selected_checked_provider_body;
     let Some(boundary) = module.boundary_machine(id) else {
         return false;
     };
+    if boundary.published_synchronous_entries.is_empty() {
+        return false;
+    }
+    // A registrar forwards its synchronous calls to the validator and work
+    // chosen at the installation site. Those helpers have no separate
+    // provider rows. Require the same caller, requirement and entry set.
+    if interrupts
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .iter()
+            .any(|r| {
+                r.registrar_boundary == id
+                    && selected_checked_provider_body(module, boundary) == Some(r.machine)
+                    && module
+                        .boundary_machine(r.installer)
+                        .is_some_and(|installer| {
+                            installer.published_synchronous_entries
+                                == boundary.published_synchronous_entries
+                        })
+            })
+    {
+        return true;
+    }
     let local = |requirement: &terminal_psi::BoundaryMachineDeclaration| {
+        if admission == Admission::Native {
+            return selected_checked_provider_body(module, requirement).is_some();
+        }
         let mut found = false;
         for candidate in &module.interfaces.provider_candidates {
             if candidate.boundary == requirement.id {
@@ -340,8 +375,7 @@ fn local_provider_choice(module: &TerminalModule, id: BoundaryMachineId) -> bool
                 Some(terminal_psi::CheckedBoundaryExecution::Provider)
             )
     };
-    !boundary.published_synchronous_entries.is_empty()
-        && local(boundary)
+    local(boundary)
         && boundary
             .published_synchronous_entries
             .iter()
@@ -359,11 +393,33 @@ fn local_provider_choice(module: &TerminalModule, id: BoundaryMachineId) -> bool
             })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    Native,
+    Publication,
+}
+
+fn first_unreviewed_hardware_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+    admission: Admission,
+) -> Option<(u64, u8)> {
+    let interrupts = interrupts::reviewed(module);
+    first_unreviewed_with(
+        module,
+        root,
+        reviewed_for_publication,
+        |id| local_provider_choice(module, id, admission, interrupts),
+        interrupts,
+    )
+}
+
 fn first_unreviewed_with(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
     admit_row: impl Fn(SynchronizationRow) -> bool,
     pending_provider: impl Fn(BoundaryMachineId) -> bool,
+    interrupts: bool,
 ) -> Option<(u64, u8)> {
     let caller = std::cell::LazyCell::new(
         || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
@@ -374,12 +430,13 @@ fn first_unreviewed_with(
             return;
         }
         let accepted = match row {
-            SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
-                reviewed_boundary(module, id)
-                    || (matches!(row, SynchronizationRow::BoundaryCall(_))
-                        && (pending_provider(id)
-                            || (module.activation_operation(id).is_some() && *caller)))
+            SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
+            SynchronizationRow::BoundaryCall(id) => {
+                reviewed_boundary(module, id, interrupts)
+                    || pending_provider(id)
+                    || (module.activation_operation(id).is_some() && *caller)
             }
+            SynchronizationRow::Other(152 | 153) if interrupts => true,
             _ => admit_row(row),
         };
         if !accepted {
@@ -396,18 +453,17 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed, |_| false)
+    first_unreviewed_with(module, root, reviewed, |_| false, false)
 }
 
-/// Check every body before Psi publication or native lowering. Checked hardware
-/// assembly (`141`, `142`) is verified against the target architecture in
-/// native Stage 01, while the Psi interpreter still refuses it via
-/// [`first_unreviewed_row`].
+/// Check every body before native lowering. Checked hardware assembly and
+/// static interrupt scopes still need target and provider admission. The
+/// interpreter refuses both through [`first_unreviewed_row`].
 pub fn first_unreviewed_publication_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed_for_publication, |_| false)
+    first_unreviewed_hardware_row(module, root, Admission::Native)
 }
 
 /// Reject unsupported executable content before writing any Psi bytes.
@@ -422,9 +478,7 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
             .map(|body| TargetMachineCallable::Machine(body.id))
     });
     if let Some((machine, tag)) =
-        first_unreviewed_with(module, root, reviewed_for_publication, |id| {
-            local_provider_choice(module, id)
-        })
+        first_unreviewed_hardware_row(module, root, Admission::Publication)
     {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
@@ -591,7 +645,8 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
                     .all(|&id| module.service(id).is_some())
         })
     };
-    if let Some((machine, tag)) = first_unreviewed_with(module, root, inventory_row, pending) {
+    if let Some((machine, tag)) = first_unreviewed_with(module, root, inventory_row, pending, false)
+    {
         return Err(format!(
             "Psi package review refused machine {machine}, tag {tag}"
         ));
@@ -599,16 +654,17 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
     Ok(())
 }
 
+fn has_callbacks(abi: &terminal_psi::CallingAbiDeclaration) -> bool {
+    abi.formals.iter().any(|f| f.callback.is_some())
+        || abi
+            .storage
+            .as_ref()
+            .is_ok_and(|s| !s.telescope.binders.is_empty())
+}
+
 // A caller cannot erase the global obligation by dropping application
 // rows. Only an actual call to the declaration instantiates a registrar.
 fn has_registrar(module: &TerminalModule) -> bool {
-    let has_callbacks = |abi: &terminal_psi::CallingAbiDeclaration| {
-        abi.formals.iter().any(|f| f.callback.is_some())
-            || abi
-                .storage
-                .as_ref()
-                .is_ok_and(|s| !s.telescope.binders.is_empty())
-    };
     module
         .interfaces
         .calling_abi_signatures

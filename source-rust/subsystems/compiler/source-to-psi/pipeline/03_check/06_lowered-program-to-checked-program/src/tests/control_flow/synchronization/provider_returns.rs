@@ -250,6 +250,55 @@ machine arm_entry() crashes? Trap {
             .contains("tag 38")
     );
 
+    // With a single checked provider for the outer call and its leaf, the
+    // native scan can resolve both bodies. Removing either selection must
+    // restore the refusal, even though all candidates are still present.
+    let mut installed = module.clone();
+    let package = crate::tests::build_purpose::package();
+    for schema in &module.interfaces.service_schemas {
+        let Some(candidate) = module.interfaces.provider_candidates.iter().find(|row| {
+            module
+                .boundary_machine(row.boundary)
+                .and_then(|decl| decl.owning_service)
+                .and_then(|id| module.service(id))
+                .is_some_and(|service| service.identity == schema.application)
+        }) else {
+            continue;
+        };
+        installed
+            .interfaces
+            .provider_selections
+            .push(terminal_psi::TerminalProviderSelection {
+                target: "linux_x86_64".to_owned(),
+                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+                schema_declaration: schema.declaration,
+                schema_application: schema.application,
+                provider_declaration: candidate.provider_declaration.identity(),
+                provider_identity: candidate.provider_identity,
+                provider_application: None,
+                provider_package: Some(package),
+                provider_custody:
+                    semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(package),
+            });
+    }
+    assert_eq!(installed.interfaces.provider_selections.len(), 2);
+    assert_eq!(
+        terminal_codec::first_unreviewed_publication_row(&installed, installed.entry),
+        None
+    );
+    assert!(matches!(
+        terminal_codec::first_unreviewed_row(&installed, installed.entry),
+        Some((_, 38))
+    ));
+    for index in 0..2 {
+        let mut partial = installed.clone();
+        partial.interfaces.provider_selections.remove(index);
+        assert!(matches!(
+            terminal_codec::first_unreviewed_publication_row(&partial, partial.entry),
+            Some((_, 38))
+        ));
+    }
+
     // Plain AtomicU32 without a resident domain behaves identically.
     let plain = "data Cell { value: AtomicU32; }
 machine mutate(cell: @Cell, mask: u32) -> u32 {

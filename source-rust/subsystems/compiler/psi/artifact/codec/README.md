@@ -27,9 +27,17 @@ Native code encodes structural domains, access plans and quotient declarations t
   Psi execution uses `first_unreviewed_row`. Native lowering uses
   `first_unreviewed_publication_row` so checked hardware assembly
   (`141`, `142`) reaches native Stage 01 target checking.
+  [Static interrupt scopes](synchronization/interrupts.rs) also reach
+  native checking when the installation, helper selections and handler
+  declarations agree with the scanned module. The report keeps both
+  callback and registration obligations (`152`, `153`). The interpreter
+  still refuses these modules.
   Before installation, `admit_psi_publication` also permits a provider
   choice with local candidates for the declared synchronous services.
-  Neither execution gate accepts that choice as proof of installation.
+  Native lowering requires one checked selection across targets for the
+  caller and each synchronous leaf. A selected registrar may delegate to
+  the exact installation in its own body when both declare the same
+  synchronous entries. Provider and target admission still run separately.
   Missing declarations and unsupported operations still refuse the image.
 - [entry_receipt.rs](entry_receipt/entry_receipt.rs) binds an exact source declaration
   to one canonical artifact.

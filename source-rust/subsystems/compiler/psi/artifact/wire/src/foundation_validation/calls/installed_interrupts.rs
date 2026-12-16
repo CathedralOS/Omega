@@ -51,7 +51,7 @@ impl CallbackIdSet {
     }
 }
 
-pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
+pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     let mut calls = Vec::new();
     let mut calls_sorted_unique = true;
     let mut last_call_key = None;
