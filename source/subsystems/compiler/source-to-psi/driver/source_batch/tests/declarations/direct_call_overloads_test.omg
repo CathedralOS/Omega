@@ -666,6 +666,30 @@ public machine test_invocations_propagate_independently_of_reach()
     check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
+public machine test_builtin_service_requires_a_use()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let plain: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        "machine main() {}",
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(plain.ok && workspace.lowered.service_closure_count == 0 && publication.input.service_count == 0);
+    let used: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        "machine main() reaches MachineControl {}",
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(used.ok && workspace.lowered.service_closure_count == 1 && publication.input.service_count == 1);
+    check(publication.input.root_service_reach_concrete_count == 1);
+}
+
 public machine test_boundary_parents_close_reach_but_not_invocations()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
