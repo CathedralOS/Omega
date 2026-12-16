@@ -1,0 +1,510 @@
+// Unit tests for modular `.psi` Section 6 interface summaries (`interface_summary.omg`):
+// - Round-trip encode/decode of 64 B `MachineSummary`, 32 B `PublicDeclSummary`, and
+//   32 B `PublicTypeSummary` tables with exact wire size checks and O(log N) binary lookup.
+// - O(summary size) `load_psi_interface_summary` over a modular container with a large
+//   Section 5 machine body payload under a tight `LoadAccount` budget smaller than Section 5.
+// - Fail-closed negative checks: corrupted SHA-256 / ABI hash, bad magic/format/vocab/flags,
+//   truncation, trailing bytes, zero/unsorted IDs, invalid flags/bounds/alignment, output
+//   buffer too small, and `stage_trust.md` explicit host trust / ABI / semantic / digest gates.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/sha256.omg;
+use loading_and_sections.omg as loading;
+use interface_summary.omg as sec6;
+
+public data InterfaceSummaryTestBufs {
+    digest_enc: |de|::DomainDigestEncoder;
+    sha_hasher: |sha256|::Sha256;
+    section_buf: [u8; 1024];
+    body_buf: [u8; 4096];
+    container_buf: [u8; 6144];
+    machines_out: [|sec6|::MachineSummary; 8];
+    decls_out: [|sec6|::PublicDeclSummary; 8];
+    types_out: [|sec6|::PublicTypeSummary; 8];
+}
+
+public trait InterfaceSummaryTests {
+    machine run(
+        bufs: @mutable InterfaceSummaryTestBufs
+    )
+        crashes? Trap;
+}
+
+public data InterfaceSummaryTestFn = machine(bufs: @mutable InterfaceSummaryTestBufs) crashes? Trap;
+
+public machine with_interface_summary_bufs<const Test: InterfaceSummaryTestFn>()
+    crashes? Trap
+{
+    mutable bufs: InterfaceSummaryTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_fingerprint(
+    seed: u8
+) -> [u8; 32]
+    requires seed <= 200u8
+{
+    mutable out: [u8; 32] = |loading|::bytes32_zero();
+    fill_loop(@mutable out, seed, 0u64);
+    out
+
+    machine fill_loop(
+        out: @mutable [u8; 32],
+        seed: u8,
+        byte_index: u64
+    )
+        requires seed <= 200u8 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true -> {
+                out[byte_index] = seed + (byte_index as u8);
+                fill_loop(out, seed, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine sample_semantic(
+    seed: u8
+) -> |loading|::TerminalPsiIdentity
+    requires seed <= 200u8
+{
+    |loading|::TerminalPsiIdentity {
+        vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: make_fingerprint(seed)
+    }
+}
+
+machine sample_machines(
+) -> [|sec6|::MachineSummary; 2] {
+    [
+        |sec6|::MachineSummary {
+            machine_id: 10u64,
+            abi_hash: 0x1122_3344_5566_7788u64,
+            reaches_mask: 0x0000_0000_0000_0005u64,
+            write_frame: 0x0000_0000_0000_0003u64,
+            ret_lo: -128i64,
+            ret_hi: 1024i64,
+            crashes_mask: |sec6|::CRASH_ROUTE_TRAP,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_SUMMARIZED | |sec6|::MACHINE_FLAG_IS_PUBLIC,
+            frame_bytes: 96u32,
+            code_offset: 256u32
+        },
+        |sec6|::MachineSummary {
+            machine_id: 42u64,
+            abi_hash: 0x99aa_bbcc_ddee_ff00u64,
+            reaches_mask: 0u64,
+            write_frame: 0u64,
+            ret_lo: 0i64,
+            ret_hi: 65535i64,
+            crashes_mask: 0u32,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_IS_MATH_ONLY,
+            frame_bytes: 0u32,
+            code_offset: 512u32
+        }
+    ]
+}
+
+machine sample_decls(
+) -> [|sec6|::PublicDeclSummary; 2] {
+    [
+        |sec6|::PublicDeclSummary {
+            decl_id: 3u64,
+            abi_hash: 0xaaaa_1111_2222_3333u64,
+            name_hash: 0x1234_5678_9abc_def0u64,
+            kind: |sec6|::DECL_KIND_DATA,
+            visibility_flags: |sec6|::DECL_FLAG_PUBLIC | |sec6|::DECL_FLAG_COPY,
+            param_count: 0u16,
+            member_count: 4u32
+        },
+        |sec6|::PublicDeclSummary {
+            decl_id: 10u64,
+            abi_hash: 0x1122_3344_5566_7788u64,
+            name_hash: 0xfedc_ba98_7654_3210u64,
+            kind: |sec6|::DECL_KIND_MACHINE,
+            visibility_flags: |sec6|::DECL_FLAG_PUBLIC,
+            param_count: 2u16,
+            member_count: 0u32
+        }
+    ]
+}
+
+machine sample_types(
+) -> [|sec6|::PublicTypeSummary; 1] {
+    [|sec6|::PublicTypeSummary { type_id: 7u64, decl_id: 3u64, size_bytes: 64u32, align_bytes: 8u32, kind: |sec6|::TYPE_KIND_NAMED, flags: 1u8, bit_width: 0u16, field_count: 4u32 }]
+}
+
+public machine test_section6_roundtrip_and_binary_lookup(
+    bufs: @mutable InterfaceSummaryTestBufs
+)
+    satisfies InterfaceSummaryTests::run
+    crashes? Trap
+{
+    let machines: [|sec6|::MachineSummary; 2] = sample_machines();
+    let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
+    let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
+    let semantic: |loading|::TerminalPsiIdentity = sample_semantic(17u8);
+
+    // Exact wire length: 129 B header + 2*64 B machines + 2*32 B decls + 1*32 B types = 353 B.
+    let expected_len: u64 = |sec6|::encoded_interface_summary_len(2u64, 2u64, 1u64);
+    require_true(expected_len == 353u64);
+
+    let encoded: |sec6|::InterfaceSummaryEncodeResult = |sec6|::encode_interface_summary_section(
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        semantic,
+        77u64,
+        @machines[..],
+        @decls[..],
+        @types[..],
+        @mutable bufs.section_buf[..]
+    );
+    require_true(encoded.status == |sec6|::SUMMARY_OK && encoded.written_bytes == expected_len);
+    require_true(encoded.header.compat_flags == (|sec6|::COMPAT_FLAG_HAS_MACHINES | |sec6|::COMPAT_FLAG_HAS_DECLS | |sec6|::COMPAT_FLAG_HAS_TYPES));
+
+    // Probe counts before decoding (caller-owned growable slice sizing).
+    let counts: |sec6|::InterfaceSummaryCounts = |sec6|::peek_interface_summary_counts(@bufs.section_buf[0u64..353u64]);
+    require_true(counts.status == |sec6|::SUMMARY_OK && counts.machine_count == 2u32 && counts.decl_count == 2u32 && counts.type_count == 1u32);
+
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 1024u64, used: 0u64 };
+    let decoded: |sec6|::InterfaceSummaryDecodeResult = |sec6|::decode_interface_summary_section(
+        @bufs.section_buf[0u64..353u64],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(decoded.status == |sec6|::SUMMARY_OK);
+    require_true(decoded.machines_written == 2u64 && decoded.decls_written == 2u64 && decoded.types_written == 1u64);
+    require_true(work.used == expected_len);
+    require_true(decoded.header.package_id == 77u64);
+    require_true(|loading|::terminal_psi_identity_eq(decoded.header.semantic, semantic));
+    require_true(|loading|::bytes32_eq(decoded.header.abi_hash, encoded.header.abi_hash));
+    require_true(|loading|::bytes32_eq(decoded.header.content_sha256, encoded.header.content_sha256));
+    require_true(|loading|::bytes32_eq(decoded.header.section_digest, encoded.header.section_digest));
+
+    // Verify exact field round-trip including signed negative `ret_lo`.
+    let m0: |sec6|::MachineSummary = bufs.machines_out[0];
+    require_true(m0.machine_id == 10u64 && m0.abi_hash == 0x1122_3344_5566_7788u64);
+    require_true(m0.reaches_mask == 5u64 && m0.write_frame == 3u64);
+    require_true(m0.ret_lo == -128i64 && m0.ret_hi == 1024i64);
+    require_true(m0.crashes_mask == |sec6|::CRASH_ROUTE_TRAP && m0.frame_bytes == 96u32 && m0.code_offset == 256u32);
+
+    let m1: |sec6|::MachineSummary = bufs.machines_out[1];
+    require_true(m1.machine_id == 42u64 && m1.ret_lo == 0i64 && m1.ret_hi == 65535i64 && m1.code_offset == 512u32);
+
+    // O(log N) binary lookups over decoded flat slices (zero HashMap/BTreeMap).
+    let found_m10: |sec6|::SummaryLookupResult = |sec6|::find_machine_summary(@bufs.machines_out[0u64..2u64], 10u64);
+    let found_m42: |sec6|::SummaryLookupResult = |sec6|::find_machine_summary(@bufs.machines_out[0u64..2u64], 42u64);
+    let miss_m20: |sec6|::SummaryLookupResult = |sec6|::find_machine_summary(@bufs.machines_out[0u64..2u64], 20u64);
+    require_true(found_m10.found && found_m10.index == 0u64);
+    require_true(found_m42.found && found_m42.index == 1u64);
+    require_true(!miss_m20.found);
+
+    let found_d10: |sec6|::SummaryLookupResult = |sec6|::find_decl_summary(@bufs.decls_out[0u64..2u64], 10u64);
+    let miss_d5: |sec6|::SummaryLookupResult = |sec6|::find_decl_summary(@bufs.decls_out[0u64..2u64], 5u64);
+    require_true(found_d10.found && found_d10.index == 1u64 && !miss_d5.found);
+
+    let found_t7: |sec6|::SummaryLookupResult = |sec6|::find_type_summary(@bufs.types_out[0u64..1u64], 7u64);
+    let miss_t8: |sec6|::SummaryLookupResult = |sec6|::find_type_summary(@bufs.types_out[0u64..1u64], 8u64);
+    require_true(found_t7.found && found_t7.index == 0u64 && !miss_t8.found);
+}
+
+public machine test_modular_container_loads_in_o_summary_size(
+    bufs: @mutable InterfaceSummaryTestBufs
+)
+    satisfies InterfaceSummaryTests::run
+    crashes? Trap
+{
+    let machines: [|sec6|::MachineSummary; 2] = sample_machines();
+    let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
+    let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
+    let semantic: |loading|::TerminalPsiIdentity = sample_semantic(33u8);
+
+    let encoded: |sec6|::InterfaceSummaryEncodeResult = |sec6|::encode_interface_summary_section(
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        semantic,
+        99u64,
+        @machines[..],
+        @decls[..],
+        @types[..],
+        @mutable bufs.section_buf[..]
+    );
+    require_true(encoded.status == |sec6|::SUMMARY_OK);
+    let summary_len: u64 = encoded.written_bytes;
+    require_true(summary_len > 0u64 && summary_len <= 1024u64);
+
+    // Pack a 4096-byte opaque Section 5 body alongside the 353-byte Section 6 summary.
+    let framed: |cb|::WriteResult = |sec6|::encode_modular_psi_container(
+        @bufs.body_buf[..],
+        @bufs.section_buf[0u64..summary_len],
+        @mutable bufs.container_buf[..]
+    );
+    require_true(framed.ok && framed.next_pos == 48u64 + 4096u64 + summary_len && framed.next_pos <= 6144u64);
+
+    // Budget is strictly smaller than Section 5 (4096 B), proving O(summary size) loading
+    // without touching or decoding Section 5 machine bodies.
+    mutable tight_work: |loading|::LoadAccount = |loading|::LoadAccount { limit: summary_len, used: 0u64 };
+    let loaded: |sec6|::InterfaceSummaryDecodeResult = |sec6|::load_psi_interface_summary(
+        @bufs.container_buf[0u64..framed.next_pos],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable tight_work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(loaded.status == |sec6|::SUMMARY_OK);
+    require_true(tight_work.used == summary_len);
+    require_true(loaded.machines_written == 2u64 && loaded.header.package_id == 99u64);
+
+    // A budget 1 unit smaller than `summary_len` must refuse cleanly with WORK_EXHAUSTED.
+    mutable starved_work: |loading|::LoadAccount = |loading|::LoadAccount { limit: summary_len - 1u64, used: 0u64 };
+    let refused: |sec6|::InterfaceSummaryDecodeResult = |sec6|::load_psi_interface_summary(
+        @bufs.container_buf[0u64..framed.next_pos],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable starved_work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(refused.status == |sec6|::SUMMARY_ERR_WORK_EXHAUSTED);
+}
+
+public machine test_section6_integrity_and_fail_closed_refusals(
+    bufs: @mutable InterfaceSummaryTestBufs
+)
+    satisfies InterfaceSummaryTests::run
+    crashes? Trap
+{
+    let machines: [|sec6|::MachineSummary; 2] = sample_machines();
+    let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
+    let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
+    let semantic: |loading|::TerminalPsiIdentity = sample_semantic(55u8);
+
+    let encoded: |sec6|::InterfaceSummaryEncodeResult = |sec6|::encode_interface_summary_section(
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        semantic,
+        12u64,
+        @machines[..],
+        @decls[..],
+        @types[..],
+        @mutable bufs.section_buf[..]
+    );
+    require_true(encoded.status == |sec6|::SUMMARY_OK);
+    let total_len: u64 = encoded.written_bytes;
+    require_true(total_len > 0u64 && total_len < 1024u64);
+
+    // 1. Corrupting a payload byte must fail SHA-256 verification.
+    let saved_payload_byte: u8 = bufs.section_buf[135];
+    bufs.section_buf[135] = saved_payload_byte ^ 0xFFu8;
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 4096u64, used: 0u64 };
+    let bad_sha: |sec6|::InterfaceSummaryDecodeResult = |sec6|::decode_interface_summary_section(
+        @bufs.section_buf[0u64..total_len],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(bad_sha.status == |sec6|::SUMMARY_ERR_CONTENT_SHA256_MISMATCH);
+    bufs.section_buf[135] = saved_payload_byte;
+
+    // 2. Corrupting an ABI hash byte must fail ABI hash verification.
+    let saved_abi_byte: u8 = bufs.section_buf[60];
+    bufs.section_buf[60] = saved_abi_byte ^ 0x01u8;
+    let bad_abi: |sec6|::InterfaceSummaryDecodeResult = |sec6|::decode_interface_summary_section(
+        @bufs.section_buf[0u64..total_len],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(bad_abi.status == |sec6|::SUMMARY_ERR_ABI_HASH_MISMATCH);
+    bufs.section_buf[60] = saved_abi_byte;
+
+    // 3. Trailing byte and truncated input must both fail closed.
+    let trailing: |sec6|::InterfaceSummaryDecodeResult = |sec6|::decode_interface_summary_section(
+        @bufs.section_buf[0u64..(total_len + 1u64)],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(trailing.status == |sec6|::SUMMARY_ERR_TRAILING_BYTES);
+
+    let truncated: |sec6|::InterfaceSummaryDecodeResult = |sec6|::decode_interface_summary_section(
+        @bufs.section_buf[0u64..(total_len - 1u64)],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(truncated.status == |sec6|::SUMMARY_ERR_TRUNCATED);
+
+    // 4. Caller-owned output slice too small must fail closed with OUTPUT_TOO_SMALL.
+    let too_small: |sec6|::InterfaceSummaryDecodeResult = |sec6|::decode_interface_summary_section(
+        @bufs.section_buf[0u64..total_len],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable work,
+        @mutable bufs.machines_out[0u64..1u64],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(too_small.status == |sec6|::SUMMARY_ERR_OUTPUT_TOO_SMALL);
+
+    // 5. Encoder refuses unsorted IDs, inverted return bounds, and non-power-of-two align.
+    let unsorted_machines: [|sec6|::MachineSummary; 2] = [machines[1], machines[0]];
+    let bad_order: |sec6|::InterfaceSummaryEncodeResult = |sec6|::encode_interface_summary_section(
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        semantic,
+        12u64,
+        @unsorted_machines[..],
+        @decls[..],
+        @types[..],
+        @mutable bufs.section_buf[..]
+    );
+    require_true(bad_order.status == |sec6|::SUMMARY_ERR_NON_CANONICAL_ORDER);
+
+    mutable inverted_machine: |sec6|::MachineSummary = machines[0];
+    inverted_machine.ret_lo = 100i64;
+    inverted_machine.ret_hi = 50i64;
+    require_true(!|sec6|::machine_summary_valid(inverted_machine));
+
+    mutable bad_align_type: |sec6|::PublicTypeSummary = types[0];
+    bad_align_type.align_bytes = 6u32;
+    require_true(!|sec6|::type_summary_valid(bad_align_type));
+}
+
+public machine test_stage_trust_admission_gates(
+    bufs: @mutable InterfaceSummaryTestBufs
+)
+    satisfies InterfaceSummaryTests::run
+    crashes? Trap
+{
+    let machines: [|sec6|::MachineSummary; 2] = sample_machines();
+    let decls: [|sec6|::PublicDeclSummary; 2] = sample_decls();
+    let types: [|sec6|::PublicTypeSummary; 1] = sample_types();
+    let semantic: |loading|::TerminalPsiIdentity = sample_semantic(71u8);
+
+    let encoded: |sec6|::InterfaceSummaryEncodeResult = |sec6|::encode_interface_summary_section(
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        semantic,
+        500u64,
+        @machines[..],
+        @decls[..],
+        @types[..],
+        @mutable bufs.section_buf[..]
+    );
+    require_true(encoded.status == |sec6|::SUMMARY_OK);
+
+    // Even with a clean encode/decode and valid SHA-256 + ABI hash, untrusted producer MUST refuse.
+    let untrusted_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
+        host_explicitly_trusts_producer: false,
+        expected_semantic: semantic,
+        expected_package_id: 500u64,
+        require_abi_match: true,
+        expected_abi_hash: encoded.header.abi_hash,
+        require_exact_section_digest: true,
+        expected_section_digest: encoded.header.section_digest
+    };
+    let untrusted: |sec6|::SummaryAdmissionResult = |sec6|::admit_interface_summary(encoded.header, untrusted_policy);
+    require_true(!untrusted.admitted && untrusted.status == |sec6|::ADMIT_ERR_UNTRUSTED_PRODUCER);
+
+    // Explicit host trust + matching semantic, package, ABI, and section digest admits cleanly.
+    let trusted_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
+        host_explicitly_trusts_producer: true,
+        expected_semantic: semantic,
+        expected_package_id: 500u64,
+        require_abi_match: true,
+        expected_abi_hash: encoded.header.abi_hash,
+        require_exact_section_digest: true,
+        expected_section_digest: encoded.header.section_digest
+    };
+    let admitted: |sec6|::SummaryAdmissionResult = |sec6|::admit_interface_summary(encoded.header, trusted_policy);
+    require_true(admitted.admitted && admitted.status == |sec6|::ADMIT_OK);
+
+    // ABI hash mismatch must refuse.
+    let mut_abi_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
+        host_explicitly_trusts_producer: true,
+        expected_semantic: semantic,
+        expected_package_id: 500u64,
+        require_abi_match: true,
+        expected_abi_hash: make_fingerprint(99u8),
+        require_exact_section_digest: false,
+        expected_section_digest: |loading|::bytes32_zero()
+    };
+    let abi_refused: |sec6|::SummaryAdmissionResult = |sec6|::admit_interface_summary(encoded.header, mut_abi_policy);
+    require_true(!abi_refused.admitted && abi_refused.status == |sec6|::ADMIT_ERR_ABI_MISMATCH);
+
+    // Semantic identity mismatch must refuse.
+    let sem_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
+        host_explicitly_trusts_producer: true,
+        expected_semantic: sample_semantic(72u8),
+        expected_package_id: 500u64,
+        require_abi_match: true,
+        expected_abi_hash: encoded.header.abi_hash,
+        require_exact_section_digest: false,
+        expected_section_digest: |loading|::bytes32_zero()
+    };
+    let sem_refused: |sec6|::SummaryAdmissionResult = |sec6|::admit_interface_summary(encoded.header, sem_policy);
+    require_true(!sem_refused.admitted && sem_refused.status == |sec6|::ADMIT_ERR_SEMANTIC_MISMATCH);
+
+    // Package ID mismatch must refuse.
+    let pkg_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
+        host_explicitly_trusts_producer: true,
+        expected_semantic: semantic,
+        expected_package_id: 501u64,
+        require_abi_match: true,
+        expected_abi_hash: encoded.header.abi_hash,
+        require_exact_section_digest: false,
+        expected_section_digest: |loading|::bytes32_zero()
+    };
+    let pkg_refused: |sec6|::SummaryAdmissionResult = |sec6|::admit_interface_summary(encoded.header, pkg_policy);
+    require_true(!pkg_refused.admitted && pkg_refused.status == |sec6|::ADMIT_ERR_PACKAGE_MISMATCH);
+
+    // Section digest mismatch must refuse when exact digest pinning is required.
+    let dig_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
+        host_explicitly_trusts_producer: true,
+        expected_semantic: semantic,
+        expected_package_id: 500u64,
+        require_abi_match: true,
+        expected_abi_hash: encoded.header.abi_hash,
+        require_exact_section_digest: true,
+        expected_section_digest: make_fingerprint(88u8)
+    };
+    let dig_refused: |sec6|::SummaryAdmissionResult = |sec6|::admit_interface_summary(encoded.header, dig_policy);
+    require_true(!dig_refused.admitted && dig_refused.status == |sec6|::ADMIT_ERR_DIGEST_MISMATCH);
+}

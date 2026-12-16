@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use foundation_validation/foundation_validation_test.omg as fvtest;
 use foundation_validation/values/declaration_foundations/declaration_foundations_test.omg as dftest;
 use wire_test.omg as wtest;
+use interface_summary_test.omg as sec6test;
 use codecs/sections/structure/structural_catalog_test.omg as catalog_tests;
 use codecs/sections/contracts/service_reach_catalog_test.omg as service_reach_tests;
 use codecs/sections/structure/structural_domain_catalog_test.omg as domain_catalog_tests;
@@ -51,6 +52,7 @@ machine build(
     _ = builder.tests.group::<|fvtest|::FoundationValidationTests::run>();
     _ = builder.tests.group::<|dftest|::DeclarationFoundationsTests::run>();
     _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();
+    _ = builder.tests.group::<|sec6test|::InterfaceSummaryTests::run, |sec6test|::with_interface_summary_bufs>();
     _ = builder.tests.group::<|catalog_tests|::StructuralCatalogTests::run>();
     _ = builder.tests.group::<|service_reach_tests|::ServiceReachCatalogTests::run>();
     _ = builder.tests.group::<|domain_catalog_tests|::StructuralDomainCatalogTests::run>();
