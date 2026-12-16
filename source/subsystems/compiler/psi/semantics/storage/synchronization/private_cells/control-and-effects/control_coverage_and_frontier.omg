@@ -535,10 +535,10 @@ machine visited_coord_key_lt(
 }
 
 machine pending_heap_sift_up(
-    keys: @mutable [VisitedCoordinateKey; 32],
+    keys: @mutable [VisitedCoordinateKey],
     child_index: u64
 )
-    requires child_index < PENDING_COORD_SLOT_COUNT
+    requires child_index < keys.length
     terminates by child_index
 {
     transition child_index > 0u64 {
@@ -559,23 +559,23 @@ machine pending_heap_sift_up(
 }
 
 machine pending_heap_sift_down(
-    keys: @mutable [VisitedCoordinateKey; 32],
+    keys: @mutable [VisitedCoordinateKey],
     heap_len: u64,
     parent_index: u64,
     remaining: u64
 )
-    requires heap_len <= PENDING_COORD_SLOT_COUNT && parent_index < PENDING_COORD_SLOT_COUNT
+    requires heap_len <= keys.length && keys.length <= 1000000u64 && parent_index < keys.length
     terminates by remaining
 {
     transition remaining > 0u64 && parent_index < heap_len {
         false -> {},
         true -> {
             let left_child: u64 = parent_index * 2u64 + 1u64;
-            transition left_child < heap_len && left_child < PENDING_COORD_SLOT_COUNT {
+            transition left_child < heap_len && left_child < keys.length {
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let use_right: bool = match right_child < heap_len && right_child < PENDING_COORD_SLOT_COUNT {
+                    let use_right: bool = match right_child < heap_len && right_child < keys.length {
                         true -> visited_coord_key_lt(keys[right_child], keys[left_child]),
                         false -> false
                     };
@@ -599,12 +599,12 @@ machine pending_heap_sift_down(
 }
 
 machine pending_backward_shift(
-    slots: @mutable [PendingCoordinateSlot; 32],
+    slots: @mutable [PendingCoordinateSlot],
     hole_index: u64,
     probe_index: u64,
     remaining: u64
 )
-    requires hole_index < PENDING_COORD_SLOT_COUNT && probe_index < PENDING_COORD_SLOT_COUNT && remaining < PENDING_COORD_SLOT_COUNT
+    requires slots.length == PENDING_COORD_SLOT_COUNT && hole_index < slots.length && probe_index < slots.length && remaining < slots.length
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -670,7 +670,7 @@ public machine pending_coordinate_queue_push_or_join(
                                 q.heap_keys[write_pos] = k;
                                 q.heap_len = write_pos + 1u64;
                                 q.occupied_count = q.occupied_count + 1u64;
-                                pending_heap_sift_up(@mutable q.heap_keys, write_pos);
+                                pending_heap_sift_up(@mutable q.heap_keys[..], write_pos);
                                 true
                             }
                         },
@@ -701,7 +701,7 @@ public machine pending_coordinate_queue_pop_min(
             match next_len > 0u64 {
                 true -> {
                     queue.heap_keys[0u64] = queue.heap_keys[next_len];
-                    pending_heap_sift_down(@mutable queue.heap_keys, next_len, 0u64, PENDING_COORD_SLOT_COUNT);
+                    pending_heap_sift_down(@mutable queue.heap_keys[..], next_len, 0u64, PENDING_COORD_SLOT_COUNT);
                 },
                 false -> {}
             };
@@ -737,7 +737,7 @@ public machine pending_coordinate_queue_pop_min(
                                     false -> {}
                                 };
                                 let next_probe: u64 = (slot_index + 1u64) & PENDING_COORD_SLOT_MASK;
-                                pending_backward_shift(@mutable q.slots, slot_index, next_probe, PENDING_COORD_SLOT_COUNT - 1u64);
+                                pending_backward_shift(@mutable q.slots[..], slot_index, next_probe, PENDING_COORD_SLOT_COUNT - 1u64);
                                 PendingCoordinatePop { present: true, key: k, payload_mask: current.payload_mask }
                             },
                             false -> remove_slot(q, h, k, (slot_index + 1u64) & PENDING_COORD_SLOT_MASK, remaining - 1u64)

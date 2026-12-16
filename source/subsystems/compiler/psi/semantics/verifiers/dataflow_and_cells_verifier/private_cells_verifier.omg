@@ -202,7 +202,11 @@ machine verify_scalar_aggregate_and_dispatch(
                 borrowed_param_pair,
                 borrowed_param_pair
             ];
-            let opaque_return: |aggregate_opaque|::OpaqueReturnOutcome = |aggregate_opaque|::frame_opaque_normal_return(opaque_spec, @structural_params, 1u64);
+            let opaque_return: |aggregate_opaque|::OpaqueReturnOutcome = |aggregate_opaque|::frame_opaque_normal_return(
+                opaque_spec,
+                @structural_params[..],
+                1u64
+            );
             let stage3_ok: bool = establish_plan.status == |aggregate_opaque|::STATUS_OK && no_escaped_loans && no_new_authority && opaque_return.kind == |aggregate_opaque|::RETURN_GUARANTEED;
 
             transition stage3_ok {
@@ -374,14 +378,14 @@ machine verify_locations_effects_and_guards(
                             scalar_value: 0u64
                         }
                     ];
-                    let join_result: |effect_guards|::JoinReplayResult = |effect_guards|::apply_normal_effects_join(@branch_outcomes, 1u64);
+                    let join_result: |effect_guards|::JoinReplayResult = |effect_guards|::apply_normal_effects_join(@branch_outcomes[..], 1u64);
                     let ctor_accesses: [u64; 4] = [request.guard_ctor_borrow_access, 0u64, 0u64, 0u64];
                     let guard_precheck: |effect_guards|::GuardPrecheckResult = |effect_guards|::precheck_guard_locks(
                         0u64,
                         1u64,
                         request.guard_destructor_access,
                         request.guard_destructor_type_matches,
-                        @ctor_accesses,
+                        @ctor_accesses[..],
                         1u64
                     );
                     let held_value: |effect_guards|::HeldValueResult = |effect_guards|::derive_guard_held_value(

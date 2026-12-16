@@ -86,8 +86,8 @@ public machine test_blocking_homes_and_selected_write_guard()
         pad,
         pad
     ];
-    assert_eq_bool(|pcsd|::only_caller_can_block(@caller_only, 2u64), true);
-    assert_eq_bool(|pcsd|::only_caller_can_block(@caller_only, 9u64), false);
+    assert_eq_bool(|pcsd|::only_caller_can_block(@caller_only[..], 2u64), true);
+    assert_eq_bool(|pcsd|::only_caller_can_block(@caller_only[..], 9u64), false);
 
     let local_blocks: [|pcsd|::CandidateHome; 8] = [
         |pcsd|::CandidateHome {
@@ -107,7 +107,7 @@ public machine test_blocking_homes_and_selected_write_guard()
         pad,
         pad
     ];
-    assert_eq_bool(|pcsd|::only_caller_can_block(@local_blocks, 2u64), false);
+    assert_eq_bool(|pcsd|::only_caller_can_block(@local_blocks[..], 2u64), false);
 
     // Selected-table guard skips Rc::make_mut when selected is empty and write is non-tracking or shared
     assert_eq_bool(|pcsd|::set_touches_selected_table(false, false, false), false);
