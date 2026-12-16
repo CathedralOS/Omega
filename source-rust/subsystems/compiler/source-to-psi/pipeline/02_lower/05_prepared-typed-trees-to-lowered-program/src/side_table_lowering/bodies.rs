@@ -232,6 +232,7 @@ struct BodyLowerer<'a, 'ctx> {
     collected_calls: &'a mut Vec<SideTableCallSite>,
     self_substitution: Option<Expression>,
     borrowed_local_names: Vec<String>,
+    active_dispatch_case: Option<usize>,
 }
 
 fn lower_single_machine(
@@ -316,6 +317,7 @@ fn lower_single_machine(
         collected_calls,
         self_substitution: None,
         borrowed_local_names,
+        active_dispatch_case: None,
     };
 
     let ranking = if !scratch.ranking_subject_handles.is_empty() {
@@ -495,6 +497,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             term: init_expr,
                         });
                     } else if is_ref && let ExpressionKind::Slot(original) = init_expr.kind {
+                        out.push(Statement::CaptureReference { slot, original });
+                    } else if is_ref
+                        && let ExpressionKind::Borrow { place, .. } = &init_expr.kind
+                        && let ExpressionKind::Slot(original) = place.kind
+                    {
                         out.push(Statement::CaptureReference { slot, original });
                     } else if local.is_mutable
                         && needs_home
@@ -711,6 +718,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         self.resolve_case_index(record_id, destructure.head)?;
                                     let saved_name_len = self.scope.name_slots.len();
                                     let saved_sym_len = self.scope.symbol_slots.len();
+                                    let prev_dispatch_case = self.active_dispatch_case;
+                                    self.active_dispatch_case = Some(case_index);
                                     let (field_bindings, field_cond) = self
                                         .lower_destructure_fields(
                                             record_id,
@@ -726,6 +735,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         arm_origin,
                                     )?;
                                     let raw_target = self.lower_transition_target(arm.target)?;
+                                    self.active_dispatch_case = prev_dispatch_case;
                                     self.scope.name_slots.truncate(saved_name_len);
                                     self.scope.symbol_slots.truncate(saved_sym_len);
                                     let target = wrap_target_with_bindings(
@@ -1179,20 +1189,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Float(spelling) => {
+                let raw_text = spelling.as_str(self.context.syntax);
                 let format = match result_type.and_then(ValueType::scalar) {
                     Some(ScalarType::IeeeFloat(fmt)) => fmt,
+                    _ if raw_text.ends_with("f32") => IeeeFloatFormat::Binary32,
                     _ => IeeeFloatFormat::Binary64,
                 };
-                let parsed = spelling
-                    .as_str(self.context.syntax)
-                    .parse::<f64>()
-                    .map_err(|_| {
-                        refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("invalid float literal spelling"),
-                        )
-                    })?;
+                let cleaned = raw_text
+                    .trim_end_matches("f32")
+                    .trim_end_matches("f64")
+                    .replace('_', "");
+                let parsed = cleaned.parse::<f64>().map_err(|_| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("invalid float literal spelling"),
+                    )
+                })?;
                 let ieee = match format {
                     IeeeFloatFormat::Binary32 => {
                         IeeeFloatValue::Binary32((parsed as f32).to_bits())
@@ -1356,7 +1369,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
 
-                let index = self.lower_expression(indexed.index)?;
+                let raw_index = self.lower_expression(indexed.index)?;
+                let u64_ty = ValueType::plain(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                ));
+                let index = if raw_index.result != Some(u64_ty)
+                    && matches!(
+                        raw_index.result.and_then(ValueType::scalar),
+                        Some(ScalarType::Integer(_))
+                    ) {
+                    let index_source = raw_index.source;
+                    Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Cast(Box::new(raw_index)),
+                        result: Some(u64_ty),
+                        source: index_source,
+                    }
+                } else {
+                    raw_index
+                };
                 match base_shape {
                     StorageShape::ByteSequence(_) => {
                         let u8_scalar = ScalarType::Integer(
@@ -2186,6 +2217,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     ),
                                 )
                             })?
+                    } else if let Some(active_case) = self.active_dispatch_case
+                        && metadata
+                            .case_field_names
+                            .get(active_case)
+                            .is_some_and(|fields| fields.iter().any(|name| name == &member_name))
+                    {
+                        active_case
                     } else {
                         metadata
                             .case_field_names
