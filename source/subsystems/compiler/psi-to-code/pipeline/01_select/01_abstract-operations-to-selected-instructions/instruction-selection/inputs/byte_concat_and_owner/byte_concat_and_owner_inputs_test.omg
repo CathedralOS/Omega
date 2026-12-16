@@ -1,4 +1,5 @@
 use byte_concat_and_owner_inputs.omg as bc;
+use established_view_input.omg as ev;
 
 public trait ByteConcatAndOwnerInputsTests {
     machine run()
@@ -189,4 +190,310 @@ public machine test_byte_owner_view_header_and_sources()
         producer_before_cut: true
     };
     assert_true(|bc|::validate_byte_owner_source(src_home));
+}
+
+public machine test_established_view_access_descriptor_and_accepts()
+    satisfies ByteConcatAndOwnerInputsTests::run
+    crashes? Trap
+{
+    // supplies & reference-chain authority narrowing & ceiling checks.
+    assert_true(|ev|::supplies(|ev|::ACCESS_OWNED, |ev|::ACCESS_MUTABLE_BORROW));
+    assert_true(|ev|::supplies(|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW));
+    assert_true(!|ev|::supplies(|ev|::ACCESS_SHARED_BORROW, |ev|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|ev|::supplies(|ev|::ACCESS_WRITE_ONLY_BORROW, |ev|::ACCESS_SHARED_BORROW));
+
+    let ref_chain: [u8; 2] = [|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW];
+    let narrowed: |ev|::OptAccess = |ev|::narrow_reference_authority(|ev|::ACCESS_OWNED, @ref_chain[..]);
+    assert_true(narrowed.found && narrowed.access == |ev|::ACCESS_SHARED_BORROW);
+    assert_true(|ev|::projected_source_access_ok(
+        |ev|::ACCESS_MUTABLE_BORROW,
+        |ev|::ACCESS_OWNED,
+        @ref_chain[..],
+        |ev|::PROJ_ENDPOINT_ELEMENT_VIEW,
+        false,
+        0u8,
+        true,
+        |ev|::ACCESS_SHARED_BORROW
+    ));
+    // Requesting mutable borrow after narrowing to shared fails closed.
+    assert_true(!|ev|::projected_source_access_ok(
+        |ev|::ACCESS_MUTABLE_BORROW,
+        |ev|::ACCESS_OWNED,
+        @ref_chain[..],
+        |ev|::PROJ_ENDPOINT_ELEMENT_VIEW,
+        false,
+        0u8,
+        true,
+        |ev|::ACCESS_MUTABLE_BORROW
+    ));
+    // CollectionWindow and ScalarField projections fail closed.
+    assert_true(!|ev|::projected_ceiling_access(|ev|::PROJ_COLLECTION_WINDOW, false, 0u8, |ev|::ACCESS_OWNED, true).found);
+    assert_true(!|ev|::projected_ceiling_access(|ev|::PROJ_SCALAR_FIELD, false, 0u8, |ev|::ACCESS_OWNED, true).found);
+
+    // place_is_transferred and place_requires_descriptor.
+    let term_uses: [|ev|::TerminatorUseRow; 2] = [
+        |ev|::TerminatorUseRow { terminator_kind: |ev|::TERM_JUMP, place_id: 10u64 },
+        |ev|::TerminatorUseRow {
+            terminator_kind: |ev|::TERM_RETURN_SHARED_DESC,
+            place_id: 20u64
+        }
+    ];
+    let inst_uses: [|ev|::InstructionUseRow; 2] = [
+        |ev|::InstructionUseRow {
+            use_kind: |ev|::INST_USE_PATH_REQUIRED,
+            place_id: 30u64,
+            path_empty: true,
+            ref_address_matches_and_no_ptr_slots: false
+        },
+        |ev|::InstructionUseRow {
+            use_kind: |ev|::INST_USE_PATH_REQUIRED,
+            place_id: 40u64,
+            path_empty: false,
+            ref_address_matches_and_no_ptr_slots: false
+        }
+    ];
+    assert_true(|ev|::place_is_transferred(@term_uses[..], 10u64));
+    assert_true(!|ev|::place_is_transferred(@term_uses[..], 20u64));
+    assert_true(|ev|::place_requires_descriptor(@term_uses[..], @inst_uses[..], 20u64));
+    assert_true(!|ev|::place_requires_descriptor(@term_uses[..], @inst_uses[..], 30u64));
+    assert_true(|ev|::place_requires_descriptor(@term_uses[..], @inst_uses[..], 40u64));
+
+    // Type table: 1 = borrowed byte view, 2 = element view of u8 (3), 3 = u8 scalar.
+    let types: [|ev|::StructuralTypeInfo; 3] = [
+        |ev|::StructuralTypeInfo {
+            type_id: 1u64,
+            is_borrowed_byte_carrier: true,
+            is_borrowed_byte_view: true,
+            is_element_view: false,
+            element_type_id: 0u64,
+            is_u8_scalar: false,
+            is_descriptor: true
+        },
+        |ev|::StructuralTypeInfo {
+            type_id: 2u64,
+            is_borrowed_byte_carrier: false,
+            is_borrowed_byte_view: false,
+            is_element_view: true,
+            element_type_id: 3u64,
+            is_u8_scalar: false,
+            is_descriptor: true
+        },
+        |ev|::StructuralTypeInfo {
+            type_id: 3u64,
+            is_borrowed_byte_carrier: false,
+            is_borrowed_byte_view: false,
+            is_element_view: false,
+            element_type_id: 0u64,
+            is_u8_scalar: true,
+            is_descriptor: false
+        }
+    ];
+
+    // Places: 100 = ByteSequenceLiteral(type 1), 101 = StructuralLeafCopy(from 100),
+    // 102 = EstablishElementView(type 2, MutableBorrow), 103 = self-cycle LeafCopy (budget termination).
+    let places: [|ev|::PlaceDeclRow; 4] = [
+        |ev|::PlaceDeclRow {
+            place_id: 100u64,
+            kind: |ev|::PLACE_KIND_BYTE_LITERAL,
+            owner_block: 0u64,
+            position: 0u32,
+            producer_op: 0u64,
+            structural_type: 1u64
+        },
+        |ev|::PlaceDeclRow {
+            place_id: 101u64,
+            kind: |ev|::PLACE_KIND_OP_RESULT,
+            owner_block: 0u64,
+            position: 0u32,
+            producer_op: 501u64,
+            structural_type: 1u64
+        },
+        |ev|::PlaceDeclRow {
+            place_id: 102u64,
+            kind: |ev|::PLACE_KIND_OP_RESULT,
+            owner_block: 0u64,
+            position: 0u32,
+            producer_op: 502u64,
+            structural_type: 2u64
+        },
+        |ev|::PlaceDeclRow {
+            place_id: 103u64,
+            kind: |ev|::PLACE_KIND_OP_RESULT,
+            owner_block: 0u64,
+            position: 0u32,
+            producer_op: 503u64,
+            structural_type: 1u64
+        }
+    ];
+    let no_params: [|ev|::ParamViewDecl; 0] = [];
+    let producers: [|ev|::ViewProducerRow; 4] = [
+        |ev|::ViewProducerRow {
+            operation_id: 500u64,
+            prod_kind: |ev|::PROD_KIND_BYTE_LITERAL,
+            has_scalar_result: false,
+            result_place: 0u64,
+            destination_place: 100u64,
+            structural_type: 1u64,
+            element_type: 0u64,
+            has_element_count: false,
+            is_linear: false,
+            qualifications_empty: true,
+            projected_quals_ok: true,
+            projected_quals_all_elem_membership: true,
+            qual_establishments_empty: true,
+            claims_empty: true,
+            has_descriptor_value_access: true,
+            descriptor_value_access: |ev|::ACCESS_SHARED_BORROW,
+            call_has_descriptor_origins: false,
+            call_result_matches: false,
+            copy_empty_ordinary_path: false,
+            copy_byte_offset: 0u64,
+            copy_indices_empty: true,
+            copy_shape_matches: false,
+            copy_source_place: 0u64,
+            copied_projected_view_ok: false,
+            source_access: 0u8,
+            source_access_ok: false
+        },
+        |ev|::ViewProducerRow {
+            operation_id: 501u64,
+            prod_kind: |ev|::PROD_KIND_STRUCTURAL_LEAF_COPY,
+            has_scalar_result: false,
+            result_place: 101u64,
+            destination_place: 101u64,
+            structural_type: 1u64,
+            element_type: 0u64,
+            has_element_count: false,
+            is_linear: false,
+            qualifications_empty: true,
+            projected_quals_ok: true,
+            projected_quals_all_elem_membership: true,
+            qual_establishments_empty: true,
+            claims_empty: true,
+            has_descriptor_value_access: true,
+            descriptor_value_access: |ev|::ACCESS_SHARED_BORROW,
+            call_has_descriptor_origins: false,
+            call_result_matches: false,
+            copy_empty_ordinary_path: true,
+            copy_byte_offset: 0u64,
+            copy_indices_empty: true,
+            copy_shape_matches: true,
+            copy_source_place: 100u64,
+            copied_projected_view_ok: false,
+            source_access: 0u8,
+            source_access_ok: false
+        },
+        |ev|::ViewProducerRow {
+            operation_id: 502u64,
+            prod_kind: |ev|::PROD_KIND_ESTABLISH_ELEM_VIEW,
+            has_scalar_result: false,
+            result_place: 102u64,
+            destination_place: 102u64,
+            structural_type: 2u64,
+            element_type: 3u64,
+            has_element_count: false,
+            is_linear: false,
+            qualifications_empty: true,
+            projected_quals_ok: true,
+            projected_quals_all_elem_membership: true,
+            qual_establishments_empty: true,
+            claims_empty: true,
+            has_descriptor_value_access: true,
+            descriptor_value_access: |ev|::ACCESS_MUTABLE_BORROW,
+            call_has_descriptor_origins: false,
+            call_result_matches: false,
+            copy_empty_ordinary_path: false,
+            copy_byte_offset: 0u64,
+            copy_indices_empty: true,
+            copy_shape_matches: false,
+            copy_source_place: 0u64,
+            copied_projected_view_ok: false,
+            source_access: |ev|::ACCESS_MUTABLE_BORROW,
+            source_access_ok: true
+        },
+        |ev|::ViewProducerRow {
+            operation_id: 503u64,
+            prod_kind: |ev|::PROD_KIND_STRUCTURAL_LEAF_COPY,
+            has_scalar_result: false,
+            result_place: 103u64,
+            destination_place: 103u64,
+            structural_type: 1u64,
+            element_type: 0u64,
+            has_element_count: false,
+            is_linear: false,
+            qualifications_empty: true,
+            projected_quals_ok: true,
+            projected_quals_all_elem_membership: true,
+            qual_establishments_empty: true,
+            claims_empty: true,
+            has_descriptor_value_access: true,
+            descriptor_value_access: |ev|::ACCESS_SHARED_BORROW,
+            call_has_descriptor_origins: false,
+            call_result_matches: false,
+            copy_empty_ordinary_path: true,
+            copy_byte_offset: 0u64,
+            copy_indices_empty: true,
+            copy_shape_matches: true,
+            copy_source_place: 103u64,
+            copied_projected_view_ok: false,
+            source_access: 0u8,
+            source_access_ok: false
+        }
+    ];
+
+    // view_type, element_view_type, readable_byte_type.
+    let vt100: |ev|::OptTypeId = |ev|::view_type(@types[..], @no_params[..], @producers[..], 100u64);
+    let evt102: |ev|::OptTypeId = |ev|::element_view_type(@types[..], @no_params[..], @producers[..], 102u64);
+    assert_true(vt100.found && vt100.type_id == 1u64);
+    assert_true(evt102.found && evt102.type_id == 2u64);
+    let rbt_fb: |ev|::OptTypeId = |ev|::readable_byte_type(@types[..], @no_params[..], @producers[..], 999u64, true, 77u64);
+    assert_true(rbt_fb.found && rbt_fb.type_id == 77u64);
+
+    // resolve_view_access through leaf copy (101 -> 100), establish element view (102), and self-cycle (103 -> fails closed).
+    let a101: |ev|::OptAccess = |ev|::resolve_view_access(@types[..], @places[..], @no_params[..], @producers[..], 101u64);
+    let a102: |ev|::OptAccess = |ev|::resolve_view_access(@types[..], @places[..], @no_params[..], @producers[..], 102u64);
+    let a103: |ev|::OptAccess = |ev|::resolve_view_access(@types[..], @places[..], @no_params[..], @producers[..], 103u64);
+    assert_true(a101.found && a101.access == |ev|::ACCESS_SHARED_BORROW);
+    assert_true(a102.found && a102.access == |ev|::ACCESS_MUTABLE_BORROW);
+    assert_true(!a103.found);
+
+    // accepts_at & accepts_view_loan on EstablishElementView (102): allows Shared & WriteOnly loan from MutableBorrow.
+    let loan_spec: |ev|::AcceptsViewArgSpec = |ev|::AcceptsViewArgSpec {
+        use_cut_found: true,
+        has_structural_signature: true,
+        source_kind: |ev|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW,
+        source_block: 0u64,
+        source_place: 102u64,
+        source_operation: 502u64,
+        target_place: 102u64,
+        target_root_type: 2u64,
+        target_type: 2u64,
+        target_access: |ev|::ACCESS_SHARED_BORROW,
+        block_param_found: false,
+        block_param_type: 0u64,
+        block_param_access: 0u8,
+        block_param_projected_quals_ok: false,
+        declares_block_param: false,
+        has_view_access: true,
+        actual_view_access: |ev|::ACCESS_MUTABLE_BORROW,
+        producer_before_use: true,
+        borrowed_referent_matches: true,
+        borrowed_presentation_unchanged: true,
+        place_decl_present: true,
+        declares_op_result: true,
+        producer: producers[2u64]
+    };
+    assert_true(|ev|::accepts_at(@types[..], loan_spec));
+    assert_true(|ev|::accepts_view_loan(@types[..], loan_spec));
+
+    // WriteOnly loan from MutableBorrow: rejected by accepts_at, accepted by accepts_view_loan!
+    mutable wo_spec: |ev|::AcceptsViewArgSpec = loan_spec;
+    wo_spec.target_access = |ev|::ACCESS_WRITE_ONLY_BORROW;
+    assert_true(!|ev|::accepts_at(@types[..], wo_spec));
+    assert_true(|ev|::accepts_view_loan(@types[..], wo_spec));
+
+    // Linear element view fails accepts_view_loan closed.
+    mutable lin_spec: |ev|::AcceptsViewArgSpec = loan_spec;
+    lin_spec.producer.is_linear = true;
+    assert_true(!|ev|::accepts_view_loan(@types[..], lin_spec));
 }

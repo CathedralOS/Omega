@@ -1,0 +1,1072 @@
+// 1:1 port of instruction-selection `selection/inputs/bytes/established_view_input/`:
+//   - `established_view_input.rs`: `place_is_transferred`, `place_requires_descriptor`,
+//     `declared_view_type`, `view_type`, `element_view_type`, `readable_byte_type`,
+//     `completed_descriptor`, `descriptor_home`, `descriptor_result`,
+//     `accepts_at`, `accepts_view_loan`
+//   - `access/access.rs`: `supplies`, `narrow_reference_authority`,
+//     `projected_ceiling_access`, `projected_source_access_ok`,
+//     `resolve_view_access_with_budget`
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_CONDITIONAL: u8 = 2u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 3u8;
+public const TERM_RETURN_SHARED_DESC: u8 = 4u8;
+public const TERM_RETURN_STRUCT_OP_RESULT: u8 = 5u8;
+
+public const INST_USE_OTHER: u8 = 0u8;
+public const INST_USE_CALL_ARG: u8 = 1u8;
+public const INST_USE_FOREIGN_ARG: u8 = 2u8;
+public const INST_USE_REF_ESTAB: u8 = 3u8;
+public const INST_USE_PATH_REQUIRED: u8 = 4u8;
+public const INST_USE_DIRECT_CONSUMER: u8 = 5u8;
+
+public const PLACE_KIND_PARAMETER: u8 = 0u8;
+public const PLACE_KIND_BLOCK_PARAMETER: u8 = 1u8;
+public const PLACE_KIND_BYTE_LITERAL: u8 = 2u8;
+public const PLACE_KIND_OP_RESULT: u8 = 3u8;
+
+public const PROD_KIND_OTHER: u8 = 0u8;
+public const PROD_KIND_BYTE_LITERAL: u8 = 1u8;
+public const PROD_KIND_BYTE_SUBSLICE: u8 = 2u8;
+public const PROD_KIND_ELEM_SUBSLICE: u8 = 3u8;
+public const PROD_KIND_ESTABLISH_ELEM_VIEW: u8 = 4u8;
+public const PROD_KIND_UPGRADE_MUTABILITY: u8 = 5u8;
+public const PROD_KIND_STRUCTURAL_LEAF_COPY: u8 = 6u8;
+public const PROD_KIND_ESTABLISH_STRUCTURAL_LOCAL: u8 = 7u8;
+public const PROD_KIND_ESTABLISH_RUN_SLICE: u8 = 8u8;
+public const PROD_KIND_BORROW_AT: u8 = 9u8;
+public const PROD_KIND_CALL: u8 = 10u8;
+
+public const ARG_SRC_OTHER: u8 = 0u8;
+public const ARG_SRC_BLOCK_PARAMETER: u8 = 1u8;
+public const ARG_SRC_ESTABLISHED_BYTE_VIEW: u8 = 2u8;
+public const ARG_SRC_ESTABLISHED_ELEMENT_VIEW: u8 = 3u8;
+
+public const PROJ_BYTE_FIELD_VIEW: u8 = 0u8;
+public const PROJ_BYTE_FIELD_OWNED: u8 = 1u8;
+public const PROJ_ENDPOINT_ELEMENT_VIEW: u8 = 2u8;
+public const PROJ_ENDPOINT_FIXED_ARRAY: u8 = 3u8;
+public const PROJ_ENDPOINT_BYTE_VIEW: u8 = 4u8;
+public const PROJ_ENDPOINT_BYTE_OWNED: u8 = 5u8;
+public const PROJ_COLLECTION_WINDOW: u8 = 6u8;
+public const PROJ_SCALAR_FIELD: u8 = 7u8;
+
+public data OptAccess [copy] {
+    found: bool;
+    access: u8;
+}
+
+public data OptTypeId [copy] {
+    found: bool;
+    type_id: u64;
+}
+
+public data OptCompletedDesc [copy] {
+    found: bool;
+    operation_id: u64;
+    structural_type: u64;
+    access: u8;
+}
+
+// Mirrors `access.rs::supplies`.
+public machine supplies(
+    actual: u8,
+    requested: u8
+) -> bool
+    reaches none
+{
+    match actual == ACCESS_OWNED {
+        true -> true,
+        false ->
+            match actual == ACCESS_MUTABLE_BORROW {
+                true -> requested == ACCESS_SHARED_BORROW || requested == ACCESS_MUTABLE_BORROW,
+                false -> actual == ACCESS_SHARED_BORROW && requested == ACCESS_SHARED_BORROW
+            }
+    }
+}
+
+// Mirrors `access.rs::projected_source_access` reference-chain authority narrowing (lines 277-301).
+public machine narrow_reference_authority(
+    initial_authority: u8,
+    step_accesses: @[u8]
+) -> OptAccess
+    reaches none
+{
+    match initial_authority == ACCESS_WRITE_ONLY_BORROW {
+        true -> OptAccess { found: false, access: 0u8 },
+        false -> walk(initial_authority, step_accesses, 0u64)
+    }
+
+    machine walk(
+        cur_auth: u8,
+        steps: @[u8],
+        idx: u64
+    ) -> OptAccess
+        requires idx <= steps.length
+        terminates by steps.length - idx
+        reaches none
+    {
+        match idx >= steps.length {
+            true -> OptAccess { found: true, access: cur_auth },
+            false -> {
+                let step_acc: u8 = steps[idx];
+                let next_found: bool = supplies(cur_auth, step_acc) || supplies(step_acc, cur_auth);
+                let next_auth: u8 = match supplies(cur_auth, step_acc) {
+                    true -> step_acc,
+                    false -> cur_auth
+                };
+                match !next_found || next_auth == ACCESS_WRITE_ONLY_BORROW {
+                    true -> OptAccess { found: false, access: 0u8 },
+                    false -> walk(next_auth, steps, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `access.rs::projected_source_access` ceiling calculation (lines 309-339).
+public machine projected_ceiling_access(
+    projection_kind: u8,
+    has_carrier_access: bool,
+    carrier_access: u8,
+    authority: u8,
+    tail_path_empty: bool
+) -> OptAccess
+    reaches none
+{
+    match projection_kind {
+        0u8 ->
+            OptAccess {
+                found: true,
+                access: match has_carrier_access {
+                    true -> carrier_access,
+                    false -> ACCESS_SHARED_BORROW
+                }
+            },
+        1u8 -> OptAccess { found: true, access: ACCESS_OWNED },
+        2u8 ->
+            OptAccess {
+                found: true,
+                access: match has_carrier_access {
+                    true -> carrier_access,
+                    false ->
+                        match tail_path_empty {
+                            true -> authority,
+                            false -> ACCESS_SHARED_BORROW
+                        }
+                }
+            },
+        3u8 -> OptAccess { found: true, access: authority },
+        4u8 ->
+            OptAccess {
+                found: true,
+                access: match has_carrier_access {
+                    true -> carrier_access,
+                    false -> authority
+                }
+            },
+        5u8 -> OptAccess { found: true, access: ACCESS_OWNED },
+        _ -> OptAccess { found: false, access: 0u8 }
+    }
+}
+
+// Mirrors `access.rs::projected_source_access` end-to-end (lines 239-341).
+public machine projected_source_access_ok(
+    source_access: u8,
+    root_authority: u8,
+    ref_step_accesses: @[u8],
+    projection_kind: u8,
+    has_carrier_access: bool,
+    carrier_access: u8,
+    tail_path_empty: bool,
+    requested: u8
+) -> bool
+    reaches none
+{
+    match !supplies(source_access, requested) {
+        true -> false,
+        false -> {
+            let narrowed: OptAccess = narrow_reference_authority(root_authority, ref_step_accesses);
+            match !narrowed.found {
+                true -> false,
+                false -> {
+                    let ceiling: OptAccess = projected_ceiling_access(projection_kind, has_carrier_access, carrier_access, narrowed.access, tail_path_empty);
+                    ceiling.found && supplies(narrowed.access, requested) && supplies(ceiling.access, requested)
+                }
+            }
+        }
+    }
+}
+
+public data TerminatorUseRow [copy] {
+    terminator_kind: u8;
+    place_id: u64;
+}
+
+public data InstructionUseRow [copy] {
+    use_kind: u8;
+    place_id: u64;
+    path_empty: bool;
+    ref_address_matches_and_no_ptr_slots: bool;
+}
+
+// Mirrors `established_view_input.rs::transferred` / `transferred_places` (lines 88-125).
+public machine place_is_transferred(
+    term_uses: @[TerminatorUseRow],
+    place: u64
+) -> bool
+    reaches none
+{
+    scan(term_uses, place, 0u64)
+
+    machine scan(
+        rows: @[TerminatorUseRow],
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+        reaches none
+    {
+        match idx >= rows.length {
+            true -> false,
+            false -> {
+                let r: TerminatorUseRow = rows[idx];
+                match (r.terminator_kind == TERM_JUMP || r.terminator_kind == TERM_CONDITIONAL) && r.place_id == target {
+                    true -> true,
+                    false -> scan(rows, target, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `established_view_input.rs::requires_descriptor` (lines 19-86).
+public machine place_requires_descriptor(
+    term_uses: @[TerminatorUseRow],
+    inst_uses: @[InstructionUseRow],
+    place: u64
+) -> bool
+    reaches none
+{
+    scan_terms(term_uses, place, 0u64) || scan_insts(inst_uses, place, 0u64)
+
+    machine scan_terms(
+        rows: @[TerminatorUseRow],
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+        reaches none
+    {
+        match idx >= rows.length {
+            true -> false,
+            false -> {
+                let r: TerminatorUseRow = rows[idx];
+                let hit: bool = r.place_id == target && (r.terminator_kind == TERM_JUMP || r.terminator_kind == TERM_CONDITIONAL || r.terminator_kind == TERM_INVOKE_NO_NORMAL
+                    || r.terminator_kind == TERM_RETURN_SHARED_DESC || r.terminator_kind == TERM_RETURN_STRUCT_OP_RESULT);
+                match hit {
+                    true -> true,
+                    false -> scan_terms(rows, target, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_insts(
+        rows: @[InstructionUseRow],
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+        reaches none
+    {
+        match idx >= rows.length {
+            true -> false,
+            false -> {
+                let r: InstructionUseRow = rows[idx];
+                let hit: bool = match r.place_id != target {
+                    true -> false,
+                    false ->
+                        match r.use_kind {
+                            1u8 -> true,
+                            2u8 -> true,
+                            3u8 -> r.ref_address_matches_and_no_ptr_slots,
+                            4u8 -> !r.path_empty,
+                            5u8 -> true,
+                            _ -> false
+                        }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_insts(rows, target, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data StructuralTypeInfo [copy] {
+    type_id: u64;
+    is_borrowed_byte_carrier: bool;
+    is_borrowed_byte_view: bool;
+    is_element_view: bool;
+    element_type_id: u64;
+    is_u8_scalar: bool;
+    is_descriptor: bool;
+}
+
+public data ParamViewDecl [copy] {
+    place_id: u64;
+    is_block_param: bool;
+    block_id: u64;
+    position: u32;
+    structural_type: u64;
+    has_descriptor_param_access: bool;
+    descriptor_param_access: u8;
+    qualifications_empty: bool;
+    projected_quals_ok: bool;
+}
+
+public data PlaceDeclRow [copy] {
+    place_id: u64;
+    kind: u8;
+    owner_block: u64;
+    position: u32;
+    producer_op: u64;
+    structural_type: u64;
+}
+
+public data ViewProducerRow [copy] {
+    operation_id: u64;
+    prod_kind: u8;
+    has_scalar_result: bool;
+    result_place: u64;
+    destination_place: u64;
+    structural_type: u64;
+    element_type: u64;
+    has_element_count: bool;
+    is_linear: bool;
+    qualifications_empty: bool;
+    projected_quals_ok: bool;
+    projected_quals_all_elem_membership: bool;
+    qual_establishments_empty: bool;
+    claims_empty: bool;
+    has_descriptor_value_access: bool;
+    descriptor_value_access: u8;
+    // Call / descriptor_result specifics
+    call_has_descriptor_origins: bool;
+    call_result_matches: bool;
+    // Leaf copy / subslice / establish / upgrade specifics
+    copy_empty_ordinary_path: bool;
+    copy_byte_offset: u64;
+    copy_indices_empty: bool;
+    copy_shape_matches: bool;
+    copy_source_place: u64;
+    copied_projected_view_ok: bool;
+    source_access: u8;
+    source_access_ok: bool;
+}
+
+machine find_type_info(
+    types: @[StructuralTypeInfo],
+    tid: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    ensures result <= types.length
+    terminates by types.length - idx
+    reaches none
+{
+    match idx >= types.length {
+        true -> types.length,
+        false ->
+            match types[idx].type_id == tid {
+                true -> idx,
+                false -> find_type_info(types, tid, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `established_view_input.rs::declared_view_type` (lines 154-187).
+public machine declared_view_type(
+    params: @[ParamViewDecl],
+    producers: @[ViewProducerRow],
+    place: u64
+) -> OptTypeId
+    reaches none
+{
+    let p_idx: u64 = find_param(params, place, 0u64);
+    match p_idx < params.length {
+        true -> {
+            let p: ParamViewDecl = params[p_idx];
+            match p.has_descriptor_param_access {
+                true -> OptTypeId { found: true, type_id: p.structural_type },
+                false -> OptTypeId { found: false, type_id: 0u64 }
+            }
+        },
+        false -> scan_producers(producers, place, 0u64)
+    }
+
+    machine find_param(
+        ps: @[ParamViewDecl],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= ps.length
+        ensures result <= ps.length
+        terminates by ps.length - idx
+        reaches none
+    {
+        match idx >= ps.length {
+            true -> ps.length,
+            false ->
+                match ps[idx].place_id == target {
+                    true -> idx,
+                    false -> find_param(ps, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan_producers(
+        rs: @[ViewProducerRow],
+        target: u64,
+        idx: u64
+    ) -> OptTypeId
+        requires idx <= rs.length
+        terminates by rs.length - idx
+        reaches none
+    {
+        match idx >= rs.length {
+            true -> OptTypeId { found: false, type_id: 0u64 },
+            false -> {
+                let r: ViewProducerRow = rs[idx];
+                match r.result_place == target || (r.prod_kind == PROD_KIND_BYTE_LITERAL && r.destination_place == target) {
+                    true -> OptTypeId { found: true, type_id: r.structural_type },
+                    false -> scan_producers(rs, target, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `established_view_input.rs::view_type` (lines 127-138).
+public machine view_type(
+    types: @[StructuralTypeInfo],
+    params: @[ParamViewDecl],
+    producers: @[ViewProducerRow],
+    place: u64
+) -> OptTypeId
+    reaches none
+{
+    let decl: OptTypeId = declared_view_type(params, producers, place);
+    match !decl.found {
+        true -> decl,
+        false -> {
+            let ti: u64 = find_type_info(types, decl.type_id, 0u64);
+            match ti < types.length && types[ti].is_borrowed_byte_carrier {
+                true -> decl,
+                false -> OptTypeId { found: false, type_id: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `established_view_input.rs::element_view_type` (lines 140-152).
+public machine element_view_type(
+    types: @[StructuralTypeInfo],
+    params: @[ParamViewDecl],
+    producers: @[ViewProducerRow],
+    place: u64
+) -> OptTypeId
+    reaches none
+{
+    let decl: OptTypeId = declared_view_type(params, producers, place);
+    match !decl.found {
+        true -> decl,
+        false -> {
+            let ti: u64 = find_type_info(types, decl.type_id, 0u64);
+            match ti < types.length && types[ti].is_element_view {
+                true -> decl,
+                false -> OptTypeId { found: false, type_id: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `established_view_input.rs::readable_byte_type` (lines 422-431).
+public machine readable_byte_type(
+    types: @[StructuralTypeInfo],
+    params: @[ParamViewDecl],
+    producers: @[ViewProducerRow],
+    place: u64,
+    fallback_owner_layout_found: bool,
+    fallback_owner_layout_type: u64
+) -> OptTypeId
+    reaches none
+{
+    let vt: OptTypeId = view_type(types, params, producers, place);
+    match vt.found {
+        true -> vt,
+        false ->
+            match fallback_owner_layout_found {
+                true -> OptTypeId { found: true, type_id: fallback_owner_layout_type },
+                false -> OptTypeId { found: false, type_id: 0u64 }
+            }
+    }
+}
+
+// Mirrors `established_view_input.rs::completed_descriptor` (lines 433-456).
+public machine check_completed_descriptor(
+    types: @[StructuralTypeInfo],
+    row: ViewProducerRow
+) -> OptCompletedDesc
+    reaches none
+{
+    let ti: u64 = find_type_info(types, row.structural_type, 0u64);
+    let ok: bool = !row.is_linear && row.projected_quals_ok && row.qual_establishments_empty && row.claims_empty && ti < types.length && types[ti].is_descriptor
+        && row.has_descriptor_value_access;
+    match ok {
+        true -> OptCompletedDesc {
+                found: true,
+                operation_id: row.operation_id,
+                structural_type: row.structural_type,
+                access: row.descriptor_value_access
+            },
+        false -> OptCompletedDesc {
+                found: false,
+                operation_id: 0u64,
+                structural_type: 0u64,
+                access: 0u8
+            }
+    }
+}
+
+// Mirrors `established_view_input.rs::descriptor_home` (lines 458-481).
+public machine find_descriptor_home(
+    types: @[StructuralTypeInfo],
+    producers: @[ViewProducerRow],
+    place: u64
+) -> OptCompletedDesc
+    reaches none
+{
+    scan(types, producers, place, 0u64)
+
+    machine scan(
+        ts: @[StructuralTypeInfo],
+        ps: @[ViewProducerRow],
+        target: u64,
+        idx: u64
+    ) -> OptCompletedDesc
+        requires idx <= ps.length
+        terminates by ps.length - idx
+        reaches none
+    {
+        match idx >= ps.length {
+            true -> OptCompletedDesc {
+                    found: false,
+                    operation_id: 0u64,
+                    structural_type: 0u64,
+                    access: 0u8
+                },
+            false -> {
+                let r: ViewProducerRow = ps[idx];
+                let kind_ok: bool = r.prod_kind == PROD_KIND_ESTABLISH_STRUCTURAL_LOCAL || r.prod_kind == PROD_KIND_ESTABLISH_RUN_SLICE || (r.prod_kind == PROD_KIND_BORROW_AT
+                    && r.has_element_count);
+                match r.result_place == target && kind_ok {
+                    true -> check_completed_descriptor(ts, r),
+                    false -> scan(ts, ps, target, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `established_view_input.rs::descriptor_result` (lines 483-505).
+public machine find_descriptor_result(
+    types: @[StructuralTypeInfo],
+    producers: @[ViewProducerRow],
+    place: u64
+) -> OptCompletedDesc
+    reaches none
+{
+    scan(types, producers, place, 0u64)
+
+    machine scan(
+        ts: @[StructuralTypeInfo],
+        ps: @[ViewProducerRow],
+        target: u64,
+        idx: u64
+    ) -> OptCompletedDesc
+        requires idx <= ps.length
+        terminates by ps.length - idx
+        reaches none
+    {
+        match idx >= ps.length {
+            true -> OptCompletedDesc {
+                    found: false,
+                    operation_id: 0u64,
+                    structural_type: 0u64,
+                    access: 0u8
+                },
+            false -> {
+                let r: ViewProducerRow = ps[idx];
+                match r.result_place == target && r.prod_kind == PROD_KIND_CALL && r.call_has_descriptor_origins && r.call_result_matches {
+                    true -> check_completed_descriptor(ts, r),
+                    false -> scan(ts, ps, target, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `access.rs::view_access` / `view_access_with_budget` (lines 16-237).
+public machine resolve_view_access(
+    types: @[StructuralTypeInfo],
+    places: @[PlaceDeclRow],
+    params: @[ParamViewDecl],
+    producers: @[ViewProducerRow],
+    start_place: u64
+) -> OptAccess
+    reaches none
+{
+    step(types, places, params, producers, start_place, ACCESS_SHARED_BORROW, false, 0u8, false, 0u64, places.length)
+
+    machine find_unique_place(
+        pls: @[PlaceDeclRow],
+        target: u64,
+        idx: u64,
+        matches: u64,
+        first_idx: u64
+    ) -> u64
+        requires idx <= pls.length && (matches == 0u64 || first_idx < pls.length)
+        ensures result <= pls.length
+        terminates by pls.length - idx
+        reaches none
+    {
+        match idx >= pls.length {
+            true ->
+                match matches == 1u64 {
+                    true -> first_idx,
+                    false -> pls.length
+                },
+            false ->
+                match pls[idx].place_id == target {
+                    true ->
+                        match matches == 0u64 {
+                            true -> find_unique_place(pls, target, idx + 1u64, 1u64, idx),
+                            false -> pls.length
+                        },
+                    false -> find_unique_place(pls, target, idx + 1u64, matches, first_idx)
+                }
+        }
+    }
+
+    machine find_unique_param(
+        ps: @[ParamViewDecl],
+        target: u64,
+        idx: u64,
+        matches: u64,
+        first_idx: u64
+    ) -> u64
+        requires idx <= ps.length && (matches == 0u64 || first_idx < ps.length)
+        ensures result <= ps.length
+        terminates by ps.length - idx
+        reaches none
+    {
+        match idx >= ps.length {
+            true ->
+                match matches == 1u64 {
+                    true -> first_idx,
+                    false -> ps.length
+                },
+            false ->
+                match ps[idx].place_id == target {
+                    true ->
+                        match matches == 0u64 {
+                            true -> find_unique_param(ps, target, idx + 1u64, 1u64, idx),
+                            false -> ps.length
+                        },
+                    false -> find_unique_param(ps, target, idx + 1u64, matches, first_idx)
+                }
+        }
+    }
+
+    machine count_params_for_place(
+        ps: @[ParamViewDecl],
+        target: u64,
+        idx: u64,
+        cnt: u64
+    ) -> u64
+        requires cnt <= idx && idx <= ps.length
+        terminates by ps.length - idx
+        reaches none
+    {
+        match idx >= ps.length {
+            true -> cnt,
+            false ->
+                match ps[idx].place_id == target {
+                    true -> count_params_for_place(ps, target, idx + 1u64, cnt + 1u64),
+                    false -> count_params_for_place(ps, target, idx + 1u64, cnt)
+                }
+        }
+    }
+
+    machine has_matching_byte_literal_inst(
+        prods: @[ViewProducerRow],
+        target_place: u64,
+        target_type: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= prods.length
+        terminates by prods.length - idx
+        reaches none
+    {
+        match idx >= prods.length {
+            true -> false,
+            false -> {
+                let r: ViewProducerRow = prods[idx];
+                match r.prod_kind == PROD_KIND_BYTE_LITERAL && r.destination_place == target_place && r.structural_type == target_type {
+                    true -> true,
+                    false -> has_matching_byte_literal_inst(prods, target_place, target_type, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_unique_producer_by_op(
+        prods: @[ViewProducerRow],
+        op_id: u64,
+        idx: u64,
+        matches: u64,
+        first_idx: u64
+    ) -> u64
+        requires idx <= prods.length && (matches == 0u64 || first_idx < prods.length)
+        ensures result <= prods.length
+        terminates by prods.length - idx
+        reaches none
+    {
+        match idx >= prods.length {
+            true ->
+                match matches == 1u64 {
+                    true -> first_idx,
+                    false -> prods.length
+                },
+            false ->
+                match prods[idx].operation_id == op_id {
+                    true ->
+                        match matches == 0u64 {
+                            true -> find_unique_producer_by_op(prods, op_id, idx + 1u64, 1u64, idx),
+                            false -> prods.length
+                        },
+                    false -> find_unique_producer_by_op(prods, op_id, idx + 1u64, matches, first_idx)
+                }
+        }
+    }
+
+    machine step(
+        ts: @[StructuralTypeInfo],
+        pls: @[PlaceDeclRow],
+        ps: @[ParamViewDecl],
+        prods: @[ViewProducerRow],
+        cur_place: u64,
+        required: u8,
+        has_initial: bool,
+        initial: u8,
+        has_expected_type: bool,
+        expected_type: u64,
+        budget: u64
+    ) -> OptAccess
+        terminates by budget
+        reaches none
+    {
+        match budget == 0u64 {
+            true -> OptAccess { found: false, access: 0u8 },
+            false -> {
+                let dres: OptCompletedDesc = find_descriptor_result(ts, prods, cur_place);
+                let dhome: OptCompletedDesc = match dres.found {
+                    true -> dres,
+                    false -> find_descriptor_home(ts, prods, cur_place)
+                };
+                match dhome.found {
+                    true -> {
+                        let ok: bool = supplies(dhome.access, required) && (!has_expected_type || dhome.structural_type == expected_type);
+                        let ret_acc: u8 = match has_initial {
+                            true -> initial,
+                            false -> dhome.access
+                        };
+                        match ok {
+                            true -> OptAccess { found: true, access: ret_acc },
+                            false -> OptAccess { found: false, access: 0u8 }
+                        }
+                    },
+                    false -> {
+                        let decl_idx: u64 = find_unique_place(pls, cur_place, 0u64, 0u64, 0u64);
+                        match decl_idx >= pls.length {
+                            true -> OptAccess { found: false, access: 0u8 },
+                            false -> {
+                                let decl: PlaceDeclRow = pls[decl_idx];
+                                let p_cnt: u64 = count_params_for_place(ps, cur_place, 0u64, 0u64);
+                                match p_cnt > 1u64 {
+                                    true -> OptAccess { found: false, access: 0u8 },
+                                    false ->
+                                        match p_cnt == 1u64 {
+                                            true -> {
+                                                let p_idx: u64 = find_unique_param(ps, cur_place, 0u64, 0u64, 0u64);
+                                                match p_idx >= ps.length {
+                                                    true -> OptAccess { found: false, access: 0u8 },
+                                                    false -> {
+                                                        let param: ParamViewDecl = ps[p_idx];
+                                                        let kind_ok: bool = match param.is_block_param {
+                                                            true ->
+                                                                decl.kind == PLACE_KIND_BLOCK_PARAMETER && decl.owner_block == param.block_id
+                                                                    && decl.position == param.position,
+                                                            false -> decl.kind == PLACE_KIND_PARAMETER && decl.position == param.position
+                                                        };
+                                                        let ti: u64 = find_type_info(ts, param.structural_type, 0u64);
+                                                        let is_view_carrier: bool = ti < ts.length && (ts[ti].is_borrowed_byte_carrier || ts[ti].is_element_view);
+                                                        let acc: u8 = param.descriptor_param_access;
+                                                        let quals_ok: bool = param.qualifications_empty || ((acc == ACCESS_SHARED_BORROW || acc == ACCESS_MUTABLE_BORROW)
+                                                            && is_view_carrier);
+                                                        let ok: bool = param.has_descriptor_param_access && kind_ok && (!has_expected_type || param.structural_type == expected_type)
+                                                            && quals_ok && supplies(acc, required);
+                                                        let ret_acc: u8 = match has_initial {
+                                                            true -> initial,
+                                                            false -> acc
+                                                        };
+                                                        match ok {
+                                                            true -> OptAccess { found: true, access: ret_acc },
+                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false ->
+                                                match decl.kind == PLACE_KIND_BYTE_LITERAL {
+                                                    true -> {
+                                                        let ti: u64 = find_type_info(ts, decl.structural_type, 0u64);
+                                                        let ok: bool = required == ACCESS_SHARED_BORROW && (!has_expected_type || decl.structural_type == expected_type)
+                                                            && ti < ts.length && ts[ti].is_borrowed_byte_view && has_matching_byte_literal_inst(
+                                                            prods,
+                                                            cur_place,
+                                                            decl.structural_type,
+                                                            0u64
+                                                        );
+                                                        let ret_acc: u8 = match has_initial {
+                                                            true -> initial,
+                                                            false -> ACCESS_SHARED_BORROW
+                                                        };
+                                                        match ok {
+                                                            true -> OptAccess { found: true, access: ret_acc },
+                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match decl.kind != PLACE_KIND_OP_RESULT {
+                                                            true -> OptAccess { found: false, access: 0u8 },
+                                                            false -> {
+                                                                let ti: u64 = find_type_info(ts, decl.structural_type, 0u64);
+                                                                let type_ok: bool = (!has_expected_type || decl.structural_type == expected_type)
+                                                                    && ti < ts.length && (ts[ti].is_element_view || ts[ti].is_borrowed_byte_carrier);
+                                                                let prod_idx: u64 = find_unique_producer_by_op(prods, decl.producer_op, 0u64, 0u64, 0u64);
+                                                                match !type_ok || prod_idx >= prods.length {
+                                                                    true -> OptAccess { found: false, access: 0u8 },
+                                                                    false -> {
+                                                                        let row: ViewProducerRow = prods[prod_idx];
+                                                                        let res_ok: bool = !row.has_scalar_result && row.result_place == cur_place
+                                                                            && row.structural_type == decl.structural_type && row.projected_quals_all_elem_membership
+                                                                            && row.qual_establishments_empty && row.claims_empty && row.has_descriptor_value_access
+                                                                            && supplies(row.descriptor_value_access, required);
+                                                                        match !res_ok {
+                                                                            true -> OptAccess { found: false, access: 0u8 },
+                                                                            false -> {
+                                                                                let acc: u8 = row.descriptor_value_access;
+                                                                                let next_init: u8 = match has_initial {
+                                                                                    true -> initial,
+                                                                                    false -> acc
+                                                                                };
+                                                                                match row.prod_kind {
+                                                                                    6u8 ->
+                                                                                        match acc != ACCESS_SHARED_BORROW && acc != ACCESS_MUTABLE_BORROW {
+                                                                                            true -> OptAccess { found: false, access: 0u8 },
+                                                                                            false ->
+                                                                                                match row.copy_empty_ordinary_path {
+                                                                                                    true ->
+                                                                                                        match row.copy_byte_offset == 0u64 && row.copy_indices_empty
+                                                                                                                && row.copy_shape_matches {
+                                                                                                            true ->
+                                                                                                                step(
+                                                                                                                    ts,
+                                                                                                                    pls,
+                                                                                                                    ps,
+                                                                                                                    prods,
+                                                                                                                    row.copy_source_place,
+                                                                                                                    acc,
+                                                                                                                    true,
+                                                                                                                    next_init,
+                                                                                                                    true,
+                                                                                                                    decl.structural_type,
+                                                                                                                    budget - 1u64
+                                                                                                                ),
+                                                                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                                                                        },
+                                                                                                    false ->
+                                                                                                        match row.copied_projected_view_ok {
+                                                                                                            true -> OptAccess { found: true, access: next_init },
+                                                                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                                                                        }
+                                                                                                }
+                                                                                        },
+                                                                                    5u8 ->
+                                                                                        match acc == ACCESS_MUTABLE_BORROW && row.source_access_ok {
+                                                                                            true -> OptAccess { found: true, access: next_init },
+                                                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                                                        },
+                                                                                    2u8 ->
+                                                                                        match row.source_access_ok {
+                                                                                            true -> OptAccess { found: true, access: next_init },
+                                                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                                                        },
+                                                                                    3u8 ->
+                                                                                        match row.source_access_ok {
+                                                                                            true -> OptAccess { found: true, access: next_init },
+                                                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                                                        },
+                                                                                    4u8 -> {
+                                                                                        let elem_ti: u64 = find_type_info(ts, row.element_type, 0u64);
+                                                                                        let elem_match: bool = (ts[ti].is_element_view && ts[ti].element_type_id == row.element_type)
+                                                                                            || (ts[ti].is_borrowed_byte_carrier && elem_ti < ts.length
+                                                                                            && ts[elem_ti].is_u8_scalar);
+                                                                                        match row.destination_place == cur_place && row.source_access == acc
+                                                                                                && elem_match && row.source_access_ok {
+                                                                                            true -> OptAccess { found: true, access: next_init },
+                                                                                            false -> OptAccess { found: false, access: 0u8 }
+                                                                                        }
+                                                                                    },
+                                                                                    _ -> OptAccess { found: false, access: 0u8 }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data AcceptsViewArgSpec [copy] {
+    use_cut_found: bool;
+    has_structural_signature: bool;
+    source_kind: u8;
+    source_block: u64;
+    source_place: u64;
+    source_operation: u64;
+    target_place: u64;
+    target_root_type: u64;
+    target_type: u64;
+    target_access: u8;
+    // BlockParameter specifics
+    block_param_found: bool;
+    block_param_type: u64;
+    block_param_access: u8;
+    block_param_projected_quals_ok: bool;
+    declares_block_param: bool;
+    // Producer specifics
+    has_view_access: bool;
+    actual_view_access: u8;
+    producer_before_use: bool;
+    borrowed_referent_matches: bool;
+    borrowed_presentation_unchanged: bool;
+    place_decl_present: bool;
+    declares_op_result: bool;
+    producer: ViewProducerRow;
+}
+
+// Mirrors `established_view_input.rs::accepts_at` (lines 201-359).
+public machine accepts_at(
+    types: @[StructuralTypeInfo],
+    spec: AcceptsViewArgSpec
+) -> bool
+    reaches none
+{
+    match !spec.use_cut_found || !spec.has_structural_signature {
+        true -> false,
+        false ->
+            match spec.source_kind == ARG_SRC_BLOCK_PARAMETER {
+                true -> {
+                    let acc: u8 = spec.block_param_access;
+                    let acc_ok: bool = (acc == ACCESS_SHARED_BORROW || acc == ACCESS_MUTABLE_BORROW) && (spec.target_access == acc || (spec.target_access == ACCESS_SHARED_BORROW
+                        && acc == ACCESS_MUTABLE_BORROW));
+                    spec.block_param_found && spec.source_place == spec.target_place && spec.block_param_type == spec.target_root_type && acc_ok
+                        && spec.block_param_projected_quals_ok && spec.declares_block_param
+                },
+                false -> {
+                    let is_byte_src: bool = spec.source_kind == ARG_SRC_ESTABLISHED_BYTE_VIEW;
+                    let is_elem_src: bool = spec.source_kind == ARG_SRC_ESTABLISHED_ELEMENT_VIEW;
+                    let acc_ok: bool = spec.has_view_access && (spec.target_access == spec.actual_view_access || (spec.target_access == ACCESS_SHARED_BORROW
+                        && spec.actual_view_access == ACCESS_MUTABLE_BORROW));
+                    let p: ViewProducerRow = spec.producer;
+                    let ti: u64 = find_type_info(types, p.structural_type, 0u64);
+                    match !(is_byte_src || is_elem_src) || !acc_ok || !spec.producer_before_use || p.has_scalar_result || ti >= types.length {
+                        true -> false,
+                        false ->
+                            match p.prod_kind {
+                                1u8 ->
+                                    !is_elem_src && p.destination_place == spec.target_place && spec.place_decl_present && p.structural_type == spec.target_root_type
+                                        && spec.borrowed_presentation_unchanged && types[ti].is_borrowed_byte_view,
+                                2u8 ->
+                                    !is_elem_src && spec.borrowed_referent_matches && p.result_place == spec.target_place && p.qualifications_empty
+                                        && p.projected_quals_ok && p.claims_empty && spec.declares_op_result && types[ti].is_borrowed_byte_view,
+                                3u8 ->
+                                    is_elem_src && spec.borrowed_referent_matches && p.result_place == spec.target_place && p.qualifications_empty
+                                        && p.projected_quals_ok && p.claims_empty && spec.declares_op_result && types[ti].is_element_view,
+                                4u8 -> {
+                                    let shape_ok: bool = match is_elem_src {
+                                        true -> types[ti].is_element_view && types[ti].element_type_id == p.element_type,
+                                        false -> types[ti].is_borrowed_byte_carrier
+                                    };
+                                    spec.borrowed_referent_matches && p.result_place == spec.target_place && p.destination_place == spec.target_place
+                                        && p.qualifications_empty && p.projected_quals_ok && p.claims_empty && spec.declares_op_result && shape_ok
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `established_view_input.rs::accepts_view_loan` (lines 361-420).
+public machine accepts_view_loan(
+    types: @[StructuralTypeInfo],
+    spec: AcceptsViewArgSpec
+) -> bool
+    reaches none
+{
+    let acc_ok: bool = spec.has_view_access && (spec.target_access == spec.actual_view_access || (spec.actual_view_access == ACCESS_MUTABLE_BORROW
+        && (spec.target_access == ACCESS_SHARED_BORROW || spec.target_access == ACCESS_WRITE_ONLY_BORROW)));
+    let p: ViewProducerRow = spec.producer;
+    let ti: u64 = find_type_info(types, p.structural_type, 0u64);
+    let kind_ok: bool = p.prod_kind == PROD_KIND_ESTABLISH_ELEM_VIEW || p.prod_kind == PROD_KIND_ELEM_SUBSLICE;
+    let dest_ok: bool = p.prod_kind != PROD_KIND_ESTABLISH_ELEM_VIEW || p.destination_place == spec.target_place;
+    spec.source_kind == ARG_SRC_ESTABLISHED_ELEMENT_VIEW && spec.has_structural_signature && acc_ok && spec.producer_before_use && !p.has_scalar_result
+        && kind_ok && dest_ok && p.result_place == spec.target_place && p.structural_type == spec.target_root_type && !p.is_linear && p.qualifications_empty
+        && p.projected_quals_ok && p.claims_empty && spec.declares_op_result && ti < types.length && types[ti].is_element_view
+}
