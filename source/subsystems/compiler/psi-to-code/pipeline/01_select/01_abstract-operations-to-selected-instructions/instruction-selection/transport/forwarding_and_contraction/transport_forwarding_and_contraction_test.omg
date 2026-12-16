@@ -31,6 +31,8 @@ public machine test_local_slot_forwarding_and_dead_view_cleanup()
 
     assert_true(|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 1u64));
     assert_true(!|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 8u64));
+    assert_true(!|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 0u64));
+    assert_true(!|tfc|::can_forward_local_slot_load(0u64, 0u64, true, 1u64));
     assert_true(|tfc|::can_forward_local_slot_load(2u64, 2u64, true, 8u64));
     assert_true(!|tfc|::can_forward_local_slot_load(4u64, 2u64, true, 1u64));
 
@@ -118,6 +120,11 @@ public machine test_csr_width_and_local_addr_propagation()
     |tfc|::propagate_zero_ext_widths_csr(4u64, @copy_offsets[..], @copy_targets[..], @mutable widths[..], @mutable in_worklist[..], @mutable worklist[..]);
     assert_true(widths[0u64] == 1u64 && widths[1u64] == 2u64 && widths[2u64] == 1u64 && widths[3u64] == 1u64);
 
+    // Zero (unknown) width must NOT propagate to narrow downstream vregs.
+    mutable zero_widths: [u64; 4] = [0u64, 2u64, 8u64, 8u64];
+    |tfc|::propagate_zero_ext_widths_csr(4u64, @copy_offsets[..], @copy_targets[..], @mutable zero_widths[..], @mutable in_worklist[..], @mutable worklist[..]);
+    assert_true(zero_widths[2u64] == 2u64 && zero_widths[3u64] == 2u64);
+
     // 2. Local address offset CSR BFS over 5 vregs and 2 slots:
     //    v0 = (slot 0, off 0) --+8--> v2 --+4--> v3
     //    v1 = (slot 1, off 0) --+16-> v4 (non-SSA -> marks slot 1 escaped)
@@ -179,4 +186,25 @@ public machine test_csr_width_and_local_addr_propagation()
         @mutable conf_worklist[..]
     );
     assert_true(conf_escaped[0u64] && conf_escaped[1u64]);
+
+    // 4. Malformed CSR span (edge_end > addr_edges.length) fails closed by marking slot escaped.
+    let bad_offsets: [u64; 4] = [0u64, 9u64, 9u64, 9u64];
+    mutable bad_addrs: [|tfc|::LocalAddrState; 3] = [
+        |tfc|::LocalAddrState { valid: true, slot_index: 0u64, byte_offset: 0u64 },
+        empty_addr,
+        empty_addr
+    ];
+    mutable bad_escaped: [bool; 2] = [false, false];
+    mutable bad_worklist: [u64; 3] = [0u64, 0u64, 0u64];
+    |tfc|::propagate_local_addr_offsets_csr(
+        3u64,
+        2u64,
+        @ssa_all[..],
+        @bad_offsets[..],
+        @conf_edges[..],
+        @mutable bad_addrs[..],
+        @mutable bad_escaped[..],
+        @mutable bad_worklist[..]
+    );
+    assert_true(bad_escaped[0u64]);
 }
