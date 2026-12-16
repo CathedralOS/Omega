@@ -1,6 +1,7 @@
 // build/evaluation/host/bindings/bindings.rs. Each execution of prepare
 // creates a fresh pending request. All operations share that ticket space.
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use service_catalog.omg as reflection;
 use {build_host_requests}/dependency_options.omg as options;
 
@@ -79,6 +80,7 @@ public data Selection [copy] {
     case Provider(index: u64, form: ProviderForm);
     case Root(index: u64);
     case Service(occurrence: u32, identity: u32);
+    case EnableUnsafe(occurrence: u32, atom: u8);
 }
 
 public data Pair [copy] {
@@ -107,6 +109,8 @@ public data Activation {
     catalog: |reflection|::Catalog;
     services: [|options|::IssuedServiceRow; 128];
     service_count: u64;
+    // Product policy, kept separate from the running Build's services.
+    enabled_unsafe_atoms: |vocabulary|::UnsafeAtomSet;
     provider_sites: u64;
     providers: [Provider; 512];
     provider_count: u64;
@@ -150,6 +154,7 @@ public machine begin(
     host.catalog.count = 0;
     host.catalog.parent_count = 0;
     host.service_count = 0;
+    host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
     host.provider_count = 0;
     host.provider_sites = 0;
     host.group_sites = 0;
@@ -244,6 +249,23 @@ public machine install_service(
             prepare: prepare,
             commit: describe,
             selection: Selection::Service { occurrence: occurrence, identity: identity }
+        }
+    )
+}
+
+public machine install_unsafe(
+    host: @mutable Activation,
+    prepare: Site,
+    enable: Site,
+    occurrence: u32,
+    atom: u8
+) -> bool {
+    occurrence != 0 && (atom as u64) < |vocabulary|::UNSAFE_ATOM_COUNT && register(
+        host,
+        Pair {
+            prepare: prepare,
+            commit: enable,
+            selection: Selection::EnableUnsafe { occurrence: occurrence, atom: atom }
         }
     )
 }
@@ -458,6 +480,20 @@ machine commit(
                 _ -> Result::Refused
             }
         },
+        Selection::EnableUnsafe { occurrence, atom } -> {
+            transition pending {
+                Selection::EnableUnsafe { occurrence as origin, atom as prepared } -> {
+                    transition {
+                        !(arguments in Arguments::Unsigned) || occurrence != origin || atom != prepared -> Result::Refused,
+                        _ -> {
+                            host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_insert(host.enabled_unsafe_atoms, atom);
+                            Result::Unit
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
         Selection::Service { occurrence, identity } -> {
             let structural_type: u64 = match arguments {
                 Arguments::Describe { structural_type as ty,.. } -> ty,
@@ -542,6 +578,7 @@ public machine finish(
         false -> {
             host.committed = 0;
             host.service_count = 0;
+            host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
             host.provider_count = 0;
             host.group_count = 0;
             Completion::Refused
@@ -555,4 +592,14 @@ public machine returned_to(
 ) -> bool {
     host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && host.provider_count <= host.consumed -| host.committed
         && host.group_count <= host.consumed -| host.committed -| host.provider_count && matches_owner(host, owner)
+}
+
+public machine returned_unsafe_atoms(
+    host: @Activation,
+    owner: Owner
+) -> |vocabulary|::UnsafeAtomSet {
+    match returned_to(host, owner) {
+        true -> host.enabled_unsafe_atoms,
+        false -> |vocabulary|::unsafe_atom_set_empty()
+    }
 }
