@@ -100,6 +100,7 @@ machine run_usage_message(
         |args|::RunUsageReason::UnexpectedPositional -> "unexpected extra argument",
         |args|::RunUsageReason::MissingRootPath -> "missing root Omega source path",
         |args|::RunUsageReason::MaxBytesRequiresPsi -> "--max-psi-input-bytes applies to a saved .psi program",
+        |args|::RunUsageReason::InputsRequireSource -> "Build source inputs require a source Build",
         |args|::RunUsageReason::TrustedArtifactRequiresPsi -> "--trusted-artifact applies to a saved .psi program"
     }
 }
@@ -161,9 +162,12 @@ public machine run()
             |usage|::help(true);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::InputUsage { issue } -> {
+        |args|::Invocation::InputUsage { issue, run } -> {
             |capture|::report(@inputs, issue);
-            |usage|::help(true);
+            match run {
+                true -> |usage|::run(true),
+                false -> |usage|::help(true)
+            };
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::SectionUsage { issue, run } -> {

@@ -37,6 +37,7 @@ use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
 use project_build/staged_entry.omg as staged;
+use project_build/build_inputs.omg as catalog;
 use project_build/source_diagnostics.omg as diagnostics;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
 use project_build/project_build.omg as project;
@@ -617,43 +618,49 @@ machine run_source_in_slots(
         slots.length == 0 -> source_failure("could not initialize source workspace"),
         _ -> {
             let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, @mutable resolved[..]);
-            transition prepared {
-                |staged|::Preparation::Ready { root_end, name_start, end } -> {
-                    transition {
-                        root_end > name_start || name_start >= end || end > resolved.length -> source_failure("invalid source path"),
-                        _ -> {
-                            transition blocks? |input|::read(@resolved[..end]) {
-                                |input|::Result::Loaded { buffer, length } -> {
-                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-                                    let code: i32 = match length <= storage.length {
-                                        true ->
-                                            blocks? compile_and_run(
-                                                inventory,
-                                                @resolved[..name_start],
-                                                @resolved[..end],
-                                                @resolved[name_start..end],
-                                                @storage[..length],
-                                                target,
-                                                budget,
-                                                outputs_arg_index,
-                                                tests,
-                                                @mutable slots[0]
-                                            ),
-                                        false -> source_failure("invalid source length")
-                                    };
-                                    |input|::release(move buffer);
-                                    code
-                                },
-                                |input|::Result::Failed { kind as _ } -> source_failure("could not read source"),
-                                |input|::Result::OutOfMemory -> source_failure("could not allocate source storage")
+            let admitted: |catalog|::Admission = blocks? |catalog|::admit(inventory, prepared, @mutable resolved[..], |catalog|::Mode::Run);
+            transition admitted {
+                |catalog|::Admission::Refused -> |run_policy|::compile_failure_exit_status(true, false),
+                |catalog|::Admission::Selected { entry } -> {
+                    transition entry {
+                        |staged|::Preparation::Ready { root_end, name_start, end } -> {
+                            transition {
+                                root_end > name_start || name_start >= end || end > resolved.length -> source_failure("invalid source path"),
+                                _ -> {
+                                    transition blocks? |input|::read(@resolved[..end]) {
+                                        |input|::Result::Loaded { buffer, length } -> {
+                                            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+                                            let code: i32 = match length <= storage.length {
+                                                true ->
+                                                    blocks? compile_and_run(
+                                                        inventory,
+                                                        @resolved[..name_start],
+                                                        @resolved[..end],
+                                                        @resolved[name_start..end],
+                                                        @storage[..length],
+                                                        target,
+                                                        budget,
+                                                        outputs_arg_index,
+                                                        tests,
+                                                        @mutable slots[0]
+                                                    ),
+                                                false -> source_failure("invalid source length")
+                                            };
+                                            |input|::release(move buffer);
+                                            code
+                                        },
+                                        |input|::Result::Failed { kind as _ } -> source_failure("could not read source"),
+                                        |input|::Result::OutOfMemory -> source_failure("could not allocate source storage")
+                                    }
+                                }
                             }
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write("Psi compile FAILED:");
+                            |diagnostics|::report_preparation(entry, path, @resolved[..], false);
+                            |run_policy|::compile_failure_exit_status(true, false)
                         }
                     }
-                },
-                _ -> {
-                    |err|::ErrorConsole::write("Psi compile FAILED:");
-                    |diagnostics|::report_preparation(prepared, path, @resolved[..], false);
-                    |run_policy|::compile_failure_exit_status(true, false)
                 }
             }
         }

@@ -411,7 +411,10 @@ machine prepare_snapshot(
                         inputs,
                         result,
                         @mutable path[..],
-                        request.mode in |compile|::ProjectBuildModeKind::Check
+                        match request.mode in |compile|::ProjectBuildModeKind::Check {
+                            true -> |inventory|::Mode::Check,
+                            false -> |inventory|::Mode::Build
+                        }
                     );
                     let ok: bool = match admitted {
                         |inventory|::Admission::Selected { entry as selected } ->

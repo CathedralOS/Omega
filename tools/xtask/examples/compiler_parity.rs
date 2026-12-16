@@ -146,6 +146,65 @@ fn main() {
         1
     }
 
+    fn run_inputs(dir: &Path, compilers: &[PathBuf]) -> usize {
+        write_chain(dir, 4, false);
+        let mut failures = 0;
+        for (args, status, reason) in [
+            (
+                &["run", "chain.omg", "--build-input"][..],
+                64,
+                "--build-input requires a normalized relative path",
+            ),
+            (
+                &["run", "--optional-build-input", "--tests", "chain.omg"],
+                64,
+                "--optional-build-input requires a normalized relative path",
+            ),
+            (
+                &["run", "--build-input", "../outside", "chain.omg"],
+                64,
+                "source capture entry must be a normalized relative path",
+            ),
+            (
+                &[
+                    "run",
+                    "--build-input",
+                    "chain.omg",
+                    "--optional-build-input",
+                    "chain.omg",
+                    "chain.omg",
+                ],
+                64,
+                "duplicate source entry",
+            ),
+            (
+                &["run", "--optional-build-input", "chain.omg", "program.psi"],
+                64,
+                "Build source inputs require a source Build",
+            ),
+            (
+                &["run", "--optional-build-input", "absent", "chain.omg"],
+                200,
+                "required compilation source is absent",
+            ),
+            (
+                &[
+                    "run",
+                    "--build-input",
+                    "chain.omg",
+                    "--build-input",
+                    "absent",
+                    "chain.omg",
+                ],
+                200,
+                "required source capture entry",
+            ),
+        ] {
+            failures += compare_rejection(dir, compilers, args, status, reason);
+        }
+        failures
+    }
+
     // The provider satisfies its base. Only selection through the refined
     // argument forbids the declared operation.
     fn rejected_refinement(axis: &str) -> String {
@@ -672,6 +731,9 @@ fn main() {
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);
+        let dir = root.0.join("run-inputs");
+        fs::create_dir(&dir).unwrap();
+        failures += run_inputs(&dir, &args);
     }
     // The proof explanations can differ. Both compilers must identify the
     // same written exit, including a value forwarded through a local.
@@ -695,6 +757,22 @@ fn main() {
         if saved {
             continue;
         }
+        write_chain(&dir, 4, false);
+        failures += captured(
+            &dir,
+            cli,
+            &[
+                "--optional-build-input",
+                "absent",
+                "chain.omg",
+                "--build-input",
+                "chain.omg",
+                "--build-args",
+                "--build-input",
+                "absent",
+            ],
+            false,
+        );
         println!("{cli:?}: 6 call comparisons passed");
         let mut checked = 0;
         let mut check = |source: String, valid: bool| {
