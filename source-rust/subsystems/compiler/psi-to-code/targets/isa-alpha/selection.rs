@@ -74,10 +74,27 @@ enum LocalByteSequence {
     ViewSlot { writable: bool },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LocalElementView {
+    stride: u32,
+    element_width: u8,
+    element_scalar: ClosedScalarType,
+    writable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StructuralArrayLayout {
+    stride: u32,
+    element_byte_size: u32,
+    length: u64,
+}
+
 struct Selector {
     machine: MachineId,
     locals: Vec<(PlaceId, usize)>,
     array_locals: Vec<(PlaceId, ScalarArrayStorage)>,
+    structural_arrays: Vec<(PlaceId, StructuralArrayLayout)>,
+    element_views: Vec<(PlaceId, LocalElementView)>,
     record_fields: Vec<(FieldKey, FieldLayout)>,
     sum_cases: Vec<((PlaceId, StructuralCaseId), usize)>,
     byte_locals: Vec<(PlaceId, LocalByteSequence)>,
@@ -412,6 +429,91 @@ fn byte_sequence_access_width(scalar_type: ClosedScalarType) -> Result<u8, Strin
     }
 }
 
+fn resolve_local_element_view(
+    resolver: &StructuralLayoutResolver<'_>,
+    view_type: StructuralTypeId,
+) -> Result<LocalElementView, String> {
+    let decl = resolver
+        .declaration(view_type)
+        .map_err(|err| format!("unknown Alpha element view type {view_type:?}: {err:?}"))?;
+    let StructuralTypeShape::ElementView {
+        element,
+        access: Some(access),
+    } = decl.shape
+    else {
+        return Err(format!(
+            "unsupported Alpha element view shape {view_type:?}"
+        ));
+    };
+    let elem_decl = resolver
+        .declaration(element)
+        .map_err(|err| format!("unknown Alpha element view element {element:?}: {err:?}"))?;
+    let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape else {
+        return Err(format!(
+            "unsupported Alpha non-scalar element view element {element:?}"
+        ));
+    };
+    let closed = ClosedScalarType::try_from(scalar)
+        .map_err(|_| format!("unclosed Alpha element view scalar {scalar:?}"))?;
+    let supported = match closed {
+        ClosedScalarType::Boolean => true,
+        ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
+        _ => false,
+    };
+    if !supported {
+        return Err(format!("unsupported Alpha element view scalar {closed:?}"));
+    }
+    let elem_shape = resolver
+        .shape(element)
+        .map_err(|err| format!("invalid Alpha element view element shape: {err:?}"))?;
+    let element_width = u8::try_from(elem_shape.byte_size)
+        .ok()
+        .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+        .ok_or("unsupported Alpha element view width")?;
+    let stride = calling_conventions::terminal_layout::checked_align_up_u32(
+        elem_shape.byte_size,
+        u32::from(elem_shape.alignment),
+    )
+    .filter(|&stride| stride != 0)
+    .ok_or("invalid Alpha element view stride")?;
+    Ok(LocalElementView {
+        stride,
+        element_width,
+        element_scalar: closed,
+        writable: access == StructuralAccess::MutableBorrow,
+    })
+}
+
+fn resolve_structural_array_layout(
+    resolver: &StructuralLayoutResolver<'_>,
+    array_type: StructuralTypeId,
+) -> Result<StructuralArrayLayout, String> {
+    let decl = resolver
+        .declaration(array_type)
+        .map_err(|err| format!("unknown Alpha structural array type {array_type:?}: {err:?}"))?;
+    let StructuralTypeShape::FixedArray { element, length } = decl.shape else {
+        return Err(format!(
+            "unsupported Alpha non-fixed structural array {array_type:?}"
+        ));
+    };
+    let length = length
+        .literal()
+        .ok_or("unclosed Alpha structural array extent")?;
+    let elem_shape = resolver
+        .shape(element)
+        .map_err(|err| format!("invalid Alpha structural array element shape: {err:?}"))?;
+    let stride = calling_conventions::terminal_layout::checked_align_up_u32(
+        elem_shape.byte_size,
+        u32::from(elem_shape.alignment),
+    )
+    .ok_or("Alpha structural array stride overflow")?;
+    Ok(StructuralArrayLayout {
+        stride,
+        element_byte_size: elem_shape.byte_size,
+        length,
+    })
+}
+
 pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunction, String> {
     if function.block_structural_parameters().next().is_some()
         || function
@@ -477,6 +579,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
 
     let mut locals: Vec<(PlaceId, usize)> = Vec::new();
     let mut array_locals: Vec<(PlaceId, ScalarArrayStorage)> = Vec::new();
+    let mut structural_arrays: Vec<(PlaceId, StructuralArrayLayout)> = Vec::new();
+    let mut element_views: Vec<(PlaceId, LocalElementView)> = Vec::new();
     let mut record_fields: Vec<(FieldKey, FieldLayout)> = Vec::new();
     let mut sum_cases: Vec<((PlaceId, StructuralCaseId), usize)> = Vec::new();
     let mut byte_locals: Vec<(PlaceId, LocalByteSequence)> = Vec::new();
@@ -501,6 +605,16 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                     .map_err(|_| "Alpha local array exceeds frame geometry")?;
                 reserve_words(result.place, byte_size)?;
                 array_locals.push((result.place, *storage));
+            }
+            Operation::EstablishStructuralArray { result, shape, .. } => {
+                let byte_size = usize::try_from(shape.byte_size)
+                    .map_err(|_| "Alpha local structural array exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha structural array")?;
+                let layout = resolve_structural_array_layout(resolver, result.structural_type)?;
+                structural_arrays.push((result.place, layout));
             }
             Operation::EstablishRecord { result, shape, .. } => {
                 let byte_size = usize::try_from(shape.byte_size)
@@ -598,6 +712,22 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                     &mut byte_locals,
                 )?;
             }
+            Operation::ElementViewFixedArray { result, .. }
+            | Operation::ElementViewSubslice { result, .. } => {
+                reserve_words(result.place, 16)?;
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha element view")?;
+                let view = resolve_local_element_view(resolver, result.structural_type)?;
+                element_views.push((result.place, view));
+            }
+            Operation::EstablishReference {
+                result,
+                storage: None,
+                ..
+            } => {
+                reserve_words(result.place, WORD_BYTES as usize)?;
+            }
             _ => {}
         }
     }
@@ -606,6 +736,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         return Err("duplicate Alpha local place establishment".into());
     }
     array_locals.sort_unstable_by_key(|&(place, _)| place);
+    structural_arrays.sort_unstable_by_key(|&(place, _)| place);
+    element_views.sort_unstable_by_key(|&(place, _)| place);
     record_fields.sort_unstable_by_key(|&(key, _)| key);
     sum_cases.sort_unstable_by_key(|&(key, _)| key);
     byte_locals.sort_unstable_by_key(|&(place, _)| place);
@@ -613,6 +745,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         machine: function.machine,
         locals,
         array_locals,
+        structural_arrays,
+        element_views,
         record_fields,
         sum_cases,
         byte_locals,
@@ -1021,6 +1155,69 @@ impl Selector {
             } => {
                 self.hosted_write_byte_i32(instruction.result.is_some(), *source)?;
             }
+            Operation::EstablishStructuralArray {
+                result,
+                elements,
+                shape,
+            } => {
+                self.establish_structural_array(result.place, elements, shape.byte_size)?;
+            }
+            Operation::ElementViewFixedArray {
+                result,
+                source,
+                indices,
+                length,
+                ..
+            } if source.path.is_empty() && indices.is_empty() => {
+                self.element_view_fixed_array(result.place, source.place, *length)?;
+            }
+            Operation::ElementViewSubslice {
+                result,
+                source,
+                indices,
+                start,
+                end,
+                ..
+            } if source.path.is_empty() && indices.is_empty() => {
+                self.element_view_subslice(result.place, source.place, *start, *end)?;
+            }
+            Operation::ElementViewLength {
+                source,
+                indices,
+                length_byte_offset,
+            } if source.path.is_empty() && indices.is_empty() => {
+                self.element_view_length(source.place, *length_byte_offset, result()?)?;
+            }
+            Operation::ElementViewRead {
+                source,
+                index,
+                path,
+                indices,
+                ..
+            } if source.path.is_empty() && path.is_empty() && indices.is_empty() => {
+                let scalar_type = definition()?.scalar_type;
+                self.element_view_read(source.place, *index, scalar_type, result()?)?;
+            }
+            Operation::ElementViewWrite {
+                path,
+                destination,
+                indices,
+                index,
+                value,
+                ..
+            } if destination.path.is_empty() && path.is_empty() && indices.is_empty() => {
+                self.element_view_write(destination.place, *index, *value)?;
+            }
+            Operation::EstablishReference {
+                result,
+                source,
+                storage: None,
+                indices,
+                ..
+            } if source.path.is_empty() && indices.is_empty() => {
+                self.establish_reference(result.place, source.place)?;
+            }
+            Operation::ReleaseReference { .. } => {}
             Operation::PrimitiveLocalStore { destination, value } => {
                 self.local_address(*destination)?;
                 self.code
@@ -2353,6 +2550,203 @@ impl Selector {
                 Ok(())
             }
         }
+    }
+
+    fn structural_array_layout(&self, place: PlaceId) -> Result<StructuralArrayLayout, String> {
+        self.structural_arrays
+            .binary_search_by_key(&place, |&(slot, _)| slot)
+            .map(|pos| self.structural_arrays[pos].1)
+            .map_err(|_| format!("unsupported Alpha non-local structural array {place:?}"))
+    }
+
+    fn establish_structural_array(
+        &mut self,
+        place: PlaceId,
+        elements: &[terminal_psi::StructuralArgument],
+        byte_size: u32,
+    ) -> Result<(), String> {
+        let layout = self.structural_array_layout(place)?;
+        if u64::try_from(elements.len()) != Ok(layout.length) {
+            return Err("Alpha structural array initializer length mismatch".into());
+        }
+        self.zero_local_words(place, byte_size)?;
+        for (ordinal, element) in elements.iter().enumerate() {
+            if !element.path.is_empty() {
+                return Err("unsupported Alpha projected structural array element".into());
+            }
+            let offset = u32::try_from(ordinal)
+                .ok()
+                .and_then(|idx| idx.checked_mul(layout.stride))
+                .ok_or("Alpha structural array element offset overflow")?;
+            self.copy_local_bytes(place, offset, element.place, 0, layout.element_byte_size)?;
+        }
+        Ok(())
+    }
+
+    fn element_view_layout(&self, place: PlaceId) -> Result<LocalElementView, String> {
+        self.element_views
+            .binary_search_by_key(&place, |&(slot, _)| slot)
+            .map(|pos| self.element_views[pos].1)
+            .map_err(|_| format!("unsupported Alpha non-local element view {place:?}"))
+    }
+
+    fn element_view_fixed_array(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        length: ValueId,
+    ) -> Result<(), String> {
+        let view = self.element_view_layout(destination)?;
+        let array = self.array_storage(source)?;
+        if array.element() != view.element_scalar {
+            return Err("Alpha element view scalar type mismatch".into());
+        }
+        if let Some((_, elem_width)) = array.element_offset(0)
+            && elem_width != view.element_width
+        {
+            return Err("Alpha element view element width mismatch".into());
+        }
+        if let Some(array_stride) = array.element_byte_offset(1)
+            && array_stride != view.stride
+        {
+            return Err("Alpha element view stride mismatch".into());
+        }
+        self.local_address(source)?;
+        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, Value(length)),
+        ]);
+        Ok(())
+    }
+
+    fn element_view_subslice(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        start: ValueId,
+        end: ValueId,
+    ) -> Result<(), String> {
+        let dst_view = self.element_view_layout(destination)?;
+        let src_view = self.element_view_layout(source)?;
+        if dst_view.stride != src_view.stride
+            || dst_view.element_width != src_view.element_width
+            || dst_view.element_scalar != src_view.element_scalar
+        {
+            return Err("Alpha element view subslice geometry mismatch".into());
+        }
+        if dst_view.writable && !src_view.writable {
+            return Err("Alpha cannot derive a mutable element view from a shared view".into());
+        }
+        self.local_address(source)?;
+        self.code.extend([
+            Instruction::Load(TEMP1, SCRATCH),
+            Instruction::Mov(RIGHT_SCRATCH, Value(start)),
+        ]);
+        if src_view.stride != 1 {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, u64::from(src_view.stride)),
+                Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+            ]);
+        }
+        self.code.extend([
+            Instruction::Add(TEMP1, RIGHT_SCRATCH),
+            Instruction::Mov(TEMP2, Value(end)),
+            Instruction::Sub(TEMP2, Value(start)),
+        ]);
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+        Ok(())
+    }
+
+    fn element_view_length(
+        &mut self,
+        place: PlaceId,
+        length_byte_offset: u32,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let _ = self.element_view_layout(place)?;
+        if length_byte_offset != 8 {
+            return Err("Alpha element view length offset mismatch".into());
+        }
+        self.local_address(place)?;
+        self.code.extend([
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(destination), SCRATCH),
+        ]);
+        Ok(())
+    }
+
+    fn element_view_element_address(
+        &mut self,
+        place: PlaceId,
+        stride: u32,
+        index: ValueId,
+    ) -> Result<(), String> {
+        self.local_address(place)?;
+        self.code.extend([
+            Instruction::Load(SCRATCH, SCRATCH),
+            Instruction::Mov(RIGHT_SCRATCH, Value(index)),
+        ]);
+        if stride != 1 {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, u64::from(stride)),
+                Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+            ]);
+        }
+        self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
+        Ok(())
+    }
+
+    fn element_view_read(
+        &mut self,
+        place: PlaceId,
+        index: ValueId,
+        scalar_type: ClosedScalarType,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let view = self.element_view_layout(place)?;
+        if scalar_type != view.element_scalar {
+            return Err("Alpha element view read scalar mismatch".into());
+        }
+        self.element_view_element_address(place, view.stride, index)?;
+        self.load_le_bytes(destination, view.element_width, view.element_scalar)
+    }
+
+    fn element_view_write(
+        &mut self,
+        place: PlaceId,
+        index: ValueId,
+        value: ValueId,
+    ) -> Result<(), String> {
+        let view = self.element_view_layout(place)?;
+        if !view.writable {
+            return Err("Alpha cannot write to a shared element view".into());
+        }
+        let value_type = self
+            .value_types
+            .binary_search_by_key(&value, |&(id, _)| id)
+            .ok()
+            .map(|pos| self.value_types[pos].1);
+        if value_type != Some(view.element_scalar) {
+            return Err("Alpha element view write scalar mismatch".into());
+        }
+        self.element_view_element_address(place, view.stride, index)?;
+        self.store_le_bytes(Value(value), view.element_width)
+    }
+
+    fn establish_reference(&mut self, destination: PlaceId, source: PlaceId) -> Result<(), String> {
+        self.local_address(source)?;
+        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        self.local_address(destination)?;
+        self.code.push(Instruction::Store(SCRATCH, TEMP1));
+        Ok(())
     }
 
     fn sign_extend_scratch(&mut self, bits: u16) {

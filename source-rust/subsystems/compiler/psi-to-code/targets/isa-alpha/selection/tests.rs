@@ -9,6 +9,8 @@ fn selector() -> Selector {
         machine: MachineId::new(1).unwrap(),
         locals: vec![],
         array_locals: vec![],
+        structural_arrays: vec![],
+        element_views: vec![],
         record_fields: vec![],
         sum_cases: vec![],
         byte_locals: vec![],
@@ -2391,4 +2393,264 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
             );
         }
     }
+}
+
+#[test]
+fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, StructuralAccess, StructuralArgument,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let f = |n: u64| StructuralFieldId::new(n).unwrap();
+    let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let i32_closed = ClosedScalarType::try_from(i32_scalar).unwrap();
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+
+    let elem_id = StructuralTypeId::new(1).unwrap();
+    let arr_id = StructuralTypeId::new(2).unwrap();
+    let mut_view_id = StructuralTypeId::new(3).unwrap();
+    let shared_view_id = StructuralTypeId::new(4).unwrap();
+    let rec_id = StructuralTypeId::new(5).unwrap();
+    let struct_arr_id = StructuralTypeId::new(6).unwrap();
+
+    let decl =
+        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(raw),
+            quotient_carrier: None,
+            id,
+            identity: TerminalIdentityIndex(raw),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: vec![],
+        };
+    let rows = vec![
+        decl(elem_id, 1, StructuralTypeShape::PrimitiveScalar(i32_scalar)),
+        decl(
+            arr_id,
+            2,
+            StructuralTypeShape::FixedArray {
+                element: elem_id,
+                length: ArrayExtent::Literal(4),
+            },
+        ),
+        decl(
+            mut_view_id,
+            3,
+            StructuralTypeShape::ElementView {
+                element: elem_id,
+                access: Some(StructuralAccess::MutableBorrow),
+            },
+        ),
+        decl(
+            shared_view_id,
+            4,
+            StructuralTypeShape::ElementView {
+                element: elem_id,
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+        ),
+        decl(
+            rec_id,
+            5,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(10),
+                        inline_carrier: None,
+                        id: f(10),
+                        identity: TerminalIdentityIndex(10),
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Scalar(u64_scalar),
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(11),
+                        inline_carrier: None,
+                        id: f(11),
+                        identity: TerminalIdentityIndex(11),
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Scalar(i32_scalar),
+                        storage: None,
+                    },
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        decl(
+            struct_arr_id,
+            6,
+            StructuralTypeShape::FixedArray {
+                element: rec_id,
+                length: ArrayExtent::Literal(2),
+            },
+        ),
+    ];
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let layouts = StructuralLayouts::new(&rows).unwrap();
+    let array_storage = layouts.scalar_array_storage(arr_id).unwrap();
+    let mut_view = resolve_local_element_view(&resolver, mut_view_id).unwrap();
+    let shared_view = resolve_local_element_view(&resolver, shared_view_id).unwrap();
+    let struct_arr_layout = resolve_structural_array_layout(&resolver, struct_arr_id).unwrap();
+    assert_eq!(mut_view.stride, 4);
+    assert_eq!(mut_view.element_width, 4);
+    assert!(mut_view.writable);
+    assert!(!shared_view.writable);
+    assert_eq!(struct_arr_layout.stride, 16);
+    assert_eq!(struct_arr_layout.element_byte_size, 16);
+    assert_eq!(struct_arr_layout.length, 2);
+
+    // 1. FixedArray -> Mutable ElementView -> Subslice [1..4] -> Write index 1 (backing index 2) -> Read back via backing array and subslice.
+    let mut sel = selector();
+    sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)];
+    sel.array_locals = vec![(p(1), array_storage)];
+    sel.element_views = vec![(p(2), mut_view), (p(3), mut_view), (p(4), shared_view)];
+    sel.value_types = vec![(v(7), i32_closed)];
+
+    sel.establish_scalar_array(p(1), &[v(1), v(2), v(3), v(4)], array_storage)
+        .unwrap();
+    sel.element_view_fixed_array(p(2), p(1), v(5)).unwrap();
+    sel.element_view_subslice(p(3), p(2), v(6), v(5)).unwrap();
+    sel.element_view_length(p(3), 8, v(8)).unwrap();
+    sel.element_view_write(p(3), v(6), v(7)).unwrap();
+    sel.element_view_read(p(3), v(6), i32_closed, v(9)).unwrap();
+    sel.read_local_scalar_array(p(1), &[StructuralPathSegment::FixedIndex(2)], &[], v(10))
+        .unwrap();
+
+    let inputs = [
+        (v(1), 10),
+        (v(2), (-20i64) as u64),
+        (v(3), 30),
+        (v(4), (-40i64) as u64),
+        (v(5), 4),
+        (v(6), 1),
+        (v(7), (-777i64) as u64),
+        (v(8), 0),
+        (v(9), 0),
+        (v(10), 0),
+    ];
+    // Subslice [1..4] has length 3, element [1] == backing [2] == -777.
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(8), 10).unwrap(),
+        3
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(9), 10).unwrap(),
+        (-777i64) as u64
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(10), 10).unwrap(),
+        (-777i64) as u64
+    );
+
+    // Fail-closed controls: write to shared view, escalate shared->mutable subslice, wrong length offset, scalar mismatch.
+    assert!(sel.element_view_write(p(4), v(6), v(7)).is_err());
+    assert!(sel.element_view_subslice(p(3), p(4), v(6), v(5)).is_err());
+    assert!(sel.element_view_length(p(3), 0, v(8)).is_err());
+    assert!(sel.element_view_read(p(3), v(6), u64_closed, v(9)).is_err());
+
+    // 2. EstablishStructuralArray of 2 records + EstablishReference verifying stored address matches target.
+    let mut rec_fields = Vec::new();
+    collect_record_fields(&resolver, p(1), rec_id, &mut rec_fields).unwrap();
+    collect_record_fields(&resolver, p(2), rec_id, &mut rec_fields).unwrap();
+    rec_fields.sort_unstable_by_key(|&(key, _)| key);
+
+    let mut sel_arr = selector();
+    sel_arr.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 8)];
+    sel_arr.record_fields = rec_fields;
+    sel_arr.structural_arrays = vec![(p(3), struct_arr_layout)];
+    sel_arr
+        .establish_fields(
+            p(1),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(10),
+                    value: RecordFieldValue::Scalar {
+                        value: v(1),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(11),
+                    value: RecordFieldValue::Scalar {
+                        value: v(2),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    sel_arr
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(10),
+                    value: RecordFieldValue::Scalar {
+                        value: v(3),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(11),
+                    value: RecordFieldValue::Scalar {
+                        value: v(4),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    let owned_arg = |place| StructuralArgument {
+        place,
+        access: StructuralAccess::Owned,
+        path: vec![],
+    };
+    sel_arr
+        .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
+        .unwrap();
+    // EstablishReference p(4) -> &p(3), deref p(4) + 24 (element 1, field f(11) @ offset 8).
+    sel_arr.establish_reference(p(4), p(3)).unwrap();
+    sel_arr.local_address(p(4)).unwrap();
+    sel_arr.code.extend([
+        Instruction::Load(SCRATCH, SCRATCH),
+        Instruction::Imm(RIGHT_SCRATCH, 24),
+        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+    ]);
+    sel_arr.load_le_bytes(v(5), 4, i32_closed).unwrap();
+    assert_eq!(
+        eval_selected_with_locals(
+            &sel_arr.code,
+            &[
+                (v(1), 100),
+                (v(2), (-11i64) as u64),
+                (v(3), 200),
+                (v(4), (-999i64) as u64),
+            ],
+            v(5),
+            10,
+        )
+        .unwrap(),
+        (-999i64) as u64
+    );
+    // Fail-closed: wrong structural array element count.
+    assert!(
+        sel_arr
+            .establish_structural_array(p(3), &[owned_arg(p(1))], 32)
+            .is_err()
+    );
 }
