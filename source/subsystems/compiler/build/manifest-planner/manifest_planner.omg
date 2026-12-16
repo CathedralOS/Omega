@@ -1126,11 +1126,12 @@ machine derive_package_identity(
     |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@mutable encoder) }
 }
 
-machine check_duplicate_resolved_dep(
+// The requester owns a separate alias scope for each purpose. The graph
+// coalesces package nodes below, keeping one edge per Product alias.
+machine duplicate_alias(
     resolved: @[ResolvedDependencyPlan],
     normalized_pool: @[u8],
     count: u64,
-    candidate_digest: @|dep_graph|::PackageKeyDigest,
     candidate_purpose: u8,
     candidate_alias: @[u8],
     entry_index: u64
@@ -1142,15 +1143,13 @@ machine check_duplicate_resolved_dep(
         false -> false,
         true -> {
             let existing: ResolvedDependencyPlan = resolved[entry_index];
-            let same_pkg: bool = |dep_graph|::digest_eq(@existing.package_digest, candidate_digest);
             let same_alias: bool = match existing.purpose == candidate_purpose && span_is_valid(normalized_pool.length, existing.alias) {
                 true -> |target_prof|::bytes_eq(@normalized_pool[existing.alias.offset..existing.alias.offset + existing.alias.length], candidate_alias),
                 false -> false
             };
-            transition same_pkg || same_alias {
+            transition same_alias {
                 true -> true,
-                false ->
-                    check_duplicate_resolved_dep(resolved, normalized_pool, count, candidate_digest, candidate_purpose, candidate_alias, entry_index + 1u64)
+                false -> duplicate_alias(resolved, normalized_pool, count, candidate_purpose, candidate_alias, entry_index + 1u64)
             }
         }
     }
@@ -1176,6 +1175,7 @@ machine resolve_manifest_dependencies(
             let row: ManifestDependencyRow = manifest.dependencies[dependency_index];
             let end: u64 = row.service_end;
             transition {
+                |build_decls|::dependency_purpose_canonical_tag(row.purpose) == 255 -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 end < first_service || end > manifest.service_count -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 !span_is_valid(manifest.text_len, row.locator) || (row.has_explicit_alias && !span_is_valid(manifest.text_len, row.alias)) ->
                     PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
@@ -1267,7 +1267,7 @@ machine store_dependency(
     transition {
         !|dep_graph|::is_snake_case(alias) -> PLAN_ERR_CLOSURE_INVALID,
         index >= plan.resolved_dependencies.length || plan.normalized_pool_len > plan.normalized_pool.length -> PLAN_ERR_CAPACITY_EXCEEDED,
-        check_duplicate_resolved_dep(@plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, @digest, row.purpose, alias, 0) ->
+        duplicate_alias(@plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, 0) ->
             PLAN_ERR_DUPLICATE_DEPENDENCY,
         _ -> {
             let source: TextAppendResult = append_plan_text(plan, locator);
