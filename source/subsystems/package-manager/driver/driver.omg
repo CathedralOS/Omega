@@ -676,6 +676,20 @@ machine scan_source_section_body_loop(
     }
 }
 
+// The embedded source closure uses quoted byte strings. Its writer emits
+// every byte of a canonical target identity literally. The surrounding
+// omega.lock section and occurrence rows use unquoted profile identities.
+machine parse_source_target(
+    field: @[u8]
+) -> u64 {
+    let end: u64 = field.length;
+    transition {
+        end <= 2 -> TARGET_ID_UNKNOWN,
+        field[0] != 34 || field[end - 1] != 34 -> TARGET_ID_UNKNOWN,
+        _ -> parse_target_profile_id(@field[1..end - 1])
+    }
+}
+
 machine parse_source_section(
     section: @[u8]
 ) -> SourceSectionSummary {
@@ -701,7 +715,7 @@ machine parse_source_section(
                         graph_digest: 0u64
                     },
                 true -> {
-                    let source_target_id: u64 = parse_target_profile_id(@section[target_field.value_start..target_field.value_start + target_field.value_length]);
+                    let source_target_id: u64 = parse_source_target(@section[target_field.value_start..target_field.value_start + target_field.value_length]);
                     match source_target_id == TARGET_ID_UNKNOWN {
                         true ->
                             SourceSectionSummary {
