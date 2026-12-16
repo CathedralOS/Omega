@@ -290,3 +290,159 @@ pub(crate) fn published_target(
         ),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compile_product::ProductSourceInputs;
+    use crate::representations::source_inputs::SourceMap;
+    use crate::{ParsedStageSources, StageSource};
+    use semantic_vocabulary::{PackageKeyIdentity, source_selections::ProductTarget};
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_provenance::DependencyScope;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    fn parse_standalone_stage(source_text: &str) -> ParsedStageSources {
+        let package = PackageKeyIdentity::from_digest([0x71; 32]).expect("fixture package key");
+        let mut files = SourceMap::default();
+        let root_id = files
+            .add_checked_instance(
+                Path::new("driver_cutover").join("main.omg"),
+                source_text,
+                "driver_cutover".into(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        ParsedStageSources::parse(Arc::new(files), vec![root_id], vec![])
+            .expect("parse standalone fixture")
+    }
+
+    fn standalone_product_inputs() -> ProductSourceInputs<'static> {
+        ProductSourceInputs {
+            reach_policy: Default::default(),
+            build_accounting: None,
+            declaration_scope: None,
+            build_host: ProductTarget::LinuxX86_64,
+            targets: &[],
+            realization_targets: &[],
+            calling_targets: &[],
+            subject: None,
+            root_binding_requests: &[],
+            policy: Default::default(),
+            default_provider_selections: &[],
+            native_bindings: Default::default(),
+            optimizations: Default::default(),
+            proof_index_expansion_terms: 64,
+            automatic_discharge: crate::AutomaticDischargeMode::Default,
+        }
+    }
+
+    #[test]
+    fn publish_stage_routes_standalone_build_and_inspection_via_side_tables() {
+        let source_text = "\
+machine helper(value: u64) -> u64 requires value < 1000u64 { value + 1u64 }
+machine main() -> u64 { helper(41u64) }
+";
+        let parsed = parse_standalone_stage(source_text);
+        let stage = StageSource {
+            parsed: Box::new(parsed.clone()),
+            product: standalone_product_inputs(),
+        };
+        let mut stats = frontend_stats::FrontendStageStats::default();
+        let mut advisories = Vec::new();
+        let mut usage = crate::DeclarationUsageAdvisories::default();
+        let mut accounting = Default::default();
+        let mut timings = CompileTimings::default();
+
+        let (psi, completed) = publish_stage_with_typing_and_stats(
+            stage,
+            None,
+            ProductEntry::BuildBindings,
+            Some(&mut advisories),
+            Some(&mut usage),
+            &mut accounting,
+            &mut timings,
+            Some(&mut stats),
+        )
+        .expect("standalone publish_stage must succeed via side-table fast path");
+
+        assert!(
+            completed
+                .terminal_publication()
+                .side_table_stats()
+                .is_some(),
+            "eligible standalone publish_stage must route through side-table publication"
+        );
+        assert!(
+            !psi.to_bytes().is_empty(),
+            "published Psi carries sealed bytes"
+        );
+        assert!(
+            stats.resolved.symbol_count > 0 && stats.typed.expression_count > 0,
+            "side-table stats populated"
+        );
+
+        let inspection_stage = StageSource {
+            parsed: Box::new(parsed),
+            product: standalone_product_inputs(),
+        };
+        let (inspected_psi, inspected_completed) = publish_stage(
+            inspection_stage,
+            ProductEntry::Inspection("helper"),
+            None,
+            None,
+            &mut accounting,
+            &mut timings,
+        )
+        .expect("standalone inspection publish_stage must succeed via side-table fast path");
+        assert!(
+            inspected_completed
+                .terminal_publication()
+                .side_table_stats()
+                .is_some()
+        );
+        assert!(!inspected_psi.to_bytes().is_empty());
+    }
+
+    #[test]
+    fn standalone_side_table_check_and_modular_publication_skip_legacy_typed_trees() {
+        let source_text = "machine main() -> u64 { 42 }\n";
+        let parsed = parse_standalone_stage(source_text);
+        let stage = StageSource {
+            parsed: Box::new(parsed),
+            product: standalone_product_inputs(),
+        };
+        assert!(side_table_pipeline::SideTablePipelineRequest::is_stage_source_eligible(&stage));
+
+        let mut timings = CompileTimings::default();
+        let checked = side_table_pipeline::SideTablePipelineRequest::check_stage_source(
+            &stage,
+            None,
+            None,
+            &mut timings,
+        )
+        .expect("side-table check_stage_source succeeds");
+        assert!(checked.stats.resolved.symbol_count > 0);
+        assert!(checked.stats.lowered_psi.machine_count > 0);
+
+        let modular = side_table_pipeline::SideTablePipelineRequest::publish_stage_modular_psi(
+            &stage,
+            None,
+            None,
+            &mut timings,
+        )
+        .expect("side-table publish_stage_modular_psi succeeds");
+        assert!(modular.modular_bytes.starts_with(b"PSIMOD\0\0"));
+        let aligned_policy = terminal_codec::InterfaceSummaryTrustPolicy::authorize_exact(
+            modular.aligned_summaries.trusted_artifact(),
+        );
+        let view = modular
+            .open_aligned_view(&aligned_policy)
+            .expect("open 64-byte-aligned Section 6 summary view");
+        assert!(!view.is_empty());
+    }
+}
