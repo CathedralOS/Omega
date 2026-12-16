@@ -363,7 +363,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @buffers.vm.waiting.summary,
         @buffers.tables,
         "",
-        @buffers.identities[..]
+        @buffers.identities[..0]
     ));
     buffers.vm.waiting.call.receiver_root = 3;
     |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
