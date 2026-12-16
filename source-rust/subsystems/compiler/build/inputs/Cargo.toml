@@ -32,6 +32,7 @@ platform-custody = { path = "../../../../foundation/filesystem" }
 target = { path = "../../psi-to-code/targets/target" }
 semantic-vocabulary = { path = "../../foundation/semantic-records" }
 terminal-psi = { path = "../../psi" }
+syntax-trees = { path = "../../source-to-psi/representations/syntax-trees" }
 diagnostics = { path = "../../../../foundation/diagnostics" }
 worker-budget = { path = "../../foundation/worker-budget" }
 
@@ -39,4 +40,3 @@ worker-budget = { path = "../../foundation/worker-budget" }
 source-compiler = { path = "../../source-to-psi", features = ["test-support"] }
 source-syntax = { path = "../../source-to-psi/source-syntax" }
 symbol-resolved-trees = { path = "../../source-to-psi/representations/symbol-resolved-trees" }
-syntax-trees = { path = "../../source-to-psi/representations/syntax-trees" }

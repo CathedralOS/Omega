@@ -58,6 +58,15 @@ pub fn select_build_machine_from_interval(
     select_build_machine_from_entries(interval.machine_selection_entries(), entry)
 }
 
+/// Select the unique admitted Build entry machine from a zero-`TypedTrees`
+/// [`source_compiler::SideTableBuildInterval`].
+pub fn select_build_machine_from_side_table_interval(
+    interval: &source_compiler::SideTableBuildInterval,
+    entry: crate::source_assembly::BuildSourceSelection,
+) -> Result<syntax_trees::declarations::ItemHandle, Vec<Diagnostic>> {
+    select_build_machine_from_entries(interval.machine_selection_entries(), entry)
+}
+
 pub fn select_build_machine(
     typed: &source_compiler::representations::source_state::TypedTrees,
     entry: crate::source_assembly::BuildSourceSelection,
@@ -173,6 +182,66 @@ mod tests {
                 selection,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn select_build_machine_from_side_table_interval_selects_and_refuses_without_typed_trees() {
+        use source_admission::{SourceOrigin, SourceResolutionStratum};
+        use source_compiler::representations::source_inputs::SourceMap;
+        use source_compiler::{BuildStageSource, CompileTimings, ParsedStageSources};
+        use source_provenance::DependencyScope;
+        use std::sync::Arc;
+
+        let source = "machine helper() reaches none {}\nmachine build() reaches none {}\n";
+        let mut files = SourceMap::default();
+        let source_id = files
+            .add_checked_instance(
+                "build.omg".into(),
+                source,
+                ".".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let parsed = ParsedStageSources::parse(Arc::new(files), vec![source_id], Vec::new())
+            .expect("parse build.omg");
+        let build_offset = source.find("machine build").expect("build") + "machine ".len();
+        let entry_span = SourceSpan::new(
+            source_id,
+            Span::new(build_offset, build_offset + "build".len()),
+        );
+        let stage = BuildStageSource {
+            parsed,
+            build_sources: vec![source_id],
+            pending_imports: Vec::new(),
+            entry: entry_span,
+        };
+        let mut timings = CompileTimings::default();
+        let interval = stage
+            .prepare_side_table(&mut timings)
+            .expect("prepare SideTableBuildInterval without TypedTrees");
+
+        let selection = crate::source_assembly::BuildSourceSelection::authored(entry_span);
+        let item_handle = select_build_machine_from_side_table_interval(&interval, selection)
+            .expect("select unique build entry item handle");
+        assert!(
+            interval
+                .machine_selection_entries()
+                .iter()
+                .any(|(span, selected, handle)| {
+                    *selected && *span == entry_span && *handle == item_handle
+                })
+        );
+
+        let missing_span = SourceSpan::new(source_id, Span::new(0, 1));
+        let missing_selection =
+            crate::source_assembly::BuildSourceSelection::authored(missing_span);
+        assert!(
+            select_build_machine_from_side_table_interval(&interval, missing_selection).is_err(),
+            "non-matching entry span must fail closed"
         );
     }
 }
