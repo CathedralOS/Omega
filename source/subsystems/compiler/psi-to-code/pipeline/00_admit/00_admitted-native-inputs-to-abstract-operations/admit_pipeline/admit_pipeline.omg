@@ -174,6 +174,28 @@ machine valid_trapping_site(
         && !op.has_immediate && op.obligation == 0 && op.overflow_policy == 0
 }
 
+// A literal carries the complete low word of its Psi value. Narrow signed
+// integers must already be sign extended. Selection can then use the word
+// directly without guessing whether it is a magnitude or a bit pattern.
+machine valid_constant(
+    op: @|abstract_ir|::AdmittedOpInput
+) -> bool {
+    let ty: u8 = op.result_scalar_type;
+    let bits: u64 = op.immediate_magnitude;
+    let width: u16 = |abstract_ir|::integer_bits(ty);
+    transition {
+        !op.has_immediate || op.immediate_negative || op.register_class != |abstract_ir|::REG_CLASS_GPR64 -> false,
+        op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL -> ty == |abstract_ir|::SCALAR_TYPE_BOOL && bits <= 1,
+        width == 0 -> false,
+        width >= 64 -> true,
+        |abstract_ir|::signed_integer(ty) -> {
+            let sign: u32 = (width - 1) as u32;
+            (bits >> sign) == 0 || ((~bits) >> sign) == 0
+        },
+        _ -> (bits >>(width as u32)) == 0
+    }
+}
+
 machine lower_operation_entry(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     operation_index: u64,
@@ -210,7 +232,7 @@ machine lower_operation_entry(
                 source_op.obligation
             )
     };
-    let is_known_op: bool = compare_ok && conversion_ok && (conversion || op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
+    let is_known_op: bool = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
         || is_extend || is_minmax || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_not || is_shift
         || is_compare || is_call || is_storage) && extend_ok && minmax_ok;
     match is_known_op {
@@ -248,12 +270,7 @@ machine lower_operation_entry(
                     match shift_ok {
                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
                         true -> {
-                            let materialize_ok: bool = match op_kind == |abstract_ir|::ADMIT_OP_CONST_INT {
-                                true ->
-                                    |scalar_lower|::classify_scalar_application(source_op.scalar_application_kind, source_op.carrier_matches_result) == |scalar_lower|::MATERIALIZE_OK,
-                                false -> true
-                            };
-                            match materialize_ok {
+                            match !|abstract_ir|::scalar_constant(op_kind) || valid_constant(@source_op) {
                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE, operation_index),
                                 true -> {
                                     mutable window_root_kind: u8 = 0u8;

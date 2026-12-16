@@ -333,6 +333,7 @@ machine emit_read(
             let extend: bool = forwarded && scalar.width > 0 && scalar.width < 64;
             out_input.operations[dest] = |ir|::AdmittedOpInput {
                 operation_kind: match {
+                    !forwarded && result_type == |ir|::SCALAR_TYPE_BOOL -> |ir|::ADMIT_OP_CONST_BOOL,
                     !forwarded -> |ir|::ADMIT_OP_CONST_INT,
                     !extend -> |ir|::ADMIT_OP_COPY_VALUE,
                     scalar.signed -> |ir|::ADMIT_OP_SEXT,
@@ -347,8 +348,6 @@ machine emit_read(
                     true -> scalar.width as u64,
                     false -> 0
                 },
-                scalar_application_kind: 1u8,
-                carrier_matches_result: true,
                 ..
             };
             FieldStep { ok: true, next_dest: dest + 1u64 }

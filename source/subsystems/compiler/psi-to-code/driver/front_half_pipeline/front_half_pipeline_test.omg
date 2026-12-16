@@ -128,8 +128,6 @@ machine seed_arithmetic_and_bitwise_program(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         has_immediate: true,
         immediate_magnitude: 8u64,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
         ..
     };
     input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
@@ -150,8 +148,6 @@ machine seed_arithmetic_and_bitwise_program(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         has_immediate: true,
         immediate_magnitude: 5u64,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
         ..
     };
     input.operations[3u64] = |abstract_ir|::AdmittedOpInput {

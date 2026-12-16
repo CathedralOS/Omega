@@ -125,8 +125,6 @@ machine seed_valid_input(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         has_immediate: true,
         immediate_magnitude: 8u64,
-        scalar_application_kind: |scalar_lower|::SCALAR_APP_INTEGER,
-        carrier_matches_result: true,
         ..
     };
     input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
@@ -188,6 +186,62 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     require_ok(arm_status == |abstract_ir|::ADMIT_OK);
     require_ok(bufs.abstract_program.admitted);
     require_ok(bufs.abstract_program.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64);
+}
+
+public machine test_constants_require_their_declared_carrier_and_canonical_word(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 1;
+    bufs.input_program.blocks[0].operations_len = 1;
+    bufs.input_program.blocks[0].terminator_value_id = 1;
+    let boolean: u8 = |abstract_ir|::ADMIT_OP_CONST_BOOL;
+    let integer_kind: u8 = |abstract_ir|::ADMIT_OP_CONST_INT;
+    check_literal(bufs, boolean, |abstract_ir|::SCALAR_TYPE_BOOL, 1, true);
+    check_literal(bufs, boolean, |abstract_ir|::SCALAR_TYPE_BOOL, 2, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_BOOL, 1, false);
+    check_literal(bufs, boolean, |abstract_ir|::SCALAR_TYPE_U8, 1, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U8, 255, true);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U8, 256, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, 127, true);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, 128, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, ~127u64, true);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, ~128u64, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I64, ~0u64, true);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_UNIT, 0, false);
+    bufs.input_program.operations[0].has_immediate = false;
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U64, 0, false);
+    bufs.input_program.operations[0].has_immediate = true;
+    bufs.input_program.operations[0].immediate_negative = true;
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I64, 1, false);
+
+    machine check_literal(
+        state: @mutable AdmitTestBufs,
+        kind: u8,
+        ty: u8,
+        bits: u64,
+        expected: bool
+    )
+        crashes? Trap
+    {
+        state.input_program.functions[0].result_scalar_type = ty;
+        state.input_program.operations[0].result_scalar_type = ty;
+        state.input_program.operations[0].operation_kind = kind;
+        state.input_program.operations[0].immediate_magnitude = bits;
+        let status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@state.input_program, @mutable state.abstract_program);
+        require_ok(state.abstract_program.admitted == expected);
+        match expected {
+            true -> {
+                require_ok(status == |abstract_ir|::ADMIT_OK);
+                require_ok(state.abstract_program.operations[0].operation_kind == kind && state.abstract_program.operations[0].result_scalar_type == ty
+                    && state.abstract_program.operations[0].immediate_magnitude == bits);
+            },
+            false -> require_ok(status == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE && state.abstract_program.refusal_site == 0)
+        }
+    }
 }
 
 public machine test_selected_entry_keeps_the_checked_application_and_rejects_partial_contracts(
@@ -515,8 +569,6 @@ public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         left_value_id: 1u64,
         immediate_magnitude: 8u64,
-        scalar_application_kind: 1u8,
-        carrier_matches_result: true,
         ..
     };
     let zext_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
