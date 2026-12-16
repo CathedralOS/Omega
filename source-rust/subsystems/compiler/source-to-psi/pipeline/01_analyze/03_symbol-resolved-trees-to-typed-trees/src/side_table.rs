@@ -163,6 +163,7 @@ pub fn type_resolved_syntax(
         state_domain_constraints: Vec::new(),
         top_level_machines: Vec::new(),
         alias_owner_targets: Vec::new(),
+        in_contract: false,
     };
     typer.type_declarations();
     typer.type_bodies();
@@ -318,9 +319,51 @@ struct SideTableTyper<'input> {
     state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
     top_level_machines: Vec<(String, TypeId)>,
     alias_owner_targets: Vec<(String, u32)>,
+    in_contract: bool,
 }
 
 impl<'input> SideTableTyper<'input> {
+    fn is_never_type(&self, type_id: TypeId) -> bool {
+        if type_id == TypeId::NEVER {
+            return true;
+        }
+        if let Some(row) = self.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::Data
+        {
+            let owner_symbol = row.data_first;
+            let is_named_never = self
+                .data_names
+                .iter()
+                .any(|(sym, name)| *sym == owner_symbol && name == "Never");
+            if is_named_never
+                && !self
+                    .data_fields
+                    .iter()
+                    .any(|field| field.owner_symbol == owner_symbol)
+                && !self
+                    .data_variants
+                    .iter()
+                    .any(|variant| variant.owner_symbol == owner_symbol)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn unify_binary_types(&self, left: TypeId, right: TypeId) -> Option<TypeId> {
+        if let Some(unified) = self.typed.type_pool.unify_types(left, right) {
+            return Some(unified);
+        }
+        match (
+            self.typed.type_pool.kind(left),
+            self.typed.type_pool.kind(right),
+        ) {
+            (Some(TypeKind::Float), Some(TypeKind::UntypedInt)) => Some(left),
+            (Some(TypeKind::UntypedInt), Some(TypeKind::Float)) => Some(right),
+            _ => None,
+        }
+    }
     fn is_generic_parameter_type(&self, type_id: TypeId) -> bool {
         self.typed
             .type_pool
@@ -2597,6 +2640,32 @@ impl<'input> SideTableTyper<'input> {
             self.active_machine_states
                 .push((state_name.to_owned(), state_sig));
         }
+        for nested_handle in machine.nested_machines.handles() {
+            if let Item::Machine(nested_machine) = self.ast.items.item(nested_handle)
+                && let Some(&nested_entry_handle) =
+                    self.ast.items.state_handles(nested_machine.states).first()
+            {
+                let nested_entry = self.ast.items.state(nested_entry_handle);
+                let nested_name = nested_machine.name.as_str(self.ast);
+                let mut param_types = Vec::new();
+                for &param_handle in self.ast.items.state_parameters(nested_entry.parameters) {
+                    let param = self.ast.items.state_parameter(param_handle);
+                    let param_ty = self
+                        .lower_type_reference(param.type_reference, param.name.source_span())
+                        .unwrap_or(TypeId::UNIT);
+                    param_types.push(param_ty);
+                }
+                let return_ty = self
+                    .lower_type_reference(
+                        nested_entry.return_type,
+                        nested_machine.name.source_span(),
+                    )
+                    .unwrap_or(TypeId::UNIT);
+                let nested_sig = self.typed.type_pool.intern_machine(&param_types, return_ty);
+                self.active_machine_states
+                    .push((nested_name.to_owned(), nested_sig));
+            }
+        }
 
         let saved_machine_equations = self.active_type_equations.len();
         self.collect_type_equations_from_contracts(machine.contracts, generic_owner);
@@ -2764,12 +2833,17 @@ impl<'input> SideTableTyper<'input> {
                     is_parameter: false,
                 });
             }
+            let saved_in_contract = self.in_contract;
+            self.in_contract = true;
             self.type_proof_facts(contract.facts);
+            self.in_contract = saved_in_contract;
             self.local_bindings.truncate(saved_locals);
         }
     }
 
     fn type_proof_facts(&mut self, facts: arena::HandleSpan<ProofFact>) {
+        let saved_in_contract = self.in_contract;
+        self.in_contract = true;
         for fact in self.ast.items.proof_facts(facts) {
             match fact {
                 ProofFact::Expression(expr) => {
@@ -2791,6 +2865,7 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
+        self.in_contract = saved_in_contract;
     }
 
     fn type_state_body(&mut self, state: &State) {
@@ -2859,10 +2934,13 @@ impl<'input> SideTableTyper<'input> {
             .lower_type_reference(state.return_type, state.name.source_span())
             .unwrap_or(TypeId::UNIT);
 
+        let saved_state_equations = self.active_type_equations.len();
+        self.collect_type_equations_from_contracts(state.contracts, 0);
         self.type_contracts(state.contracts, return_type);
         for &statement_handle in self.ast.items.statements(state.statements) {
             self.type_statement(statement_handle, return_type);
         }
+        self.active_type_equations.truncate(saved_state_equations);
         self.local_bindings.truncate(saved_scope_depth);
         self.state_parameter_lifetimes = saved_param_lifetimes;
         self.state_return_lifetime = saved_return_lifetime;
@@ -3347,7 +3425,7 @@ impl<'input> SideTableTyper<'input> {
             return Some(expected);
         }
         let expression_slot = self.dense_index.expression_slot(expression);
-        if actual == TypeId::NEVER {
+        if self.is_never_type(actual) {
             if let Some(slot) = expression_slot {
                 self.typed.record_coercion(CoercionEntry {
                     expression_slot: slot,
@@ -3978,7 +4056,16 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             ExpressionNode::Cast(cast) => {
-                let value_type = self.type_expression(cast.value, None);
+                let is_domain_entry_cast =
+                    matches!(cast.form, language_core::cast_form::CastForm::Entry(_));
+                let value_type = self.type_expression(
+                    cast.value,
+                    if is_domain_entry_cast {
+                        expected_type
+                    } else {
+                        None
+                    },
+                );
                 for &arg in self
                     .ast
                     .type_references
@@ -3986,14 +4073,7 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let _ = self.lower_type_reference(arg, span);
                 }
-                let is_domain_cast_without_target =
-                    matches!(cast.form, language_core::cast_form::CastForm::Entry(_))
-                        && (!cast.target_type.is_valid()
-                            || matches!(
-                                self.ast.type_references.type_reference(cast.target_type),
-                                TypeReferenceNode::Unit
-                            ));
-                let target_type = if is_domain_cast_without_target {
+                let target_type = if is_domain_entry_cast {
                     value_type
                 } else if cast.target_type.is_valid() {
                     let lowered = self.lower_type_reference(cast.target_type, span);
@@ -4035,6 +4115,7 @@ impl<'input> SideTableTyper<'input> {
                     Some(row) if matches!(row.kind, TypeKind::Array | TypeKind::Slice) => {
                         TypeId::new(row.data_first)
                     }
+                    Some(row) if row.kind == TypeKind::Str => Some(TypeId::U8),
                     _ => {
                         self.record_refusal(
                             TypeRefusalKind::NotIndexable,
@@ -4592,6 +4673,65 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
+    fn overload_argument_compatible(&self, formal: TypeId, actual: TypeId, depth: u8) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        if formal == actual
+            || self.is_generic_parameter_type(formal)
+            || self.typed.type_pool.types_compatible(formal, actual)
+        {
+            return true;
+        }
+        if actual == TypeId::STR
+            && (self.is_shared_u8_slice(formal)
+                || self.typed.type_pool.row(formal).is_some_and(|row| {
+                    row.kind == TypeKind::Array && TypeId::new(row.data_first) == Some(TypeId::U8)
+                }))
+        {
+            return true;
+        }
+        let (Some(formal_row), Some(actual_row)) = (
+            self.typed.type_pool.row(formal),
+            self.typed.type_pool.row(actual),
+        ) else {
+            return false;
+        };
+        match (formal_row.kind, actual_row.kind) {
+            (TypeKind::Reference, TypeKind::Reference) => {
+                let access_ok = formal_row.data_second == actual_row.data_second
+                    || (formal_row.data_second == REFERENCE_ACCESS_SHARED
+                        && actual_row.data_second == REFERENCE_ACCESS_MUTABLE);
+                access_ok
+                    && TypeId::new(formal_row.data_first).is_some_and(|fi| {
+                        TypeId::new(actual_row.data_first)
+                            .is_some_and(|ai| self.overload_argument_compatible(fi, ai, depth + 1))
+                    })
+            }
+            (TypeKind::Slice, TypeKind::Slice | TypeKind::Array) => {
+                let empty_untyped = actual_row.kind == TypeKind::Array
+                    && self.typed.type_pool.array_extent(actual) == FixedArrayExtent::Literal(0)
+                    && TypeId::new(actual_row.data_first) == Some(TypeId::UNIT);
+                empty_untyped
+                    || TypeId::new(formal_row.data_first).is_some_and(|fe| {
+                        TypeId::new(actual_row.data_first)
+                            .is_some_and(|ae| self.overload_argument_compatible(fe, ae, depth + 1))
+                    })
+            }
+            (TypeKind::Array, TypeKind::Array) => {
+                TypeId::new(formal_row.data_first).is_some_and(|fe| {
+                    TypeId::new(actual_row.data_first)
+                        .is_some_and(|ae| self.overload_argument_compatible(fe, ae, depth + 1))
+                })
+            }
+            (
+                TypeKind::Data | TypeKind::GenericInstance,
+                TypeKind::Data | TypeKind::GenericInstance,
+            ) => formal_row.data_first == actual_row.data_first,
+            _ => false,
+        }
+    }
+
     fn type_call_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -4827,7 +4967,9 @@ impl<'input> SideTableTyper<'input> {
                         same_arity_candidates.push((candidate, sig));
                     }
                 }
-                if same_arity_candidates.len() > 1 {
+                if same_arity_candidates.len() == 1 {
+                    target_symbol = Some(same_arity_candidates[0].0);
+                } else if same_arity_candidates.len() > 1 {
                     let arg_types: Vec<Option<TypeId>> = argument_handles
                         .iter()
                         .map(|&arg| self.type_expression(arg, None))
@@ -4848,7 +4990,7 @@ impl<'input> SideTableTyper<'input> {
                                 let Some(actual) = a_opt else {
                                     return false;
                                 };
-                                self.typed.type_pool.types_compatible(formal, actual)
+                                self.overload_argument_compatible(formal, actual, 0)
                             })
                         })
                     {
@@ -4962,10 +5104,37 @@ impl<'input> SideTableTyper<'input> {
                 (None, Vec::new())
             };
 
+        // Built-in contract separation predicate `separate(left, right)` always takes precedence
+        // inside contract clauses even when another module defines a user machine named `separate`.
+        if self.in_contract
+            && !call.target_is_static
+            && qualified_owner_hint.is_none()
+            && callee_name == "separate"
+            && argument_handles.len() == 2
+        {
+            for &arg_handle in argument_handles {
+                let _ = self.type_expression(arg_handle, None);
+            }
+            return Some(TypeId::BOOL);
+        }
+
         let mut trait_call_bindings: Vec<(u32, TypeId)> = Vec::new();
         let mut trait_method_generic_owner: Option<u32> = None;
         let callee_type = if let Some(symbol) = target_symbol {
             self.lookup_local_type(Some(symbol), callee_name)
+                .or_else(|| {
+                    // Unqualified sibling state transition targets (e.g. `open(pcm, frames)` inside
+                    // a machine body) shadow top-level or imported machines of the same name.
+                    (!call.target_is_static && qualified_owner_hint.is_none())
+                        .then(|| {
+                            self.active_machine_states
+                                .iter()
+                                .rev()
+                                .find(|(name, _)| name == callee_name)
+                                .map(|(_, sig)| *sig)
+                        })
+                        .flatten()
+                })
                 .or_else(|| self.symbol_type(symbol))
                 .or_else(|| {
                     // `const` generic callable parameter (e.g. `machine apply<const F: Step>(...) { F(x) }`).
@@ -5380,7 +5549,7 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::GreaterOrEqual => {
                 let left_type = self.type_expression(left_handle, None)?;
                 let right_type = self.type_expression(right_handle, None)?;
-                if let Some(unified) = self.typed.type_pool.unify_types(left_type, right_type) {
+                if let Some(unified) = self.unify_binary_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);
                     let _ = self.apply_expected_type(right_handle, unified, right_type);
                     Some(TypeId::BOOL)
@@ -5457,7 +5626,7 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return Some(TypeId::ADDRESS);
                 }
-                if let Some(unified) = self.typed.type_pool.unify_types(left_type, right_type) {
+                if let Some(unified) = self.unify_binary_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);
                     let _ = self.apply_expected_type(right_handle, unified, right_type);
                     Some(unified)
