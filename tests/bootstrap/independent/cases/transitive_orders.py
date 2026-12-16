@@ -21654,6 +21654,380 @@ machine bad(x: u64) -> u64
     )
 
 
+def chained_sum_containment_upper_diff_and_joined_bool_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (code, 7 + src.index(marker)))
+
+    pos_src = rb"""
+machine copy_lit(dst: @mutable [u8], base: u64, src: @[u8], i: u64) -> u64
+    requires i <= src.length && base <= dst.length && src.length <= dst.length - base
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> {
+            dst[base + i] = src[i];
+            copy_lit(dst, base, src, i + 1u64)
+        },
+        _ -> base + i
+    }
+}
+
+machine zero_pad(dst: @mutable [u8], pos: u64, end: u64) -> u64
+    requires pos <= end && end <= dst.length
+    terminates by end - pos
+{
+    transition pos < end {
+        true -> {
+            dst[pos] = 0u8;
+            zero_pad(dst, pos + 1u64, end)
+        },
+        _ -> pos
+    }
+}
+
+machine write_framed(lit: @[u8], out: @mutable [u8], wide: bool) -> u64 {
+    transition lit.length <= 1024u64 {
+        true -> {
+            let payload_len: u64 = lit.length + 1u64;
+            let data_offset: u64 = match wide { true -> 6u64, _ -> 4u64 };
+            let data_end: u64 = data_offset + payload_len;
+            let pad: u64 = match data_end & 3u64 {
+                0u64 -> 0u64,
+                1u64 -> 3u64,
+                2u64 -> 2u64,
+                _ -> 1u64
+            };
+            let after_data: u64 = data_end + pad;
+            transition out.length >= after_data {
+                true -> {
+                    let _c: u64 = copy_lit(out, data_offset, lit, 0u64);
+                    out[data_offset + lit.length] = 10u8;
+                    let idx: u64 = data_offset + lit.length;
+                    let nl: u8 = out[idx];
+                    let _z: u64 = zero_pad(out, data_end, after_data);
+                    match nl == 10u8 { true -> after_data, false -> 0u64 }
+                },
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine write_transitive_sum(lit: @[u8], out: @mutable [u8], limit: u64) -> u64 {
+    transition lit.length <= 1024u64 {
+        true -> {
+            let payload_len: u64 = lit.length + 1u64;
+            let data_end: u64 = 2u64 + payload_len;
+            transition data_end <= limit && limit <= out.length {
+                true -> {
+                    let _c: u64 = copy_lit(out, 2u64, lit, 0u64);
+                    out[2u64 + lit.length] = 7u8;
+                    data_end
+                },
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine scan_triple(s: @[u8], idx: u64) -> bool
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition s.length >= 3u64 && idx <= s.length - 3u64 {
+        true -> {
+            match s[idx] == 58u8 && s[idx + 1u64] == 47u8 && s[idx + 2u64] == 47u8 {
+                true -> true,
+                false -> scan_triple(s, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine scan_scalar_lim(lim: u64, idx: u64) -> u64
+    requires idx <= lim
+    terminates by lim - idx
+{
+    transition lim >= 2u64 && idx <= lim - 2u64 {
+        true -> scan_scalar_lim(lim, idx + 1u64),
+        false -> idx
+    }
+}
+
+machine dense_lookup(ids: @[u32], id: u32) -> u64 {
+    let dense_hit: bool = match id > 0u32 {
+        true -> {
+            let probe: u64 = (id - 1u32) as u64;
+            match probe < ids.length {
+                true -> ids[probe] == id,
+                false -> false
+            }
+        },
+        false -> false
+    };
+    match dense_hit {
+        true -> (id - 1u32) as u64,
+        false -> 99u64
+    }
+}
+
+machine flipped_joined_bool(id: u32) -> u32 {
+    let is_zero: bool = match id == 0u32 {
+        true -> true,
+        false -> {
+            let prev: u32 = id - 1u32;
+            prev == 99u32
+        }
+    };
+    match is_zero {
+        false -> id - 1u32,
+        true -> 0u32
+    }
+}
+
+machine main() -> u8 {
+    let lit: [u8; 3] = [65u8, 66u8, 67u8];
+    mutable out: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let n1: u64 = write_framed(@lit[..], @mutable out[..], false);
+    let n2: u64 = write_transitive_sum(@lit[..], @mutable out[..], 12u64);
+    let url: [u8; 6] = [104u8, 58u8, 47u8, 47u8, 97u8, 98u8];
+    let ok_scan: bool = scan_triple(@url[..], 0u64);
+    let lim_end: u64 = scan_scalar_lim(5u64, 0u64);
+    let ids: [u32; 3] = [1u32, 2u32, 3u32];
+    let hit: u64 = dense_lookup(@ids[..], 3u32);
+    let flip: u32 = flipped_joined_bool(7u32);
+    match n1 == 8u64 && n2 == 6u64 && ok_scan && lim_end == 4u64 && hit == 2u64 && flip == 6u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "chained-sum-non-strict-index-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(lit: @[u8], out: @mutable [u8]) -> u8 {
+    transition lit.length <= 100u64 {
+        true -> {
+            let payload_len: u64 = lit.length + 0u64;
+            let data_end: u64 = 4u64 + payload_len;
+            transition out.length >= data_end {
+                true -> { out[4u64 + lit.length] = 10u8; 1u8 },
+                _ -> 0u8
+            }
+        },
+        _ -> 0u8
+    }
+}
+""",
+            2,
+            b"out[4u64 + lit.length]",
+        ),
+        neg_case(
+            "chained-sum-mutated-base-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(lit: @[u8], out: @mutable [u8]) -> u8 {
+    transition lit.length <= 100u64 {
+        true -> {
+            mutable base: u64 = 4u64;
+            let payload_len: u64 = lit.length + 1u64;
+            transition base <= 100u64 {
+                true -> {
+                    let data_end: u64 = base + payload_len;
+                    base = 50u64;
+                    transition base <= 100u64 && out.length >= data_end {
+                        true -> { out[base + lit.length] = 10u8; 1u8 },
+                        _ -> 0u8
+                    }
+                },
+                _ -> 0u8
+            }
+        },
+        _ -> 0u8
+    }
+}
+""",
+            2,
+            b"out[base + lit.length]",
+        ),
+        neg_case(
+            "chained-sum-slice-term-off-by-one-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_copy(dst: @mutable [u8], base: u64, src: @[u8]) -> u64
+    requires base <= dst.length && src.length <= dst.length - base
+{
+    base
+}
+machine bad(lit: @[u8], out: @mutable [u8]) -> u64 {
+    transition lit.length <= 100u64 {
+        true -> {
+            let data_end: u64 = 4u64 + lit.length;
+            transition out.length >= data_end && out.length >= 5u64 {
+                true -> need_copy(out, 5u64, lit),
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+""",
+            2,
+            b"need_copy(out, 5u64, lit)",
+        ),
+        neg_case(
+            "chained-sum-wrong-slice-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(lit: @[u8], other: @[u8], out: @mutable [u8]) -> u8 {
+    transition lit.length <= 100u64 {
+        true -> {
+            let payload_len: u64 = lit.length + 1u64;
+            let data_end: u64 = 4u64 + payload_len;
+            transition other.length >= data_end {
+                true -> { out[4u64 + lit.length] = 10u8; 1u8 },
+                _ -> 0u8
+            }
+        },
+        _ -> 0u8
+    }
+}
+""",
+            2,
+            b"out[4u64 + lit.length]",
+        ),
+        neg_case(
+            "upper-diff-zero-subtrahend-rank-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(s: @[u8], idx: u64) -> bool
+    requires s.length <= 1000u64 && idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx <= s.length - 0u64 {
+        true -> bad(s, idx + 1u64),
+        false -> false
+    }
+}
+""",
+            2,
+            b"bad(s, idx + 1u64)",
+        ),
+        neg_case(
+            "upper-diff-unproven-subtrahend-rank-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(s: @[u8], k: u64, idx: u64) -> bool
+    requires s.length <= 1000u64 && idx <= s.length && k <= s.length
+    terminates by s.length - idx
+{
+    transition idx <= s.length - k {
+        true -> bad(s, k, idx + 1u64),
+        false -> false
+    }
+}
+""",
+            2,
+            b"bad(s, k, idx + 1u64)",
+        ),
+        neg_case(
+            "upper-diff-mutated-limit-snapshot-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { b - a }
+machine bad(idx: u64, lim0: u64) -> u64 {
+    mutable lim: u64 = lim0;
+    transition lim >= 2u64 {
+        true -> {
+            let cap: u64 = lim - 2u64;
+            lim = 0u64;
+            transition idx <= cap {
+                true -> need_lt(idx, lim),
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"need_lt(idx, lim)",
+        ),
+        neg_case(
+            "joined-bool-live-false-arm-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(ids: @[u32], id: u32) -> u32 {
+    let hit: bool = match id > 0u32 {
+        true -> {
+            let p: u64 = (id - 1u32) as u64;
+            p < ids.length
+        },
+        false -> true
+    };
+    match hit {
+        true -> id - 1u32,
+        false -> 0u32
+    }
+}
+""",
+            2,
+            b"- 1u32,\n        false -> 0u32",
+        ),
+        neg_case(
+            "joined-bool-wrong-polarity-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(ids: @[u32], id: u32) -> u32 {
+    let hit: bool = match id > 0u32 {
+        true -> {
+            let p: u64 = (id - 1u32) as u64;
+            p < ids.length
+        },
+        false -> false
+    };
+    match hit {
+        false -> id - 1u32,
+        true -> 0u32
+    }
+}
+""",
+            2,
+            b"- 1u32,\n        true -> 0u32",
+        ),
+        neg_case(
+            "joined-bool-mutated-cond-var-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(id: u32) -> u32 {
+    mutable k: u32 = id;
+    let hit: bool = match k > 0u32 {
+        true -> {
+            k = 0u32;
+            true
+        },
+        false -> false
+    };
+    match hit {
+        true -> k - 1u32,
+        false -> 0u32
+    }
+}
+""",
+            2,
+            b"- 1u32,\n        false -> 0u32",
+        ),
+    ]
+
+    return (
+        [
+            ("chained-sum-containment-upper-diff-and-joined-bool",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -22005,6 +22379,9 @@ if __name__ == "__main__":
     cl_pr115_pos, cl_pr115_neg = call_param_lower_and_const_expr_requires_cases()
     programs.extend(cl_pr115_pos)
     refusals.extend(cl_pr115_neg)
+    cs_pr115_pos, cs_pr115_neg = chained_sum_containment_upper_diff_and_joined_bool_cases()
+    programs.extend(cs_pr115_pos)
+    refusals.extend(cs_pr115_neg)
     run_cases(__doc__, programs, refusals)
 
 
