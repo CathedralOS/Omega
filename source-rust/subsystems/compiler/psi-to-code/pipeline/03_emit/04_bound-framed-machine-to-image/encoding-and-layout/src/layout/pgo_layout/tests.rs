@@ -882,3 +882,137 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
         0xb500_0000_u32.to_le_bytes().to_vec()
     );
 }
+
+#[test]
+fn preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches() {
+    let m = machine(11);
+    let b0 = SelectedBlockId(0);
+    let b1 = SelectedBlockId(1);
+    let b2 = SelectedBlockId(2);
+
+    let jz_b0 = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(40),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::ConditionalBranchZero,
+            variant: 0,
+        },
+        offset: 0,
+        bytes: vec![0x0f, 0x84, 0, 0, 0, 0],
+        branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
+            FunctionFragmentConditionalBranchEvidence {
+                predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                source_block: b0,
+                when_taken_edge: Some(edge(40)),
+                when_taken_block: b2,
+                when_taken_offset: 0,
+                when_fallthrough_edge: Some(edge(41)),
+                when_fallthrough_block: b1,
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: Vec::new(),
+                decoded_effects: empty_effects(),
+            },
+        ))),
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: empty_provenance(),
+        control: FunctionFragmentControlProvenance::None,
+    };
+
+    let ret_b2 = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(43),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::Load64,
+            variant: 0,
+        },
+        offset: 0,
+        bytes: vec![0xc3],
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: empty_provenance(),
+        control: FunctionFragmentControlProvenance::Return {
+            psi_return_edge: edge(43),
+        },
+    };
+
+    let controls = make_control_index(vec![(SelectedInstructionId(40), x86_jz_alternatives())]);
+    // Empirical profile strongly favors B0 -> B2 over B0 -> B1.
+    let mut profile = PgoProfile::empty();
+    profile.record_edge(m, b0, b2, 10_000);
+    profile.record_edge(m, b0, b1, 1);
+
+    // Negative twin 1: B1 has no branch and no exiting control, so it falls through implicitly
+    // into B2. B0 must NOT flip to pull B2 ahead of B1!
+    let mut implicit_fall_frag = build_fragment(
+        m,
+        vec![
+            (b0, vec![jz_b0.clone()]),
+            (b1, vec![aarch64_nop_row(41, 0)]),
+            (b2, vec![ret_b2.clone()]),
+        ],
+    );
+    let mut ep = Vec::new();
+    let _ = reorder_function_fragment(
+        &mut implicit_fall_frag,
+        &mut ep,
+        Architecture::X86_64,
+        &controls,
+        &profile,
+    )
+    .unwrap();
+    let order: Vec<SelectedBlockId> = implicit_fall_frag.blocks.iter().map(|b| b.block).collect();
+    assert_eq!(order, vec![b0, b1, b2]);
+
+    // Positive twin: when B1 terminates with an explicit Return (no fallthrough into B2),
+    // B0 flips so hot target B2 falls straight through after B0.
+    let ret_b1 = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(42),
+        control: FunctionFragmentControlProvenance::Return {
+            psi_return_edge: edge(42),
+        },
+        ..ret_b2.clone()
+    };
+    let mut explicit_exit_frag = build_fragment(
+        m,
+        vec![
+            (b0, vec![jz_b0.clone()]),
+            (b1, vec![ret_b1.clone()]),
+            (b2, vec![ret_b2.clone()]),
+        ],
+    );
+    let mut ep2 = Vec::new();
+    let _ = reorder_function_fragment(
+        &mut explicit_exit_frag,
+        &mut ep2,
+        Architecture::X86_64,
+        &controls,
+        &profile,
+    )
+    .unwrap();
+    let order2: Vec<SelectedBlockId> = explicit_exit_frag.blocks.iter().map(|b| b.block).collect();
+    assert_eq!(order2, vec![b0, b2, b1]);
+
+    // Negative twin 2: a branch appearing before the last instruction in B0 fails closed.
+    let mut mid_branch_frag = build_fragment(
+        m,
+        vec![
+            (b0, vec![jz_b0, aarch64_nop_row(44, 0)]),
+            (b1, vec![ret_b1]),
+            (b2, vec![ret_b2]),
+        ],
+    );
+    let mut ep3 = Vec::new();
+    let _ = reorder_function_fragment(
+        &mut mid_branch_frag,
+        &mut ep3,
+        Architecture::X86_64,
+        &controls,
+        &profile,
+    )
+    .unwrap();
+    let order3: Vec<SelectedBlockId> = mid_branch_frag.blocks.iter().map(|b| b.block).collect();
+    assert_eq!(order3, vec![b0, b1, b2]);
+}
