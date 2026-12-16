@@ -1,6 +1,8 @@
 // Receiving-host provider inputs for one authorized portable artifact and target.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/host-providers/src/lib.rs` 1:1.
 
+use {psi_artifact_authorization}/authorization.omg as auth;
+
 public const HOST_PROVIDER_OK: u32 = 0u32;
 public const HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT: u32 = 1u32;
 public const HOST_PROVIDER_ERR_DIFFERENT_TARGET: u32 = 2u32;
@@ -9,23 +11,9 @@ public const HOST_PROVIDER_ERR_CAPACITY: u32 = 3u32;
 public const BINDING_RESULT_OK: u8 = 0u8;
 public const BINDING_RESULT_ERR: u8 = 1u8;
 
-public data TerminalArtifactIdentity [copy] {
-    w0: u64;
-    w1: u64;
-    w2: u64;
-    w3: u64;
-}
-
-public machine artifact_identity_eq(
-    left: TerminalArtifactIdentity,
-    right: TerminalArtifactIdentity
-) -> bool {
-    left.w0 == right.w0 && left.w1 == right.w1 && left.w2 == right.w2 && left.w3 == right.w3
-}
-
 public data CanonicalArtifactHeader [copy] {
-    manifest_identity: TerminalArtifactIdentity;
-    semantic_identity: TerminalArtifactIdentity;
+    manifest_identity: |auth|::TerminalArtifactIdentity;
+    semantic_identity: [u8; 32];
     has_publication_metadata: bool;
     has_bound_applications: bool;
 }
@@ -79,7 +67,7 @@ public data InstalledPackageProviders [copy] {
 /// This installation may outlive the producing compiler and its in-memory
 /// artifact. A receiver checks the manifest and target before using its grants.
 public data TargetProviderInstallation [copy] {
-    artifact: TerminalArtifactIdentity;
+    artifact: |auth|::TerminalArtifactIdentity;
     profile: u32;
     inputs: ProviderInstallationInputs;
 }
@@ -107,13 +95,14 @@ public data ForProgramOutcome [copy] {
 }
 
 public machine zero_artifact_identity(
-) -> TerminalArtifactIdentity {
-    TerminalArtifactIdentity { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 }
+) -> |auth|::TerminalArtifactIdentity {
+    mutable digest: |auth|::TerminalArtifactIdentity;
+    digest
 }
 
 public machine empty_artifact_header(
 ) -> CanonicalArtifactHeader {
-    let z: TerminalArtifactIdentity = zero_artifact_identity();
+    let z: |auth|::TerminalArtifactIdentity = zero_artifact_identity();
     CanonicalArtifactHeader {
         manifest_identity: z,
         semantic_identity: z,
@@ -186,8 +175,7 @@ machine copy_ok_bindings_iter(
     terminates by count - idx
 {
     transition (idx >= count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let item: NativeBindingMaterialization = src[src_start + idx];
             dst[dst_start + idx] = NativeBindingMaterializationResult { status: BINDING_RESULT_OK, binding: item, error_code: 0u32 };
@@ -198,7 +186,7 @@ machine copy_ok_bindings_iter(
 
 public machine installed_package_providers_for_program(
     packages: InstalledPackageProviders,
-    authorization_identity: TerminalArtifactIdentity,
+    authorization: |auth|::AdmittedTerminalArtifact,
     src_bindings: @[NativeBindingMaterialization],
     out_results: @mutable [NativeBindingMaterializationResult],
     out_start: u64
@@ -228,7 +216,7 @@ public machine installed_package_providers_for_program(
                         semantic_bindings_start: packages.semantic_bindings_start,
                         semantic_bindings_len: packages.semantic_bindings_len
                     };
-                    let inst: TargetProviderInstallation = target_provider_installation_new(authorization_identity, packages.profile, inputs);
+                    let inst: TargetProviderInstallation = target_provider_installation_new(|auth|::admitted_identity(authorization), packages.profile, inputs);
                     ForProgramOutcome {
                         status: HOST_PROVIDER_OK,
                         installation: inst,
@@ -241,7 +229,7 @@ public machine installed_package_providers_for_program(
 }
 
 public machine target_provider_installation_new(
-    artifact: TerminalArtifactIdentity,
+    artifact: |auth|::TerminalArtifactIdentity,
     profile: u32,
     inputs: ProviderInstallationInputs
 ) -> TargetProviderInstallation {
@@ -253,7 +241,7 @@ public machine target_provider_installation_attach(
     artifact: CanonicalArtifactHeader,
     profile: u32
 ) -> AttachOutcome {
-    let same_artifact: bool = artifact_identity_eq(installation.artifact, artifact.manifest_identity);
+    let same_artifact: bool = |auth|::artifact_identity_eq(@installation.artifact, @artifact.manifest_identity);
     transition (!same_artifact) {
         true -> AttachOutcome {
                 status: HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT,

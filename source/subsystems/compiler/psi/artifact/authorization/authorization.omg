@@ -12,16 +12,11 @@ public const PREP_OK: u8 = 0u8;
 public const PREP_ERR_VALIDATION: u8 = 1u8;
 public const PREP_ERR_LOAD_WORK_EXHAUSTED: u8 = 2u8;
 
-public const ADMIT_AUTHORIZED: u8 = 1u8;
-public const ADMIT_CONTAINED: u8 = 2u8;
-
 public const TRUST_MAX_DESC: u64 = 128u64;
 
-public data TerminalArtifactIdentity [copy] {
-    vocabulary_marker: u16;
-    program_fingerprint: [u8; 32];
-    artifact_digest: [u8; 32];
-}
+// The manifest digest already commits to the entire publication, including
+// the vocabulary and program. All admission paths retain those exact bytes.
+public data TerminalArtifactIdentity = [u8; 32];
 
 // Monotonic issuer of distinct host trust decisions.
 // Separate calls to `host_trust_accept` stay distinct even with identical descriptions,
@@ -53,9 +48,8 @@ public data ContainedTerminalArtifact [copy] {
 }
 
 public data AdmittedTerminalArtifact [copy] {
-    kind: u8;
-    identity: TerminalArtifactIdentity;
-    producer: HostProducerTrust;
+    case Authorized(artifact: AuthorizedTerminalArtifact);
+    case Contained(artifact: ContainedTerminalArtifact);
 }
 
 public data AuthorizeResult [copy] {
@@ -68,9 +62,9 @@ public data ContainedResult [copy] {
     artifact: ContainedTerminalArtifact;
 }
 
-public machine digest32_eq(
-    left: @[u8; 32],
-    right: @[u8; 32]
+public machine artifact_identity_eq(
+    left: @TerminalArtifactIdentity,
+    right: @TerminalArtifactIdentity
 ) -> bool {
     scan(left, right, 0u64)
 
@@ -94,16 +88,6 @@ public machine digest32_eq(
             _ -> true
         }
     }
-}
-
-public machine artifact_identity_eq(
-    a: @TerminalArtifactIdentity,
-    b: @TerminalArtifactIdentity
-) -> bool {
-    a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint) && digest32_eq(
-        @a.artifact_digest,
-        @b.artifact_digest
-    )
 }
 
 public machine trust_issuer_init(
@@ -249,54 +233,48 @@ public machine contained_require_artifact(
     }
 }
 
-public machine admitted_from_authorized(
-    auth: AuthorizedTerminalArtifact
-) -> AdmittedTerminalArtifact {
-    AdmittedTerminalArtifact {
-        kind: ADMIT_AUTHORIZED,
-        identity: auth.identity,
-        producer: auth.producer
-    }
-}
-
-public machine admitted_from_contained(
-    cont: ContainedTerminalArtifact
-) -> AdmittedTerminalArtifact {
-    mutable empty_prod: HostProducerTrust;
-    AdmittedTerminalArtifact {
-        kind: ADMIT_CONTAINED,
-        identity: cont.identity,
-        producer: empty_prod
+public machine admitted_identity(
+    admitted: AdmittedTerminalArtifact
+) -> TerminalArtifactIdentity {
+    match admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } -> artifact.identity,
+        AdmittedTerminalArtifact::Contained { artifact } -> artifact.identity
     }
 }
 
 public machine admitted_is_contained(
-    admitted: @AdmittedTerminalArtifact
+    admitted: AdmittedTerminalArtifact
 ) -> bool {
-    admitted.kind == ADMIT_CONTAINED
-}
-
-public machine admitted_require_artifact(
-    admitted: @AdmittedTerminalArtifact,
-    requested: @TerminalArtifactIdentity
-) -> u8 {
-    match artifact_identity_eq(@admitted.identity, requested) {
-        true -> TRUST_OK,
-        _ -> TRUST_ERR_ARTIFACT_MISMATCH
+    match admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } -> false,
+        AdmittedTerminalArtifact::Contained { artifact } -> true
     }
 }
 
-// Returns the host-authorized wrapper required by native lowering and optimization;
-// refuses contained artifacts with `TRUST_ERR_PRODUCER_REQUIRED`.
+public machine admitted_require_artifact(
+    admitted: AdmittedTerminalArtifact,
+    requested: @TerminalArtifactIdentity
+) -> u8 {
+    match admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } -> authorized_require_artifact(@artifact, requested),
+        AdmittedTerminalArtifact::Contained { artifact } -> contained_require_artifact(@artifact, requested)
+    }
+}
+
+// Only the authorized branch carries a host decision for native lowering.
 public machine admitted_authorized(
-    admitted: @AdmittedTerminalArtifact
+    admitted: AdmittedTerminalArtifact
 ) -> AuthorizeResult {
-    match admitted.kind == ADMIT_AUTHORIZED && admitted.producer.token != 0u64 {
-        true -> AuthorizeResult {
-                status: TRUST_OK,
-                artifact: AuthorizedTerminalArtifact { identity: admitted.identity, producer: admitted.producer }
+    match admitted {
+        AdmittedTerminalArtifact::Authorized { artifact } ->
+            match artifact.producer.token != 0u64 {
+                true -> AuthorizeResult { status: TRUST_OK, artifact: artifact },
+                false -> AuthorizeResult {
+                        status: TRUST_ERR_PRODUCER_REQUIRED,
+                        artifact: empty_authorized()
+                    }
             },
-        _ -> AuthorizeResult {
+        AdmittedTerminalArtifact::Contained { artifact } -> AuthorizeResult {
                 status: TRUST_ERR_PRODUCER_REQUIRED,
                 artifact: empty_authorized()
             }
