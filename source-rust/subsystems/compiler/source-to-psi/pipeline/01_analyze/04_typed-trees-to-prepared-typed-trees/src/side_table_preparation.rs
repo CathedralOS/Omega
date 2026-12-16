@@ -3629,6 +3629,7 @@ fn close_specializations(
                                             param_index,
                                             arg_handles,
                                             &active_spec_args,
+                                            &call_type_args,
                                         )
                                     })
                                     .or_else(|| {
@@ -4268,6 +4269,7 @@ fn infer_generic_argument_from_call(
     param_index: usize,
     arg_handles: &[ExpressionHandle],
     active_spec_args: &[u32],
+    inferred_call_args: &[u32],
 ) -> Option<u32> {
     let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
     let target_param_name = callee_type_params.get(param_index)?.name.as_str(syntax);
@@ -4297,6 +4299,94 @@ fn infer_generic_argument_from_call(
         ) && inferred != NONE_SENTINEL
         {
             return Some(inferred);
+        }
+    }
+
+    // Also infer trailing type or const-extent parameters from `requires` type equations
+    // such as `requires Length == [u8; Capacity]` where `Length` is already bound in
+    // `inferred_call_args`.
+    infer_generic_argument_from_requires_equations(
+        syntax,
+        typed,
+        callee_machine,
+        target_param_name,
+        inferred_call_args,
+    )
+}
+
+fn infer_generic_argument_from_requires_equations(
+    syntax: &SyntaxTrees,
+    typed: &TypedSideTable,
+    callee_machine: &Machine,
+    target_param_name: &str,
+    inferred_call_args: &[u32],
+) -> Option<u32> {
+    use syntax_trees::item::{CapabilityContractKind, ProofFact};
+
+    if inferred_call_args.is_empty() {
+        return None;
+    }
+    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
+    let mut worklist = Vec::new();
+    for contract in syntax.items.capability_contracts(callee_machine.contracts) {
+        if !matches!(contract.kind, CapabilityContractKind::Requires) {
+            continue;
+        }
+        for fact in syntax.items.proof_facts(contract.facts) {
+            if let ProofFact::Expression(expr_handle) = fact {
+                worklist.push(*expr_handle);
+            }
+        }
+    }
+    while let Some(expr_handle) = worklist.pop() {
+        let ExpressionNode::Binary(binary) = syntax.expressions.expression(expr_handle) else {
+            continue;
+        };
+        if binary.operator == BinaryOperator::And {
+            worklist.push(binary.right);
+            worklist.push(binary.left);
+            continue;
+        }
+        if binary.operator != BinaryOperator::Equal {
+            continue;
+        }
+        for (param_side, ref_side) in [(binary.left, binary.right), (binary.right, binary.left)] {
+            let ExpressionNode::Name { members, .. } = syntax.expressions.expression(param_side)
+            else {
+                continue;
+            };
+            let idents = syntax.expressions.identifier_path_members(*members);
+            if idents.len() != 1 {
+                continue;
+            }
+            let bound_name = idents[0].as_str(syntax);
+            let Some(other_idx) = callee_type_params
+                .iter()
+                .position(|param| param.name.as_str(syntax) == bound_name)
+            else {
+                continue;
+            };
+            let Some(&bound_type_id) = inferred_call_args.get(other_idx) else {
+                continue;
+            };
+            if bound_type_id == NONE_SENTINEL {
+                continue;
+            }
+            let ExpressionNode::TypeExpression(type_ref) = syntax.expressions.expression(ref_side)
+            else {
+                continue;
+            };
+            if let Some(inferred) = unify_type_param_from_reference(
+                syntax,
+                typed,
+                target_param_name,
+                *type_ref,
+                bound_type_id,
+                0,
+            ) && inferred != NONE_SENTINEL
+            {
+                return Some(inferred);
+            }
         }
     }
     None
@@ -4391,12 +4481,21 @@ fn unify_type_param_from_reference(
             ) {
                 return Some(found);
             }
-            if let FixedArrayLength::ConstParameter(ident) = length
-                && ident.as_str(syntax) == target_param_name
-                && let Some(FixedArrayExtent::Literal(extent)) =
-                    typed.type_pool.array_extents.get(row.data_second as usize)
+            let length_param_name = match length {
+                FixedArrayLength::ConstParameter(ident) => Some(ident.as_str(syntax)),
+                FixedArrayLength::Expression(len_ref) => {
+                    match syntax.type_references.type_reference(*len_ref) {
+                        TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if length_param_name == Some(target_param_name)
+                && let Some(actual_tid) = TypeId::new(actual_type_id)
+                && let FixedArrayExtent::Literal(extent) = typed.type_pool.array_extent(actual_tid)
             {
-                return Some((*extent as u32).max(1));
+                return Some((extent as u32).max(1));
             }
             None
         }

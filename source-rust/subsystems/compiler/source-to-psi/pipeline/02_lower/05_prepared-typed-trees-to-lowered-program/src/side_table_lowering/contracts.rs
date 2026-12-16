@@ -5026,8 +5026,39 @@ fn try_compare_fixed_array_type_expr(
         return Some(false);
     }
     let lhs_elem = TypeId::new(lhs_row.data_first)?;
-    let rhs_elem_raw = context.type_reference_type(*element_type)?;
-    let rhs_elem = substitute_generic_param_type(context, rhs_elem_raw, scope.spec_type_args);
+    let rhs_elem = context
+        .type_reference_type(*element_type)
+        .map(|raw| substitute_generic_param_type(context, raw, scope.spec_type_args))
+        .or_else(|| {
+            let syntax_trees::types::TypeReferenceNode::Named(ident) =
+                context.syntax.type_references.type_reference(*element_type)
+            else {
+                return None;
+            };
+            let name = ident.as_str(context.syntax);
+            if let Some(&(_, bound_ty)) = scope
+                .type_param_bindings
+                .iter()
+                .find(|(param_name, _)| param_name == name)
+            {
+                return Some(bound_ty);
+            }
+            match name {
+                "bool" => Some(TypeId::BOOL),
+                "i8" => Some(TypeId::I8),
+                "i16" => Some(TypeId::I16),
+                "i32" => Some(TypeId::I32),
+                "i64" => Some(TypeId::I64),
+                "u8" => Some(TypeId::U8),
+                "u16" => Some(TypeId::U16),
+                "u32" => Some(TypeId::U32),
+                "u64" => Some(TypeId::U64),
+                "f32" => Some(TypeId::F32),
+                "f64" => Some(TypeId::F64),
+                "address" => Some(TypeId::ADDRESS),
+                _ => None,
+            }
+        })?;
     if !type_ids_equivalent(context, scope, lhs_elem, rhs_elem) {
         return Some(false);
     }
