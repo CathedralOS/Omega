@@ -1,10 +1,16 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::{SideTableLoweredCompilation, SideTablePipelineRequest, check_syntax_via_side_tables};
+use super::{
+    SideTableLoweredCompilation, SideTablePipelineRequest, check_syntax_via_side_tables,
+    publish_syntax_via_side_tables,
+};
 use crate::driver::frontend_stats::FrontendStageStats;
 use crate::test_support::frontend_fixture::Lexer;
+use checked_program_to_psi::publish_checked_program;
 use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
 use optimization::PsiOptimizationSelections;
+use terminal_codec::{CanonicalTerminalArtifact, TerminalPublication};
 
 fn parse_fixture(
     source_text: &str,
@@ -242,4 +248,321 @@ machine main() -> bool {
 ";
     assert!(check_legacy_pipeline(type_mismatch_source).is_err());
     assert!(check_additive_pipeline(type_mismatch_source).is_err());
+}
+
+fn publish_legacy_portable(
+    source_text: &str,
+    entry_name: &str,
+) -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+    let (syntax, sources) = parse_fixture(source_text);
+    let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+    request.sources = Some(sources);
+    let resolved = syntax_trees_to_symbol_resolved_trees::test_support::resolve_complete(request)?;
+    let typed = symbol_resolved_trees_to_typed_trees::lower_symbol_resolved_trees(&resolved)
+        .map_err(|diagnostic| vec![diagnostic])?;
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_typed_trees(typed, &[], &[])?;
+    let entry = prepared
+        .trees()
+        .realized_machine_named(entry_name)
+        .ok_or_else(|| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "legacy entry `{entry_name}` not found"
+            ))]
+        })?
+        .symbol;
+    let lowered = prepared_typed_trees_to_lowered_program::lower(
+        prepared_typed_trees_to_lowered_program::CompilationLowering {
+            owner: prepared,
+            compilation: prepared_typed_trees_to_lowered_program::Compilation {
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                calling: None,
+                providers: None,
+                supplies: &[],
+            },
+            publication: TerminalPublication::Portable,
+        },
+    )
+    .map_err(|refusal| {
+        vec![diagnostics::Diagnostic::error(format!(
+            "legacy lowering failed: {refusal:?}"
+        ))]
+    })?;
+    let terminal_check_tables::TerminalCompilation::Prepared(prepared_compilation) =
+        lowered.program()
+    else {
+        return Err(vec![diagnostics::Diagnostic::error(
+            "expected prepared legacy compilation",
+        )]);
+    };
+    let elaboration = prepared_compilation
+        .closure
+        .as_ref()
+        .map_err(|refusal| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "legacy lowered elaboration refused: {refusal:?}"
+            ))]
+        })?
+        .clone();
+    let compilation = SideTableLoweredCompilation::from_elaboration(elaboration);
+    let (checked, _advisories) = judge_publication(
+        compilation,
+        PsiOptimizationSelections::default(),
+        ProofWorkPolicy::default(),
+    )?;
+    let produced = publish_checked_program(
+        checked.program(),
+        TerminalPublication::Portable,
+        &mut artifacts::compile_timings::CompileTimings::default(),
+    )?;
+    produced.into_portable_publication().map_err(|error| {
+        vec![diagnostics::Diagnostic::error(format!(
+            "legacy portable publication seal failed: {error:?}"
+        ))]
+    })
+}
+
+fn publish_additive_portable(
+    source_text: &str,
+) -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+    let (syntax, sources) = parse_fixture(source_text);
+    let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+    request.resolution.sources = Some(sources);
+    let produced = publish_syntax_via_side_tables(request)?;
+    assert!(produced.source_selections().is_none());
+    assert!(produced.source_records().is_empty());
+    assert!(produced.evidence().is_some());
+    produced.into_portable_publication().map_err(|error| {
+        vec![diagnostics::Diagnostic::error(format!(
+            "additive portable publication seal failed: {error:?}"
+        ))]
+    })
+}
+
+fn assert_sealed_psi_artifact(artifact: &CanonicalTerminalArtifact) {
+    assert!(
+        artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+        "published semantic bytes must begin with PSITERM\\0 magic"
+    );
+    assert!(
+        !artifact.view().module().machines.is_empty(),
+        "published module must contain at least one machine"
+    );
+    let container_bytes = artifact.to_bytes();
+    let decoded = CanonicalTerminalArtifact::from_bytes(&container_bytes)
+        .expect("sealed CanonicalTerminalArtifact bytes must round-trip cleanly");
+    assert_eq!(decoded.semantic_bytes(), artifact.semantic_bytes());
+}
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .expect("resolve repository root")
+}
+
+#[test]
+fn publish_syntax_via_side_tables_seals_portable_psi_wire_bytes() {
+    let cases = [
+        (
+            "arithmetic",
+            "\
+const BASE: u64 = 10;
+
+machine add(left: u64, right: u64) -> u64 {
+    left +% right
+}
+
+machine main() -> u64 {
+    add(BASE, 5)
+}
+",
+        ),
+        (
+            "records",
+            "\
+data Pair {
+    first: u64;
+    second: u64;
+}
+
+machine sum_pair(pair: Pair) -> u64 {
+    pair.first +% pair.second
+}
+
+machine main() -> u64 {
+    let pair: Pair = Pair { first: 7, second: 11 };
+    sum_pair(pair)
+}
+",
+        ),
+        (
+            "control_flow",
+            "\
+machine choose(flag: bool, left: u64, right: u64) -> u64 {
+    let fallback: u64 = right;
+    transition {
+        flag -> left,
+        _ -> fallback,
+    }
+}
+
+machine main() -> u64 {
+    choose(true, 10, 20)
+}
+",
+        ),
+        (
+            "domains",
+            "\
+data Counter [copy] {
+    value: u64;
+}
+
+domain Counter::Bounded
+requires
+    self.value <= 100;
+
+machine read_counter(counter: Counter) -> u64
+requires
+    counter in Counter::Bounded
+{
+    counter.value
+}
+
+machine main() -> u64 {
+    let counter: Counter = Counter { value: 42 };
+    read_counter(counter)
+}
+",
+        ),
+    ];
+
+    for (label, source_text) in cases {
+        let legacy = publish_legacy_portable(source_text, "main")
+            .unwrap_or_else(|errors| panic!("legacy publish failed for {label}: {errors:?}"));
+        let additive = publish_additive_portable(source_text)
+            .unwrap_or_else(|errors| panic!("additive publish failed for {label}: {errors:?}"));
+        assert_sealed_psi_artifact(&legacy);
+        assert_sealed_psi_artifact(&additive);
+        assert_eq!(
+            additive.view().module().machines.len(),
+            legacy.view().module().machines.len(),
+            "published machine count mismatch for {label}"
+        );
+    }
+}
+
+#[test]
+fn representative_samples_publish_parity_audit() {
+    let root = repo_root();
+    let sample_cases = [
+        (
+            "standalone",
+            "samples/programs/basics/standalone/main.omg",
+            "main",
+        ),
+        (
+            "arithmetic",
+            "samples/spec/language/bounded_scalar_sums/local/main.omg",
+            "main",
+        ),
+        (
+            "records_domains",
+            "samples/spec/language/alias_fact_transfer/local/main.omg",
+            "entry",
+        ),
+        (
+            "sums",
+            "samples/spec/language/case_payload_transport/local/main.omg",
+            "main",
+        ),
+        (
+            "loops_slices",
+            "samples/programs/algorithms/record_range_search/main.omg",
+            "main",
+        ),
+        (
+            "arrays",
+            "samples/spec/language/fixed_array_value/local/main.omg",
+            "main",
+        ),
+        (
+            "generics",
+            "samples/spec/language/generic_comparison_body/local/main.omg",
+            "main",
+        ),
+        (
+            "traits_conformances",
+            "samples/spec/language/dynamic_trait_dispatch/local/main.omg",
+            "main",
+        ),
+        (
+            "domains",
+            "samples/spec/language/domain_carrier_identity/local/main.omg",
+            "main",
+        ),
+    ];
+
+    let mut passed_both = Vec::new();
+    let mut additive_gaps = Vec::new();
+    for (category, relative_path, entry_name) in sample_cases {
+        let full_path = root.join(relative_path);
+        let source_text = std::fs::read_to_string(&full_path)
+            .unwrap_or_else(|error| panic!("read sample {relative_path}: {error}"));
+        let legacy = publish_legacy_portable(&source_text, entry_name);
+        let additive = publish_additive_portable(&source_text);
+        match (legacy, additive) {
+            (Ok(legacy_artifact), Ok(additive_artifact)) => {
+                assert_sealed_psi_artifact(&legacy_artifact);
+                assert_sealed_psi_artifact(&additive_artifact);
+                passed_both.push((
+                    category,
+                    relative_path,
+                    legacy_artifact.view().module().machines.len(),
+                    additive_artifact.view().module().machines.len(),
+                    additive_artifact.semantic_bytes().len(),
+                ));
+            }
+            (Ok(_), Err(errors)) => {
+                let first = errors
+                    .first()
+                    .map(|diagnostic| diagnostic.message.clone())
+                    .unwrap_or_default();
+                additive_gaps.push((category, relative_path, first));
+            }
+            (Err(legacy_errors), additive_result) => {
+                let first = legacy_errors
+                    .first()
+                    .map(|diagnostic| diagnostic.message.clone())
+                    .unwrap_or_default();
+                eprintln!(
+                    "SAMPLE_LEGACY_SKIP {category} ({relative_path}): legacy={first} additive_ok={}",
+                    additive_result.is_ok()
+                );
+            }
+        }
+    }
+    eprintln!("PASSED_BOTH ({}): {passed_both:?}", passed_both.len());
+    eprintln!("ADDITIVE_GAPS ({}): {additive_gaps:?}", additive_gaps.len());
+    assert!(
+        passed_both
+            .iter()
+            .any(|(category, _, legacy_machines, additive_machines, _)| {
+                *category == "standalone" && legacy_machines == additive_machines
+            }),
+        "standalone real sample must publish end-to-end with matching machine count"
+    );
+    assert!(
+        passed_both
+            .iter()
+            .any(|(category, _, legacy_machines, additive_machines, _)| {
+                *category == "records_domains" && legacy_machines == additive_machines
+            }),
+        "alias_fact_transfer real sample must publish end-to-end with matching machine count"
+    );
 }
