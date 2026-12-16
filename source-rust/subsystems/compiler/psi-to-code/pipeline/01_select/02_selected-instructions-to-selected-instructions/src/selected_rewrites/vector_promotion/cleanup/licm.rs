@@ -1582,6 +1582,22 @@ fn hoist_invariants(
         }
     }
     let mut term_used_vregs = StampSet::new();
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            term_used_vregs.insert(register.0);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            term_used_vregs.insert(register.0);
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = super::strength_reduce::spill_register_of_memory_access(access.role)
+        {
+            term_used_vregs.insert(register.0);
+        }
+    }
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -1606,10 +1622,15 @@ fn hoist_invariants(
             successor_registers(succ, |role, register| {
                 if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
                     *def_counts.get_or_insert_with(register.0, || 0) += 1;
+                } else if matches!(role, EdgeRegister::Structural) {
+                    term_used_vregs.insert(register.0);
                 }
             });
         }
     }
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let mut reg_class_map: StampMap<RegisterClassId> =
         StampMap::with_capacity(function.virtual_registers.len());
     let gpr64_class = environment
@@ -1737,6 +1758,7 @@ fn hoist_invariants(
                 function.blocks[preheader].terminator,
                 SelectedTerminator::Jump { .. }
             )
+            || (has_settlements && settled_blocks.contains(function.blocks[preheader].id.0))
         {
             continue;
         }
@@ -1961,6 +1983,8 @@ fn hoist_invariants(
         let mut any_cse_remap = false;
         let mut hoisted_mem_insts = StampSet::new();
         let mut any_hoisted_mem = false;
+        let mut deleted_mem_insts = StampSet::new();
+        let mut any_deleted_mem = false;
 
         // Precompute ephemeral GPR producers whose only uses are hoistable vector
         // consumers (invariant `PackedLoad*` or GPR->vector transfers) inside this
@@ -2140,6 +2164,9 @@ fn hoist_invariants(
         loop {
             let mut hoisted_any = false;
             for &b in &ordered_blocks {
+                if has_settlements && settled_blocks.contains(function.blocks[b].id.0) {
+                    continue;
+                }
                 let can_transfer_to_term = !matches!(
                     function.blocks[b].terminator,
                     SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -2292,6 +2319,7 @@ fn hoist_invariants(
                         if let Some(&existing) =
                             hoisted_address_offsets.get(&(base_vreg, byte_offset))
                             && !term_used_vregs.contains(dst_vreg.0)
+                            && !origin_index.has_other(inst.id, dst_vreg)
                             && reg_class_map.get(existing.0) == reg_class_map.get(dst_vreg.0)
                         {
                             loop_defs.remove(dst_vreg.0);
@@ -2471,12 +2499,15 @@ fn hoist_invariants(
                             let cse_key = (root, total_off, load_width);
                             if let Some(&existing) = hoisted_vec_loads.get(&cse_key)
                                 && !term_used_vregs.contains(dst_vreg.0)
+                                && !origin_index.has_other(inst.id, dst_vreg)
                                 && reg_class_map.get(existing.0) == reg_class_map.get(dst_vreg.0)
                             {
                                 loop_defs.remove(dst_vreg.0);
                                 if !is_pure_provenance(&inst.provenance) {
                                     left_provs.push(std::mem::take(&mut inst.provenance));
                                 }
+                                deleted_mem_insts.insert(inst.id.0);
+                                any_deleted_mem = true;
                                 cse_remap.insert(dst_vreg.0, existing);
                                 any_cse_remap = true;
                                 hoisted_any = true;
@@ -2616,6 +2647,7 @@ fn hoist_invariants(
                                 let cse_key = (root, total_off, load_width);
                                 if let Some(&existing) = hoisted_scalar_loads.get(&cse_key)
                                     && !term_used_vregs.contains(dst_vreg.0)
+                                    && !origin_index.has_other(inst.id, dst_vreg)
                                     && reg_class_map.get(existing.0)
                                         == reg_class_map.get(dst_vreg.0)
                                 {
@@ -2623,6 +2655,8 @@ fn hoist_invariants(
                                     if !is_pure_provenance(&inst.provenance) {
                                         left_provs.push(std::mem::take(&mut inst.provenance));
                                     }
+                                    deleted_mem_insts.insert(inst.id.0);
+                                    any_deleted_mem = true;
                                     cse_remap.insert(dst_vreg.0, existing);
                                     any_cse_remap = true;
                                     hoisted_any = true;
@@ -2682,6 +2716,11 @@ fn hoist_invariants(
                     access.origin = SelectedMemoryAccessOrigin::Block(preheader_source_block);
                 }
             }
+        }
+        if any_deleted_mem {
+            function
+                .memory_accesses
+                .retain(|access| !deleted_mem_insts.contains(access.instruction.0));
         }
 
         if any_cse_remap {
@@ -3871,5 +3910,345 @@ mod tests {
             invoke_summary.has_unknown_write,
             "call terminator inside loop must mark has_unknown_write"
         );
+    }
+
+    #[test]
+    fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_spills() {
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let load_key = keys.load64.expect("x86_64 load64");
+        let load_row = env.constraint(load_key).unwrap();
+        let add_key = keys.add_i64;
+        let add_row = env.constraint(add_key).unwrap();
+        let jump_key = keys.jump;
+        let br_key = keys.conditional_branch;
+        let br_row = env.constraint(br_key).unwrap();
+        let ret_key = keys.return_unit;
+        let gpr_class = load_row.operands[0].class;
+        let vec_class = env
+            .constraint(keys.packed_load_128.expect("packed_load_128"))
+            .unwrap()
+            .operands[1]
+            .class;
+        let place_ro = PlaceId::new(1).unwrap();
+        let ty_id = StructuralTypeId::new(1).unwrap();
+        let i64_ty =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).expect("i64 type"));
+        let shape = ValueShape {
+            class: ValueClass::Integer,
+            byte_size: 8,
+            alignment: 8,
+        };
+        let param_ro = LegalizedCallUnitParameter {
+            semantic: StructuralParameterDeclaration {
+                place: place_ro,
+                position: 0,
+                structural_type: ty_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+            },
+            target: TargetStructuralParameter {
+                place: place_ro,
+                structural_type: ty_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                projected_qualifications: vec![],
+                shape,
+                placement: ValuePlacement {
+                    shape,
+                    locations: vec![],
+                },
+            },
+        };
+        let ro_ptr = VirtualRegisterId(1);
+        let ld_a = VirtualRegisterId(2);
+        let ld_dup = VirtualRegisterId(3);
+        let sum = VirtualRegisterId(4);
+
+        let make_settlement = |block: SelectedBlockId, instruction_index: u32| {
+            selected_instructions::SelectedBoundarySettlement {
+                block,
+                instruction_index,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: EdgeId::new(1).unwrap(),
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: ValueId::new(1).unwrap(),
+                    },
+            }
+        };
+
+        let make_func = |settled_block: Option<SelectedBlockId>, spill_dup: bool| {
+            let body = vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(10),
+                    kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    constraint: load_key,
+                    operands: make_operands(load_row, &[ro_ptr, ld_a]),
+                    implicit_uses: load_row.implicit_uses.clone(),
+                    implicit_defs: load_row.implicit_defs.clone(),
+                    clobbers: load_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(11),
+                    kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    constraint: load_key,
+                    operands: make_operands(load_row, &[ro_ptr, ld_dup]),
+                    implicit_uses: load_row.implicit_uses.clone(),
+                    implicit_defs: load_row.implicit_defs.clone(),
+                    clobbers: load_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(12),
+                    kind: SelectedInstructionKind::WrappingAddI64,
+                    constraint: add_key,
+                    operands: make_operands(add_row, &[ld_a, ld_dup, sum]),
+                    implicit_uses: add_row.implicit_uses.clone(),
+                    implicit_defs: add_row.implicit_defs.clone(),
+                    clobbers: add_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ];
+            let mk_vreg = |id: VirtualRegisterId, inst_id: u32| VirtualRegister {
+                id,
+                class: gpr_class,
+                scalar_type: i64_ty,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(inst_id),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            };
+            SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance {
+                        operations: vec![],
+                        edges: vec![],
+                    },
+                    structural: Some(LegalizedStructuralContract {
+                        result: None,
+                        structural_types: vec![].into(),
+                        parameters: vec![param_ro.clone()],
+                        structural_places: vec![],
+                        entry_claims: vec![],
+                        published_service_ceiling: vec![],
+                    }),
+                    local_storage_slots: if spill_dup {
+                        vec![selected_instructions::SelectedLocalStorageSlot {
+                            id: LocalStorageSlotId::Spill { register: ld_dup },
+                            byte_size: 8,
+                            alignment: 8,
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![
+                        selected_instructions::SelectedMemoryAccess {
+                            instruction: SelectedInstructionId(10),
+                            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(2).unwrap()),
+                            place: place_ro,
+                            byte_offset: 0,
+                            byte_count: 8,
+                            role: SelectedMemoryAccessRole::ReadReturnedView {
+                                producer: OperationId::new(1).unwrap(),
+                            },
+                        },
+                        selected_instructions::SelectedMemoryAccess {
+                            instruction: SelectedInstructionId(11),
+                            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(2).unwrap()),
+                            place: place_ro,
+                            byte_offset: 0,
+                            byte_count: 8,
+                            role: SelectedMemoryAccessRole::ReadReturnedView {
+                                producer: OperationId::new(2).unwrap(),
+                            },
+                        },
+                    ],
+                    boundary_settlements: settled_block
+                        .into_iter()
+                        .map(|b| make_settlement(b, 0))
+                        .collect(),
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: ro_ptr,
+                            class: gpr_class,
+                            scalar_type: i64_ty,
+                            origin: VirtualRegisterOrigin::StructuralParameter {
+                                place: place_ro,
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        mk_vreg(ld_a, 10),
+                        mk_vreg(ld_dup, 11),
+                        mk_vreg(sum, 12),
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(1),
+                                kind: SelectedInstructionKind::Jump,
+                                constraint: jump_key,
+                                operands: vec![],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            successor: SelectedSuccessor {
+                                block: SelectedBlockId(1),
+                                role: SelectedSuccessorRole::Semantic,
+                                source_target: BlockId::new(2).unwrap(),
+                                psi_edge: Some(EdgeId::new(1).unwrap()),
+                                structural_case: None,
+                                bindings: vec![],
+                                structural_bindings: vec![],
+                                work: vec![],
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: body,
+                        terminator: SelectedTerminator::ConditionalBranch {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(20),
+                                kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                                constraint: br_key,
+                                operands: vec![],
+                                implicit_uses: br_row.implicit_uses.clone(),
+                                implicit_defs: br_row.implicit_defs.clone(),
+                                clobbers: br_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            when_nonzero: SelectedSuccessor {
+                                block: SelectedBlockId(1),
+                                role: SelectedSuccessorRole::Semantic,
+                                source_target: BlockId::new(2).unwrap(),
+                                psi_edge: Some(EdgeId::new(2).unwrap()),
+                                structural_case: None,
+                                bindings: vec![],
+                                structural_bindings: vec![],
+                                work: vec![],
+                            },
+                            when_zero: SelectedSuccessor {
+                                block: SelectedBlockId(2),
+                                role: SelectedSuccessorRole::Semantic,
+                                source_target: BlockId::new(3).unwrap(),
+                                psi_edge: Some(EdgeId::new(3).unwrap()),
+                                structural_case: None,
+                                bindings: vec![],
+                                structural_bindings: vec![],
+                                work: vec![],
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: vec![],
+                        terminator: SelectedTerminator::Return {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(30),
+                                kind: SelectedInstructionKind::ReturnUnit,
+                                constraint: ret_key,
+                                operands: vec![],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            psi_return_edge: EdgeId::new(4).unwrap(),
+                        },
+                    },
+                ]),
+            }
+        };
+
+        // Positive twin: first Load64 hoists and updates origin; duplicate Load64 is CSE-deleted
+        // and its dangling SelectedMemoryAccess record is pruned.
+        let mut plain = make_func(None, false);
+        assert!(hoist_loop_invariants(
+            &mut plain,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false
+        ));
+        assert_eq!(plain.memory_accesses.len(), 1);
+        assert_eq!(
+            plain.memory_accesses[0].instruction,
+            SelectedInstructionId(10)
+        );
+        assert_eq!(
+            plain.memory_accesses[0].origin,
+            SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())
+        );
+
+        // Negative twin A: settled preheader must not receive hoisted instructions.
+        let mut settled_pre = make_func(Some(SelectedBlockId(0)), false);
+        assert!(!hoist_loop_invariants(
+            &mut settled_pre,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false
+        ));
+        assert!(settled_pre.blocks[0].instructions.is_empty());
+
+        // Negative twin B: settled loop block must not lose hoisted instructions.
+        let mut settled_loop = make_func(Some(SelectedBlockId(1)), false);
+        assert!(!hoist_loop_invariants(
+            &mut settled_loop,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false
+        ));
+        assert_eq!(settled_loop.blocks[1].instructions.len(), 3);
+
+        // Negative twin C: spill-referenced duplicate load destination must not be CSE-deleted.
+        let mut spilled = make_func(None, true);
+        assert!(hoist_loop_invariants(
+            &mut spilled,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false
+        ));
+        assert!(
+            spilled
+                .blocks
+                .iter()
+                .flat_map(|b| b.instructions.iter())
+                .any(|inst| inst.id == SelectedInstructionId(11)),
+            "spill-referenced Load64(11) must remain defined rather than being CSE-deleted"
+        );
+        assert_eq!(spilled.memory_accesses.len(), 2);
     }
 }
