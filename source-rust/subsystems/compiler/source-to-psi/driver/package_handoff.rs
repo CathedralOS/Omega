@@ -224,21 +224,79 @@ pub fn package_handoff_declarations_with_timings(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SideTablePackageHandoffSummary {
     pub public_machines: Vec<(String, u32)>,
+    pub public_consts: Vec<(String, u32)>,
     pub public_data: Vec<(String, u32)>,
     pub public_domains: Vec<(String, u32)>,
     pub public_traits: Vec<(String, u32)>,
+    pub boundary_claims: Vec<(String, u32)>,
     pub public_conformances: usize,
 }
 
 #[allow(dead_code)]
 impl SideTablePackageHandoffSummary {
+    /// Extract a package's public export and boundary-claim summary directly from
+    /// a [`StageSource`] through Stages 02–03 additive side-tables without
+    /// constructing `TypedTrees`. Fails closed with `MissingNamedPackage` when
+    /// `source.product.subject` is `None` or when Stage 02/03 refuses.
+    pub fn from_stage_source(
+        source: &StageSource<'_>,
+        timings: &mut crate::CompileTimings,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        if source.product.subject.is_none() {
+            return Err(vec![
+                Diagnostic::error("a dependency Build handoff requires a named package")
+                    .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
+            ]);
+        }
+        let request =
+            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_stage_source(
+                source, None, timings,
+            )?;
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        if !resolved.is_ok() {
+            return Err(diagnostics::DiagnosticStage::Resolution.attribute(
+                resolved
+                    .side_table
+                    .refusals()
+                    .iter()
+                    .map(|refusal| {
+                        Diagnostic::error(format!(
+                            "side-table resolution refused ({:?})",
+                            refusal.kind
+                        ))
+                    })
+                    .collect(),
+            ));
+        }
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        if !typed.is_ok() {
+            return Err(diagnostics::DiagnosticStage::Typing.attribute(
+                typed
+                    .typed
+                    .refusals()
+                    .iter()
+                    .map(|refusal| {
+                        Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
+                    })
+                    .collect(),
+            ));
+        }
+        Ok(Self::from_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+        ))
+    }
+
     pub fn from_side_tables(
         syntax: &syntax_trees::SyntaxTrees,
         dense_index: &syntax_trees::DenseSyntaxIndex,
         resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
         typed: &typed_trees::side_table::TypedSideTable,
     ) -> Self {
-        use syntax_trees::item::Item;
+        use syntax_trees::item::{CapabilityContractKind, Item};
 
         let mut summary = Self::default();
         for &handle in &syntax.roots.items {
@@ -248,10 +306,32 @@ impl SideTablePackageHandoffSummary {
             let symbol_id = resolved.item_syms.get_raw_slot(slot as usize).unwrap_or(0);
             let _ = typed.item_types.as_slice().get(slot as usize);
             match syntax.root_item(handle) {
-                Item::Machine(machine) if machine.is_public => {
+                Item::Machine(machine) => {
+                    if machine.is_public {
+                        summary
+                            .public_machines
+                            .push((machine.name.as_str(syntax).to_owned(), symbol_id));
+                    }
+                    if machine.boundary
+                        && machine.bodyless
+                        && syntax
+                            .items
+                            .capability_contracts(machine.contracts)
+                            .iter()
+                            .any(|contract| {
+                                matches!(contract.kind, CapabilityContractKind::Ensures)
+                                    && !contract.facts.is_empty()
+                            })
+                    {
+                        summary
+                            .boundary_claims
+                            .push((machine.name.as_str(syntax).to_owned(), symbol_id));
+                    }
+                }
+                Item::Const(constant) if constant.is_public => {
                     summary
-                        .public_machines
-                        .push((machine.name.as_str(syntax).to_owned(), symbol_id));
+                        .public_consts
+                        .push((constant.name.as_str(syntax).to_owned(), symbol_id));
                 }
                 Item::Data(data) if data.is_public => {
                     summary
@@ -349,5 +429,85 @@ machine internal() -> u64 {
         assert_eq!(summary.public_data[0].0, "Packet");
         assert_eq!(summary.public_domains.len(), 1);
         assert_eq!(summary.public_domains[0].0, "u64::Small");
+    }
+
+    #[test]
+    fn side_table_package_handoff_from_stage_source_requires_named_package_and_extracts_exports() {
+        use crate::compile_product::ProductSourceInputs;
+        use semantic_vocabulary::{PackageKeyIdentity, source_selections::ProductTarget};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let source_text = "\
+public const LIMIT: u64 = 16;
+public boundary machine verified_ext(value: u64) -> u64 ensures result == value;
+public machine entry() -> u64 { LIMIT }
+";
+        let mut files = crate::representations::source_inputs::SourceMap::default();
+        let package = PackageKeyIdentity::from_digest([0x33; 32]).expect("fixture package key");
+        let root_id = files
+            .add_with_metadata(
+                PathBuf::from("pkg/lib.omg"),
+                source_text.to_owned(),
+                PathBuf::from("pkg"),
+                Some(package),
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let parsed = crate::ParsedStageSources::parse(Arc::new(files), vec![root_id], Vec::new())
+            .expect("parse stage source fixture");
+
+        let base_inputs = ProductSourceInputs {
+            reach_policy: Default::default(),
+            build_accounting: None,
+            declaration_scope: None,
+            build_host: ProductTarget::LinuxX86_64,
+            targets: &[],
+            realization_targets: &[],
+            calling_targets: &[],
+            subject: None,
+            root_binding_requests: &[],
+            policy: Default::default(),
+            default_provider_selections: &[],
+            native_bindings: Default::default(),
+            optimizations: Default::default(),
+            proof_index_expansion_terms: 64,
+            automatic_discharge: crate::AutomaticDischargeMode::Default,
+        };
+
+        // Negative twin: unnamed package fails closed with MissingNamedPackage.
+        let unnamed_stage = crate::StageSource {
+            parsed: Box::new(parsed.clone()),
+            product: base_inputs.clone(),
+        };
+        let refusal = SideTablePackageHandoffSummary::from_stage_source(
+            &unnamed_stage,
+            &mut crate::CompileTimings::default(),
+        )
+        .expect_err("unnamed package handoff must fail closed");
+        assert_eq!(
+            refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                crate::DriverRefusalKind::MissingNamedPackage
+            ))
+        );
+
+        // Positive case: named package extracts public const, machines, and boundary claim.
+        let mut named_inputs = base_inputs;
+        named_inputs.subject = Some(package);
+        let named_stage = crate::StageSource {
+            parsed: Box::new(parsed),
+            product: named_inputs,
+        };
+        let summary = SideTablePackageHandoffSummary::from_stage_source(
+            &named_stage,
+            &mut crate::CompileTimings::default(),
+        )
+        .expect("named package handoff succeeds via side tables");
+        assert_eq!(summary.public_consts.len(), 1);
+        assert_eq!(summary.public_consts[0].0, "LIMIT");
+        assert_eq!(summary.public_machines.len(), 2);
+        assert_eq!(summary.boundary_claims.len(), 1);
+        assert_eq!(summary.boundary_claims[0].0, "verified_ext");
     }
 }

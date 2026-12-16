@@ -202,6 +202,7 @@ impl DeclarationUsageAdvisories {
         let mut used_symbols: Vec<u32> = Vec::with_capacity(
             resolved.expr_syms.len() + resolved.type_syms.len() + prepared.closed_calls.len(),
         );
+        let mut used_item_slots: Vec<u32> = Vec::with_capacity(prepared.closed_calls.len());
         for &symbol_id in resolved.expr_syms.as_slice() {
             if symbol_id != 0 {
                 used_symbols.push(symbol_id);
@@ -216,13 +217,39 @@ impl DeclarationUsageAdvisories {
             if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
                 call.target
                 && let Some(spec) = prepared.specialization(spec_id)
-                && spec.declaration_symbol_id != 0
             {
-                used_symbols.push(spec.declaration_symbol_id);
+                used_item_slots.push(spec.declaration_index);
+                if spec.declaration_symbol_id != 0 {
+                    used_symbols.push(spec.declaration_symbol_id);
+                }
             }
         }
         used_symbols.sort_unstable();
         used_symbols.dedup();
+        // Free machines resolve expression references to their overload group symbol
+        // in Stage 02; map singleton groups back to their concrete machine symbol so
+        // non-overloaded free calls count as used even when Stage 04 elided closed_calls.
+        let mut group_mapped = Vec::new();
+        for entry in &resolved.machine_overloads {
+            let group_raw = entry.group.raw();
+            if used_symbols.binary_search(&group_raw).is_ok() {
+                let group_size = resolved
+                    .machine_overloads
+                    .iter()
+                    .filter(|other| other.group == entry.group)
+                    .count();
+                if group_size == 1 {
+                    group_mapped.push(entry.machine_symbol.raw());
+                }
+            }
+        }
+        if !group_mapped.is_empty() {
+            used_symbols.extend(group_mapped);
+            used_symbols.sort_unstable();
+            used_symbols.dedup();
+        }
+        used_item_slots.sort_unstable();
+        used_item_slots.dedup();
 
         let mut observed = Vec::new();
         for &handle in &syntax.roots.items {
@@ -270,7 +297,9 @@ impl DeclarationUsageAdvisories {
                 continue;
             }
             let is_entry = kind_label == "machine" && name == active_entry;
-            let seen = is_entry || (item_sym != 0 && used_symbols.binary_search(&item_sym).is_ok());
+            let seen = is_entry
+                || used_item_slots.binary_search(&item_slot).is_ok()
+                || (item_sym != 0 && used_symbols.binary_search(&item_sym).is_ok());
             observed.push((
                 AdvisoryKey::new(&file.path, span.span.start, &file.source),
                 (kind_label, name.to_owned(), seen),
@@ -336,6 +365,84 @@ impl DeclarationUsageAdvisories {
             existing.1 |= incoming.1;
         });
         Ok(())
+    }
+
+    /// Observe admission claims (bodyless boundary machines authoring an
+    /// `ensures` fact) in `subjects` for `purpose` directly from frozen
+    /// `SyntaxTrees` + Stage 02 [`symbol_resolved_trees::side_table::ResolvedSideTable`]
+    /// without touching legacy `TypedTrees`.
+    #[allow(dead_code)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn observe_claims_side_tables(
+        &mut self,
+        syntax: &syntax_trees::SyntaxTrees,
+        dense_index: &syntax_trees::DenseSyntaxIndex,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+        sources: &crate::source_inputs::SourceMap,
+        subjects: &[Option<PackageKeyIdentity>],
+        purpose: DependencyScope,
+        granted_symbol_ids: &[u32],
+    ) {
+        use syntax_trees::item::{CapabilityContractKind, Item};
+
+        if subjects.is_empty() {
+            return;
+        }
+        let mut granted_sorted: Vec<u32> = granted_symbol_ids
+            .iter()
+            .copied()
+            .filter(|&symbol_id| symbol_id != 0)
+            .collect();
+        granted_sorted.sort_unstable();
+        granted_sorted.dedup();
+
+        let mut observed = Vec::new();
+        for &handle in &syntax.roots.items {
+            let Item::Machine(machine) = syntax.root_item(handle) else {
+                continue;
+            };
+            if !machine.bodyless || !machine.boundary {
+                continue;
+            }
+            let authors_fact = syntax
+                .items
+                .capability_contracts(machine.contracts)
+                .iter()
+                .any(|contract| {
+                    matches!(contract.kind, CapabilityContractKind::Ensures)
+                        && !contract.facts.is_empty()
+                });
+            if !authors_fact {
+                continue;
+            }
+            let span = machine.name.source_span();
+            let Some(file) = sources.get(span.source_id) else {
+                continue;
+            };
+            let requested = subjects.contains(&file.package_identity)
+                || (subjects.contains(&None)
+                    && file.origin == source_admission::SourceOrigin::User);
+            if file.origin.is_toolchain()
+                || !sources.source_is_selected(span.source_id)
+                || file.dependency_scope != purpose
+                || !requested
+            {
+                continue;
+            }
+            let item_sym = dense_index
+                .items
+                .slot_index(handle)
+                .and_then(|slot| resolved.item_syms.get_raw_slot(slot as usize))
+                .unwrap_or(0);
+            let granted = item_sym != 0 && granted_sorted.binary_search(&item_sym).is_ok();
+            observed.push((
+                AdvisoryKey::new(&file.path, span.span.start, &file.source),
+                (machine.name.as_str(syntax).to_owned(), granted),
+            ));
+        }
+        merge_owned_advisories(&mut self.1, observed, |existing, incoming| {
+            existing.1 |= incoming.1;
+        });
     }
 
     pub fn extend(&mut self, other: &Self) {
@@ -504,5 +611,139 @@ mod tests {
         assert!(target[0].1.2);
         assert_eq!(target[1].0.path.as_ref(), path_b);
         assert!(target[1].1.2);
+    }
+
+    #[test]
+    fn side_table_observe_usage_and_claims_without_typed_trees() {
+        let source_text = "\
+boundary machine ungranted_axiom(value: u64) -> u64 ensures result == value;
+boundary machine granted_axiom(value: u64) -> u64 ensures result == value;
+
+machine used_helper(value: u64) -> u64 {
+    value +% 1u64
+}
+
+machine unused_helper(value: u64) -> u64 {
+    value +% 2u64
+}
+
+machine main() -> u64 {
+    used_helper(41u64)
+}
+";
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let file = sources.add_with_metadata(
+            PathBuf::from("claims.omg"),
+            source_text.to_owned(),
+            PathBuf::from("."),
+            None,
+            source_admission::SourceOrigin::User,
+        );
+        let source_id = file.source_id;
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(source_text)
+            .tokenize()
+            .expect("lex declaration usage fixture");
+        let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
+        source_parser::parse_with_origin(
+            &mut syntax,
+            source_id,
+            Arc::from(source_text),
+            None,
+            &tokens,
+        )
+        .expect("parse declaration usage fixture");
+
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok());
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(typed.is_ok());
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+        );
+
+        let granted_sym = typed
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle) else {
+                    return None;
+                };
+                if machine.name.as_str(&typed.ast) != "granted_axiom" {
+                    return None;
+                }
+                let slot = typed.dense_index.items.slot_index(handle)?;
+                typed.resolved.item_syms.get_raw_slot(slot as usize)
+            })
+            .expect("resolved symbol for granted_axiom");
+
+        let mut advisories = DeclarationUsageAdvisories::default();
+        advisories.observe_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &prepared,
+            &sources,
+            Some("main"),
+        );
+        advisories.observe_claims_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &sources,
+            &[None],
+            DependencyScope::Product,
+            &[granted_sym],
+        );
+
+        let warnings = advisories.warnings();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.message.contains("unused machine `unused_helper`")),
+            "expected unused_helper warning, got: {:?}",
+            warnings.iter().map(|w| &w.message).collect::<Vec<_>>()
+        );
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.message.contains("`used_helper`")),
+            "used_helper must not warn, got: {:?}",
+            warnings.iter().map(|w| &w.message).collect::<Vec<_>>()
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.message.contains("boundary claim `ungranted_axiom`")),
+            "expected ungranted_axiom claim warning, got: {:?}",
+            warnings.iter().map(|w| &w.message).collect::<Vec<_>>()
+        );
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.message.contains("boundary claim `granted_axiom`")),
+            "granted_axiom must not emit a boundary claim warning when granted, got: {:?}",
+            warnings.iter().map(|w| &w.message).collect::<Vec<_>>()
+        );
+
+        // Negative twin: non-matching scope (Build) must not report Product claims.
+        let mut wrong_scope = DeclarationUsageAdvisories::default();
+        wrong_scope.observe_claims_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &sources,
+            &[None],
+            DependencyScope::Build,
+            &[],
+        );
+        assert!(wrong_scope.warnings().is_empty());
     }
 }

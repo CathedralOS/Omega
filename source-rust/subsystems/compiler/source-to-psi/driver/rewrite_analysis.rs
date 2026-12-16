@@ -111,9 +111,8 @@ pub fn analyze_source_rewrites(
     writable_root: &Path,
     timings: &mut CompileTimings,
 ) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
-    if query.redundant_effect_clauses
+    if (query.redundant_effect_clauses || query.redundant_terminates)
         && !query.redundant_call_markers
-        && !query.redundant_terminates
         && !query.redundant_invokes
         && crate::driver::side_table_pipeline::is_standalone_side_table_eligible(&source.product)
         && let Ok(analysis) =
@@ -393,7 +392,7 @@ pub fn analyze_source_rewrites_from_side_tables(
     let mut snapshots = Vec::new();
     let mut seen_snapshot_ids = Vec::new();
 
-    if query.redundant_effect_clauses {
+    if query.redundant_effect_clauses || query.redundant_terminates {
         for &handle in &syntax.roots.items {
             let Item::Machine(machine) = syntax.root_item(handle) else {
                 continue;
@@ -431,7 +430,26 @@ pub fn analyze_source_rewrites_from_side_tables(
                 }),
                 None => !syntax_machine_is_call_free_leaf(&syntax, machine),
             };
-            if machine.suspends
+            if query.redundant_terminates
+                && !machine.terminates_guarantee
+                && machine.type_parameters.count() == 0
+                && !body_has_calls
+                && syntax.items.state_handles(machine.states).len() <= 1
+                && syntax_machine_is_call_free_leaf(&syntax, machine)
+            {
+                findings.push(SourceRewriteFinding {
+                    source_id: source_span.source_id,
+                    path: file.path.clone(),
+                    kind: SourceRewriteFindingKind::MachineTerminatesOptOut {
+                        machine_span: source_span.span,
+                    },
+                    description: format!(
+                        "remove unnecessary `terminates?` on private machine `{machine_name}`"
+                    ),
+                });
+            }
+            if query.redundant_effect_clauses
+                && machine.suspends
                 && machine.suspend_modality == OperationalModality::May
                 && !body_has_calls
                 && let Some(kw_span) = machine.suspends_keyword_source_spans.first()
@@ -447,7 +465,8 @@ pub fn analyze_source_rewrites_from_side_tables(
                     ),
                 });
             }
-            if machine.blocks
+            if query.redundant_effect_clauses
+                && machine.blocks
                 && machine.block_modality == OperationalModality::May
                 && !body_has_calls
                 && let Some(kw_span) = machine.blocks_keyword_source_spans.first()
@@ -2288,6 +2307,69 @@ machine main() -> u64 blocks? {
                 ) && finding.description.contains("pure_helper")
             }),
             "must detect redundant blocks? on pure_helper: {:?}",
+            analysis.findings
+        );
+    }
+
+    #[test]
+    fn side_table_rewrite_analysis_handles_redundant_terminates_and_preserves_non_leaf_machines() {
+        let source_text = "\
+machine leaf_opt_out(value: u64) -> u64 terminates? {
+    value +% 1u64
+}
+
+machine caller_opt_out(value: u64) -> u64 terminates? {
+    leaf_opt_out(value)
+}
+
+machine main() -> u64 terminates? {
+    caller_opt_out(41u64)
+}
+";
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source_id = sources
+            .add_checked_instance(
+                PathBuf::from("rewrite_term/main.omg"),
+                source_text,
+                PathBuf::from("rewrite_term"),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
+                .expect("parse terminates rewrite fixture");
+
+        let analysis = analyze_source_rewrites_from_side_tables(
+            &parsed,
+            SourceRewriteQuery {
+                redundant_terminates: true,
+                ..Default::default()
+            },
+            Path::new("rewrite_term"),
+            &mut CompileTimings::default(),
+        )
+        .expect("analyze redundant terminates via side tables");
+
+        assert!(
+            analysis.findings.iter().any(|finding| {
+                matches!(
+                    finding.kind,
+                    SourceRewriteFindingKind::MachineTerminatesOptOut { .. }
+                ) && finding.description.contains("leaf_opt_out")
+            }),
+            "pure leaf terminates? must be flagged: {:?}",
+            analysis.findings
+        );
+        // Fail-closed negative twin: machines with calls must NOT be flagged.
+        assert!(
+            !analysis
+                .findings
+                .iter()
+                .any(|finding| finding.description.contains("caller_opt_out")),
+            "calling machine must fail closed and not be flagged: {:?}",
             analysis.findings
         );
     }
