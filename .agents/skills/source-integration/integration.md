@@ -218,3 +218,14 @@ in a focused copy. Preserve the original test body and inputs, including
 both target emissions from the same retained artifact. Record the budget
 and each engine's outcome separately. An incomplete comparison stays
 incomplete until both observations can be compared.
+
+## Check focused builds after package moves
+
+Create focused copies from the revision being tested. Reapply only the
+test selection. After a directory rename, copying old manifests into the
+new tree can leave hundreds of invalid dependencies even when the files
+themselves landed in the right place. Before compiling, resolve each
+literal Source::Path location relative to its declaring build.omg and
+check that the destination exists. Restore affected manifests from the
+tested revision as a batch, then repeat the path check. This only checks
+paths. The compiler still checks package names and imports.
