@@ -1290,3 +1290,163 @@ public machine test_fact_transport_entry_lengths_and_widening()
     );
     require_true(n_norm == 0u64);
 }
+
+// Mirrors Rust `fact_transport.rs::exact_word_operations_preserve_signedness_when_recovering_results` (#18828).
+public machine test_exact_word_operations_preserve_signedness()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    let fact: [u8; 32] = key32(17u8);
+    let other_fact: [u8; 32] = key32(19u8);
+    let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord {
+        violation_kind: 0u8,
+        stage_boundary: 0u8,
+        machine_id: 0u64,
+        subject_id: 0u64
+    };
+
+    check_pair(|ft|::EXACT_DIVIDE, |ft|::SELECTED_EXACT_DIVIDE_I64, |ft|::SELECTED_EXACT_DIVIDE_U64, @fact, zero_viol);
+    check_pair(|ft|::EXACT_REMAINDER, |ft|::SELECTED_EXACT_REMAINDER_I64, |ft|::SELECTED_EXACT_REMAINDER_U64, @fact, zero_viol);
+    check_pair(|ft|::EXACT_SHIFT_RIGHT, |ft|::SELECTED_EXACT_SHIFT_RIGHT_I64, |ft|::SELECTED_EXACT_SHIFT_RIGHT_U64, @fact, zero_viol);
+
+    // Narrow unsigned operand (u32) zero-extended into signed 64-bit division is allowed.
+    let narrow_defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: fact, operator_kind: |ft|::EXACT_DIVIDE, value_id: 3u64, scalar_type_id: 32u32, is_integer: true, is_signed: false, bit_width: 32u16 }];
+    let narrow_res: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(
+        @narrow_defs[..],
+        1u64,
+        1u64,
+        2u64,
+        @fact,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_I64,
+        32u32
+    );
+    require_true(narrow_res.found && narrow_res.value_id == 3u64);
+    mutable narrow_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable viols: [|ft|::FactTransportViolationRecord; 4] = [zero_viol, zero_viol, zero_viol, zero_viol];
+    mutable viol_n: u64 = 0u64;
+    require_true(|ft|::audit_selected_word(
+        @narrow_defs[..],
+        1u64,
+        1u64,
+        2u64,
+        @fact,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_I64,
+        @mutable narrow_report,
+        @mutable viols[..],
+        @mutable viol_n
+    ));
+    require_true(|ft|::report_is_clean(@narrow_report, true) && viol_n == 0u64);
+
+    // Non-exact origin (missing proof key) returns NONE and passes selected-word audit.
+    require_true(|ft|::checked_exact_definition(@narrow_defs[..], 1u64, 1u64, 2u64, @other_fact, |ft|::SELECTED_EXACT_DIVIDE_U64).status == |ft|::EXACT_DEF_NONE);
+    require_true(!|ft|::temporary_exact_result(@narrow_defs[..], 1u64, 1u64, 2u64, @other_fact, |ft|::EXACT_DIVIDE, |ft|::SELECTED_EXACT_DIVIDE_U64, 32u32).found);
+    require_true(|ft|::audit_selected_word(
+        @narrow_defs[..],
+        1u64,
+        1u64,
+        2u64,
+        @other_fact,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_U64,
+        @mutable narrow_report,
+        @mutable viols[..],
+        @mutable viol_n
+    ));
+    require_true(|ft|::report_is_clean(@narrow_report, true));
+
+    // Ambiguous duplicate proof key is rejected and recorded as SilentSubstitution.
+    let dup_defs: [|ft|::ExactDefinitionRecord; 2] = [narrow_defs[0u64], narrow_defs[0u64]];
+    require_true(|ft|::checked_exact_definition(@dup_defs[..], 2u64, 1u64, 2u64, @fact, |ft|::SELECTED_EXACT_DIVIDE_U64).status == |ft|::EXACT_DEF_ERR_AMBIGUOUS);
+    mutable dup_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable dup_viol_n: u64 = 0u64;
+    require_true(!|ft|::audit_selected_word(
+        @dup_defs[..],
+        2u64,
+        1u64,
+        2u64,
+        @fact,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_U64,
+        @mutable dup_report,
+        @mutable viols[..],
+        @mutable dup_viol_n
+    ));
+    require_true(dup_report.exact_tokens_substituted == 1u64 && !|ft|::report_is_clean(@dup_report, false) && |ft|::report_denominators_conserved(@dup_report)
+        && dup_viol_n == 1u64);
+
+    // Non-integer exact result and invalid selected opcode tag both fail closed.
+    mutable non_int_defs: [|ft|::ExactDefinitionRecord; 1] = narrow_defs;
+    non_int_defs[0u64].is_integer = false;
+    require_true(|ft|::checked_exact_definition(@non_int_defs[..], 1u64, 1u64, 2u64, @fact, |ft|::SELECTED_EXACT_DIVIDE_U64).status == |ft|::EXACT_DEF_ERR_NON_INTEGER);
+    require_true(|ft|::checked_exact_definition(@narrow_defs[..], 1u64, 1u64, 2u64, @fact, 99u8).status == |ft|::EXACT_DEF_ERR_INVALID_KIND);
+
+    machine check_pair(
+        operator_kind: u8,
+        signed_kind: u8,
+        unsigned_kind: u8,
+        fact: @[u8; 32],
+        zero_viol: |ft|::FactTransportViolationRecord
+    )
+        crashes? Trap
+    {
+        check_direction(operator_kind, false, unsigned_kind, signed_kind, fact, zero_viol);
+        check_direction(operator_kind, true, signed_kind, unsigned_kind, fact, zero_viol);
+    }
+
+    machine check_direction(
+        operator_kind: u8,
+        is_signed: bool,
+        correct_kind: u8,
+        swapped_kind: u8,
+        fact: @[u8; 32],
+        zero_viol: |ft|::FactTransportViolationRecord
+    )
+        crashes? Trap
+    {
+        let scalar_id: u32 = match is_signed {
+            true -> 641u32,
+            false -> 640u32
+        };
+        let defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: $fact, operator_kind: operator_kind, value_id: 3u64, scalar_type_id: scalar_id, is_integer: true, is_signed: is_signed, bit_width: 64u16 }];
+        let recovered: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(@defs[..], 1u64, 1u64, 2u64, fact, operator_kind, correct_kind, scalar_id);
+        require_true(recovered.found && recovered.value_id == 3u64);
+        let swapped: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(@defs[..], 1u64, 1u64, 2u64, fact, operator_kind, swapped_kind, scalar_id);
+        require_true(!swapped.found);
+
+        mutable report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+        mutable viols: [|ft|::FactTransportViolationRecord; 2] = [zero_viol, zero_viol];
+        mutable viol_n: u64 = 0u64;
+        require_true(|ft|::audit_selected_word(
+            @defs[..],
+            1u64,
+            1u64,
+            2u64,
+            fact,
+            operator_kind,
+            correct_kind,
+            @mutable report,
+            @mutable viols[..],
+            @mutable viol_n
+        ));
+        require_true(|ft|::report_is_clean(@report, true) && viol_n == 0u64);
+
+        require_true(!|ft|::audit_selected_word(
+            @defs[..],
+            1u64,
+            1u64,
+            2u64,
+            fact,
+            operator_kind,
+            swapped_kind,
+            @mutable report,
+            @mutable viols[..],
+            @mutable viol_n
+        ));
+        require_true(report.exact_tokens_in == 1u64 && report.exact_tokens_substituted == 1u64 && report.silent_substitution_violations == 1u64);
+        require_true(!|ft|::report_is_clean(@report, false) && |ft|::report_denominators_conserved(@report));
+        require_true(viol_n == 1u64 && viols[0u64].violation_kind == |ft|::VIOLATION_SILENT_SUBSTITUTION && viols[0u64].stage_boundary == |ft|::BOUNDARY_STAGE04_TO_STAGE06
+            && viols[0u64].machine_id == 1u64 && viols[0u64].subject_id == 2u64);
+    }
+}
