@@ -67,6 +67,8 @@ mod names;
 mod resolver;
 #[path = "selections/selections.rs"]
 mod selections;
+#[path = "side_table/side_table.rs"]
+mod side_table;
 mod tables;
 
 use source_declarations::{declaration_selection, source_selections};
@@ -86,6 +88,7 @@ mod tests;
 pub use deferred_bodies::{DeferredBodyScope, DeferredResolvedFrontier, ResolvedBodyCompletion};
 pub use generated_source::{DeferredResolvedExtension, ExtensionRequest};
 pub use resolver::{EntryFileResolution, ResolutionInput, ResolutionRequest, resolve};
+pub use side_table::resolve_to_side_table;
 
 /// Fixture and complete-tree helpers exposed only for compiler tests and benchmarks.
 #[cfg(any(test, feature = "test-support"))]

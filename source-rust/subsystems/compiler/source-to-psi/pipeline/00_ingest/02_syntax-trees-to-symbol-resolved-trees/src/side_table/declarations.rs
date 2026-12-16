@@ -1,0 +1,1049 @@
+//! Pass 1 of Stage 02's additive side-table resolver: index top-level and nested
+//! declarations, file import aliases, generic/lifetime parameters, members, and
+//! free machine overload groups directly over frozen [`SyntaxTrees`].
+
+use super::symbols::{
+    NS_CONFORMANCE, NS_DOMAIN, NS_MATHEMATICAL, NS_MEASURE, NS_TYPE, NS_VALUE,
+    SideTableSymbolIndex, SideTableSymbolKind,
+};
+use crate::source_inputs::SourceMap;
+use crate::source_symbols::{
+    SourceScopedTopLevelBinding, SymbolLookup, SymbolTableBuilder, is_builtin_type_spelling,
+};
+use source_text::{SourceId, SourceSpan, Span};
+use symbol_resolved_trees::side_table::{
+    FileAliasEntry, ResolveRefusalKind, ResolvedSyntaxProgram, SymbolId,
+};
+use syntax_trees::SyntaxTrees;
+use syntax_trees::identifier::Identifier;
+use syntax_trees::item::{
+    CapabilityMember, ConformanceMember, DataMember, Item, ItemHandle, Machine,
+    MathematicalDefinitionHandle, TypeParameterKind, UseItem,
+};
+use syntax_trees::types::TypeReferenceNode;
+
+pub(crate) fn index_file_aliases(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    sources: Option<&SourceMap>,
+    top_level_bindings: &[SourceScopedTopLevelBinding],
+) {
+    // Ensure every source present in `SourceMap` or root items has a module scope.
+    let mut all_source_ids: Vec<SourceId> = Vec::new();
+    if let Some(source_map) = sources {
+        for file in source_map.files() {
+            all_source_ids.push(file.source_id);
+        }
+    }
+    all_source_ids.push(program.ast.source_id);
+    for &item_handle in program.ast.root_item_handles() {
+        let source_id = item_source_id(&program.ast, program.ast.root_item(item_handle));
+        all_source_ids.push(source_id);
+    }
+    all_source_ids.sort_unstable_by_key(|source_id| source_id.0);
+    all_source_ids.dedup();
+    for source_id in &all_source_ids {
+        symbols.ensure_source_module(*source_id);
+    }
+
+    // 1. Recover explicit file-import bindings supplied via `top_level_bindings`.
+    if !top_level_bindings.is_empty() {
+        register_explicit_top_level_file_aliases(
+            program,
+            symbols,
+            sources,
+            top_level_bindings,
+            &all_source_ids,
+        );
+    }
+
+    // 2. Resolve authored `Item::Use` file imports against `SourceMap`.
+    let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
+    for item_handle in root_items {
+        let Item::Use(use_item) = program.ast.root_item(item_handle).clone() else {
+            continue;
+        };
+        let importer_source = use_item.span.source_id;
+        let alias_text = use_item.alias.as_str(&program.ast);
+        let alias_name = symbols.names.intern(alias_text);
+
+        if let Some(existing) = program.side_table.file_alias(importer_source, alias_name) {
+            program.bind_item_symbol(item_handle, existing.target_scope);
+            continue;
+        }
+
+        if let Some(source_map) = sources
+            && let Some(target_source) =
+                resolve_use_target_source(&program.ast, &use_item, source_map)
+        {
+            let target_scope = symbols.ensure_source_module(target_source);
+            let same_instance = sources_share_instance(source_map, importer_source, target_source);
+            program.side_table.record_file_alias(FileAliasEntry {
+                importer_source,
+                alias_name,
+                target_scope,
+                same_instance,
+            });
+            program.bind_item_symbol(item_handle, target_scope);
+        }
+    }
+}
+
+fn register_explicit_top_level_file_aliases(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    sources: Option<&SourceMap>,
+    top_level_bindings: &[SourceScopedTopLevelBinding],
+    all_source_ids: &[SourceId],
+) {
+    const PROBE_SYMBOL_NAME: &str = "__omega_side_table_alias_probe__";
+    let mut builder =
+        SymbolTableBuilder::with_sources_and_top_level_bindings(None, top_level_bindings.to_vec());
+    let root = builder.insert_root(
+        symbols::SymbolKind::Root,
+        symbols::SymbolNameRef::Static(""),
+    );
+    let probe_children: Vec<(symbols::SymbolKind, symbols::SymbolNameRef<'static>)> =
+        all_source_ids
+            .iter()
+            .map(|&source_id| {
+                (
+                    symbols::SymbolKind::Data,
+                    symbols::SymbolNameRef::OwnedSource {
+                        value: PROBE_SYMBOL_NAME,
+                        source_span: SourceSpan::new(source_id, Span::new(0, 1)),
+                    },
+                )
+            })
+            .collect();
+    let probe_span = builder.insert_children(root, probe_children);
+    let probe_handles: Vec<(symbols::SymbolHandle, SourceId)> =
+        SymbolTableBuilder::child_handles(probe_span)
+            .zip(all_source_ids.iter().copied())
+            .collect();
+    let probe_table = builder.finish();
+
+    let mut importer_sources: Vec<SourceId> = top_level_bindings
+        .iter()
+        .map(SourceScopedTopLevelBinding::reference_source)
+        .collect();
+    importer_sources.sort_unstable_by_key(|source_id| source_id.0);
+    importer_sources.dedup();
+
+    for importer_source in importer_sources {
+        let aliases: Vec<String> = probe_table
+            .source_file_aliases(importer_source)
+            .map(ToOwned::to_owned)
+            .collect();
+        let reference_span = SourceSpan::new(importer_source, Span::new(0, 1));
+        for alias in aliases {
+            let query = format!("|{alias}|::{PROBE_SYMBOL_NAME}");
+            let lookup = probe_table.lookup_top_level_by_name_and_kinds_from_source_matching(
+                &query,
+                &[symbols::SymbolKind::Data],
+                reference_span,
+                |_| true,
+            );
+            if let SymbolLookup::Unique(found_handle) = lookup
+                && let Some(&(_, target_source)) = probe_handles
+                    .iter()
+                    .find(|&&(handle, _)| handle == found_handle)
+            {
+                let alias_name = symbols.names.intern(&alias);
+                let target_scope = symbols.ensure_source_module(target_source);
+                let same_instance = sources.is_some_and(|source_map| {
+                    sources_share_instance(source_map, importer_source, target_source)
+                });
+                program.side_table.record_file_alias(FileAliasEntry {
+                    importer_source,
+                    alias_name,
+                    target_scope,
+                    same_instance,
+                });
+            }
+        }
+    }
+}
+
+fn sources_share_instance(
+    source_map: &SourceMap,
+    importer_source: SourceId,
+    target_source: SourceId,
+) -> bool {
+    let (Some(importer), Some(target)) = (
+        source_map.get(importer_source),
+        source_map.get(target_source),
+    ) else {
+        return importer_source == target_source;
+    };
+    importer.package_root == target.package_root
+        && importer.package_identity == target.package_identity
+        && importer.dependency_scope == target.dependency_scope
+}
+
+fn resolve_use_target_source(
+    syntax: &SyntaxTrees,
+    use_item: &UseItem,
+    source_map: &SourceMap,
+) -> Option<SourceId> {
+    let importer = source_map.get(use_item.span.source_id)?;
+    let components: Vec<&str> = syntax
+        .items
+        .identifier_path_members(use_item.components)
+        .iter()
+        .map(|component| component.as_str(syntax))
+        .collect();
+    let joined_path = components.join("/");
+    let root_name = use_item.root.as_ref().map(|root| root.as_str(syntax));
+
+    let (expected_package_root, relative_path, is_core) = match root_name {
+        None => (
+            Some(importer.package_root.as_path()),
+            joined_path.as_str(),
+            false,
+        ),
+        Some("omega") => (None, joined_path.strip_prefix("language/core/")?, true),
+        Some(_) => return None,
+    };
+
+    let target_with_ext = format!("{relative_path}.omg");
+    let mut matched: Option<SourceId> = None;
+    for file in source_map.selected_files() {
+        let owner_matches = if is_core {
+            file.origin == source_admission::SourceOrigin::Toolchain
+                && file.path != file.package_root
+        } else {
+            expected_package_root.is_some_and(|root| file.package_root == root)
+                && file.package_identity == importer.package_identity
+        };
+        if !owner_matches {
+            continue;
+        }
+        let Ok(file_relative) = file.path.strip_prefix(&file.package_root) else {
+            continue;
+        };
+        let file_relative_normalized = file_relative.to_string_lossy().replace('\\', "/");
+        if file_relative_normalized == target_with_ext || file_relative_normalized == relative_path
+        {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(file.source_id);
+        }
+    }
+    matched
+}
+
+pub(crate) fn index_all_declarations(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+) {
+    let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
+    for item_handle in root_items {
+        let source_id = item_source_id(&program.ast, program.ast.root_item(item_handle));
+        let module_scope = symbols.ensure_source_module(source_id);
+        index_item(program, symbols, module_scope, item_handle, false);
+    }
+
+    let math_defs: Vec<MathematicalDefinitionHandle> =
+        program.ast.root_mathematical_definition_handles().to_vec();
+    for math_handle in math_defs {
+        let definition = program.ast.root_mathematical_definition(math_handle);
+        let source_id = definition.name.source_span().source_id;
+        let module_scope = symbols.ensure_source_module(source_id);
+        let name_id = symbols.intern_identifier(&program.ast, &definition.name);
+        if let Some(existing) =
+            symbols.find_direct_child_in_namespace(module_scope, name_id, NS_MATHEMATICAL)
+        {
+            SideTableSymbolIndex::record_refusal(
+                &mut program.side_table,
+                ResolveRefusalKind::DuplicateDeclaration,
+                definition.name.source_span(),
+                Some(existing),
+                None,
+            );
+            continue;
+        }
+        let math_symbol = symbols.insert_symbol(
+            SideTableSymbolKind::MathematicalDefinition,
+            Some(module_scope),
+            name_id,
+            source_id,
+            definition.is_public,
+            None,
+        );
+        index_type_parameters(
+            program,
+            symbols,
+            math_symbol,
+            source_id,
+            &[],
+            definition.type_parameters,
+        );
+    }
+}
+
+fn index_item(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    parent_scope: SymbolId,
+    item_handle: ItemHandle,
+    is_nested: bool,
+) {
+    match program.ast.root_item(item_handle) {
+        Item::Machine(machine) => {
+            index_machine_item(
+                program,
+                symbols,
+                parent_scope,
+                item_handle,
+                machine.clone(),
+                is_nested,
+            );
+        }
+        Item::Data(data) => {
+            let data = data.clone();
+            let source_id = data.name.source_span().source_id;
+            if refuse_builtin_type_conflict(program, &data.name) {
+                return;
+            }
+            let name_id = symbols.intern_identifier(&program.ast, &data.name);
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    data.name.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let data_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Data,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                data.is_public,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, data_symbol);
+            index_type_parameters(
+                program,
+                symbols,
+                data_symbol,
+                source_id,
+                &data.lifetime_parameters,
+                data.type_parameters,
+            );
+            index_data_members(program, symbols, data_symbol, source_id, data.members);
+        }
+        Item::Trait(trait_def) => {
+            let trait_def = trait_def.clone();
+            let source_id = trait_def.name.source_span().source_id;
+            if refuse_builtin_type_conflict(program, &trait_def.name) {
+                return;
+            }
+            let name_id = symbols.intern_identifier(&program.ast, &trait_def.name);
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    trait_def.name.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let trait_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Trait,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                trait_def.is_public,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, trait_symbol);
+            index_type_parameters(
+                program,
+                symbols,
+                trait_symbol,
+                source_id,
+                &trait_def.lifetime_parameters,
+                trait_def.type_parameters,
+            );
+            for &signature_handle in program.ast.items.state_signatures(trait_def.machines) {
+                let signature = program.ast.items.state_signature(signature_handle);
+                let member_name_id = symbols.intern_identifier(&program.ast, &signature.name);
+                symbols.insert_symbol(
+                    SideTableSymbolKind::State,
+                    Some(trait_symbol),
+                    member_name_id,
+                    source_id,
+                    true,
+                    None,
+                );
+            }
+            for field in program.ast.items.trait_fields(trait_def.fields) {
+                let field_name_id = symbols.intern_identifier(&program.ast, &field.name);
+                if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+                    trait_symbol,
+                    field_name_id,
+                    SideTableSymbolKind::Field,
+                ) {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::DuplicateMember,
+                        field.name.source_span(),
+                        Some(existing),
+                        Some(trait_symbol),
+                    );
+                    continue;
+                }
+                symbols.insert_symbol(
+                    SideTableSymbolKind::Field,
+                    Some(trait_symbol),
+                    field_name_id,
+                    source_id,
+                    true,
+                    None,
+                );
+            }
+        }
+        Item::TypeAlias(alias) => {
+            let alias = alias.clone();
+            let source_id = alias.name.source_span().source_id;
+            if refuse_builtin_type_conflict(program, &alias.name) {
+                return;
+            }
+            let name_id = symbols.intern_identifier(&program.ast, &alias.name);
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    alias.name.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let alias_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::TypeAlias,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                alias.is_public,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, alias_symbol);
+            index_type_parameters(
+                program,
+                symbols,
+                alias_symbol,
+                source_id,
+                &alias.lifetime_parameters,
+                alias.type_parameters,
+            );
+        }
+        Item::Const(constant) => {
+            let source_id = constant.name.source_span().source_id;
+            let name_id = symbols.intern_identifier(&program.ast, &constant.name);
+            let is_public = constant.is_public;
+            let span = constant.name.source_span();
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_VALUE)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    span,
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let const_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Constant,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                is_public,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, const_symbol);
+        }
+        Item::Domain(domain) => {
+            let domain = domain.clone();
+            let source_id = domain.name.source_span().source_id;
+            let name_id = symbols.intern_identifier(&program.ast, &domain.name);
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    domain.name.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let domain_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Domain,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                domain.is_public,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, domain_symbol);
+            index_type_parameters(
+                program,
+                symbols,
+                domain_symbol,
+                source_id,
+                &[],
+                domain.type_parameters,
+            );
+        }
+        Item::Capability(capability) => {
+            let capability = capability.clone();
+            let source_id = capability.name.source_span().source_id;
+            let name_id = symbols.intern_identifier(&program.ast, &capability.name);
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    capability.name.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let capability_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Capability,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                true,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, capability_symbol);
+            for member in program.ast.items.capability_members(capability.members) {
+                match member {
+                    CapabilityMember::Field(field) => {
+                        let field_name_id = symbols.intern_identifier(&program.ast, &field.name);
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::Field,
+                            Some(capability_symbol),
+                            field_name_id,
+                            source_id,
+                            true,
+                            None,
+                        );
+                    }
+                    CapabilityMember::State(state) => {
+                        let state_name_id =
+                            symbols.intern_identifier(&program.ast, &state.signature.name);
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::State,
+                            Some(capability_symbol),
+                            state_name_id,
+                            source_id,
+                            true,
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        Item::Conformance(conformance) => {
+            let conformance = conformance.clone();
+            let source_id = conformance.trait_name.source_span().source_id;
+            let name_id = conformance
+                .alias
+                .as_ref()
+                .map_or(0, |alias| symbols.intern_identifier(&program.ast, alias));
+            if name_id != 0
+                && let Some(existing) =
+                    symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_CONFORMANCE)
+            {
+                let span = conformance.alias.as_ref().map_or(
+                    conformance.trait_name.source_span(),
+                    Identifier::source_span,
+                );
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    span,
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let conformance_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Conformance,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                conformance.is_public,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, conformance_symbol);
+            index_type_parameters(
+                program,
+                symbols,
+                conformance_symbol,
+                source_id,
+                &conformance.lifetime_parameters,
+                conformance.type_parameters,
+            );
+            let members: Vec<ConformanceMember> = program
+                .ast
+                .items
+                .conformance_members(conformance.members)
+                .to_vec();
+            for member in members {
+                match member {
+                    ConformanceMember::Machine(machine)
+                    | ConformanceMember::TraitDefault { machine, .. }
+                    | ConformanceMember::Synthesized(machine) => {
+                        let member_name_id = symbols.intern_identifier(&program.ast, &machine.name);
+                        let member_sym = symbols.insert_symbol(
+                            SideTableSymbolKind::Machine,
+                            Some(conformance_symbol),
+                            member_name_id,
+                            source_id,
+                            conformance.is_public,
+                            None,
+                        );
+                        index_type_parameters(
+                            program,
+                            symbols,
+                            member_sym,
+                            source_id,
+                            &machine.lifetime_parameters,
+                            machine.type_parameters,
+                        );
+                    }
+                    ConformanceMember::Selection { .. } => {}
+                }
+            }
+        }
+        Item::Measure(measure) => {
+            let measure = measure.clone();
+            let name_parts = program.ast.items.identifier_path_members(measure.name);
+            let Some(leaf_name) = name_parts.last() else {
+                return;
+            };
+            let source_id = leaf_name.source_span().source_id;
+            // Computed measures require one subject parameter and a return type.
+            if !measure.lexicographic
+                && (!measure.parameter.is_valid() || !measure.return_type.is_valid())
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::InvalidComputedMeasure,
+                    leaf_name.source_span(),
+                    None,
+                    None,
+                );
+                return;
+            }
+            let full_name = name_parts
+                .iter()
+                .map(|part| part.as_str(&program.ast))
+                .collect::<Vec<_>>()
+                .join("::");
+            let name_id = symbols.names.intern(&full_name);
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_MEASURE)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    leaf_name.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let measure_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Measure,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                true,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, measure_symbol);
+        }
+        Item::Proposition(proposition) => {
+            let proposition = proposition.clone();
+            let source_id = proposition.name.source_span().source_id;
+            let name_id = symbols.intern_identifier(&program.ast, &proposition.name);
+            if let Some(existing) =
+                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_MATHEMATICAL)
+            {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::DuplicateDeclaration,
+                    proposition.name.source_span(),
+                    Some(existing),
+                    None,
+                );
+                return;
+            }
+            let prop_symbol = symbols.insert_symbol(
+                SideTableSymbolKind::Proposition,
+                Some(parent_scope),
+                name_id,
+                source_id,
+                proposition.is_public,
+                Some(item_handle),
+            );
+            program.bind_item_symbol(item_handle, prop_symbol);
+            index_type_parameters(
+                program,
+                symbols,
+                prop_symbol,
+                source_id,
+                &[],
+                proposition.type_parameters,
+            );
+        }
+        Item::Use(_) | Item::Package(_) => {}
+    }
+}
+
+fn index_machine_item(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    parent_scope: SymbolId,
+    item_handle: ItemHandle,
+    machine: Machine,
+    is_nested: bool,
+) {
+    let source_id = machine.name.source_span().source_id;
+    let name_id = symbols.intern_identifier(&program.ast, &machine.name);
+    let kind = if is_nested {
+        SideTableSymbolKind::State
+    } else {
+        SideTableSymbolKind::Machine
+    };
+
+    let (parameter_count, first_parameter_slot, has_constrained_return) =
+        entry_state_overload_metadata(&program.ast, &machine);
+    let is_free_machine = !is_nested
+        && machine.attached_data.is_none()
+        && machine.type_parameters.is_empty()
+        && !has_constrained_return;
+
+    let prior = symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_VALUE);
+    let is_overload_peer = prior.is_some_and(|prior_symbol| {
+        is_free_machine
+            && symbols.record(prior_symbol).is_some_and(|prior_record| {
+                prior_record.overload_free && prior_record.source_id == source_id
+            })
+    });
+
+    if let Some(existing) = prior
+        && !is_overload_peer
+    {
+        SideTableSymbolIndex::record_refusal(
+            &mut program.side_table,
+            ResolveRefusalKind::DuplicateDeclaration,
+            machine.name.source_span(),
+            Some(existing),
+            None,
+        );
+        return;
+    }
+
+    let machine_symbol = symbols.insert_symbol(
+        kind,
+        Some(parent_scope),
+        name_id,
+        source_id,
+        machine.is_public,
+        Some(item_handle),
+    );
+    if let Some(record) = symbols.record_mut(machine_symbol) {
+        record.overload_free = is_free_machine;
+        record.parameter_count = parameter_count;
+        record.first_parameter_slot = first_parameter_slot;
+    }
+    if let Some(prior_symbol) = prior
+        && is_overload_peer
+    {
+        symbols.record_overload_pair(
+            &mut program.side_table,
+            prior_symbol,
+            machine_symbol,
+            parameter_count,
+            first_parameter_slot,
+        );
+    }
+
+    program.bind_item_symbol(item_handle, machine_symbol);
+    index_type_parameters(
+        program,
+        symbols,
+        machine_symbol,
+        source_id,
+        &machine.lifetime_parameters,
+        machine.type_parameters,
+    );
+
+    // Index states under the machine so transitions can resolve sibling states.
+    for &state_handle in program.ast.items.state_handles(machine.states) {
+        let state = program.ast.items.state(state_handle);
+        let state_name_id = symbols.intern_identifier(&program.ast, &state.name);
+        if symbols
+            .find_direct_child_by_name_and_kind(
+                machine_symbol,
+                state_name_id,
+                SideTableSymbolKind::State,
+            )
+            .is_none()
+        {
+            symbols.insert_symbol(
+                SideTableSymbolKind::State,
+                Some(machine_symbol),
+                state_name_id,
+                source_id,
+                false,
+                None,
+            );
+        }
+    }
+
+    // Index nested machines recursively.
+    for nested_handle in machine.nested_machines.handles() {
+        index_item(program, symbols, machine_symbol, nested_handle, true);
+    }
+}
+
+fn entry_state_overload_metadata(syntax: &SyntaxTrees, machine: &Machine) -> (u32, u32, bool) {
+    let Some(&first_state_handle) = syntax.items.state_handles(machine.states).first() else {
+        return (0, 0, false);
+    };
+    let state = syntax.items.state(first_state_handle);
+    let parameters = syntax.items.state_parameters(state.parameters);
+    let parameter_count = u32::try_from(parameters.len()).unwrap_or(u32::MAX);
+    let first_parameter_slot = parameters.first().map_or(0, |handle| handle.arena_index());
+    let has_constrained_return = state.return_type.is_valid()
+        && matches!(
+            syntax.type_references.type_reference(state.return_type),
+            TypeReferenceNode::Constrained { .. }
+        );
+    (
+        parameter_count,
+        first_parameter_slot,
+        has_constrained_return,
+    )
+}
+
+fn index_type_parameters(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    owner: SymbolId,
+    source_id: SourceId,
+    lifetime_parameters: &[Identifier],
+    type_parameters: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+) {
+    for lifetime in lifetime_parameters {
+        let name_id = symbols.intern_identifier(&program.ast, lifetime);
+        if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+            owner,
+            name_id,
+            SideTableSymbolKind::LifetimeParam,
+        ) {
+            SideTableSymbolIndex::record_refusal(
+                &mut program.side_table,
+                ResolveRefusalKind::DuplicateParameter,
+                lifetime.source_span(),
+                Some(existing),
+                Some(owner),
+            );
+            continue;
+        }
+        symbols.insert_symbol(
+            SideTableSymbolKind::LifetimeParam,
+            Some(owner),
+            name_id,
+            source_id,
+            false,
+            None,
+        );
+    }
+
+    let parameters: Vec<syntax_trees::item::TypeParameter> =
+        program.ast.items.type_parameters(type_parameters).to_vec();
+    for parameter in parameters {
+        if matches!(
+            parameter.kind,
+            TypeParameterKind::Type | TypeParameterKind::SomeType
+        ) && refuse_builtin_type_conflict(program, &parameter.name)
+        {
+            continue;
+        }
+        let name_id = symbols.intern_identifier(&program.ast, &parameter.name);
+        if let Some(existing) =
+            symbols.find_direct_child_in_namespace(owner, name_id, NS_TYPE | NS_VALUE)
+        {
+            SideTableSymbolIndex::record_refusal(
+                &mut program.side_table,
+                ResolveRefusalKind::DuplicateParameter,
+                parameter.name.source_span(),
+                Some(existing),
+                Some(owner),
+            );
+            continue;
+        }
+        let param_kind = if parameter.kind.is_const_or_value() {
+            SideTableSymbolKind::GenericConstParam
+        } else {
+            SideTableSymbolKind::GenericParam
+        };
+        symbols.insert_symbol(param_kind, Some(owner), name_id, source_id, false, None);
+    }
+}
+
+fn index_data_members(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    data_symbol: SymbolId,
+    source_id: SourceId,
+    members: arena::HandleSpan<DataMember>,
+) {
+    let members: Vec<DataMember> = program.ast.items.data_members(members).to_vec();
+    for member in members {
+        match member {
+            DataMember::Field(field) => {
+                let name_id = symbols.intern_identifier(&program.ast, &field.name);
+                if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+                    data_symbol,
+                    name_id,
+                    SideTableSymbolKind::Field,
+                ) {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::DuplicateMember,
+                        field.name.source_span(),
+                        Some(existing),
+                        Some(data_symbol),
+                    );
+                    continue;
+                }
+                symbols.insert_symbol(
+                    SideTableSymbolKind::Field,
+                    Some(data_symbol),
+                    name_id,
+                    source_id,
+                    true,
+                    None,
+                );
+            }
+            DataMember::Variant(variant) => {
+                let name_id = symbols.intern_identifier(&program.ast, &variant.name);
+                if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+                    data_symbol,
+                    name_id,
+                    SideTableSymbolKind::Variant,
+                ) {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::DuplicateMember,
+                        variant.name.source_span(),
+                        Some(existing),
+                        Some(data_symbol),
+                    );
+                    continue;
+                }
+                let variant_symbol = symbols.insert_symbol(
+                    SideTableSymbolKind::Variant,
+                    Some(data_symbol),
+                    name_id,
+                    source_id,
+                    true,
+                    None,
+                );
+                for payload_field in program.ast.items.data_payload_fields(variant.payload) {
+                    let field_name_id =
+                        symbols.intern_identifier(&program.ast, &payload_field.name);
+                    if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+                        variant_symbol,
+                        field_name_id,
+                        SideTableSymbolKind::Field,
+                    ) {
+                        SideTableSymbolIndex::record_refusal(
+                            &mut program.side_table,
+                            ResolveRefusalKind::DuplicateMember,
+                            payload_field.name.source_span(),
+                            Some(existing),
+                            Some(variant_symbol),
+                        );
+                        continue;
+                    }
+                    symbols.insert_symbol(
+                        SideTableSymbolKind::Field,
+                        Some(variant_symbol),
+                        field_name_id,
+                        source_id,
+                        true,
+                        None,
+                    );
+                }
+            }
+            DataMember::Retired(_) => {}
+        }
+    }
+}
+
+fn refuse_builtin_type_conflict(program: &mut ResolvedSyntaxProgram, name: &Identifier) -> bool {
+    let spelling = name.as_str(&program.ast);
+    if is_builtin_type_spelling(spelling) {
+        SideTableSymbolIndex::record_refusal(
+            &mut program.side_table,
+            ResolveRefusalKind::BindingNameConflict,
+            name.source_span(),
+            None,
+            None,
+        );
+        return true;
+    }
+    false
+}
+
+pub(crate) fn item_source_id(syntax: &SyntaxTrees, item: &Item) -> SourceId {
+    match item {
+        Item::Machine(machine) => machine.name.source_span().source_id,
+        Item::Data(data) => data.name.source_span().source_id,
+        Item::Trait(trait_def) => trait_def.name.source_span().source_id,
+        Item::TypeAlias(alias) => alias.name.source_span().source_id,
+        Item::Const(constant) => constant.name.source_span().source_id,
+        Item::Domain(domain) => domain.name.source_span().source_id,
+        Item::Capability(capability) => capability.name.source_span().source_id,
+        Item::Conformance(conformance) => conformance.trait_name.source_span().source_id,
+        Item::Measure(measure) => syntax
+            .items
+            .identifier_path_members(measure.name)
+            .first()
+            .map_or(syntax.source_id, |ident| ident.source_span().source_id),
+        Item::Proposition(proposition) => proposition.name.source_span().source_id,
+        Item::Use(use_item) => use_item.span.source_id,
+        Item::Package(package) => syntax
+            .items
+            .identifier_path_members(package.path)
+            .first()
+            .map_or(syntax.source_id, |ident| ident.source_span().source_id),
+    }
+}

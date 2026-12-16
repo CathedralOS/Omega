@@ -8,6 +8,7 @@ mod package_type_tests;
 mod pattern_binding_name_tests;
 mod primitive_family_binding_tests;
 mod resolved_name_handoff;
+mod side_table_tests;
 
 /// Supply the exact authored file used both to parse and to resume body resolution.
 pub(super) fn source_request(text: &str) -> super::ResolutionRequest {
