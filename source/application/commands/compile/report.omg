@@ -30,15 +30,7 @@ public machine write(
         |argv|::ArgumentRead::Ok { length } -> {
             transition length > 0 && length <= buffer.length {
                 false -> refused(""),
-                true -> {
-                    let path: @[u8] = @buffer[..length];
-                    let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
-                    transition {
-                        !|bytes|::no_nul(path) || parts.parent_end > path.length -> refused(path),
-                        parts.parent_end != 0 && !(blocks? |output|::ensure_parent(@path[..parts.parent_end])) -> refused(path),
-                        _ -> blocks? publish(path, rows, windows)
-                    }
-                }
+                true -> blocks? write_path(@buffer[..length], rows, windows)
             }
         },
         _ -> refused("")
@@ -54,6 +46,28 @@ machine refused(
     |err|::ErrorConsole::write(path);
     |err|::ErrorConsole::write_line("`");
     false
+}
+
+machine write_path(
+    path: @[u8],
+    rows: @[|output|::Directory],
+    windows: bool
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
+    transition {
+        parts.parent_end > path.length -> refused(path),
+        parts.parent_end != 0 && !(blocks? |output|::ensure_parent(@path[..parts.parent_end])) -> refused(path),
+        _ -> {
+            transition |bytes|::no_nul(path) {
+                true -> blocks? publish(path, rows, windows),
+                false -> refused(path)
+            }
+        }
+    }
 }
 
 machine publish(
