@@ -23,7 +23,7 @@ use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
     StaticMachineArgument, UnaryOperator,
 };
-use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine};
+use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine, ProofFact};
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{TypeId, TypeKind, TypedSideTable};
@@ -106,7 +106,7 @@ pub fn prepare_syntax_side_table_with_options(
     options: PreparationOptions<'_>,
 ) -> PreparedSideTable {
     let requests = options.specialization_requests;
-    let mut index = DeclarationIndex::build(syntax, dense_index, resolved);
+    let mut index = DeclarationIndex::build(syntax, dense_index, resolved, typed);
     let mut prepared = PreparedSideTable::with_capacity(
         index.machines.len().saturating_add(requests.len()),
         index.machines.len().saturating_mul(2),
@@ -125,6 +125,9 @@ pub fn prepare_syntax_side_table_with_options(
 
     // Pass 2: Evaluate compile-time constants with cycle detection and checked arithmetic.
     evaluate_all_constants(syntax, dense_index, resolved, typed, &index, &mut prepared);
+
+    // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
+    prepare_domain_predicates(syntax, dense_index, resolved, typed, &index, &mut prepared);
 
     // Pass 3: Seed monomorphic machines and explicit specialization requests, then close
     // generic call sites on a flat worklist without cloning SyntaxTrees.
@@ -203,10 +206,19 @@ struct ConstDeclRecord {
 }
 
 #[derive(Debug, Clone, Copy)]
+enum MachineBodySource {
+    RootItem(ItemHandle),
+    ConformanceMember {
+        conformance_item: ItemHandle,
+        member_index: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
 struct MachineTemplateRecord {
     symbol_id: u32,
     declaration_index: u32,
-    item_handle: ItemHandle,
+    body_source: MachineBodySource,
     is_nested: bool,
     is_bodyless: bool,
     generic_param_count: usize,
@@ -214,10 +226,51 @@ struct MachineTemplateRecord {
     body_expression_count: u32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ConformanceMethodRecord {
+    method_symbol_id: u32,
+    conformance_symbol_id: u32,
+    receiver_type_id: u32,
+    conformance_item: ItemHandle,
+    member_index: usize,
+}
+
 #[derive(Debug, Default)]
 struct DeclarationIndex {
     consts: Vec<ConstDeclRecord>,
     machines: Vec<MachineTemplateRecord>,
+    conformance_methods: Vec<ConformanceMethodRecord>,
+}
+
+/// Deterministic high-bit namespace tag for synthesized conformance-member machine IDs
+/// that do not carry their own root `ItemHandle` symbol.
+const CONFORMANCE_METHOD_SYMBOL_TAG: u32 = 0x8000_0000;
+
+#[inline]
+fn synthesized_conformance_method_symbol(conformance_symbol_id: u32, member_index: usize) -> u32 {
+    CONFORMANCE_METHOD_SYMBOL_TAG
+        | ((conformance_symbol_id & 0x000f_ffff) << 10)
+        | ((member_index as u32) & 0x03ff)
+}
+
+fn conformance_member_machine(
+    syntax: &SyntaxTrees,
+    conformance_item: ItemHandle,
+    member_index: usize,
+) -> Option<&Machine> {
+    let Item::Conformance(conformance) = syntax.items.item(conformance_item) else {
+        return None;
+    };
+    let member = syntax
+        .items
+        .conformance_members(conformance.members)
+        .get(member_index)?;
+    match member {
+        ConformanceMember::Machine(machine)
+        | ConformanceMember::TraitDefault { machine, .. }
+        | ConformanceMember::Synthesized(machine) => Some(machine),
+        ConformanceMember::Selection { .. } => None,
+    }
 }
 
 impl DeclarationIndex {
@@ -225,15 +278,23 @@ impl DeclarationIndex {
         syntax: &SyntaxTrees,
         dense_index: &DenseSyntaxIndex,
         resolved: &ResolvedSideTable,
+        typed: &TypedSideTable,
     ) -> Self {
         let mut index = Self::default();
         for &item_handle in &syntax.roots.items {
-            index.index_item(syntax, dense_index, resolved, item_handle, false);
+            index.index_item(syntax, dense_index, resolved, typed, item_handle, false);
         }
         index.consts.sort_unstable_by_key(|record| record.symbol_id);
         index
             .machines
             .sort_unstable_by_key(|record| record.symbol_id);
+        index.conformance_methods.sort_unstable_by_key(|record| {
+            (
+                record.receiver_type_id,
+                record.conformance_symbol_id,
+                record.member_index,
+            )
+        });
         index
     }
 
@@ -242,6 +303,7 @@ impl DeclarationIndex {
         syntax: &SyntaxTrees,
         dense_index: &DenseSyntaxIndex,
         resolved: &ResolvedSideTable,
+        typed: &TypedSideTable,
         item_handle: ItemHandle,
         is_nested: bool,
     ) {
@@ -270,7 +332,7 @@ impl DeclarationIndex {
                     self.machines.push(MachineTemplateRecord {
                         symbol_id,
                         declaration_index: item_slot,
-                        item_handle,
+                        body_source: MachineBodySource::RootItem(item_handle),
                         is_nested,
                         is_bodyless: machine.bodyless || machine.boundary,
                         generic_param_count,
@@ -279,7 +341,63 @@ impl DeclarationIndex {
                     });
                 }
                 for nested_handle in machine.nested_machines.handles() {
-                    self.index_item(syntax, dense_index, resolved, nested_handle, true);
+                    self.index_item(syntax, dense_index, resolved, typed, nested_handle, true);
+                }
+            }
+            Item::Conformance(conformance) => {
+                if symbol_id == NONE_SENTINEL {
+                    return;
+                }
+                let receiver_type_id = syntax
+                    .type_references
+                    .type_reference_handles(conformance.trait_arguments)
+                    .first()
+                    .and_then(|&type_ref| dense_index.type_reference_slot(type_ref))
+                    .and_then(|slot| typed.type_reference_type(slot))
+                    .map_or(NONE_SENTINEL, |type_id| type_id.raw());
+                let conformance_type_param_count = syntax
+                    .items
+                    .type_parameters(conformance.type_parameters)
+                    .len();
+
+                for (member_index, member) in syntax
+                    .items
+                    .conformance_members(conformance.members)
+                    .iter()
+                    .enumerate()
+                {
+                    let machine = match member {
+                        ConformanceMember::Machine(machine)
+                        | ConformanceMember::TraitDefault { machine, .. }
+                        | ConformanceMember::Synthesized(machine) => machine,
+                        ConformanceMember::Selection { .. } => continue,
+                    };
+                    let method_symbol_id =
+                        synthesized_conformance_method_symbol(symbol_id, member_index);
+                    let (body_expression_base, body_expression_count) =
+                        compute_machine_expression_span(syntax, dense_index, machine);
+                    let method_param_count =
+                        syntax.items.type_parameters(machine.type_parameters).len();
+                    self.machines.push(MachineTemplateRecord {
+                        symbol_id: method_symbol_id,
+                        declaration_index: item_slot,
+                        body_source: MachineBodySource::ConformanceMember {
+                            conformance_item: item_handle,
+                            member_index,
+                        },
+                        is_nested: true,
+                        is_bodyless: machine.bodyless || machine.boundary,
+                        generic_param_count: conformance_type_param_count + method_param_count,
+                        body_expression_base,
+                        body_expression_count,
+                    });
+                    self.conformance_methods.push(ConformanceMethodRecord {
+                        method_symbol_id,
+                        conformance_symbol_id: symbol_id,
+                        receiver_type_id,
+                        conformance_item: item_handle,
+                        member_index,
+                    });
                 }
             }
             _ => {}
@@ -302,6 +420,51 @@ impl DeclarationIndex {
             .binary_search_by_key(&symbol_id, |record| record.symbol_id)
             .ok()?;
         Some(self.machines[position])
+    }
+
+    fn find_conformance_method(
+        &self,
+        syntax: &SyntaxTrees,
+        receiver_type_id: u32,
+        method_name: &str,
+    ) -> Option<MachineTemplateRecord> {
+        if receiver_type_id == NONE_SENTINEL || method_name.is_empty() {
+            return None;
+        }
+        let start = self
+            .conformance_methods
+            .partition_point(|record| record.receiver_type_id < receiver_type_id);
+        let end = self
+            .conformance_methods
+            .partition_point(|record| record.receiver_type_id <= receiver_type_id);
+        for record in &self.conformance_methods[start..end] {
+            if let Some(machine) =
+                conformance_member_machine(syntax, record.conformance_item, record.member_index)
+                && machine.name.as_str(syntax) == method_name
+            {
+                return self.machine_by_symbol(record.method_symbol_id);
+            }
+        }
+        None
+    }
+
+    fn machine_syntax<'a>(
+        &self,
+        syntax: &'a SyntaxTrees,
+        record: MachineTemplateRecord,
+    ) -> Option<&'a Machine> {
+        match record.body_source {
+            MachineBodySource::RootItem(item_handle) => {
+                let Item::Machine(machine) = syntax.items.item(item_handle) else {
+                    return None;
+                };
+                Some(machine)
+            }
+            MachineBodySource::ConformanceMember {
+                conformance_item,
+                member_index,
+            } => conformance_member_machine(syntax, conformance_item, member_index),
+        }
     }
 }
 
@@ -1574,6 +1737,71 @@ fn record_const_refusal_if_required(
 }
 
 // =============================================================================
+// Pass 2.5: Domain predicate & schema preparation
+// =============================================================================
+
+fn prepare_domain_predicates(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+) {
+    for &item_handle in &syntax.roots.items {
+        let Item::Domain(domain) = syntax.items.item(item_handle) else {
+            continue;
+        };
+        let domain_symbol_id = resolved
+            .item_symbol(dense_index, item_handle)
+            .map_or(NONE_SENTINEL, |symbol| symbol.raw());
+
+        // Validate that non-alias domain declarations have a resolved carrier type.
+        if domain.alias.is_none() && domain.target_type.is_valid() {
+            let carrier_resolved = dense_index
+                .type_reference_slot(domain.target_type)
+                .and_then(|slot| typed.type_reference_type(slot))
+                .is_some();
+            if !carrier_resolved {
+                let span = domain.name.source_span();
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::DomainApplication,
+                    span_start: span.span.start as u64,
+                    span_end: span.span.end as u64,
+                    related_symbol_id: domain_symbol_id,
+                    specialization: None,
+                });
+                continue;
+            }
+        }
+
+        // Fold constant subexpressions inside domain predicate facts without requiring
+        // the whole predicate (which typically references `self`) to be constant.
+        for fact in syntax.items.proof_facts(domain.facts) {
+            let root_expr = match fact {
+                ProofFact::Expression(expression) => *expression,
+                ProofFact::Membership(membership) => membership.value,
+            };
+            visit_expression_tree(syntax, root_expr, &mut |expr| {
+                let _ = evaluate_const_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    expr,
+                    false,
+                    domain_symbol_id,
+                );
+            });
+            prepared.metrics.domain_checks_count =
+                prepared.metrics.domain_checks_count.saturating_add(1);
+        }
+    }
+}
+
+// =============================================================================
 // Pass 3: Specialization closure & per-specialization dense slice population
 // =============================================================================
 
@@ -1610,7 +1838,7 @@ fn close_specializations(
         else {
             continue;
         };
-        let Item::Machine(machine) = syntax.items.item(template_record.item_handle) else {
+        let Some(machine) = index.machine_syntax(syntax, template_record) else {
             continue;
         };
 
@@ -1738,7 +1966,32 @@ fn close_specializations(
                     );
                 }
 
-                if let Some(callee_template) = index.machine_by_symbol(callee_symbol_id) {
+                let receiver_specialized_type = call
+                    .receiver
+                    .is_valid()
+                    .then(|| dense_index.expression_slot(call.receiver))
+                    .flatten()
+                    .and_then(|slot| typed.expression_type(slot))
+                    .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
+                    .unwrap_or(NONE_SENTINEL);
+                let direct_or_conformance_template =
+                    index.machine_by_symbol(callee_symbol_id).or_else(|| {
+                        let method_name = call.target.as_str(syntax);
+                        index.find_conformance_method(
+                            syntax,
+                            receiver_specialized_type,
+                            method_name,
+                        )
+                    });
+
+                if let Some(callee_template) = direct_or_conformance_template {
+                    if matches!(
+                        callee_template.body_source,
+                        MachineBodySource::ConformanceMember { .. }
+                    ) {
+                        prepared.metrics.conformance_checks_count =
+                            prepared.metrics.conformance_checks_count.saturating_add(1);
+                    }
                     if callee_template.is_bodyless {
                         prepared.record_closed_call(
                             caller_spec,

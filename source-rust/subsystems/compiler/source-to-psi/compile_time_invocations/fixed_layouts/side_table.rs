@@ -14,7 +14,8 @@ use syntax_trees::item::{DataMember, Item, ItemHandle};
 use typed_trees::side_table::{TypeId, TypeKind};
 
 use super::placements;
-use super::reflection::{LayoutCase, LayoutSchema, canonical_order, retirements};
+pub use super::reflection::LayoutSchema;
+use super::reflection::{LayoutCase, canonical_order, retirements};
 use super::schema;
 use super::validation;
 use crate::compile_time_invocations::BuildTimeValue;
