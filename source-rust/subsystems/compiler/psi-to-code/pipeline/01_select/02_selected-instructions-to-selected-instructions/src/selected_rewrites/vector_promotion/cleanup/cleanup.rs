@@ -1653,8 +1653,13 @@ pub(super) fn dce_and_copy_prop_with_policy(
     for block in &function.blocks {
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
-                if matches!(role, EdgeRegister::Argument | EdgeRegister::Parameter)
-                    && let Some(slot) = fixed_entry_vregs.get_mut(register.0 as usize)
+                if matches!(
+                    role,
+                    EdgeRegister::Argument
+                        | EdgeRegister::Parameter
+                        | EdgeRegister::Case
+                        | EdgeRegister::CaseParameter
+                ) && let Some(slot) = fixed_entry_vregs.get_mut(register.0 as usize)
                 {
                     *slot = true;
                 }
@@ -1858,7 +1863,11 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 successor_registers(succ, |role, register| {
                     if matches!(
                         role,
-                        EdgeRegister::Argument | EdgeRegister::Parameter | EdgeRegister::Structural
+                        EdgeRegister::Argument
+                            | EdgeRegister::Parameter
+                            | EdgeRegister::Structural
+                            | EdgeRegister::Case
+                            | EdgeRegister::CaseParameter
                     ) {
                         record_vreg_block(&mut vreg_single_block, register, b_idx);
                     }

@@ -497,11 +497,18 @@ fn analyze_wide_slots(
             sorted_set_insert(&mut escaped, s);
         }
         for succ in terminator_successors(&block.terminator) {
-            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
-                || succ.structural_bindings.is_empty()
-            {
+            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
                 // EdgeTransfer blocks have already materialized their structural_bindings
-                // as explicit Load/Store instructions in the block body.
+                // and structural_case loads as explicit instructions in the block body.
+                continue;
+            }
+            if let Some(case) = &succ.structural_case
+                && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
+                    case.source
+            {
+                sorted_set_insert(&mut escaped, slot);
+            }
+            if succ.structural_bindings.is_empty() {
                 continue;
             }
             let target_idx = if blocks_sorted {
@@ -521,6 +528,7 @@ fn analyze_wide_slots(
                         destination,
                         ..
                     } => {
+                        sorted_set_insert(&mut escaped, s);
                         structural_edge_read_slots.push((block_idx, s));
                         if let Some(t) = target_idx {
                             structural_edge_written_slots.push((t, destination));
@@ -622,12 +630,21 @@ fn analyze_wide_slots(
                     | SelectedInstructionKind::AddressOffset { .. } => op_pos == 0,
                     _ => {
                         if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {
-                            op_pos == 0 && (off as usize) + (byte_offset as usize) + width <= size
+                            op_pos == 0
+                                && width > 0
+                                && (off as usize)
+                                    .checked_add(byte_offset as usize)
+                                    .and_then(|start| start.checked_add(width))
+                                    .is_some_and(|end| end <= size)
                         } else if let Some(spec) = packed_op_spec(&inst.kind) {
                             if op_pos < spec.in_count {
-                                (off as usize) + (spec.in_widths[op_pos] as usize) <= size
+                                (off as usize)
+                                    .checked_add(spec.in_widths[op_pos] as usize)
+                                    .is_some_and(|end| end <= size)
                             } else if op_pos == spec.in_count {
-                                (off as usize) + (spec.out_bytes as usize) <= size
+                                (off as usize)
+                                    .checked_add(spec.out_bytes as usize)
+                                    .is_some_and(|end| end <= size)
                             } else {
                                 false
                             }
@@ -651,11 +668,9 @@ fn analyze_wide_slots(
             let is_et_cont = matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation);
             successor_registers(succ, |role, register| {
                 let escapes = match role {
-                    EdgeRegister::Argument => true,
+                    EdgeRegister::Argument | EdgeRegister::Case => true,
                     EdgeRegister::Structural => !is_et_cont,
-                    EdgeRegister::Parameter | EdgeRegister::Case | EdgeRegister::CaseParameter => {
-                        false
-                    }
+                    EdgeRegister::Parameter | EdgeRegister::CaseParameter => false,
                 };
                 if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
                     sorted_set_insert(&mut escaped, s);

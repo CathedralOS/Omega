@@ -10,6 +10,7 @@ public const SLOT_INLINED: u32 = 3u32;
 public const SLOT_STRUCTURAL_BLOCK_PARAM: u32 = 4u32;
 public const SLOT_EDGE_SNAPSHOT: u32 = 5u32;
 public const SLOT_OTHER: u32 = 6u32;
+public const SLOT_WIDE_SCALAR: u32 = 7u32;
 
 public const USE_COPY_OR_OFFSET: u32 = 1u32;
 public const USE_ZERO_BYTES: u32 = 2u32;
@@ -85,13 +86,13 @@ public machine collect_multi_def_mask(
     }
 }
 
-// Mirrors `slot_analysis.rs::analyze_non_escaping_slots` candidate check (lines 58-68).
+// Mirrors `slot_analysis.rs::analyze_non_escaping_slots` candidate check.
 public machine is_candidate_local_slot(
     slot_kind: u32,
     byte_size: u64
 ) -> bool {
     let kind_ok: bool = slot_kind == SLOT_STRUCTURAL || slot_kind == SLOT_STRUCTURAL_PARAM || slot_kind == SLOT_INLINED || slot_kind == SLOT_STRUCTURAL_BLOCK_PARAM
-        || slot_kind == SLOT_EDGE_SNAPSHOT;
+        || slot_kind == SLOT_EDGE_SNAPSHOT || (slot_kind == SLOT_WIDE_SCALAR && byte_size == 16u64);
     kind_ok && byte_size > 0u64 && byte_size <= MAX_TRACKED_SLOT_BYTES
 }
 
@@ -120,7 +121,7 @@ public machine is_local_ptr_use_non_escaping(
     }
 }
 
-// Mirrors `slot_analysis.rs::analyze_non_escaping_slots` successor edge escape check (lines 363-369).
+// Mirrors `slot_analysis.rs::analyze_non_escaping_slots` successor edge escape check.
 public machine edge_register_escapes(
     edge_role: u32,
     is_edge_transfer_continuation: bool
@@ -129,7 +130,7 @@ public machine edge_register_escapes(
         1u32 -> true,
         2u32 -> !is_edge_transfer_continuation,
         3u32 -> false,
-        4u32 -> false,
+        4u32 -> true,
         5u32 -> false,
         _ -> true
     }
