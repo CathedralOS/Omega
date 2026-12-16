@@ -1,7 +1,7 @@
 // The caller retains one registration table for the selected root and target.
 // Text spans refer to the same immutable pool, including CLI operands.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {build_planning}/registered_tests.omg as observations;
+use {wire}/record_views.omg as views;
 
 public data Text [copy] {
     start: u64;
@@ -44,7 +44,7 @@ machine same(
 ) -> bool {
     match a.start < a.end && a.end <= text.length && b.start < b.end && b.end <= text.length {
         false -> false,
-        true -> !|observations|::first_byte_difference(@text[a.start..a.end], @text[b.start..b.end]).differs
+        true -> |views|::view_bytes_equal(text, |views|::FieldSpan { offset: a.start, length: a.end - a.start }, @text[b.start..b.end])
     }
 }
 

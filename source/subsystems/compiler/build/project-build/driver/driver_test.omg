@@ -4,7 +4,7 @@
 // evaluation & capability/budget guards, project-build & test-group planning,
 // and output-directory preparation & product publication staging.
 
-use {build_registered_tests_observations}/selection.omg as roster;
+use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use driver.omg as drv;

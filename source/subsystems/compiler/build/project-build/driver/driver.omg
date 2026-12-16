@@ -68,7 +68,7 @@ use {product_publication}/output_directory.omg as pub_output_dir;
 use {product_publication}/publication.omg as pub_files;
 use {product_publication}/components_wasm.omg as pub_wasm;
 use {build_registered_tests_observations}/plan_and_wasm.omg as test_plan;
-use {build_registered_tests_observations}/selection.omg as roster;
+use {compiler_foundation}/test-selection/selection.omg as roster;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orchestration;
 use {build_registered_tests_observations}/result_assessment.omg as test_assessment;
 use {build_planning_source}/build_recheck.omg;
