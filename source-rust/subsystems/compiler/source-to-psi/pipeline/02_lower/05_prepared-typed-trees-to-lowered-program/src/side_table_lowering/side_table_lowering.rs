@@ -285,10 +285,17 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
                 });
             }
         }
+        let service_reach = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.id == machine_id)
+            .map(|machine| machine.published_service_ceiling.clone())
+            .unwrap_or_default();
         machine_envelopes.push(Some(terminal_psi::TerminalMachineEnvelope {
             machine: machine_id,
             envelope: terminal_psi::TerminalCallableEnvelope {
-                service_reach: Vec::new(),
+                service_reach,
                 invocations,
                 suspends,
                 blocks,
@@ -298,6 +305,15 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     }
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
+    if elaboration
+        .module
+        .execution
+        .suspension_call_sites
+        .is_empty()
+    {
+        crate::lower::suspension::publish_crossings(&mut elaboration.module)
+            .map_err(|detail| refuse(entry, Construct::Machine, Unserved::Machine(detail)))?;
+    }
 
     Ok((elaboration, collected_calls, scratch_stats))
 }
