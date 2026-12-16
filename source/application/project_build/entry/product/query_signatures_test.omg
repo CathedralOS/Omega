@@ -72,20 +72,51 @@ public machine test_declared_boundary_signature_and_formal(
     satisfies QuerySignatureTests::run
     crashes? Trap
 {
-    let pool: @[u8] = "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: address, this: u64) reaches none; }";
+    check_formal(product, false);
+}
+
+public machine test_declared_builtin_references(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    crashes? Trap
+{
+    check_formal(product, true);
+}
+
+machine check_formal(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    borrowed: bool
+)
+    crashes? Trap
+{
+    let pool: @[u8] = match borrowed {
+        true ->
+            "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: @address, this: @mutable u64) reaches none; }",
+        false ->
+            "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: address, this: u64) reaches none; }"
+    };
+    let length: u32 = match borrowed {
+        true -> 125,
+        false -> 115
+    };
+    let position: u64 = match borrowed {
+        true -> 90,
+        false -> 89
+    };
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
     file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     file.source_id.index = 4;
     file.has_package_identity = true;
     file.package_identity.digest[0] = 1;
-    file.source = |custody|::TextSpan { start: 98, len: 115 };
+    file.source = |custody|::TextSpan { start: 98, len: length as u64 };
     file.path = |custody|::TextSpan { start: 0, len: 11 };
     file.package_root = |custody|::TextSpan { start: 0, len: 2 };
 
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 115);
+    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, length);
     let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
         start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
         count: 1
@@ -107,8 +138,14 @@ public machine test_declared_boundary_signature_and_formal(
     page.items[1] = |machines|::Machine { bodyless: true, path: second, parameters: second, .. };
     page.items[1].parameters.count = 2;
     tables.type_references.used = 2;
-    tables.type_references.names[0] = name(80, 87);
-    tables.type_references.names[1] = name(95, 98);
+    tables.type_references.names[0] = match borrowed {
+        true -> name(81, 88),
+        false -> name(80, 87)
+    };
+    tables.type_references.names[1] = match borrowed {
+        true -> name(105, 108),
+        false -> name(95, 98)
+    };
     let left: |syntax|::PageHandle = |types|::insert(
         @mutable tables.type_references,
         7,
@@ -122,12 +159,16 @@ public machine test_declared_boundary_signature_and_formal(
     mutable parameters: |machines|::ParameterPage;
     parameters.used = 3;
     parameters.items[1] = |machines|::StateParameterNode { name: name(74, 78), type_reference: left, .. };
-    parameters.items[2] = |machines|::StateParameterNode { name: name(89, 93), type_reference: right, .. };
+    parameters.items[2] = |machines|::StateParameterNode {
+        name: name(position, position +| 4),
+        type_reference: right,
+        ..
+    };
 
     let owner: u32 = insert(product, "Ops", |symbols|::ROOT_SYMBOL, |symbols|::KIND_TRAIT, 0, 22);
     let requirement: u32 = insert(product, "run", owner, |symbols|::KIND_STATE, 1, 70);
     let seed: u32 = insert(product, "seed", requirement, |symbols|::KIND_PARAMETER, 1, 74);
-    let formal: u32 = insert(product, "this", requirement, |symbols|::KIND_PARAMETER, 2, 89);
+    let formal: u32 = insert(product, "this", requirement, |symbols|::KIND_PARAMETER, 2, position);
     let address_id: u32 = |symbols|::find_child_by_name_and_kind(
         product,
         |symbols|::ROOT_SYMBOL,
@@ -160,10 +201,43 @@ public machine test_declared_boundary_signature_and_formal(
     typed.sym_types[(formal - 1) as u64] = |typing|::TYPE_U64;
     typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
     typed.type_ref_types[1] = |typing|::TYPE_U64;
+    match borrowed {
+        true -> {
+            let shared: |syntax|::PageHandle = |types|::insert(
+                @mutable tables.type_references,
+                7,
+                |types|::TypeReferenceNode::Reference {
+                    referee: left,
+                    access: |typing|::REF_ACCESS_SHARED as u8,
+                    lifetime: |ids|::ident_missing()
+                }
+            );
+            let exclusive: |syntax|::PageHandle = |types|::insert(
+                @mutable tables.type_references,
+                7,
+                |types|::TypeReferenceNode::Reference {
+                    referee: right,
+                    access: |typing|::REF_ACCESS_MUTABLE as u8,
+                    lifetime: |ids|::ident_missing()
+                }
+            );
+            check(shared.arena_index == 3 && exclusive.arena_index == 4);
+            parameters.items[1].type_reference = shared;
+            parameters.items[2].type_reference = exclusive;
+            parameters.items[2].is_mutable = true;
+            let input: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_ADDRESS, |typing|::REF_ACCESS_SHARED, 0);
+            let destination: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_U64, |typing|::REF_ACCESS_MUTABLE, 0);
+            typed.type_ref_types[2] = input;
+            typed.type_ref_types[3] = destination;
+            typed.sym_types[(seed - 1) as u64] = input;
+            typed.sym_types[(formal - 1) as u64] = destination;
+        },
+        false -> {}
+    };
     typed.boundary_owner[index] = owner;
     typed.pool.args_count = 3;
-    typed.pool.args[1] = |typing|::TYPE_ADDRESS;
-    typed.pool.args[2] = |typing|::TYPE_U64;
+    typed.pool.args[1] = typed.sym_types[(seed - 1) as u64];
+    typed.pool.args[2] = typed.sym_types[(formal - 1) as u64];
     typed.sym_types[index] = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 1, 2, |typing|::TYPE_UNIT);
 
     mutable build: |custody|::SourceFile = file;
@@ -209,22 +283,45 @@ public machine test_declared_boundary_signature_and_formal(
             match record {
                 |contents|::Description::Parameter { record as item } -> {
                     check(written > 0 && written <= payload.length && item.declaration_position == 1 && item.source_revision.len > 32);
-                    check(equal(
-                        @payload[..written],
-                        item.requirement_application,
-                        "named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u64\\)\\)\\)),result-dispatch())"
-                    ));
-                    check(equal(
-                        @payload[..written],
-                        item.requirement_identity,
-                        "package:0100000000000000000000000000000000000000000000000000000000000000::declaration(path(page.omg::Ops::run),named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u64\\)\\)\\)),result-dispatch()))"
-                    ));
+                    check(
+                        equal(
+                            @payload[..written],
+                            item.requirement_application,
+                            match borrowed {
+                                true ->
+                                    "named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,ref\\(named\\(name\\(address\\)\\)\\)\\)\\,parameter\\(mutable\\(yes\\)\\,const\\(no\\)\\,ref-mut\\(named\\(name\\(u64\\)\\)\\)\\)),result-dispatch())",
+                                false ->
+                                    "named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u64\\)\\)\\)),result-dispatch())"
+                            }
+                        )
+                    );
+                    check(
+                        equal(
+                            @payload[..written],
+                            item.requirement_identity,
+                            match borrowed {
+                                true ->
+                                    "package:0100000000000000000000000000000000000000000000000000000000000000::declaration(path(page.omg::Ops::run),named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,ref\\(named\\(name\\(address\\)\\)\\)\\)\\,parameter\\(mutable\\(yes\\)\\,const\\(no\\)\\,ref-mut\\(named\\(name\\(u64\\)\\)\\)\\)),result-dispatch()))",
+                                false ->
+                                    "package:0100000000000000000000000000000000000000000000000000000000000000::declaration(path(page.omg::Ops::run),named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::run\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u64\\)\\)\\)),result-dispatch()))"
+                            }
+                        )
+                    );
                     check(equal(
                         @payload[..written],
                         item.parameter_identity,
                         "package:0100000000000000000000000000000000000000000000000000000000000000::page.omg::Ops::run::this"
                     ));
-                    check(equal(@payload[..written], item.qualified_type, "named(name(compiler-type\\(atom\\(u64\\)\\)))"));
+                    check(
+                        equal(
+                            @payload[..written],
+                            item.qualified_type,
+                            match borrowed {
+                                true -> "ref-mut(named(name(compiler-type\\(atom\\(u64\\)\\))),elided-region)",
+                                false -> "named(name(compiler-type\\(atom\\(u64\\)\\)))"
+                            }
+                        )
+                    );
                 },
                 _ -> {
                     crash Trap;
@@ -264,7 +361,7 @@ public machine test_declared_boundary_signature_and_formal(
         @mutable rows,
         @mutable arena[..]
     ));
-    typed.pool.args[1] = |typing|::TYPE_ADDRESS;
+    typed.pool.args[1] = typed.sym_types[(seed - 1) as u64];
     page.items[1].parameters.start.generation = 8;
     check(!|signatures|::prepare(
         @file,
@@ -297,6 +394,66 @@ public machine test_declared_boundary_signature_and_formal(
         @mutable arena[..]
     ));
     parameters.items[2].is_erased = false;
+    match borrowed {
+        true -> {
+            check(|signatures|::prepare(
+                @file,
+                pool,
+                product,
+                @typed,
+                @tables,
+                definition,
+                @page,
+                @parameters,
+                @members[..],
+                seed,
+                @mutable rows,
+                @mutable arena[..]
+            ));
+            check(equal(@arena[..], rows[2].qualified_type, "ref(named(name(compiler-type\\(atom\\(address\\)\\))),elided-region)"));
+            let saved: |types|::TypeReferenceNode = tables.type_references.nodes[3];
+            tables.type_references.nodes[3] = |types|::TypeReferenceNode::Reference {
+                referee: right,
+                access: |typing|::REF_ACCESS_SHARED as u8,
+                lifetime: |ids|::ident_missing()
+            };
+            check(!|signatures|::prepare(
+                @file,
+                pool,
+                product,
+                @typed,
+                @tables,
+                definition,
+                @page,
+                @parameters,
+                @members[..],
+                selected,
+                @mutable rows,
+                @mutable arena[..]
+            ));
+            tables.type_references.nodes[3] = |types|::TypeReferenceNode::Reference {
+                referee: right,
+                access: |typing|::REF_ACCESS_MUTABLE as u8,
+                lifetime: name(70, 73)
+            };
+            check(!|signatures|::prepare(
+                @file,
+                pool,
+                product,
+                @typed,
+                @tables,
+                definition,
+                @page,
+                @parameters,
+                @members[..],
+                selected,
+                @mutable rows,
+                @mutable arena[..]
+            ));
+            tables.type_references.nodes[3] = saved;
+        },
+        false -> {}
+    };
     product.machine_name_spans[index].source_id = 3;
     check(!|signatures|::prepare(
         @file,
