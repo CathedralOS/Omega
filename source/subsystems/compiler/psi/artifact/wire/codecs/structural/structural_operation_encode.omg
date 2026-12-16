@@ -79,6 +79,7 @@ public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
 public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
 public const OP_MOVE_STRUCTURAL_VALUE: u8 = 124u8;
 public const OP_FIXED_ARRAY_LENGTH: u8 = 147u8;
+public const OP_BYTE_SEQUENCE_READ: u8 = 151u8;
 
 // `IeeeFloatComparisonOperation` tags for operation 65 (`wire_fields.rs`).
 public const FLOAT_CMP_EQUAL: u8 = 0u8;
@@ -2528,22 +2529,58 @@ public machine encode_subslice(
     length: u64,
     obligation: u64
 ) -> u8 {
-    match start == 0u64 || end == 0u64 || length == 0u64 || obligation == 0u64 {
+    let opcode: u8 = match is_element_view {
+        true -> OP_ELEMENT_VIEW_SUBSLICE,
+        false -> OP_BYTE_SEQUENCE_SUBSLICE
+    };
+    encode_measured_access(writer, buf, opcode, source, start, end, length, obligation)
+}
+
+// ByteSequenceRead names the observation of this same argument and
+// the obligation for the index. The scalar result determines the width.
+public machine encode_byte_sequence_read(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: @|operands|::StructuralArgument,
+    index: u64,
+    length: u64,
+    obligation: u64
+) -> u8 {
+    transition {
+        source.access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> encode_measured_access(writer, buf, OP_BYTE_SEQUENCE_READ, source, index, 0, length, obligation)
+    }
+}
+
+// A subslice adds an exclusive end between the start and the length.
+// Check the entire payload before writing the tag or any path bytes.
+machine encode_measured_access(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    opcode: u8,
+    source: @|operands|::StructuralArgument,
+    start: u64,
+    end: u64,
+    length: u64,
+    obligation: u64
+) -> u8 {
+    let range: bool = opcode != OP_BYTE_SEQUENCE_READ;
+    let fixed: u64 = match range {
+        true -> 33,
+        false -> 25
+    };
+    match start == 0u64 || (range && end == 0u64) || length == 0u64 || obligation == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_source: SizeCheck = validate_structural_arg_size(source);
             let total: SizeCheck = match sz_source.status == |codec|::CODEC_OK {
-                true -> add_size(33u64, sz_source.size),
+                true -> add_size(fixed, sz_source.size),
                 false -> sz_source
             };
             match {
                 total.status != |codec|::CODEC_OK -> total.status,
                 !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
-                    let opcode: u8 = match is_element_view {
-                        true -> OP_ELEMENT_VIEW_SUBSLICE,
-                        false -> OP_BYTE_SEQUENCE_SUBSLICE
-                    };
                     mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
                     let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
                     let s1: u8 = match s0 == |codec|::CODEC_OK {
@@ -2554,7 +2591,7 @@ public machine encode_subslice(
                         true -> |wire|::write_id(@mutable cursor, buf, start),
                         false -> s1
                     };
-                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                    let s3: u8 = match s2 == |codec|::CODEC_OK && range {
                         true -> |wire|::write_id(@mutable cursor, buf, end),
                         false -> s2
                     };
