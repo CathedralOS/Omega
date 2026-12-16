@@ -80,7 +80,7 @@ mod ordered_roots;
 #[cfg(test)]
 mod tests;
 
-pub use handles::{Handle, HandleSpan, SpanHandles, unique_handles_in_order};
+pub use handles::{Handle, HandleSpan, SpanHandles};
 pub(crate) use handles::{refuse_unresolved, refuse_unresolved_span};
 pub use hierarchy::{HierarchyArena, HierarchyNode, HierarchyStorage};
 pub use ordered_roots::{OrderedRootArena, OrderedRootArenaIter};
@@ -1140,6 +1140,7 @@ impl<T: Default> Arena<T> {
         }
     }
 
+    #[cfg(test)]
     pub fn into_items(self) -> impl Iterator<Item = T> {
         let implicit = self.implicit_slot_metadata;
         let occupied = self.slot_metadata.map(|metadata| metadata.occupied);

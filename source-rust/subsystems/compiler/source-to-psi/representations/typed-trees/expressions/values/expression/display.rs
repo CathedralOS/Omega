@@ -245,18 +245,6 @@ fn write_match(
     out.push_str(" }");
 }
 
-pub fn display_match_pattern(
-    table: &ExpressionTable,
-    pattern: crate::source_state::expression::MatchPattern,
-    render: impl Fn(ExpressionHandle) -> String,
-) -> String {
-    let mut rendered = String::new();
-    write_match_pattern(table, pattern, &mut rendered, &|value, out: &mut String| {
-        out.push_str(&render(value));
-    });
-    rendered
-}
-
 fn write_match_pattern(
     table: &ExpressionTable,
     pattern: crate::source_state::expression::MatchPattern,

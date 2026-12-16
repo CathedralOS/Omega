@@ -345,6 +345,7 @@ impl<T: Default> PagedArenaSet<T> {
             .expect("paged arena active count overflow");
     }
 
+    #[cfg(test)]
     pub fn take_additional_pages(&mut self) -> Self {
         self.revision.invalidate();
         let mut taken = Self::with_generation(self.first_generation);
@@ -359,6 +360,7 @@ impl<T: Default> PagedArenaSet<T> {
         taken
     }
 
+    #[cfg(test)]
     pub fn adopt_additional_pages(&mut self, other: Self) {
         self.revision.invalidate();
         self.current_generation = self.current_generation.max(other.current_generation);
@@ -393,6 +395,7 @@ impl<T: Default> PagedArenaSet<T> {
         self.current_generation
     }
 
+    #[cfg(test)]
     pub fn take_pages_from(&mut self, generation: u32, restored_current: u32) -> Self {
         self.revision.invalidate();
         assert!(
@@ -833,6 +836,7 @@ impl<T: Default> PagedArenaSet<T> {
 }
 
 #[inline]
+#[cfg(test)]
 fn first_page_at_or_after<P>(pages: &[(u32, P)], generation: u32) -> usize {
     let Some((first_generation, _)) = pages.first() else {
         return 0;

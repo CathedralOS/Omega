@@ -336,13 +336,6 @@ impl ExpressionTable {
             ExactInteger::Undecided | ExactInteger::Refused(_) => None,
         }
     }
-
-    pub fn string_literal(&self, handle: ExpressionHandle) -> Option<&[u8]> {
-        match self.expression(handle) {
-            ExpressionNode::String(value) => Some(value.as_ref()),
-            _ => None,
-        }
-    }
 }
 
 pub(super) fn source_span_index(handle: ExpressionHandle) -> usize {

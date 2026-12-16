@@ -133,6 +133,7 @@ impl SyntaxTrees {
         SyntaxCopy::new(self, other).copy_proof_fact(other, source)
     }
 
+    #[cfg(test)]
     pub fn copy_state_signature_from(
         &mut self,
         other: &SyntaxTrees,

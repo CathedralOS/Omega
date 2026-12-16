@@ -95,9 +95,9 @@ pub fn signature_type_inputs(
 }
 
 pub(crate) mod source_occurrences;
-pub use source_occurrences::{
-    authored_type_occurrences, collect_authored_program_type_occurrences,
-};
+#[cfg(test)]
+pub use source_occurrences::authored_type_occurrences;
+pub use source_occurrences::collect_authored_program_type_occurrences;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StaticArgumentRole {
@@ -353,16 +353,17 @@ use collectors::{
 };
 pub use collectors::{
     ProgramApplicationOccurrences, ProgramReferences, TypeOccurrence,
-    collect_expression_references, collect_layout_type_occurrences,
-    collect_layout_type_occurrences_in, collect_program_application_occurrences,
-    collect_program_conformance_occurrences, collect_program_declarations,
-    collect_program_references, collect_program_references_with_roles,
-    collect_program_type_occurrences, collect_selected_program_type_occurrences,
-    collect_type_symbol_dependencies,
+    collect_expression_references, collect_layout_type_occurrences_in,
+    collect_program_application_occurrences, collect_program_conformance_occurrences,
+    collect_program_declarations, collect_program_references,
+    collect_program_references_with_roles, collect_program_type_occurrences,
+    collect_selected_program_type_occurrences, collect_type_symbol_dependencies,
 };
+#[cfg(test)]
+use declarations::{visit_alias, visit_const, visit_data, visit_trait};
 use declarations::{
-    visit_alias, visit_applied_domain_application, visit_const, visit_contract, visit_data,
-    visit_declarations_with_sidecars, visit_trait, visit_type_name,
+    visit_applied_domain_application, visit_contract, visit_declarations_with_sidecars,
+    visit_type_name,
 };
 pub use declarations::{visit_declarations, visit_proof_fact, visit_signature};
 #[cfg(test)]
@@ -381,7 +382,6 @@ use operand_owners::visit_applied_data_members;
 pub use operand_owners::{
     ProgramOperandOwners, ScopedOccurrences, collect_program_operand_owners,
     collect_selected_program_operand_owners, collect_source_evaluation_operand_owners,
-    collect_source_evaluation_references,
 };
 pub use program_walk::{
     MachineSidecarIndex, conformance_header_dependencies, visit_product_operand_inputs,

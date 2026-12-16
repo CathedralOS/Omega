@@ -284,6 +284,7 @@ impl CallOperationalAcknowledgement {
 
     /// Acknowledgements cover the actual envelope's independent waiting axes
     /// under the 3-state modality lattice.
+    #[cfg(test)]
     pub fn require_modalities(
         self,
         suspends: OperationalModality,

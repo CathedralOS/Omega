@@ -1,4 +1,6 @@
-use crate::float_semantics::{FloatFormat, FloatMeaning};
+use crate::float_semantics::FloatFormat;
+#[cfg(test)]
+use crate::float_semantics::FloatMeaning;
 
 pub const FLOAT_PROJECTION_CORE_SOURCE: &str = "float_operations.omg";
 pub const FLOAT_MEANING_CORE_SOURCE: &str = "float_meaning.omg";
@@ -71,6 +73,7 @@ impl FloatProjectionOperation {
         })
     }
 
+    #[cfg(test)]
     pub const fn source_namespace(self) -> &'static str {
         "Float"
     }
@@ -103,10 +106,12 @@ impl FloatProjectionOperation {
         }
     }
 
+    #[cfg(test)]
     pub fn project_f32(self, value: f32) -> Option<FloatMeaning> {
         (self == Self::Meaning32).then(|| FloatMeaning::from_f32(value))
     }
 
+    #[cfg(test)]
     pub fn project_f64(self, value: f64) -> Option<FloatMeaning> {
         (self == Self::Meaning64).then(|| FloatMeaning::from_f64(value))
     }

@@ -449,6 +449,7 @@ impl DataDefinitionTable {
         matches.next().is_none().then_some(first as usize)
     }
 
+    #[cfg(test)]
     pub(crate) fn positions_for_symbol(
         &self,
         roster: HandleSpan<DataDefinition>,

@@ -63,7 +63,7 @@ use std::collections::HashSet;
 
 use super::{
     Arena, ArenaSlotStorage, Handle, HandleSpan, HierarchyArena, HierarchyNode, OrderedRootArena,
-    storage_index_from_arena_index, unique_handles_in_order,
+    storage_index_from_arena_index,
 };
 
 struct NonHashItem;
@@ -75,33 +75,6 @@ fn hash_uses_the_complete_untyped_handle_identity() {
     let next_generation = Handle::<NonHashItem>::from_parts(7, 3);
 
     assert_eq!(HashSet::from([first, same, next_generation]).len(), 2);
-}
-
-#[test]
-fn unique_handles_preserve_generations_and_first_appearance() {
-    let handles = [
-        Handle::<NonHashItem>::from_parts(8, 1),
-        Handle::from_parts(7, 2),
-        Handle::from_parts(7, 1),
-        Handle::invalid(),
-    ];
-    for length in 0..=5 {
-        for sequence_number in 0..handles.len().pow(length) {
-            let mut digits = sequence_number;
-            let mut sequence = Vec::new();
-            for _ in 0..length {
-                sequence.push(handles[digits % handles.len()]);
-                digits /= handles.len();
-            }
-            let mut expected = Vec::new();
-            for handle in &sequence {
-                if !expected.contains(handle) {
-                    expected.push(*handle);
-                }
-            }
-            assert_eq!(unique_handles_in_order(sequence), expected);
-        }
-    }
 }
 
 #[test]

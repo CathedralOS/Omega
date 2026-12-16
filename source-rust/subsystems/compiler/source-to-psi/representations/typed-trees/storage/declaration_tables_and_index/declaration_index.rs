@@ -488,6 +488,7 @@ impl crate::source_state::TypedTrees {
         .fuse()
     }
 
+    #[cfg(test)]
     pub fn state_position_by_symbol(
         &self,
         machine: SymbolHandle,
@@ -696,6 +697,7 @@ impl crate::source_state::TypedTrees {
         self.data_definitions().get(position)
     }
 
+    #[cfg(test)]
     pub fn data_definition_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
         self.tables
             .data_definitions

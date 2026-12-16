@@ -401,21 +401,8 @@ pub fn collect_selected_program_operand_owners(
     )
 }
 
-/// Collects the operands that could request source evaluation. The proof
-/// calculus reads universe levels and the formula under Box or Squash. An
-/// ordinary occurrence of the same handle still requires source evaluation.
-pub fn collect_source_evaluation_references(program: &TypedTrees) -> ProgramReferences {
-    collect_program_references_from(
-        program,
-        ReferenceCollector {
-            skip_proof_operands: true,
-            ..ReferenceCollector::default()
-        },
-    )
-}
-
-/// Finds owners for source-evaluation operands along the same occurrence
-/// edges as `collect_source_evaluation_references`.
+/// Finds owners for source-evaluation operands while skipping proof-only
+/// operands (universe levels and formulas under Box or Squash).
 pub fn collect_source_evaluation_operand_owners(program: &TypedTrees) -> ProgramOperandOwners {
     collect_operand_owners(
         program,

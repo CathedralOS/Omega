@@ -234,6 +234,7 @@ impl TypedTrees {
         true
     }
 
+    #[cfg(test)]
     pub fn local_data_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<(u32, u32, u32)> {
         let candidates = self.statement_table.local_handles_for_symbol(symbol);
         if candidates.is_empty() || !self.state_bindings_well_formed() {

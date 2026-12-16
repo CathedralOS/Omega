@@ -83,12 +83,6 @@ fn callable_labels_keep_selection_identity_and_refuse_unresolved_children() {
                 .try_normalize_proposition_application(&application, labels,),
             Err(error)
         );
-        assert_eq!(
-            fixture
-                .program
-                .try_normalize_nominal_proposition_application(&application, labels,),
-            Err(error)
-        );
     }
     assert!(
         fixture

@@ -64,10 +64,6 @@ impl CheckedProgram {
         &self.elaboration
     }
 
-    pub fn seal_count(&self) -> usize {
-        self.seals.len()
-    }
-
     pub fn optimization(&self) -> Option<&terminal_codec::PsiOptimizationExecutionRecord> {
         self.optimization.as_ref()
     }

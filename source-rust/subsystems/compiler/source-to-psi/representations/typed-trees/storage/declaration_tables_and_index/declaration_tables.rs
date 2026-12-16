@@ -879,6 +879,7 @@ impl TypedTrees {
         self.operators.span_or_empty(domain.operators)
     }
 
+    #[cfg(test)]
     pub fn push_domain_operator(
         &mut self,
         domain: &mut domain::DomainDefinition,
@@ -1113,6 +1114,7 @@ impl TypedTrees {
 }
 
 impl TypedTrees {
+    #[cfg(test)]
     pub fn retain_designated_static_type_argument(
         &mut self,
         owner: symbols::SymbolHandle,

@@ -55,7 +55,7 @@ pub use rooted::{RootRows, RootRowsIter, RootedArena};
 pub use arena::{
     Arena, ArenaIter, ArenaSlotStorage, ArenaSpanInserter, ArenaStorageView, Handle, HandleSpan,
     HierarchyArena, HierarchyNode, HierarchyStorage, OrderedRootArena, OrderedRootArenaIter,
-    SpanHandles, unique_handles_in_order,
+    SpanHandles,
 };
 pub use index_map::{BuildIndexHasher, HandleKeyMap, IndexHasher};
 pub use paged::{OwnedInterner, OwnedTextInterner, PagedArenaFrontier, PagedArenaSet};

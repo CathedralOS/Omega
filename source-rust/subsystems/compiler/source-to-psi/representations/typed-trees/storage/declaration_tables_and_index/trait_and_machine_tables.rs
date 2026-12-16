@@ -534,6 +534,7 @@ impl TypedTrees {
         )
     }
 
+    #[cfg(test)]
     pub fn machine_or_state_symbol(
         &self,
         machine: &machine::Machine,

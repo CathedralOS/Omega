@@ -367,6 +367,7 @@ impl FrontendStageStats {
     }
 
     /// Single-line baseline summary for diagnostics and benchmark reports.
+    #[cfg(test)]
     pub fn summary_line(&self) -> String {
         let mut summary = format!(
             "syntax_nodes={} resolved_symbols={} typed_nodes={} typed_types={} prepared_machines={} prepared_specializations={} prepared_consts={} psi_machines={} psi_blocks={} psi_ops={} psi_obligations={}",

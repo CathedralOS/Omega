@@ -309,6 +309,7 @@ impl TypedTrees {
         }
     }
 
+    #[cfg(test)]
     pub fn missing_name_uses(&self) -> impl Iterator<Item = (Option<SourceSpan>, SourceSpan)> + '_ {
         self.deferred_refusals
             .iter()

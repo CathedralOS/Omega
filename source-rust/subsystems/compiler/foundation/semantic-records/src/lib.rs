@@ -52,11 +52,8 @@ pub use declaration_contracts::callable::{
     CallableCrashPolicy, CallableShapeMismatch, TargetMachineCallable, Termination,
 };
 pub use declaration_contracts::{
-    BlockingInterface, BlockingPlan, BlockingSummary, ExternalBindingId, ExternalBindingIdentity,
-    ExternalBindingMechanism, RANKING_VIEW_CORE_SOURCE, RankingViewDeclaration, RankingViewId,
-    SemanticDomainId, ServiceReachId, ServiceReachInterface, ServiceReachPlan, ServiceReachRowId,
-    ServiceReachSummary, SuspensionInterface, SuspensionPlan, SuspensionSummary,
-    SynchronousInvocationInterface, SynchronousInvocationPlan,
+    ExternalBindingId, ExternalBindingIdentity, ExternalBindingMechanism, RANKING_VIEW_CORE_SOURCE,
+    RankingViewDeclaration, RankingViewId, SemanticDomainId, ServiceReachId, ServiceReachRowId,
 };
 pub use declaration_descriptions::{
     CaseInfoDescription, FieldInfoDescription, FunctionFieldBinding, ParameterDescription,
@@ -145,8 +142,7 @@ pub use storage::content::ContentPlaceSegment as StructuralPlaceSegment;
 pub use storage::content::{
     ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentPlaceVersion,
     ContentProjectionExpression, ContentProjectionIdentity, ContentProjectionScalar,
-    ContentStructuralPlace, ContentTerm, content_conservation_report_fingerprint,
-    encode_fingerprint_string,
+    ContentStructuralPlace, ContentTerm,
 };
 pub use storage::reference_origins::ReferenceOriginExtent;
 pub use storage::structural_places::{AffineConstructionElement, StructuralPlaceKind};

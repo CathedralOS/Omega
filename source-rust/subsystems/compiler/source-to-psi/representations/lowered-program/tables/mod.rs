@@ -608,6 +608,7 @@ impl MachineTables {
     }
 
     /// Records `routes` as the local crash summary of `machine`.
+    #[cfg(test)]
     pub fn summarize_crashes(
         &mut self,
         machine: semantic_vocabulary::MachineId,

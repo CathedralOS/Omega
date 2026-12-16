@@ -4,8 +4,7 @@
 // Callers cannot extract or replace the underlying `std::process::Command`.
 // Before spawning, `into_command` verifies that:
 // - all three standard streams (`stdin`, `stdout`, `stderr`) were explicitly
-//   set to `Null` or `Piped` (or preserved by `preserve_configured_stdin` for
-//   Windows private observation);
+//   set to `Null` or `Piped`;
 // - argument count (`<= 4,096`), environment entry count (`<= 1,024`), and
 //   aggregate configuration bytes (`<= 4 MiB`) stay within fixed ceilings;
 // - any Unix private descriptors passed to `retain_descriptor` are `>= 3` and
@@ -48,8 +47,6 @@ pub struct BoundedProcessPrepared {
 enum BoundedStandardStreamDisposition {
     Null,
     Piped,
-    #[cfg(windows)]
-    CallerConfigured,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,12 +207,6 @@ impl BoundedProcessPrepared {
             }
         }
         self
-    }
-
-    #[cfg(windows)]
-    /// Keep the input stream the CLI selected before it prepared the child.
-    pub fn preserve_configured_stdin(&mut self) {
-        self.stdin = Some(BoundedStandardStreamDisposition::CallerConfigured);
     }
 
     pub fn get_program(&self) -> &OsStr {

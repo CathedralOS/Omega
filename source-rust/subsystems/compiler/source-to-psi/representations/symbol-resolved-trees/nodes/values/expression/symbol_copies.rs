@@ -14,6 +14,7 @@ use std::hash::BuildHasher;
 use symbols::SymbolHandle;
 
 impl SymbolResolvedTrees {
+    #[cfg(test)]
     pub fn copy_expression_with_symbols(
         &mut self,
         source: ExpressionHandle,
@@ -22,6 +23,7 @@ impl SymbolResolvedTrees {
         SymbolCopy::new(self, substitutions, &[]).expression(source)
     }
 
+    #[cfg(test)]
     pub fn copy_proof_fact_with_symbols(
         &mut self,
         source: Handle<ProofFact>,
@@ -681,6 +683,7 @@ impl SymbolCopy<'_, '_> {
         parameter
     }
 
+    #[cfg(test)]
     fn proof_fact(&mut self, source: Handle<ProofFact>) -> Handle<ProofFact> {
         if !source.is_valid() {
             return source;

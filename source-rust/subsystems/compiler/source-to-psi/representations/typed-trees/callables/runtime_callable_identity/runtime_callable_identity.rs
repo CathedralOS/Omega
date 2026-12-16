@@ -9,9 +9,9 @@ mod contracts;
 mod tests;
 
 pub(crate) use contracts::machine_contract;
-use contracts::{
-    callbacks, clauses, conformances, invocations, nominal_proposition_endpoint, reach, termination,
-};
+#[cfg(test)]
+use contracts::nominal_proposition_endpoint;
+use contracts::{callbacks, clauses, conformances, invocations, reach, termination};
 
 use crate::source_state::TypedTrees;
 use crate::source_state::callable_values::RuntimeCallableContractHandle;
@@ -720,6 +720,7 @@ impl TypedTrees {
 
     /// Normalize an operand under this exact signature's own positional
     /// binders while retaining surrounding declaration/application identity.
+    #[cfg(test)]
     pub fn runtime_callable_proposition_application(
         &self,
         contract: RuntimeCallableContractHandle,
@@ -797,6 +798,7 @@ impl TypedTrees {
 
     /// Normalize the complete contract under exact outer region identities.
     /// Signature-owned binders are masked by the same owner as ordinary types.
+    #[cfg(test)]
     pub fn runtime_callable_type_identity_in_region_scope(
         &self,
         request: TypeIdentityRequest<'_>,

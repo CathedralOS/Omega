@@ -479,6 +479,7 @@ impl TypeIdentityTable {
         self.texts.len()
     }
 
+    #[cfg(test)]
     pub fn by_text(&self, text: &str) -> TypeIdentityId {
         self.texts
             .slot(text)

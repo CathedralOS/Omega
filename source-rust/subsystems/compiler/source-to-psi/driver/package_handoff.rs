@@ -166,13 +166,6 @@ fn capture_providers<'a>(
         .collect()
 }
 
-pub fn package_handoff_declarations(
-    source: StageSource<'_>,
-    formations: &[NativeBindingFormation],
-) -> Result<PackageHandoffDeclarations, Vec<Diagnostic>> {
-    package_handoff_declarations_with_timings(source, formations, &mut Default::default())
-}
-
 pub fn package_handoff_declarations_with_timings(
     source: StageSource<'_>,
     formations: &[NativeBindingFormation],

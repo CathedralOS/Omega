@@ -1,5 +1,4 @@
 use crate::Diagnostic;
-use std::borrow::Borrow;
 
 #[macro_export]
 macro_rules! debug_display {
@@ -49,38 +48,6 @@ macro_rules! failed_display {
 
 pub fn error_in_context(context: &str, message: impl std::fmt::Display) -> Vec<Diagnostic> {
     vec![Diagnostic::error(format!("{context}: {message}"))]
-}
-
-fn join_display<'item, I, T, R>(
-    items: I,
-    separator: &str,
-    mut render_item: impl FnMut(&'item T) -> R,
-) -> String
-where
-    I: IntoIterator<Item = &'item T>,
-    T: 'item,
-    R: Borrow<str>,
-{
-    let items = items.into_iter();
-    let mut joined_text = String::with_capacity(items.size_hint().0.saturating_mul(8));
-    for (item_index, item) in items.enumerate() {
-        if item_index > 0 {
-            joined_text.push_str(separator);
-        }
-        joined_text.push_str(render_item(item).borrow());
-    }
-    joined_text
-}
-
-pub fn comma_join_display<'item, I, T>(
-    values: I,
-    display_name: impl FnMut(&'item T) -> String,
-) -> String
-where
-    I: IntoIterator<Item = &'item T>,
-    T: 'item,
-{
-    join_display(values, ", ", display_name)
 }
 
 pub fn bracketed_display_names<'item, I, T>(
@@ -141,16 +108,7 @@ mod tests {
         let names = ["alpha", "beta"];
         let name = |name: &&str| name.to_string();
 
-        let mut renders = 0;
-        let counted = |name: &&str| {
-            renders += 1;
-            name.to_string()
-        };
-        assert_eq!(comma_join_display(names.iter(), counted), "alpha, beta");
-        assert_eq!(renders, 2);
-
         assert_eq!(bracketed_display_names(names.iter(), name), "[alpha, beta]");
-        assert_eq!(comma_join_display(names.iter().take(0), name), "");
         assert_eq!(bracketed_display_names(names.iter().take(0), name), "[]");
 
         let diagnostics = [Diagnostic::error("first"), Diagnostic::warning("second")];

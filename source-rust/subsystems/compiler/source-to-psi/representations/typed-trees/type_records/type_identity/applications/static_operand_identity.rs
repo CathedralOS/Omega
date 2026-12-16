@@ -196,6 +196,7 @@ impl TypedTrees {
         self.static_operand_identity_with_semantics(request, SubstitutionSemantics::Transitive)
     }
 
+    #[cfg(test)]
     pub fn static_operand_identity_with_simultaneous_substitutions(
         &self,
         request: StaticOperandIdentityRequest<'_>,

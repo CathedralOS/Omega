@@ -1129,6 +1129,7 @@ impl TypeReferenceTable {
         self.constraints.span(span)
     }
 
+    #[cfg(test)]
     pub fn slice_view_references(
         &self,
     ) -> impl Iterator<

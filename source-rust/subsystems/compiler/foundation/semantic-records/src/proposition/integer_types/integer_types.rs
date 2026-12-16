@@ -1,8 +1,6 @@
 use crate::proposition::{PropositionError, ScalarTerm, ScalarType};
 use crate::{MachineId, ValueId};
 use std::cmp::Ordering;
-#[path = "bit_ranges/bit_ranges.rs"]
-mod bit_ranges;
 
 /* The sign belongs to the one integer carrier identity in `numerics`. */
 use numerics::integer_carrier::FixedInteger;
@@ -889,56 +887,6 @@ impl IntegerType {
             }
             _ => None,
         }
-    }
-
-    pub fn exact_shift_right_bounds(
-        self,
-        value: (IntegerValue, IntegerValue),
-        count_type: IntegerType,
-        count: (IntegerValue, IntegerValue),
-    ) -> Option<(IntegerValue, IntegerValue)> {
-        self.exact_shift_bounds(value, count_type, count, Self::exact_shift_right)
-    }
-
-    pub fn exact_shift_left_bounds(
-        self,
-        value: (IntegerValue, IntegerValue),
-        count_type: IntegerType,
-        count: (IntegerValue, IntegerValue),
-    ) -> Option<(IntegerValue, IntegerValue)> {
-        self.exact_shift_bounds(value, count_type, count, Self::exact_shift_left)
-    }
-
-    fn exact_shift_bounds(
-        self,
-        value: (IntegerValue, IntegerValue),
-        count_type: IntegerType,
-        count: (IntegerValue, IntegerValue),
-        shift: fn(Self, IntegerValue, Self, IntegerValue) -> Option<IntegerValue>,
-    ) -> Option<(IntegerValue, IntegerValue)> {
-        if self.compare(value.0, value.1)? == Ordering::Greater
-            || count_type.compare(count.0, count.1)? == Ordering::Greater
-        {
-            return None;
-        }
-        let [Some(first), Some(second), Some(third), Some(fourth)] = [
-            shift(self, value.0, count_type, count.0),
-            shift(self, value.0, count_type, count.1),
-            shift(self, value.1, count_type, count.0),
-            shift(self, value.1, count_type, count.1),
-        ] else {
-            return None;
-        };
-        let (mut low, mut high) = (first, first);
-        for corner in [second, third, fourth] {
-            if self.compare(corner, low)? == Ordering::Less {
-                low = corner;
-            }
-            if self.compare(corner, high)? == Ordering::Greater {
-                high = corner;
-            }
-        }
-        Some((low, high))
     }
 
     pub fn exact_shift_left(

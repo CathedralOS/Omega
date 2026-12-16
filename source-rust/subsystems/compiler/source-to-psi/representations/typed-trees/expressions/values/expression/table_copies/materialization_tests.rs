@@ -324,19 +324,6 @@ fn applied_names_keep_authored_targets_and_complete_arguments_in_copies() {
 }
 
 #[test]
-fn replacing_the_computation_retains_its_original_occurrence() {
-    let mut table = ExpressionTable::default();
-    let authored = table.insert(ExpressionNode::Boolean(false));
-    let value = table.insert(ExpressionNode::Boolean(true));
-    table.retain_materialization_source(value, authored);
-    table.replace_with_existing(authored, value);
-    let original = table.materialization_source(authored);
-    assert!(original.is_valid() && original != authored);
-    assert_eq!(table.expression(authored), &ExpressionNode::Boolean(true));
-    assert_eq!(table.expression(original), &ExpressionNode::Boolean(false));
-}
-
-#[test]
 fn materialized_value_copy_retains_its_distinct_authored_computation() {
     let mut source = ExpressionTable::default();
     let authored = source.insert(ExpressionNode::Boolean(false));

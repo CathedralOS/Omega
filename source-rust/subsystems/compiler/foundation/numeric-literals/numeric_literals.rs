@@ -720,18 +720,6 @@ impl IntegerLiteral {
         }
     }
 
-    pub fn decimal_value_bignum(&self) -> Option<bignum::BigInt> {
-        match &self.representation {
-            IntegerRepresentation::Small {
-                radix: IntegerRadix::Decimal,
-                ..
-            } => self.value_bignum(),
-            IntegerRepresentation::Small { .. } => None,
-            IntegerRepresentation::Large { text, .. } => bignum::BigInt::from_decimal_str(text),
-            IntegerRepresentation::Computed { value, .. } => Some(value.as_ref().clone()),
-        }
-    }
-
     pub fn canonical_spelling(&self) -> CanonicalIntegerSpelling<'_> {
         let storage = match &self.representation {
             IntegerRepresentation::Large { text, .. } => IntegerSpellingStorage::Borrowed(text),
@@ -1099,7 +1087,6 @@ mod tests {
         assert_eq!(decimal.value_i64(), hexadecimal.value_i64());
         assert_eq!(decimal.decimal_value_i128(), Some(255));
         assert_eq!(hexadecimal.decimal_value_i128(), None);
-        assert_eq!(hexadecimal.decimal_value_bignum(), None);
         let maximum =
             IntegerLiteral::from_parts(false, IntegerRadix::Decimal, &i128::MAX.to_string())
                 .unwrap();

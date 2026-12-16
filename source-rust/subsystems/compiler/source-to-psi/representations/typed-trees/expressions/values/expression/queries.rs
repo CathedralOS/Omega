@@ -613,29 +613,6 @@ impl ExpressionTable {
         Some(borrow)
     }
 
-    pub fn authored_length_receiver(
-        &self,
-        expression: ExpressionHandle,
-    ) -> Option<ExpressionHandle> {
-        let member = self.member_node(expression)?;
-        if member.case_variant.is_some() {
-            return None;
-        }
-        // A selected operation has already acquired its meaning. An
-        // unresolved occurrence can still request source completion,
-        // but its spelling alone supplies no selected operation.
-        match member.selection {
-            MemberSelection::CollectionMeasure(CollectionMeasure::Length) => Some(member.receiver),
-            MemberSelection::Unresolved
-                if CollectionMeasure::from_authored_spelling(member.member.as_str())
-                    == Some(CollectionMeasure::Length) =>
-            {
-                Some(member.receiver)
-            }
-            _ => None,
-        }
-    }
-
     pub fn name_path_string(&self, span: HandleSpan<Identifier>) -> String {
         self.name_path_members(span).joined_path()
     }
@@ -797,6 +774,7 @@ impl ExpressionTable {
         self.name_path_member_symbols.span_or_empty(span)
     }
 
+    #[cfg(test)]
     pub fn name_path_is_single_member(&self, path: &TableNamePath) -> bool {
         !path.static_application.is_valid()
             && path.symbol.is_valid()

@@ -793,13 +793,6 @@ impl ContentConservation {
     }
 }
 
-pub fn content_conservation_report_fingerprint(
-    conservation: &ContentConservation,
-    place_kind: impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
-) -> Option<u64> {
-    conservation.report_fingerprint(place_kind)
-}
-
 fn hash_fingerprint_algebra(algebra: &ContentAlgebra, hash: &mut wire::fnv1a::Fnv1a) {
     hash.byte(match algebra.kind {
         ContentAlgebraKind::IntervalSet => 3,
@@ -873,6 +866,7 @@ fn hash_fingerprint_term(
     Some(())
 }
 
+#[cfg(test)]
 pub fn encode_fingerprint_string(value: &str, output: &mut Vec<u8>) {
     crate::codec_bytes::push_encoded(output, (value.len() as u64).to_le_bytes());
     output.extend_from_slice(value.as_bytes());
