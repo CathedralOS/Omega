@@ -879,8 +879,15 @@ public machine test_fact_transport_provenance_and_sealed_index_orders()
     counts.entry_ranges_in = 1u64;
     counts.exact_tokens_in = 1u64;
     counts.discharged_facts = 1u64;
-    require_true(|ft|::report_is_clean(@counts, true));
+    require_true(|ft|::report_denominators_conserved(@counts));
+    require_true(!|ft|::report_is_clean(@counts, true) && |ft|::report_is_clean(@counts, false));
+    require_true(|ft|::report_supported_count(@counts) == 1u64 && |ft|::report_unresolved_count(@counts) == 1u64);
     counts.discharged_facts = 0u64;
+    counts.invalidated_facts = 1u64;
+    require_true(|ft|::report_denominators_conserved(@counts));
+    require_true(!|ft|::report_is_clean(@counts, true) && |ft|::report_is_clean(@counts, false));
+    require_true(|ft|::report_supported_count(@counts) == 1u64 && |ft|::report_unresolved_count(@counts) == 1u64);
+    counts.invalidated_facts = 0u64;
     counts.exact_tokens_commuted = 1u64;
     counts.exact_tokens_retained = 1u64;
     require_true(|ft|::report_is_clean(@counts, true));
