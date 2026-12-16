@@ -171,6 +171,8 @@ pub(crate) struct SideTableContext<'a> {
     /// Active existential `some T` witness records `(param_index, witness_record_id)` while
     /// materializing a `DataDefinition` with `TypeParameterKind::SomeType` binders.
     active_some_witnesses: Vec<(usize, StructuralTypeId)>,
+    /// Persistent existential `some T` witness records keyed by `(owner_symbol, param_index)`.
+    some_witnesses_by_owner: Vec<(u32, usize, StructuralTypeId)>,
     /// Specialized generic `boundary trait` call-site bindings `(caller_spec, call_expr_slot, boundary_id)`.
     call_site_to_boundary: Vec<(Option<SpecId>, u32, BoundaryMachineId)>,
     /// Active `const` generic parameter overrides `(param_index, value)` while lowering a
@@ -237,6 +239,7 @@ impl<'a> SideTableContext<'a> {
             builtin_unsigned_width_symbols: Vec::new(),
             builtin_signed_width_symbols: Vec::new(),
             active_some_witnesses: Vec::new(),
+            some_witnesses_by_owner: Vec::new(),
             call_site_to_boundary: Vec::new(),
             active_const_overrides: Vec::new(),
             active_type_parameters: None,
@@ -264,6 +267,18 @@ impl<'a> SideTableContext<'a> {
             .find_map(|&(entry_spec, entry_slot, boundary_id)| {
                 (entry_spec == spec_id && entry_slot == expr_slot).then_some(boundary_id)
             })
+    }
+
+    fn some_witness_for_owner_param(
+        &self,
+        owner_symbol: u32,
+        param_index: usize,
+    ) -> Option<StructuralTypeId> {
+        self.some_witnesses_by_owner
+            .iter()
+            .rev()
+            .find(|(owner, index, _)| *owner == owner_symbol && *index == param_index)
+            .map(|(_, _, id)| *id)
     }
 
     fn active_some_witness_for_param(&self, param_index: usize) -> Option<StructuralTypeId> {
@@ -2484,8 +2499,11 @@ impl<'a> SideTableContext<'a> {
                         return self.lower_type(machine_id, arg_type, &[]);
                     }
                 }
-                if let Some(witness_id) =
-                    self.active_some_witness_for_param(row.data_second as usize)
+                if let Some(witness_id) = self
+                    .active_some_witness_for_param(row.data_second as usize)
+                    .or_else(|| {
+                        self.some_witness_for_owner_param(row.data_first, row.data_second as usize)
+                    })
                 {
                     return Ok(Some(ValueType::record(witness_id)));
                 }
@@ -2682,10 +2700,22 @@ impl<'a> SideTableContext<'a> {
                         .and_then(|arg_ty| self.resolve_const_type_arg_u64(arg_ty))
                         .or_else(|| {
                             spec_type_args.iter().find_map(|&raw_arg| {
+                                if let Some(const_id) =
+                                    prepared_source::side_table::decode_spec_const_value(raw_arg)
+                                {
+                                    return match self.prepared.const_value(const_id)? {
+                                        PreparedConstValue::Uint(bits) => Some(bits),
+                                        PreparedConstValue::Int(bits) if bits >= 0 => {
+                                            Some(bits as u64)
+                                        }
+                                        _ => None,
+                                    };
+                                }
                                 let arg_ty = TypeId::new(raw_arg)?;
                                 self.resolve_const_type_arg_u64(arg_ty)
                             })
                         })
+                        .or_else(|| self.active_const_overrides.first().map(|&(_, value)| value))
                         .and_then(|bits| u16::try_from(bits).ok())
                         .ok_or_else(|| {
                             refuse(
@@ -3377,6 +3407,8 @@ impl<'a> SideTableContext<'a> {
                     case_field_names: Vec::new(),
                 });
                 self.active_some_witnesses.push((param_index, witness_id));
+                self.some_witnesses_by_owner
+                    .push((owner_symbol, param_index, witness_id));
             }
         }
         let shape_result = self.lower_data_shape(machine_id, definition, type_args);

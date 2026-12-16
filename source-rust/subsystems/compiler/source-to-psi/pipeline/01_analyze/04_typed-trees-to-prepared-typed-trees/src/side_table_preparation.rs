@@ -4581,7 +4581,9 @@ fn collect_static_call_args(
             }
         } else if let Some(last_ident) = static_arg.path.last() {
             let name = last_ident.as_str(syntax);
-            if let Some(resolved_arg) = resolve_static_type_argument_name(
+            if let Some(&(_, const_id)) = spec_const_env.iter().find(|(param, _)| *param == name) {
+                out.push(encode_spec_const_value(const_id));
+            } else if let Some(resolved_arg) = resolve_static_type_argument_name(
                 name,
                 syntax,
                 dense_index,
@@ -4590,6 +4592,10 @@ fn collect_static_call_args(
                 active_spec_args,
             ) {
                 out.push(resolved_arg);
+            } else if let Some(const_id) =
+                resolve_named_const_static_arg(name, syntax, dense_index, resolved, prepared)
+            {
+                out.push(encode_spec_const_value(const_id));
             } else {
                 // Non-type static argument (const machine, named conformance, or runtime value
                 // parameter such as `done_step`, `count`, `Canonical`): encode stably so
@@ -4651,6 +4657,38 @@ fn collect_static_call_args(
             out.push((hash & 0x3fff_ffff) | 0x4000_0000);
         }
     }
+}
+
+fn resolve_named_const_static_arg(
+    name: &str,
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    prepared: &mut PreparedSideTable,
+) -> Option<ConstValueId> {
+    for &item_handle in &syntax.roots.items {
+        let Item::Const(const_def) = syntax.items.item(item_handle) else {
+            continue;
+        };
+        if const_def.name.as_str(syntax) != name {
+            continue;
+        }
+        if let Some(sym_id) = resolved.item_symbol(dense_index, item_handle)
+            && let Some(const_id) = prepared.symbol_const_id(sym_id.raw())
+        {
+            return Some(const_id);
+        }
+        if let ExpressionNode::Integer(lit) = syntax.expressions.expression(const_def.value()) {
+            if let Some(unsigned_val) = lit.value_u64() {
+                return Some(prepared.push_const_value(PreparedConstValue::Uint(unsigned_val)));
+            }
+            if let Some(signed_val) = lit.value_i64() {
+                return Some(prepared.push_const_value(PreparedConstValue::Int(signed_val)));
+            }
+        }
+        break;
+    }
+    None
 }
 
 fn resolve_static_type_argument_name(

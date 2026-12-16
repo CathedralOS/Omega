@@ -4140,10 +4140,10 @@ fn type_param_bindings_from_type_params(
     let mut bindings = Vec::new();
     let params = context.syntax.items.type_parameters(type_params);
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
-        if matches!(
-            param.kind,
-            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-        ) {
+        if matches!(param.kind, TypeParameterKind::Value { .. })
+            || (matches!(param.kind, TypeParameterKind::Const { .. })
+                && (raw_arg & 0xc000_0000) != 0x4000_0000)
+        {
             continue;
         }
         if let Some(type_id) = TypeId::new(raw_arg) {
@@ -4527,10 +4527,16 @@ fn lower_dereferenced_scalar_term(
             return Ok((term, ScalarType::Integer(target_int)));
         }
     }
+    if let ExpressionNode::Borrow(borrow) = context.syntax.expressions.expression(operand) {
+        return lower_scalar_term(context, scope, borrow.target, None);
+    }
     if let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(operand) {
         let idents = context.syntax.expressions.identifier_path_members(*members);
         if idents.len() == 1 {
             let name = idents[0].as_str(context.syntax);
+            if let Some((subst_expr, eval_scope)) = scope.resolve_arg_substitution(name) {
+                return lower_dereferenced_scalar_term(context, &eval_scope, subst_expr);
+            }
             if let Some(pos) = scope.lookup_formal(name)
                 && let Some(place_id) = scope.formal_places.get(pos).copied().flatten()
                 && let Some(scalar_type) = scope.formal_types[pos].scalar()
@@ -4917,9 +4923,29 @@ fn try_lower_callback_contract_call(
     if want_ensures && call_args.len() == formal_params.len() + 1 {
         bindings.push(("result".to_owned(), call_args[formal_params.len()]));
     }
-    let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
+    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
     };
+    let callee_const_params: Vec<String> = context
+        .syntax
+        .items
+        .type_parameters(callee_machine.type_parameters)
+        .iter()
+        .filter(|param| matches!(param.kind, TypeParameterKind::Const { .. }))
+        .map(|param| param.name.as_str(context.syntax).to_owned())
+        .collect();
+    for (idx, callee_const_name) in callee_const_params.into_iter().enumerate() {
+        if !inlined_scope
+            .const_bindings
+            .iter()
+            .any(|(name, _, _)| *name == callee_const_name)
+            && let Some((_, term, ty)) = scope.const_bindings.get(idx)
+        {
+            inlined_scope
+                .const_bindings
+                .push((callee_const_name, term.clone(), *ty));
+        }
+    }
     let mut parts = Vec::new();
     let mut all_contracts: Vec<CapabilityContract> = context
         .syntax
