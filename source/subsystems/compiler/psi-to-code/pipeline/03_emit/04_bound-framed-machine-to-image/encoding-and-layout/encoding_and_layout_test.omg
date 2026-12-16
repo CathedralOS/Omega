@@ -1108,6 +1108,24 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
     insns_unk_mem[1u64].mem_kind = 9u8;
     let r5: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_unk_mem[..], @mutable ws);
     require_true(r5.ok && !r5.changed && ws.order[0u64] == 0u8 && ws.order[1u64] == 1u8 && ws.order[2u64] == 2u8);
+
+    // 6. Zero-register pure instruction before a barrier must not move after the barrier.
+    let insns_nop_barrier: [|pas|::DecodedInsn; 3] = [
+        |pas|::DecodedInsn {
+            reads_lo: 0u64,
+            reads_flags: false,
+            writes_lo: 0u64,
+            writes_flags: false,
+            mem_kind: |pas|::MEM_NONE,
+            mem_loc: loc_unk,
+            latency: 1u16,
+            is_barrier: false
+        },
+        insns_barrier[1u64],
+        insns_stall[0u64]
+    ];
+    let r6: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_nop_barrier[..], @mutable ws);
+    require_true(r6.ok && !r6.changed && ws.order[0u64] == 0u8 && ws.order[1u64] == 1u8 && ws.order[2u64] == 2u8);
 }
 
 public machine test_spill_reload_matchers_escape_and_cfg_dataflow()

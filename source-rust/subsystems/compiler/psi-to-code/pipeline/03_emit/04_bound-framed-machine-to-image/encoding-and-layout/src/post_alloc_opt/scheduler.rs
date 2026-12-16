@@ -35,10 +35,11 @@ pub(crate) fn schedule_region_into(
     let mut edge_lat = [[0_u8; MAX_SCHED_REGION]; MAX_SCHED_REGION];
     let mut in_degree = [0_u8; MAX_SCHED_REGION];
 
+    let has_barrier = insns.iter().any(|insn| insn.is_barrier);
     for i in 0..n {
         let a = insns[i];
         let a_has_mem = !matches!(a.mem, MemAccess::None);
-        if a.writes == 0 && a.reads == 0 && !a_has_mem {
+        if !has_barrier && a.writes == 0 && a.reads == 0 && !a_has_mem {
             continue;
         }
         let mut modified_between = 0_u128;
@@ -46,6 +47,10 @@ pub(crate) fn schedule_region_into(
             let b = insns[j];
             let mut dep_latency: Option<u16> = None;
 
+            // Barrier serialization: neither side may reorder across a barrier.
+            if a.is_barrier || b.is_barrier {
+                dep_latency = Some(1);
+            }
             // Register RAW: `a` writes a register `b` reads.
             if (a.writes & b.reads) != 0 {
                 dep_latency = Some(dep_latency.map_or(a.latency, |cur| cur.max(a.latency)));
