@@ -69,6 +69,7 @@ public machine report(
             match reason {
                 |records|::InspectionRecords::InvalidEnvelope { reason as detail } -> report_envelope(detail),
                 |records|::InspectionRecords::InvalidSemanticHeader { reason as header } -> report_header(header),
+                |records|::InspectionRecords::ResourceLimit -> |err|::ErrorConsole::write_line("PSIART inspection exceeded a decoder resource limit"),
                 _ -> |err|::ErrorConsole::write_line("invalid or rejected PSIART module")
             },
         _ -> |err|::ErrorConsole::write_line("invalid or rejected PSIART module")

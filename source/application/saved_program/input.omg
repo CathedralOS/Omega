@@ -3,6 +3,8 @@
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use read_file.omg as pages;
+use {system}/virtual_memory.omg as vm;
 use project_build/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as targets;
 use {system}/filesystem.omg as fs;
@@ -16,11 +18,111 @@ public data ReadError [copy] {
     case Io(kind: |fs|::ErrorKind);
     case HostLimit(bytes: u64);
     case WorkspaceFull;
+    case AllocationFailed;
 }
 
 public data Result [copy] {
     case Ok(length: u64);
     case Failed(reason: ReadError);
+}
+
+// Keep one descriptor and one owned snapshot across all target retries.
+// Metadata is only a sizing hint. Growth, short reads and streams are
+// handled by the same bounded reader as ordinary source input.
+public data Snapshot {
+    case Ready(buffer: |pages|::Buffer, length: u64);
+    case Failed(reason: ReadError);
+}
+
+public machine snapshot(
+    path: @[u8],
+    limited: bool,
+    limit: u64
+) -> Snapshot
+    reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |bytes|::no_nul(path) {
+        false -> Snapshot::Failed { reason: ReadError::InvalidPath },
+        true -> blocks? open_snapshot(path, limited, limit)
+    }
+}
+
+machine open_snapshot(
+    path: @[u8],
+    limited: bool,
+    limit: u64
+) -> Snapshot
+    requires |bytes|::no_nul(path)
+    reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        |fs|::OpenResult::Error { kind } -> Snapshot::Failed { reason: ReadError::Io { kind: kind } },
+        |fs|::OpenResult::Ok { file } -> {
+            let result: Snapshot = blocks? read_snapshot(file, limited, limit);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        }
+    }
+}
+
+machine read_snapshot(
+    file: |fs|::File,
+    limited: bool,
+    limit: u64
+) -> Snapshot
+    reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let stop: u64 = match limited && limit < 18446744073709551615u64 {
+        true -> limit + 1,
+        false -> 18446744073709551615u64
+    };
+    let hint: u64 = match blocks? |fs|::Filesystem::metadata(file) {
+        |fs|::MetadataResult::Ok { meta } ->
+            match meta.length > 0 {
+                true -> meta.length as u64,
+                false -> 0
+            },
+        _ -> 0
+    };
+    transition {
+        limited && hint > limit -> Snapshot::Failed { reason: ReadError::HostLimit { bytes: limit } },
+        _ -> {
+            let size: u64 = match hint > 0 && hint < 9223372036854775808u64 {
+                true -> |vm|::page_round_up_4k(hint + 1),
+                false -> 8192
+            };
+            transition |pages|::allocate(size) {
+                |pages|::Allocation::Failed -> Snapshot::Failed { reason: ReadError::AllocationFailed },
+                |pages|::Allocation::Ready { buffer } -> {
+                    transition blocks? |pages|::read_to_end(file, move buffer, 0, stop) {
+                        |pages|::Result::Failed { kind } -> Snapshot::Failed { reason: ReadError::Io { kind: kind } },
+                        |pages|::Result::OutOfMemory -> Snapshot::Failed { reason: ReadError::AllocationFailed },
+                        |pages|::Result::Loaded { buffer as loaded, length } -> {
+                            transition limited && length > limit {
+                                true -> {
+                                    |pages|::release(move loaded);
+                                    Snapshot::Failed { reason: ReadError::HostLimit { bytes: limit } }
+                                },
+                                false -> Snapshot::Ready { buffer: move loaded, length: length }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine read_artifact(
@@ -165,6 +267,7 @@ public machine report(
     match reason {
         ReadError::InvalidPath -> |err|::ErrorConsole::write_line("path contains a NUL byte"),
         ReadError::Io { kind } -> |err|::ErrorConsole::write_line(io_message(kind, |hosted|::HostTarget::profile())),
+        ReadError::AllocationFailed -> |err|::ErrorConsole::write_line("cannot allocate saved Psi storage"),
         ReadError::WorkspaceFull -> |err|::ErrorConsole::write_line("saved Psi exceeds workspace buffer capacity"),
         ReadError::HostLimit { bytes } -> {
             mutable decimal: [u8; 20];

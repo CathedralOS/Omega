@@ -26,6 +26,7 @@ public const EMIT_OK: u32 = |stage04_emit|::EMIT_OK;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL;
 
 public data CanonicalNativeWorkspace {
+    completed: AllocationSummary;
     abstract_program: |abstract_ir|::AbstractOperationProgram;
     selected_program: |selected_ir|::SelectedInstructionProgram;
     bound_program: |bound_ir|::BoundFramedMachineProgram;
@@ -43,11 +44,7 @@ public data AllocationSummary [copy] {
 public machine allocation_summary(
     workspace: @CanonicalNativeWorkspace
 ) -> AllocationSummary {
-    AllocationSummary {
-        admitted: workspace.bound_program.admitted,
-        function_count: workspace.bound_program.function_count,
-        allocated_vreg_count: workspace.bound_program.allocated_vreg_count
-    }
+    workspace.completed
 }
 
 public data CanonicalNativeResult [copy] {
@@ -95,11 +92,49 @@ machine run_canonical_native_pipeline(
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> CanonicalNativeResult {
-    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_front_half_pipeline(
+    workspace.completed = AllocationSummary { .. };
+    let limit: u64 = batch_end(0, input.function_count, selected_profile);
+    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch(
         input,
         @mutable workspace.abstract_program,
-        @mutable workspace.selected_program
+        @mutable workspace.selected_program,
+        limit
     );
+
+    compile_batches(input, selected_profile, workspace, image_output, 0, limit, front, 0, 0, 0, input.function_count)
+}
+
+// Alpha realizes a whole bootstrap image and has no hosted relocation pass.
+machine batch_end(
+    first: u64,
+    total: u64,
+    profile: u8
+) -> u64
+    requires first <= total
+    ensures result <= total
+{
+    transition profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP || total - first <= 16 {
+        true -> total,
+        false -> first + 16
+    }
+}
+
+machine compile_batches(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    selected_profile: u8,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    first: u64,
+    limit: u64,
+    front: |front_half|::FrontHalfPipelineResult,
+    instructions: u64,
+    registers: u64,
+    frames: u64,
+    remaining: u64
+) -> CanonicalNativeResult
+    requires first <= limit && limit <= input.function_count
+    terminates by remaining
+{
     transition !front.admitted {
         true ->
             CanonicalNativeResult {
@@ -110,7 +145,7 @@ machine run_canonical_native_pipeline(
                 entry_machine_id: input.entry_machine_id,
                 machine_count: input.function_count,
                 abstract_operation_count: front.abstract_operation_count,
-                selected_instruction_count: front.selected_instruction_count,
+                selected_instruction_count: instructions +% front.selected_instruction_count,
                 target_profile: selected_profile,
                 ..
             },
@@ -127,19 +162,56 @@ machine run_canonical_native_pipeline(
                         entry_machine_id: input.entry_machine_id,
                         machine_count: input.function_count,
                         abstract_operation_count: front.abstract_operation_count,
-                        selected_instruction_count: front.selected_instruction_count,
+                        selected_instruction_count: instructions +% front.selected_instruction_count,
                         target_profile: selected_profile,
                         ..
                     },
                 false -> {
-                    let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_bound_program_to_image(
+                    let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_batch(
                         @workspace.bound_program,
                         selected_profile,
                         @mutable workspace.emit_workspace,
-                        image_output
+                        image_output,
+                        first,
+                        input.function_count
                     );
-                    transition !emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK {
-                        true ->
+                    transition {
+                        emitted.status == |stage04_emit|::EMIT_BATCH_PENDING && limit < input.function_count -> {
+                            let next: u64 = batch_end(limit, input.function_count, selected_profile);
+                            let batch: |front_half|::FrontHalfPipelineResult = |front_half|::select_batch(
+                                @workspace.abstract_program,
+                                @mutable workspace.selected_program,
+                                limit,
+                                next
+                            );
+                            let selected: u64 = instructions +% front.selected_instruction_count;
+                            let allocated: u64 = registers +% workspace.bound_program.allocated_vreg_count;
+                            let bytes: u64 = frames +% workspace.bound_program.total_frame_bytes;
+                            transition next > limit && remaining > 0 {
+                                true ->
+                                    compile_batches(
+                                        input,
+                                        selected_profile,
+                                        workspace,
+                                        image_output,
+                                        limit,
+                                        next,
+                                        batch,
+                                        selected,
+                                        allocated,
+                                        bytes,
+                                        remaining - 1
+                                    ),
+                                false ->
+                                    CanonicalNativeResult {
+                                        failed_stage: STAGE_SELECT,
+                                        status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                            }
+                        },
+                        !emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK || limit != input.function_count ->
                             CanonicalNativeResult {
                                 admitted: false,
                                 failed_stage: STAGE_EMIT,
@@ -148,13 +220,18 @@ machine run_canonical_native_pipeline(
                                 entry_machine_id: input.entry_machine_id,
                                 machine_count: input.function_count,
                                 abstract_operation_count: front.abstract_operation_count,
-                                selected_instruction_count: front.selected_instruction_count,
-                                allocated_vreg_count: workspace.bound_program.allocated_vreg_count,
-                                total_frame_bytes: workspace.bound_program.total_frame_bytes,
+                                selected_instruction_count: instructions +% front.selected_instruction_count,
+                                allocated_vreg_count: registers +% workspace.bound_program.allocated_vreg_count,
+                                total_frame_bytes: frames +% workspace.bound_program.total_frame_bytes,
                                 target_profile: selected_profile,
                                 ..
                             },
-                        false ->
+                        _ -> {
+                            workspace.completed = AllocationSummary {
+                                admitted: true,
+                                function_count: input.function_count,
+                                allocated_vreg_count: registers +% workspace.bound_program.allocated_vreg_count
+                            };
                             CanonicalNativeResult {
                                 admitted: true,
                                 failed_stage: STAGE_NONE,
@@ -163,9 +240,9 @@ machine run_canonical_native_pipeline(
                                 entry_machine_id: input.entry_machine_id,
                                 machine_count: input.function_count,
                                 abstract_operation_count: front.abstract_operation_count,
-                                selected_instruction_count: front.selected_instruction_count,
-                                allocated_vreg_count: workspace.bound_program.allocated_vreg_count,
-                                total_frame_bytes: workspace.bound_program.total_frame_bytes,
+                                selected_instruction_count: instructions +% front.selected_instruction_count,
+                                allocated_vreg_count: registers +% workspace.bound_program.allocated_vreg_count,
+                                total_frame_bytes: frames +% workspace.bound_program.total_frame_bytes,
                                 encoded_instruction_count: emitted.encoded_instruction_count,
                                 target_profile: emitted.target_profile,
                                 object_format: emitted.object_format,
@@ -176,6 +253,7 @@ machine run_canonical_native_pipeline(
                                 image_byte_length: emitted.image_byte_length,
                                 ..
                             }
+                        }
                     }
                 }
             }

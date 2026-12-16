@@ -12,6 +12,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use dense_values.omg;
 use zeroed_record_fields.omg as record_fields;
 use canonical_native_pipeline.omg as driver;
 
@@ -426,7 +427,7 @@ machine lower_narrow_saturating_op(
     let res_ty: |scalar_body|::ScalarType = op.result.scalar_type;
     match res_ty.signed {
         false ->
-            match dest_cursor <= OP_CAPACITY - 5u64 && next_temp_vreg <= 60u64 {
+            match dest_cursor <= OP_CAPACITY - 5u64 && next_temp_vreg <= VREG_CAPACITY - 4u64 {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
                     let lhs_vreg: u64 = next_temp_vreg;
@@ -490,7 +491,7 @@ machine lower_narrow_saturating_op(
                 }
             },
         true ->
-            match dest_cursor <= OP_CAPACITY - 7u64 && next_temp_vreg <= 58u64 {
+            match dest_cursor <= OP_CAPACITY - 7u64 && next_temp_vreg <= VREG_CAPACITY - 6u64 {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
                     let lhs_vreg: u64 = next_temp_vreg;
@@ -788,7 +789,7 @@ machine lower_shift_scalar_op(
                         }
                     },
                 false ->
-                    match dest_cursor <= OP_CAPACITY - 3u64 && next_temp_vreg <= 62u64 {
+                    match dest_cursor <= OP_CAPACITY - 3u64 && next_temp_vreg <= VREG_CAPACITY - 2u64 {
                         false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                         true -> {
                             let amt_vreg: u64 = next_temp_vreg;
@@ -989,7 +990,7 @@ machine lower_compare_scalar_op(
                                             let neg_wins: bool = left_signed && op_kind != |scalar_body|::INTEGER_EQUAL;
                                             match neg_wins {
                                                 true ->
-                                                    match cur_dest <= OP_CAPACITY - 3u64 && cur_temp <= 62u64 {
+                                                    match cur_dest <= OP_CAPACITY - 3u64 && cur_temp <= VREG_CAPACITY - 2u64 {
                                                         false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                                                         true -> {
                                                             let is_neg_vreg: u64 = cur_temp;
@@ -1036,7 +1037,7 @@ machine lower_compare_scalar_op(
                                                         }
                                                     },
                                                 false ->
-                                                    match cur_dest <= OP_CAPACITY - 4u64 && cur_temp <= 61u64 {
+                                                    match cur_dest <= OP_CAPACITY - 4u64 && cur_temp <= VREG_CAPACITY - 3u64 {
                                                         false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                                                         true -> {
                                                             let is_neg_vreg: u64 = cur_temp;
@@ -1492,11 +1493,6 @@ data BlockTranslationStatus [copy] {
     total_ops: u64;
 }
 
-data MachineMaxIds [copy] {
-    max_vreg_id: u64;
-    max_block_id: u64;
-}
-
 data PhiCopyOutcome [copy] {
     ok: bool;
     emitted_ops: u64;
@@ -1510,111 +1506,6 @@ data TrampolineOutcome [copy] {
     next_op_cursor: u64;
     next_block_id: u64;
     next_temp_vreg: u64;
-}
-
-machine max_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    match a >= b {
-        true -> a,
-        false -> b
-    }
-}
-
-machine compute_machine_max_ids(
-    blocks_table: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
-    params: @[|scalar_body|::ScalarValue],
-    param_base: u64,
-    param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation],
-    op_base: u64,
-    op_count: u64
-) -> MachineMaxIds
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && param_base <= params.length
-        && param_count <= params.length - param_base
-        && op_base <= ops.length
-        && op_count <= ops.length - op_base
-{
-    let v1: u64 = scan_param_max(params, param_base, 0u64, param_count, 0u64);
-    let v2: u64 = scan_op_max(ops, op_base, 0u64, op_count, v1);
-    scan_blocks_max(blocks_table, first_block, 0u64, block_count, MachineMaxIds { max_vreg_id: v2, max_block_id: 0u64 })
-
-    machine scan_param_max(
-        table: @[|scalar_body|::ScalarValue],
-        base: u64,
-        offset: u64,
-        count: u64,
-        acc: u64
-    ) -> u64
-        requires offset <= count && base <= table.length && count <= table.length - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> acc,
-            true -> scan_param_max(table, base, offset + 1u64, count, max_u64(acc, table[base + offset].id))
-        }
-    }
-
-    machine scan_op_max(
-        table: @[|scalar_body|::ScalarOperation],
-        base: u64,
-        offset: u64,
-        count: u64,
-        acc: u64
-    ) -> u64
-        requires offset <= count && base <= table.length && count <= table.length - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> acc,
-            true -> scan_op_max(table, base, offset + 1u64, count, max_u64(acc, table[base + offset].result.id))
-        }
-    }
-
-    machine scan_block_params_max(
-        blocks: @|scalar_body|::ScalarBlocks,
-        base: u64,
-        offset: u64,
-        count: u64,
-        acc: u64
-    ) -> u64
-        requires offset <= count && base <= |scalar_body|::MAX_BLOCK_PARAMS && count <= |scalar_body|::MAX_BLOCK_PARAMS - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> acc,
-            true -> scan_block_params_max(blocks, base, offset + 1u64, count, max_u64(acc, blocks.params[base + offset].id))
-        }
-    }
-
-    machine scan_blocks_max(
-        blocks: @|scalar_body|::ScalarBlocks,
-        start_block: u64,
-        offset: u64,
-        count: u64,
-        acc: MachineMaxIds
-    ) -> MachineMaxIds
-        requires offset <= count && start_block <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - start_block
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> acc,
-            true -> {
-                let row: |scalar_body|::ScalarBlock = blocks.rows[start_block + offset];
-                let next_blk_max: u64 = max_u64(acc.max_block_id, row.id);
-                let next_vreg_max: u64 = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
-                    true -> scan_block_params_max(blocks, row.first_param, 0u64, row.param_count, acc.max_vreg_id),
-                    false -> acc.max_vreg_id
-                };
-                scan_blocks_max(blocks, start_block, offset + 1u64, count, MachineMaxIds { max_vreg_id: next_vreg_max, max_block_id: next_blk_max })
-            }
-        }
-    }
 }
 
 machine find_machine_block_slot(
@@ -2431,10 +2322,10 @@ machine stack_words(
 }
 
 machine translate_machines(
-    summary: @|scalar_inspection|::ScalarProgram,
-    params: @[|scalar_body|::ScalarValue],
-    ops: @[|scalar_body|::ScalarOperation],
-    arguments: @[u64],
+    summary: @mutable |scalar_inspection|::ScalarProgram,
+    params: @mutable [|scalar_body|::ScalarValue],
+    ops: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
     entry_machine_id: u64,
     profile: u8,
     machine_index: u64,
@@ -2465,6 +2356,11 @@ machine translate_machines(
             let first_block: u64 = machine_summary.body.first_block;
             let block_count: u64 = machine_summary.body.block_count;
             let param_count: u64 = machine_summary.body.parameter_count;
+            let first_argument: u64 = match machine_index > 0 {
+                true -> summary.machines[machine_index - 1].body.argument_end,
+                false -> 0
+            };
+            let argument_end: u64 = machine_summary.body.argument_end;
             let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || (param_count > max_reg_args_for_profile(profile)
                 && !stack_words(profile, params, machine_param_base, param_count));
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && ((machine_summary.body.crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8
@@ -2472,8 +2368,9 @@ machine translate_machines(
                 machine_summary.body.result.scalar_type,
                 |scalar_body|::unit_result_type()
             )));
-            transition !machine_summary.body.ok || bad_params || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base
-                    || machine_op_base > ops.length || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
+            transition first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok || bad_params || unsupported_alpha
+                    || machine_param_base > params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length
+                    || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
                     || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
                 true ->
                     BlockTranslationStatus {
@@ -2484,18 +2381,15 @@ machine translate_machines(
                         total_ops: op_cursor
                     },
                 false -> {
-                    let max_ids: MachineMaxIds = compute_machine_max_ids(
-                        @summary.blocks,
+                    let span: |dense_values|::Span = |dense_values|::compact(
+                        @mutable summary.blocks,
                         first_block,
                         block_count,
-                        params,
-                        machine_param_base,
-                        param_count,
-                        ops,
-                        machine_op_base,
-                        machine_op_count
+                        @mutable params[machine_param_base..machine_param_base + param_count],
+                        @mutable ops[machine_op_base..machine_op_base + machine_op_count],
+                        @mutable arguments[first_argument..argument_end]
                     );
-                    transition max_ids.max_vreg_id >= VREG_CAPACITY || max_ids.max_block_id == 18446744073709551615u64 {
+                    transition !span.ok || span.max_block == 18446744073709551615u64 {
                         true ->
                             BlockTranslationStatus {
                                 ok: false,
@@ -2519,8 +2413,8 @@ machine translate_machines(
                                 0u64,
                                 block_count,
                                 op_cursor,
-                                max_ids.max_block_id + 1u64,
-                                max_ids.max_vreg_id + 1u64,
+                                span.max_block + 1u64,
+                                span.next_temp,
                                 match machine_summary.body.cyclic {
                                     true -> 0u64,
                                     false -> machine_summary.body.entry_block
@@ -2605,8 +2499,9 @@ public machine compile_with_inspection(
                     scratch
                 ) {
                 |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile),
-                |scalar_inspection|::InspectionStatus::Program ->
-                    match scratch.summary.entry {
+                |scalar_inspection|::InspectionStatus::Program -> {
+                    let entry: |semantic_prefix|::CallableEntry = scratch.summary.entry;
+                    match entry {
                         |semantic_prefix|::CallableEntry::Machine { id } -> {
                             let m_idx: u64 = find_machine_index(@scratch.summary, id);
                             transition m_idx >= 128u64 {
@@ -2618,10 +2513,10 @@ public machine compile_with_inspection(
                                         false -> {
                                             workspace.input_program.target_arch = target_arch;
                                             let translated: BlockTranslationStatus = translate_machines(
-                                                @scratch.summary,
-                                                @workspace.parameters[..],
-                                                @workspace.operations[..],
-                                                @workspace.arguments[..],
+                                                @mutable scratch.summary,
+                                                @mutable workspace.parameters[..],
+                                                @mutable workspace.operations[..],
+                                                @mutable workspace.arguments[..],
                                                 id,
                                                 selected_profile,
                                                 0u64,
@@ -2691,7 +2586,8 @@ public machine compile_with_inspection(
                             }
                         },
                         _ -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile)
-                    },
+                    }
+                },
                 _ -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, selected_profile)
             }
         }

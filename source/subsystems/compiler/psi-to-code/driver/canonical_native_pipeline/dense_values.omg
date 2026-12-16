@@ -1,0 +1,274 @@
+// Translate a single checked function's ValueIds into the native register
+// namespace. A zero wire ID is never a definition. The ABI numbers arguments
+// first, starting at one. Block IDs, places, cases and operation IDs are
+// different namespaces even when their integer encodings coincide.
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+
+data Binding [copy] {
+    wire: u64;
+    reg: u64;
+}
+
+data Registers {
+    slots: [Binding; 256];
+    count: u64;
+}
+
+public data Span [copy] {
+    ok: bool;
+    next_temp: u64;
+    max_block: u64;
+}
+
+machine probe(
+    rows: @[Binding],
+    id: u64,
+    index: u64,
+    left: u64
+) -> u64
+    terminates by left
+{
+    transition {
+        index >= rows.length || left == 0 -> rows.length,
+        rows[index].wire == 0 || rows[index].wire == id -> index,
+        _ ->
+            probe(
+                rows,
+                id,
+                match index + 1 == rows.length {
+                    true -> 0,
+                    false -> index + 1
+                },
+                left - 1
+            )
+    }
+}
+
+machine lookup(
+    map: @Registers,
+    id: u64
+) -> u64 {
+    let index: u64 = probe(@map.slots[..], id, id % map.slots.length, map.slots.length);
+    match index < map.slots.length && map.slots[index].wire == id {
+        true -> map.slots[index].reg,
+        false -> 0
+    }
+}
+
+machine bind(
+    map: @mutable Registers,
+    id: u64
+) -> u64 {
+    let index: u64 = probe(@map.slots[..], id, id % map.slots.length, map.slots.length);
+    let count: u64 = map.count;
+    transition index < map.slots.length && count < |ir|::MAX_ABSTRACT_VREGS - 1 {
+        false -> 0,
+        true -> {
+            transition id != 0 && map.slots[index].wire == 0 {
+                false -> 0,
+                true -> {
+                    let reg: u64 = count + 1;
+                    map.slots[index] = Binding { wire: id, reg: reg };
+                    map.count = reg;
+                    reg
+                }
+            }
+        }
+    }
+}
+
+machine parameters(
+    map: @mutable Registers,
+    values: @mutable [|body|::ScalarValue],
+    i: u64
+) -> bool
+    requires i <= values.length
+    terminates by values.length - i
+{
+    transition i < values.length {
+        false -> true,
+        true -> {
+            let reg: u64 = bind(map, values[i].id);
+            values[i].id = reg;
+            transition reg != 0 {
+                true -> parameters(map, values, i + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine block_parameters(
+    map: @mutable Registers,
+    blocks: @mutable |body|::ScalarBlocks,
+    i: u64,
+    remaining: u64,
+    highest: u64
+) -> u64
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> highest,
+        i >= blocks.rows.length -> 18446744073709551615u64,
+        _ -> {
+            let row: |body|::ScalarBlock = blocks.rows[i];
+            let start: u64 = row.first_param;
+            let count: u64 = row.param_count;
+            transition {
+                start > blocks.params.length || count > blocks.params.length - start -> 18446744073709551615u64,
+                !parameters(map, @mutable blocks.params[start..start + count], 0) -> 18446744073709551615u64,
+                _ ->
+                    block_parameters(
+                        map,
+                        blocks,
+                        i + 1,
+                        remaining - 1,
+                        match row.id > highest {
+                            true -> row.id,
+                            false -> highest
+                        }
+                    )
+            }
+        }
+    }
+}
+
+machine results(
+    map: @mutable Registers,
+    ops: @mutable [|body|::ScalarOperation],
+    i: u64
+) -> bool
+    requires i <= ops.length
+    terminates by ops.length - i
+{
+    transition {
+        i == ops.length -> true,
+        ops[i].result.id == 0 -> results(map, ops, i + 1),
+        _ -> {
+            let reg: u64 = bind(map, ops[i].result.id);
+            ops[i].result.id = reg;
+            transition reg != 0 {
+                true -> results(map, ops, i + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine operands(
+    map: @Registers,
+    ops: @mutable [|body|::ScalarOperation],
+    i: u64
+) -> bool
+    requires i <= ops.length
+    terminates by ops.length - i
+{
+    transition i < ops.length {
+        false -> true,
+        true -> {
+            let op: |body|::ScalarOperation = ops[i];
+            let local: bool = |body|::local_record_operation(op.kind);
+            let use_left: bool = !local && op.left != 0;
+            let use_right: bool = (!local || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) && op.right != 0;
+            let left: u64 = match use_left {
+                true -> lookup(map, op.left),
+                false -> op.left
+            };
+            let right: u64 = match use_right {
+                true -> lookup(map, op.right),
+                false -> op.right
+            };
+            ops[i].left = left;
+            ops[i].right = right;
+            transition (use_left && left == 0) || (use_right && right == 0) {
+                true -> false,
+                false -> operands(map, ops, i + 1)
+            }
+        }
+    }
+}
+
+// Call, initializer and successor arguments share a contiguous wire span.
+// Walk that span once, including both arms of a conditional and loop edges.
+machine arguments(
+    map: @Registers,
+    values: @mutable [u64],
+    i: u64
+) -> bool
+    requires i <= values.length
+    terminates by values.length - i
+{
+    transition i < values.length {
+        false -> true,
+        true -> {
+            let reg: u64 = lookup(map, values[i]);
+            values[i] = reg;
+            transition reg != 0 {
+                true -> arguments(map, values, i + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine exits(
+    map: @Registers,
+    blocks: @mutable |body|::ScalarBlocks,
+    i: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        i >= blocks.rows.length -> false,
+        _ -> {
+            let exit: |body|::ScalarExit = blocks.rows[i].exit;
+            let ok: bool = match exit {
+                |body|::ScalarExit::Return { edge, value } -> {
+                    let reg: u64 = lookup(map, value);
+                    blocks.rows[i].exit = |body|::ScalarExit::Return { edge: edge, value: reg };
+                    reg != 0
+                },
+                |body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                    let reg: u64 = lookup(map, condition);
+                    blocks.rows[i].exit = |body|::ScalarExit::Conditional { condition: reg, when_true: when_true, when_false: when_false };
+                    reg != 0
+                },
+                _ -> true
+            };
+            transition ok {
+                true -> exits(map, blocks, i + 1, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
+// Consume only the decoder-owned scratch rows. On failure the caller must
+// discard the batch. No partially translated program can enter admission.
+public machine compact(
+    blocks: @mutable |body|::ScalarBlocks,
+    first: u64,
+    count: u64,
+    params: @mutable [|body|::ScalarValue],
+    ops: @mutable [|body|::ScalarOperation],
+    args: @mutable [u64]
+) -> Span {
+    mutable map: Registers = Registers { .. };
+    let rejected: Span = Span { .. };
+    transition {
+        first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> rejected,
+        _ -> {
+            let highest: u64 = block_parameters(@mutable map, blocks, first, count, 0);
+            transition {
+                highest == 18446744073709551615u64 || !results(@mutable map, ops, 0) -> rejected,
+                !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> rejected,
+                map.count >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+                _ -> Span { ok: true, next_temp: map.count + 1, max_block: highest }
+            }
+        }
+    }
+}

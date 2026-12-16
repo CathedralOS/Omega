@@ -1892,10 +1892,12 @@ machine select_function_blocks_loop(
 {
     transition block_cursor < block_end {
         true -> {
+            let dest: u64 = out_selected.block_count;
             let block_entry: |abstract_ir|::AbstractBlockEntry = abstract_program.blocks[block_cursor];
             let ops_start: u64 = block_entry.operations_start;
             let ops_len: u64 = block_entry.operations_len;
-            transition ops_start <= abstract_program.operation_count && ops_len <= abstract_program.operation_count - ops_start && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+            transition dest < |selected_ir|::MAX_SELECTED_BLOCKS && ops_start <= abstract_program.operation_count && ops_len <= abstract_program.operation_count - ops_start
+                    && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
                     // Empty jumps neither inspect nor define block-local values.
@@ -1935,7 +1937,7 @@ machine select_function_blocks_loop(
                                     transition after_shift_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                         true -> {
-                                            out_selected.blocks[block_cursor] = |selected_ir|::SelectedBlockEntry {
+                                            out_selected.blocks[dest] = |selected_ir|::SelectedBlockEntry {
                                                 block_id: block_entry.row.block_id,
                                                 instructions_start: inst_start,
                                                 instructions_len: after_shift_len,
@@ -1944,7 +1946,7 @@ machine select_function_blocks_loop(
                                             };
                                             let term_outcome: TerminatorSelectOutcome = select_block_terminator(
                                                 term_entry,
-                                                block_cursor,
+                                                dest,
                                                 inst_start,
                                                 after_shift_len,
                                                 state,
@@ -1958,7 +1960,8 @@ machine select_function_blocks_loop(
                                                     transition final_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
                                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                                         true -> {
-                                                            out_selected.blocks[block_cursor].instructions_len = final_len;
+                                                            out_selected.blocks[dest].instructions_len = final_len;
+                                                            out_selected.block_count = dest + 1;
                                                             let slp_hits: u64 = probe_slp_adjacent_loads(out_selected, inst_start, final_len, scratch);
                                                             out_selected.slp_lane_matches = saturating_add_u64(out_selected.slp_lane_matches, slp_hits);
                                                             match state.highest_vreg > out_selected.vreg_count {
@@ -2008,10 +2011,12 @@ machine select_functions_loop(
 {
     transition function_cursor < function_limit {
         true -> {
+            let index: u64 = out_selected.function_count;
+            let start: u64 = out_selected.block_count;
             let fn_entry: |abstract_ir|::AbstractFunctionEntry = abstract_program.functions[function_cursor];
             let blocks_start: u64 = fn_entry.row.blocks_start;
             let blocks_len: u64 = fn_entry.row.blocks_len;
-            transition blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
+            transition index < |selected_ir|::MAX_SELECTED_FUNCTIONS && blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                 true -> {
                     match |sel_funcs|::functions_table_push(fn_table, fn_entry.row.machine_id) {
@@ -2031,11 +2036,12 @@ machine select_functions_loop(
                             match block_status != |selected_ir|::SELECT_OK {
                                 true -> block_status,
                                 false -> {
-                                    out_selected.functions[function_cursor] = |selected_ir|::SelectedFunctionEntry {
+                                    out_selected.function_count = index + 1;
+                                    out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
                                         machine_id: fn_entry.row.machine_id,
                                         entry_block_id: fn_entry.row.entry_block_id,
                                         parameter_count: fn_entry.parameter_count,
-                                        blocks_start: blocks_start,
+                                        blocks_start: start,
                                         blocks_len: blocks_len,
                                         storage_id: fn_table.next_storage_id
                                     };
@@ -2064,6 +2070,16 @@ public machine select_abstract_operations(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
+    select_range(abstract_program, out_selected, 0, abstract_program.function_count)
+}
+
+// Read absolute source spans, but pack the selected rows from zero in each batch.
+public machine select_range(
+    abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    first: u64,
+    limit: u64
+) -> u32 {
     match abstract_program.admitted {
         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED, 0u64),
         true -> {
@@ -2074,7 +2090,8 @@ public machine select_abstract_operations(
                 true -> {
                     let function_limit: u64 = abstract_program.function_count;
                     let block_limit: u64 = abstract_program.block_count;
-                    transition function_limit > 0u64 && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && block_limit > 0u64 && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+                    transition first < limit && limit <= function_limit && function_limit > 0u64 && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+                            && block_limit > 0u64 && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM, 0u64),
                         true -> {
                             out_selected.admitted = false;
@@ -2101,8 +2118,8 @@ public machine select_abstract_operations(
                             mutable scratch: BlockFusionScratch;
                             let status: u32 = select_functions_loop(
                                 abstract_program,
-                                0u64,
-                                function_limit,
+                                first,
+                                limit,
                                 block_limit,
                                 @mutable fn_table,
                                 @mutable state,
@@ -2127,8 +2144,7 @@ public machine select_abstract_operations(
                                         parts
                                     );
                                     out_selected.admitted = true;
-                                    out_selected.function_count = function_limit;
-                                    out_selected.block_count = block_limit;
+
                                     out_selected.body_facts_digest = |sel_body|::selected_instruction_body_facts(issued_body);
                                     |selected_ir|::SELECT_OK
                                 }
