@@ -24,7 +24,7 @@ public machine emit_left(
             mutable values: [u32; 18];
             values[0] = value;
             values[1] = count;
-            emit_nodes(program, block, carrier, signed, width, @nodes, plan, @mutable values, 0)
+            emit_nodes(program, block, carrier, signed, width, @nodes[..], plan, @mutable values[..], 0)
         }
     }
 }
@@ -43,21 +43,21 @@ machine emit_nodes(
     carrier: u32,
     signed: bool,
     width: u64,
-    nodes: @[|policy|::ShiftDagNode; 16],
+    nodes: @[|policy|::ShiftDagNode],
     plan: |policy|::SaturatingShiftPlan,
-    values: @mutable [u32; 18],
+    values: @mutable [u32],
     index: u64
 ) -> u32
     requires width > 0 && width <= 64
-    requires index <= 16
-    terminates by 16 - index
+    requires nodes.length <= 16 && index <= nodes.length
+    terminates by nodes.length - index
 {
     let slot: u64 = index + 2;
     let result: u64 = plan.result_slot as u64;
     transition {
         !|ir|::is_ok(program) -> |ir|::VALUE_NONE,
         index == (plan.node_count as u64) && result >= 2 && result < slot && result < values.length -> values[result],
-        index >= 16 || index >= (plan.node_count as u64) || slot >= values.length -> refused(program, carrier),
+        index >= nodes.length || index >= (plan.node_count as u64) || slot >= values.length -> refused(program, carrier),
         _ -> {
             let node: |policy|::ShiftDagNode = nodes[index];
             let a: u64 = node.left as u64;

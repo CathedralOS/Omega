@@ -379,12 +379,13 @@ machine resolve_stored_loop(
     visited_len: u64,
     member_stack: @mutable [u64],
     msp: u64,
-    seen_exprs: @mutable [bool; 128],
+    seen_exprs: @mutable [bool],
     rem_visited: u64,
     rem_exprs: u64
 ) -> TheoremSourceResult
     requires visited_len <= visited.length
     requires msp <= member_stack.length
+    requires seen_exprs.length >= 128u64
     requires rem_visited <= 1024u64
     requires rem_exprs <= 128u64
     terminates by rem_visited + rem_exprs
@@ -560,7 +561,7 @@ public machine resolve_stored_theorem(
         false -> 128u64
     };
     member_stack[0u64] = member_atom;
-    resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, @mutable seen_exprs, init_vis, init_exprs)
+    resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, @mutable seen_exprs[..], init_vis, init_exprs)
 }
 
 // Validate a sum subject shape: no invariants/erased payloads, every payload
@@ -783,9 +784,11 @@ machine scan_record_fields_work(
     rec: FlatRecordDesc,
     f_off: u64,
     acc: u64,
-    work: @[u64; 64],
-    state: @[u64; 64]
+    work: @[u64],
+    state: @[u64]
 ) -> RecordWorkScan
+    requires work.length >= 64u64
+    requires state.length >= 64u64
     requires f_off <= rec.fields_len
     requires acc <= 1000000000u64
     terminates by rec.fields_len - f_off
@@ -842,14 +845,19 @@ machine scan_record_fields_work(
 machine compute_record_work_loop(
     records: @[FlatRecordDesc],
     fields: @[FlatFieldDesc],
-    w_rec: @mutable [u64; 64],
-    w_off: @mutable [u64; 64],
-    w_acc: @mutable [u64; 64],
+    w_rec: @mutable [u64],
+    w_off: @mutable [u64],
+    w_acc: @mutable [u64],
     w_sp: u64,
-    work: @mutable [u64; 64],
-    state: @mutable [u64; 64],
+    work: @mutable [u64],
+    state: @mutable [u64],
     rem_unvisited: u64
 ) -> bool
+    requires w_rec.length >= 64u64
+    requires w_off.length >= 64u64
+    requires w_acc.length >= 64u64
+    requires work.length >= 64u64
+    requires state.length >= 64u64
     requires w_sp <= 64u64
     requires rem_unvisited <= 64u64
     terminates by 65u64 * rem_unvisited + w_sp
@@ -875,7 +883,7 @@ machine compute_record_work_loop(
                             match cur_off <= rec.fields_len && cur_acc <= 1000000000u64 {
                                 false -> false,
                                 true -> {
-                                    let sc: RecordWorkScan = scan_record_fields_work(records, fields, rec, cur_off, cur_acc, @$work, @$state);
+                                    let sc: RecordWorkScan = scan_record_fields_work(records, fields, rec, cur_off, cur_acc, @work[..], @state [..]);
                                     match sc.kind == 2u64 {
                                         true -> false,
                                         false ->
@@ -1221,12 +1229,12 @@ public machine flatten_record_subject(
             let acyclic: bool = compute_record_work_loop(
                 records,
                 fields,
-                @mutable w_rec,
-                @mutable w_off,
-                @mutable w_acc,
+                @mutable w_rec[..],
+                @mutable w_off[..],
+                @mutable w_acc[..],
                 1u64,
-                @mutable work,
-                @mutable state,
+                @mutable work[..],
+                @mutable state [..],
                 init_rem
             );
             match acyclic {

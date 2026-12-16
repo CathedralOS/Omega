@@ -60,13 +60,13 @@ public data OpenParamResult [copy] {
 }
 
 machine zero_open_visited(
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     idx: u64
 )
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= visited.length
+    terminates by visited.length - idx
 {
-    match idx < 16u64 {
+    match idx < visited.length {
         false -> {},
         true -> {
             visited[idx] = 0u64;
@@ -82,9 +82,10 @@ machine peel_open_param_loop(
     unconstrained: bool,
     has_rem_excluded: bool,
     rem_pos: u64,
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     rem_unvisited: u64
 ) -> OpenParamResult
+    requires visited.length >= 16u64
     requires rem_unvisited <= 1024u64
     terminates by rem_unvisited
 {
@@ -170,8 +171,8 @@ public machine peel_open_parameter_mismatch(
         true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
         false -> {
             mutable visited: [u64; 16];
-            zero_open_visited(@mutable visited, 0u64);
-            peel_open_param_loop(leaves, exp_idx, found_idx, unconstrained, has_rem_excluded, rem_pos, @mutable visited, 1024u64)
+            zero_open_visited(@mutable visited[..], 0u64);
+            peel_open_param_loop(leaves, exp_idx, found_idx, unconstrained, has_rem_excluded, rem_pos, @mutable visited[..], 1024u64)
         }
     }
 }

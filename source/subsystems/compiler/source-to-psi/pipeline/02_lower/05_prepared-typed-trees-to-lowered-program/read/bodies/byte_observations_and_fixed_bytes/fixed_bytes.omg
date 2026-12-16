@@ -712,7 +712,7 @@ machine build_utf8_byte_rules(
                                                                                                                                 r4.child_count,
                                                                                                                                 length,
                                                                                                                                 idx,
-                                                                                                                                @mutable byte_rules
+                                                                                                                                @mutable byte_rules[..]
                                                                                                                             )
                                                                                                                         }
                                                                                                                     }
@@ -753,9 +753,10 @@ machine build_utf8_byte_rules_part2(
     child_count: u64,
     length: u64,
     idx: u64,
-    byte_rules: @mutable [u64; 9]
+    byte_rules: @mutable [u64]
 ) -> PropBuild
     requires idx < length
+    requires byte_rules.length >= 9u64
 {
     // Rule 5: Four-byte lead F0..F4 -> 3 continuations.
     let r5p: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, 240u64, 244u64);
@@ -861,9 +862,10 @@ machine build_utf8_claimed_rule(
     child_count: u64,
     length: u64,
     idx: u64,
-    byte_rules: @mutable [u64; 9]
+    byte_rules: @mutable [u64]
 ) -> PropBuild
     requires idx < length
+    requires byte_rules.length >= 9u64
 {
     let cont_i: PropBuild = build_continuation(nodes, children, node_count, child_count, length, idx);
     match cont_i.status != FIXED_OK {

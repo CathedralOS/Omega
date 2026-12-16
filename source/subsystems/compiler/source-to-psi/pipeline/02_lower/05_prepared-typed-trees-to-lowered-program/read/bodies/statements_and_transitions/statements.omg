@@ -34,13 +34,13 @@ public data ConstCheckResult [copy] {
 }
 
 machine zero_ref_visited(
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     idx: u64
 )
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= visited.length
+    terminates by visited.length - idx
 {
-    match idx < 16u64 {
+    match idx < visited.length {
         false -> {},
         true -> {
             visited[idx] = 0u64;
@@ -52,10 +52,11 @@ machine zero_ref_visited(
 machine peel_unary_ref(
     nodes: @[TypeRefNode],
     cur: u64,
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     rem_unvisited: u64
 ) -> u64
     requires cur < nodes.length
+    requires visited.length >= 16u64
     requires rem_unvisited <= 1024u64
     ensures result < nodes.length
     terminates by rem_unvisited
@@ -201,8 +202,8 @@ public machine collect_type_const_checks(
         true -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
         false -> {
             mutable visited: [u64; 16];
-            zero_ref_visited(@mutable visited, 0u64);
-            let peeled: u64 = peel_unary_ref(nodes, root, @mutable visited, 1024u64);
+            zero_ref_visited(@mutable visited[..], 0u64);
+            let peeled: u64 = peel_unary_ref(nodes, root, @mutable visited[..], 1024u64);
             let node: TypeRefNode = nodes[peeled];
             match node.kind {
                 0u64 -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
