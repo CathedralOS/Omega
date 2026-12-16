@@ -1123,13 +1123,27 @@ fn sample_has_use_import(source_text: &str) -> bool {
     })
 }
 
-fn sample_is_negative_path(rel_path: &str) -> bool {
-    rel_path.contains("/negative/")
-        || rel_path.contains("/controls/")
-        || rel_path.contains("negative_")
-        || rel_path.contains("refusal")
-        || rel_path.contains("invalid")
-        || rel_path.contains("rejected")
+fn sample_is_negative_path(root: &std::path::Path, rel_path: &str) -> bool {
+    let entry_path = root.join(rel_path);
+    if let Some(dir) = entry_path.parent() {
+        let sample_json = dir.join("sample.json");
+        if let Ok(text) = std::fs::read_to_string(&sample_json) {
+            return text.contains("\"intended-invalid\"")
+                || text.contains("\"invalid-control\"")
+                || text.contains("\"expected-incomplete\"");
+        }
+        for marker in [
+            "expected.txt",
+            "expected_error.txt",
+            "expected_diagnostic.txt",
+            "expected_native_error.txt",
+        ] {
+            if dir.join(marker).is_file() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn publish_sample_entry_with_imports(
@@ -1554,7 +1568,7 @@ fn full_samples_standalone_side_table_sweep() {
     };
 
     for (main_rel_path, files) in &all_sample_dirs {
-        let is_negative = sample_is_negative_path(main_rel_path);
+        let is_negative = sample_is_negative_path(&root, main_rel_path);
         let is_multi_file = files.len() > 1;
         let has_use = files.iter().any(|rel| {
             std::fs::read_to_string(root.join(rel))
@@ -2299,7 +2313,7 @@ fn full_samples_side_table_vs_legacy_execution_parity_sweep() {
     let mut divergences = Vec::new();
 
     for (main_rel_path, files) in &all_sample_dirs {
-        if sample_is_negative_path(main_rel_path) {
+        if sample_is_negative_path(&root, main_rel_path) {
             continue;
         }
         positive_total += 1;
@@ -2426,7 +2440,7 @@ fn side_table_vs_legacy_negative_verdict_parity() {
     let mut soundness_discrepancies = Vec::new();
 
     for (main_rel_path, files) in &all_sample_dirs {
-        if !sample_is_negative_path(main_rel_path) {
+        if !sample_is_negative_path(&root, main_rel_path) {
             continue;
         }
         negative_total += 1;
@@ -2925,4 +2939,94 @@ fn generic_boundary_const_and_application_arguments_twins() {
             "expected negative sample {rel} to fail closed"
         );
     }
+}
+
+#[test]
+fn side_table_soundness_five_twins() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .expect("workspace root")
+        .to_path_buf();
+    let library_root = root.join("source/library");
+
+    // All 5 intended-invalid samples must be refused fail-closed by the side-table pipeline.
+    let negative_samples = [
+        "samples/spec/language/atomic_param_swap_and_bool/invalid_bound/main.omg",
+        "samples/spec/language/generic_requirement_statement_call/invalid_local/main.omg",
+        "samples/spec/language/owned_semantic_schema/invalid_local/main.omg",
+        "samples/spec/language/task_activation_surface/invalid_unqualified_task/main.omg",
+        "samples/spec/language/unannotated_direct_boundary_call/invalid_local/main.omg",
+    ];
+    for rel in negative_samples {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_err(),
+            "intended-invalid sample `{rel}` must be refused fail-closed"
+        );
+    }
+
+    // Positive twins for the enforced mechanisms must continue to publish cleanly.
+    let positive_samples = [
+        "samples/spec/language/owned_semantic_schema/local/main.omg",
+        "samples/spec/language/unannotated_direct_boundary_call/local/main.omg",
+    ];
+    for rel in positive_samples {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_ok(),
+            "positive twin `{rel}` must still publish cleanly: {:?}",
+            res.err()
+        );
+    }
+
+    // Inline positive twins for Atomic<bool in FalseOnly> with qualified operand and
+    // generic caller forwarding its own open `@T` parameter.
+    let valid_atomic_domain_src = r#"
+domain bool::FalseOnly requires self == false;
+data Cells { flag: Atomic<bool in FalseOnly>; }
+machine write_flag(flag: @Atomic<bool in FalseOnly>, value: bool in FalseOnly) {
+    flag.store(value, NoOrdering);
+}
+machine main() {
+    let cells: Cells;
+    write_flag(@cells.flag, false as +FalseOnly);
+}
+"#;
+    assert!(
+        publish_additive_portable(valid_atomic_domain_src, false).is_ok(),
+        "qualified Atomic<bool in FalseOnly> store must publish cleanly"
+    );
+
+    let valid_generic_ref_src = r#"
+machine sink<T>(value: @T, hits: @mutable u64) { $hits = 1; }
+machine notify<T>(value: @T, hits: @mutable u64) {
+    let held: @T = value;
+    sink::<T>(held, hits);
+}
+machine main() {
+    let subject: u64 = 7;
+    mutable hits: u64 = 0;
+    notify::<u64>(@subject, @mutable hits);
+}
+"#;
+    assert!(
+        publish_additive_portable(valid_generic_ref_src, false).is_ok(),
+        "generic caller passing `@T` for `@T` must publish cleanly"
+    );
+
+    // Verify metadata-based negative classifier distinguishes runtime-trap/positive controls
+    // from intended-invalid samples.
+    assert!(sample_is_negative_path(
+        &root,
+        "samples/spec/language/atomic_param_swap_and_bool/invalid_bound/main.omg"
+    ));
+    assert!(!sample_is_negative_path(
+        &root,
+        "samples/spec/language/float_comparison_route/invalid_local/main.omg"
+    ));
+    assert!(!sample_is_negative_path(
+        &root,
+        "samples/spec/language/atomic_param_swap_and_bool/positive/main.omg"
+    ));
 }
