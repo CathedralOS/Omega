@@ -1,5 +1,5 @@
 // Canonical Stage 01 `instruction-selection` orchestration module composing
-// all 46 modular instruction-selection sub-packages.
+// all 47 modular instruction-selection sub-packages.
 
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as is_aaz;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as is_aps;
@@ -35,6 +35,7 @@ use {slp_vectorize}/slp_vectorize.omg as is_slp;
 use {static_interrupts_and_foreign_abi}/static_interrupts_and_foreign_abi.omg as is_sif;
 use {storage_aliasing_and_leaf_copy}/storage_aliasing_and_leaf_copy.omg as is_salc;
 use {storage_and_arrival_inputs}/storage_and_arrival_inputs.omg as is_sai;
+use {structural_access_lifecycles}/access_lifecycles.omg as is_sal;
 use {structural_records_arrays_and_runs}/structural_records_arrays_and_runs.omg as is_srar;
 use {structural_references_and_descriptors}/structural_references_and_descriptors.omg as is_srd;
 use {structural_scalars_and_bitfields}/structural_scalars_and_bitfields.omg as is_ssb;
@@ -153,6 +154,7 @@ public machine validate_stage01_instruction_selection_envelope(
                             _ = |is_sif|::foreign_entry_family(|is_sif|::ForeignMechanismKind::SystemCall);
                             _ = |is_salc|::is_aliasing_multiplicity(|is_salc|::StorageMultiplicityKind::Unrestricted);
                             _ = |is_sai|::activation_claim_footprint(16u64, 8u64, 1u64);
+                            _ = |is_sal|::decide_placement_outcome(0u64, 16u64, 8u64, 8u64, 0u64, true);
                             _ = |is_srar|::merge_sorted_covered_ranges(@empty_ranges[..], 0u64, @mutable empty_ranges_out[..]);
                             _ = |is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, true);
                             let lmask: u64 = |is_ssb|::low_bit_mask_u64(8u64);
