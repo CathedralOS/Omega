@@ -388,12 +388,109 @@ machine valid_integer_operands(
     let kind: u8 = operation.operation_kind;
     let arith: |integer|::IntegerArithmetic = operation.arithmetic;
     let shift: |integer|::IntegerShiftPolicy = operation.shift;
-    let is_shift: bool = kind == |abstract_ir|::ADMIT_OP_SHL || kind == |abstract_ir|::ADMIT_OP_SHR_U || kind == |abstract_ir|::ADMIT_OP_SHR_S;
+    let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
     let arithmetic_valid: bool = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
         true -> |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
         false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
     };
-    arithmetic_valid && |integer|::shift_policy_valid(shift) && (is_shift || shift.kind == |integer|::SHIFT_POLICY_WRAPPING)
+    let site_valid: bool = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
+        true ->
+            site.psi_operation != 0 && |abstract_ir|::integer_carrier_matches(operation.result_scalar_type, site.value_bits) && |abstract_ir|::integer_width(site.count_bits),
+        false -> |abstract_ir|::empty_shift_site(site) && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
+    };
+    arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid
+}
+
+// Validate the count in its own source type before reducing it to
+// the value width. For signed counts the negative endpoint is inclusive.
+machine count_fits(
+    site: |abstract_ir|::IntegerShiftSite,
+    negative: bool,
+    magnitude: u64
+) -> bool {
+    let bits: u64 = site.count_bits as u64;
+    match {
+        bits == 0 || bits > 64 -> false,
+        !site.count_signed -> !negative && (bits == 64 || magnitude < (1u64 <<% bits)),
+        negative -> magnitude <= (1u64 <<% (bits - 1)),
+        _ -> magnitude < (1u64 <<% (bits - 1))
+    }
+}
+
+machine select_integer_shift(
+    operation: @|abstract_ir|::AbstractOperationEntry,
+    block_id: u64,
+    operation_index: u64,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
+    let width: u64 = site.value_bits as u64;
+    let pos: u64 = out_selected.instruction_count;
+    let immediate: bool = operation.has_immediate;
+    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, pos);
+    let right_ok: bool = match immediate {
+        true -> true,
+        false -> note_vreg_use(state, operation.right_value_id, block_id, pos)
+    };
+    transition {
+        !left_ok || !right_ok -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+        width < 1 || width > 64 || (immediate && !count_fits(site, operation.immediate_negative, operation.immediate_magnitude)) ->
+            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
+        _ -> {
+            let decoded: |imm_fold|::DecodedImmediate = match immediate {
+                false -> |imm_fold|::DecodedImmediate { ok: true, immediate: 0 },
+                true ->
+                    |imm_fold|::decode_shift_constant(
+                        operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING,
+                        width,
+                        |imm_fold|::ConstantInteger {
+                            is_negative: operation.immediate_negative,
+                            magnitude: operation.immediate_magnitude
+                        }
+                    )
+            };
+            transition !decoded.ok {
+                true -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
+                false -> {
+                    let opcode: u8 = match {
+                        !site.right ->
+                            match immediate {
+                                true -> |selected_ir|::SEL_OP_SHL_RI,
+                                false -> |selected_ir|::SEL_OP_SHL_RR
+                            },
+                        scalar_is_signed(operation.result_scalar_type) ->
+                            match immediate {
+                                true -> |selected_ir|::SEL_OP_SHR_S_RI,
+                                false -> |selected_ir|::SEL_OP_SHR_S_RR
+                            },
+                        _ ->
+                            match immediate {
+                                true -> |selected_ir|::SEL_OP_SHR_U_RI,
+                                false -> |selected_ir|::SEL_OP_SHR_U_RR
+                            }
+                    };
+                    let emitted: bool = emit_instruction(
+                        out_selected,
+                        |selected_ir|::SelectedInstructionEntry {
+                            opcode: opcode,
+                            register_class: operation.register_class,
+                            destination_vreg: operation.result_value_id,
+                            source_left_vreg: operation.left_value_id,
+                            source_right_vreg: operation.right_value_id,
+                            immediate_value: decoded.immediate,
+                            shift_amount: (decoded.immediate & 255) as u8,
+                            ..
+                        }
+                    );
+                    match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0) {
+                        true -> |selected_ir|::SELECT_OK,
+                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine select_single_operation(
@@ -815,101 +912,8 @@ machine select_single_operation(
                                                             }
                                                         },
                                                         false ->
-                                                            match op_kind == |abstract_ir|::ADMIT_OP_SHL || op_kind == |abstract_ir|::ADMIT_OP_SHR_U
-                                                                    || op_kind == |abstract_ir|::ADMIT_OP_SHR_S {
-                                                                true -> {
-                                                                    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-                                                                    let right_ok: bool = match operation.has_immediate {
-                                                                        true -> true,
-                                                                        false -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos)
-                                                                    };
-                                                                    match left_ok && right_ok {
-                                                                        false ->
-                                                                            record_select_refusal(
-                                                                                out_selected,
-                                                                                |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
-                                                                                operation_index
-                                                                            ),
-                                                                        true -> {
-                                                                            mutable shift_valid: bool = true;
-                                                                            mutable shift_imm: u8 = 0u8;
-                                                                            match operation.has_immediate {
-                                                                                true -> {
-                                                                                    let is_wrapping_shift: bool = operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING;
-                                                                                    let decoded_shift: |imm_fold|::DecodedImmediate = |imm_fold|::decode_shift_constant(
-                                                                                        is_wrapping_shift,
-                                                                                        scalar_bit_width(operation.result_scalar_type),
-                                                                                        |imm_fold|::ConstantInteger {
-                                                                                            is_negative: operation.immediate_negative,
-                                                                                            magnitude: operation.immediate_magnitude
-                                                                                        }
-                                                                                    );
-                                                                                    shift_valid = decoded_shift.ok;
-                                                                                    shift_imm = (decoded_shift.immediate & 255u64) as u8;
-                                                                                },
-                                                                                false -> {}
-                                                                            };
-                                                                            match shift_valid {
-                                                                                false ->
-                                                                                    record_select_refusal(
-                                                                                        out_selected,
-                                                                                        |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT,
-                                                                                        operation_index
-                                                                                    ),
-                                                                                true -> {
-                                                                                    let opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_SHL {
-                                                                                        true ->
-                                                                                            match operation.has_immediate {
-                                                                                                true -> |selected_ir|::SEL_OP_SHL_RI,
-                                                                                                false -> |selected_ir|::SEL_OP_SHL_RR
-                                                                                            },
-                                                                                        false ->
-                                                                                            match op_kind == |abstract_ir|::ADMIT_OP_SHR_U {
-                                                                                                true ->
-                                                                                                    match operation.has_immediate {
-                                                                                                        true -> |selected_ir|::SEL_OP_SHR_U_RI,
-                                                                                                        false -> |selected_ir|::SEL_OP_SHR_U_RR
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    match operation.has_immediate {
-                                                                                                        true -> |selected_ir|::SEL_OP_SHR_S_RI,
-                                                                                                        false -> |selected_ir|::SEL_OP_SHR_S_RR
-                                                                                                    }
-                                                                                            }
-                                                                                    };
-                                                                                    let emitted: bool = emit_instruction(
-                                                                                        out_selected,
-                                                                                        |selected_ir|::SelectedInstructionEntry {
-                                                                                            opcode: opcode,
-                                                                                            register_class: operation.register_class,
-                                                                                            destination_vreg: operation.result_value_id,
-                                                                                            source_left_vreg: operation.left_value_id,
-                                                                                            source_right_vreg: operation.right_value_id,
-                                                                                            immediate_value: shift_imm as u64,
-                                                                                            shift_amount: shift_imm,
-                                                                                            ..
-                                                                                        }
-                                                                                    );
-                                                                                    match emitted && note_vreg_defined(
-                                                                                            state,
-                                                                                            operation.result_value_id,
-                                                                                            false,
-                                                                                            false,
-                                                                                            0u64
-                                                                                        ) {
-                                                                                        true -> |selected_ir|::SELECT_OK,
-                                                                                        false ->
-                                                                                            record_select_refusal(
-                                                                                                out_selected,
-                                                                                                |selected_ir|::SELECT_REFUSAL_CAPACITY,
-                                                                                                operation_index
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
+                                                            match op_kind == |abstract_ir|::ADMIT_OP_SHIFT {
+                                                                true -> select_integer_shift(@operation, block_id, operation_index, state, out_selected),
                                                                 false ->
                                                                     match op_kind == |abstract_ir|::ADMIT_OP_CMP_EQ || op_kind == |abstract_ir|::ADMIT_OP_CMP_LT
                                                                             || op_kind == |abstract_ir|::ADMIT_OP_CMP_LE {

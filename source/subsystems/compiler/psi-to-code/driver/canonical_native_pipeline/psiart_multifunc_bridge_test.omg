@@ -3121,7 +3121,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     // Machine 2 (root::narrow_mixed) blk 1 ops:
     //   v5  = a +% b         (u8)
     //   v6  = ~v5            (u8)
-    //   v7  = v6 <<% b       (u8)
+    //   v7  = v6 <<% u       (u8)
     //   v10 = neg >>% a      (i8)
     //   v8  = v10 < u        (i8 < u64 mixed)
     //   v9  = u < v10        (u64 < i8 mixed)
@@ -3147,7 +3147,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
         result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u8_ty },
         kind: |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
         left: 6u64,
-        right: 2u64,
+        right: 4u64,
         ..
     };
     bufs.publish_input.ops[8] = |scalar_body|::ScalarOperation {
@@ -3347,6 +3347,13 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[8].immediate_magnitude == 8u64); // ZEXT 8 after u8 bitwise NOT
     require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == 7u8 && bufs.bridge_workspace.input_program.operations[9].has_immediate
         && bufs.bridge_workspace.input_program.operations[9].immediate_magnitude == 7u64); // AND 7 for u8 SHL count
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.psi_operation == 3);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.value_bits == 8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.count_bits == 64);
+    require_ok(!bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.right);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.psi_operation == 4);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.count_bits == 8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.right);
     require_ok(bufs.bridge_workspace.input_program.operations[11].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[11].immediate_magnitude == 8u64); // ZEXT 8 after u8 SHL
     require_ok(bufs.bridge_workspace.input_program.operations[13].operation_kind == 22u8 && bufs.bridge_workspace.input_program.operations[13].immediate_magnitude == 8u64); // SEXT 8 before i8 SHR
     require_ok(bufs.bridge_workspace.input_program.operations[16].operation_kind == 14u8 && bufs.bridge_workspace.input_program.operations[16].has_immediate
