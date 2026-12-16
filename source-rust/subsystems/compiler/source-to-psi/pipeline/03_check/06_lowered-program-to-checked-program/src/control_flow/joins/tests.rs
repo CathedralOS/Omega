@@ -195,26 +195,11 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
         let mut request = crate::resolution::ResolutionRequest::new(syntax);
         request.sources = Some(std::sync::Arc::new(sources));
-        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
-        let typed =
-            crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("fixture must lower to checker input");
-        let verdicts = crate::judge_compilation(prepared.program);
+        let elaboration = crate::lower_request_via_side_tables(request)
+            .expect("fixture must lower to checker input");
+        let verdicts = crate::judge_compilation(
+            crate::SideTableTestCompilation::from_elaboration(elaboration).into_program(),
+        );
         assert!(!verdicts.is_empty(), "the real source must be checked");
         verdicts.into_iter().map(Result::unwrap).collect()
     }
@@ -297,29 +282,14 @@ fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
         let mut request = crate::resolution::ResolutionRequest::new(syntax);
         request.sources = Some(std::sync::Arc::new(sources));
-        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
-        let typed =
-            crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
+        let elaboration = crate::lower_request_via_side_tables(request)
+            .expect("fixture must lower to checker input");
+        crate::judge_compilation(
+            crate::SideTableTestCompilation::from_elaboration(elaboration).into_program(),
         )
-        .expect("fixture must lower to checker input");
-        crate::judge_compilation(prepared.program)
-            .into_iter()
-            .map(Result::unwrap)
-            .collect()
+        .into_iter()
+        .map(Result::unwrap)
+        .collect()
     }
     let source = r#"
             data Carrier [copy] { total: u64; tag: u64; }

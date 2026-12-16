@@ -1577,7 +1577,7 @@ mod tests {
 
     #[test]
     fn publish_checked_program_publishes_portable_artifact_without_typed_trees() {
-        let (typed, _) = crate::fixture_trees(
+        let lowered = crate::lower_fixture_via_side_tables(
             &[crate::FixtureFile {
                 path: "source_free_pub/main.omg",
                 text: "machine helper(value: u64) -> u64 { value }\nmachine main() -> u64 { helper(7u64) }\n",
@@ -1590,19 +1590,14 @@ mod tests {
             }],
             |_| Vec::new(),
         );
-        let accepted = crate::judge_entry(
-            crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap(),
-            "main",
-            &[None],
-            source_provenance::DependencyScope::Product,
-            terminal_codec::TerminalPublication::Portable,
-        )
-        .expect("check fixture");
+        let (judgment, _) =
+            crate::checking::judge_publication(lowered, Default::default(), Default::default())
+                .expect("check fixture");
 
         // Publish directly from Stage 06's `CheckedProgram` without reading
         // `AcceptedTerminalSource` or `FrozenTypedTrees`.
         let produced = publish_checked_program(
-            accepted.closure(),
+            judgment.program(),
             terminal_codec::TerminalPublication::Portable,
             &mut Default::default(),
         )
@@ -1618,8 +1613,10 @@ mod tests {
 
         // Also verify `SourceFreeTargetSupplyContext` runs target supply on a
         // pure module without `TypedTrees`.
-        let module = &accepted.closure().elaboration().module;
-        let entry = accepted.entry().expect("entry machine");
+        let module = &judgment.program().elaboration().module;
+        let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry else {
+            panic!("entry machine");
+        };
         let supply = crate::PreparedTargetSupply::prepare(crate::TargetSupplyRequest {
             purpose: crate::SupplyPurpose::Product,
             source: &crate::SourceFreeTargetSupplyContext,
