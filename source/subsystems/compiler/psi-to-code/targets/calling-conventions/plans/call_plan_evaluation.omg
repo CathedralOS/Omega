@@ -1,11 +1,12 @@
 // Deterministic CallPlan evaluation and structural validation across
 // Microsoft x64, System V AMD64, AAPCS64, Darwin AAPCS64, Linux x86-64/AArch64
-// syscalls, and Wasm policies.
+// syscalls, Alpha and Wasm policies.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/call_plan_evaluation.rs` 1:1.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {backend_target}/target_profile.omg as tp;
+use {backend_target}/alpha_abi.omg as alpha;
 use vocabulary.omg as voc;
 use plans/plan_identity.omg as pi;
 
@@ -47,6 +48,10 @@ public const PLAN_ERR_NO_INT_RESULT_REG: u8 = 34u8;
 public const PLAN_ERR_UNKNOWN_POLICY: u8 = 35u8;
 public const PLAN_ERR_BUFFER_OVERFLOW: u8 = 36u8;
 public const PLAN_ERR_INVALID_LOC_RANGE: u8 = 37u8;
+public const PLAN_ERR_ALPHA_ARGUMENT_COUNT: u8 = 38u8;
+public const PLAN_ERR_ALPHA_WORD: u8 = 39u8;
+public const PLAN_ERR_ALPHA_REGISTER: u8 = 40u8;
+public const PLAN_ERR_ALPHA_CLOBBER: u8 = 41u8;
 
 public const LARGE_ARGUMENTS_INLINE: u8 = 0u8;
 public const LARGE_ARGUMENTS_INDIRECT_COPY: u8 = 1u8;
@@ -75,8 +80,7 @@ data U32Checked [copy] {
 }
 
 data RegBitset [copy] {
-    lo: u64;
-    hi: u64;
+    words: [u64; 4];
 }
 
 data SplitState [copy] {
@@ -231,6 +235,7 @@ machine reg_arch(
 ) -> u8 {
     transition {
         reg.wire_class == |na|::REG_CLASS_X86_GPR || reg.wire_class == |na|::REG_CLASS_X86_XMM -> |tp|::ARCH_X86_64,
+        reg.wire_class == |na|::REG_CLASS_ALPHA -> |tp|::ARCH_ALPHA,
         reg.wire_class == |na|::REG_CLASS_AARCH64_X || reg.wire_class == |na|::REG_CLASS_AARCH64_V -> |tp|::ARCH_AARCH64,
         _ -> |voc|::ARCH_INVALID
     }
@@ -279,23 +284,26 @@ machine u64_bit_mask(
     r_w as - |numeric_policy|::Wrapping
 }
 
+// Plan validation checks register architecture separately, so Alpha can
+// address its entire register bank without allocating a cross-ISA set.
+machine register_bit(
+    reg: |na|::MachineRegister
+) -> u64 {
+    match {
+        reg.wire_class == |na|::REG_CLASS_ALPHA -> reg.index as u64,
+        reg.wire_class >= 1 && reg.wire_class <= 4 && reg.index < 32 -> ((reg.wire_class - 1u8) as u64) * 32 + (reg.index as u64),
+        _ -> 256
+    }
+}
+
 machine reg_bitset_contains(
     bs: RegBitset,
     reg: |na|::MachineRegister
 ) -> bool {
-    transition reg.wire_class >= 1u8 && reg.wire_class <= 4u8 && reg.index < 32u8 {
-        true -> {
-            let idx: u64 = ((reg.wire_class - 1u8) as u64) * 32u64 + (reg.index as u64);
-            transition idx < 64u64 {
-                true -> {
-                    (bs.lo & u64_bit_mask(idx)) != 0u64
-                },
-                _ -> {
-                    (bs.hi & u64_bit_mask(idx - 64u64)) != 0u64
-                }
-            }
-        },
-        _ -> false
+    let bit: u64 = register_bit(reg);
+    transition bit < 256 {
+        true -> (bs.words[bit >> 6] & u64_bit_mask(bit & 63)) != 0,
+        false -> false
     }
 }
 
@@ -303,16 +311,15 @@ machine reg_bitset_insert(
     bs: RegBitset,
     reg: |na|::MachineRegister
 ) -> RegBitset {
-    transition reg.wire_class >= 1u8 && reg.wire_class <= 4u8 && reg.index < 32u8 {
+    let bit: u64 = register_bit(reg);
+    mutable result_set: RegBitset = bs;
+    match bit < 256 {
         true -> {
-            let idx: u64 = ((reg.wire_class - 1u8) as u64) * 32u64 + (reg.index as u64);
-            transition idx < 64u64 {
-                true -> RegBitset { lo: bs.lo | u64_bit_mask(idx), hi: bs.hi },
-                _ -> RegBitset { lo: bs.lo, hi: bs.hi | u64_bit_mask(idx - 64u64) }
-            }
+            result_set.words[bit >> 6] = bs.words[bit >> 6] | u64_bit_mask(bit & 63);
         },
-        _ -> bs
-    }
+        false -> {}
+    };
+    result_set
 }
 
 // --- Signature shape validation --------------------------------------------
@@ -712,7 +719,7 @@ public machine validate_call_plan_structure(
                                 _ -> {
                                     let init_st: ValLoopState = ValLoopState {
                                         error: PLAN_OK,
-                                        regs: RegBitset { lo: 0u64, hi: 0u64 },
+                                        regs: RegBitset { words: [0, 0, 0, 0] },
                                         stack_count: 0u64
                                     };
                                     let pst: ValLoopState = walk_params(
@@ -723,6 +730,7 @@ public machine validate_call_plan_structure(
                                         loc_pool,
                                         scratch_ranges,
                                         scratch_stack,
+                                        0u64,
                                         0u64,
                                         init_st
                                     );
@@ -951,6 +959,25 @@ public machine validate_call_plan_structure(
         }
     }
 
+    // Authored boundary plans may describe a stack extent. Empty placements
+    // consume no register. A register argument must use its assigned home.
+    machine alpha_locations_match(
+        locs: @[|voc|::ValueLocation],
+        expected: u8,
+        allow_stack: bool,
+        index: u64
+    ) -> bool
+        requires index <= locs.length
+        terminates by locs.length - index
+    {
+        transition {
+            index >= locs.length -> true,
+            locs[index].kind == |voc|::LOC_REGISTER && !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected)) -> false,
+            locs[index].kind != |voc|::LOC_REGISTER && !allow_stack -> false,
+            _ -> alpha_locations_match(locs, expected, allow_stack, index + 1)
+        }
+    }
+
     machine walk_params(
         stack_alignment: u16,
         arch: u8,
@@ -960,6 +987,7 @@ public machine validate_call_plan_structure(
         scratch_ranges: @mutable [ByteInterval],
         scratch_stack: @mutable [ByteInterval],
         param_index: u64,
+        alpha_slot: u64,
         st: ValLoopState
     ) -> ValLoopState
         requires plan_params.length == sig_params.length && param_index <= plan_params.length && st.stack_count <= scratch_stack.length
@@ -981,8 +1009,21 @@ public machine validate_call_plan_structure(
                             true -> {
                                 let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
                                 let verr: u8 = validate_value_placement(p.shape, locs, arch, scratch_ranges);
-                                transition verr != PLAN_OK {
-                                    true -> ValLoopState { error: verr, regs: st.regs, stack_count: st.stack_count },
+                                let has_slot: bool = arch == |tp|::ARCH_ALPHA && locs.length != 0;
+                                transition {
+                                    verr != PLAN_OK -> ValLoopState { error: verr, regs: st.regs, stack_count: st.stack_count },
+                                    has_slot && alpha_slot >= |alpha|::ARGUMENT_COUNT ->
+                                        ValLoopState {
+                                            error: PLAN_ERR_ALPHA_ARGUMENT_COUNT,
+                                            regs: st.regs,
+                                            stack_count: st.stack_count
+                                        },
+                                    has_slot && !alpha_locations_match(locs, |alpha|::ARGUMENT_FIRST +% (alpha_slot as u8), true, 0) ->
+                                        ValLoopState {
+                                            error: PLAN_ERR_ALPHA_REGISTER,
+                                            regs: st.regs,
+                                            stack_count: st.stack_count
+                                        },
                                     _ -> {
                                         let next_st: ValLoopState = track_param_locs(stack_alignment, locs, scratch_stack, 0u64, st);
                                         transition next_st.error != PLAN_OK {
@@ -1005,6 +1046,10 @@ public machine validate_call_plan_structure(
                                                             scratch_ranges,
                                                             scratch_stack,
                                                             param_index + 1u64,
+                                                            match has_slot {
+                                                                true -> alpha_slot +% 1,
+                                                                false -> alpha_slot
+                                                            },
                                                             next_st
                                                         )
                                                 }
@@ -1038,8 +1083,9 @@ public machine validate_call_plan_structure(
     {
         transition clobber_index < clobbers.length {
             true -> {
-                transition reg_arch(clobbers[clobber_index]) != arch {
-                    true -> PLAN_ERR_CLOBBER_ARCH_MISMATCH,
+                transition {
+                    reg_arch(clobbers[clobber_index]) != arch -> PLAN_ERR_CLOBBER_ARCH_MISMATCH,
+                    arch == |tp|::ARCH_ALPHA && !|alpha|::is_caller_saved(clobbers[clobber_index].index) -> PLAN_ERR_ALPHA_CLOBBER,
                     _ -> check_clobbers(clobbers, arch, clobber_index + 1u64)
                 }
             },
@@ -1087,7 +1133,13 @@ public machine validate_call_plan_structure(
                 let start_index: u64 = plan_result.locations.start;
                 let end_index: u64 = plan_result.locations.end;
                 transition start_index <= end_index && end_index <= loc_pool.length {
-                    true -> validate_value_placement(plan_result.shape, loc_pool[start_index..end_index], arch, scratch_ranges),
+                    true -> {
+                        let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
+                        transition arch == |tp|::ARCH_ALPHA && !alpha_locations_match(locs, |alpha|::RESULT, false, 0) {
+                            true -> PLAN_ERR_ALPHA_REGISTER,
+                            false -> validate_value_placement(plan_result.shape, locs, arch, scratch_ranges)
+                        }
+                    },
                     _ -> PLAN_ERR_INVALID_LOC_RANGE
                 }
             },
@@ -1103,6 +1155,7 @@ public machine bank_int_reg(
     idx: u64
 ) -> |na|::MachineRegister {
     transition policy {
+        |voc|::POLICY_ALPHA -> |na|::reg_alpha(|alpha|::ARGUMENT_FIRST +% (idx as u8)),
         0u8 -> {
             transition idx {
                 0u64 -> |na|::reg_x86_gpr(1u8),
@@ -1152,6 +1205,7 @@ public machine bank_int_count(
         5u8 -> 8u64,
         3u8 -> 6u64,
         4u8 -> 6u64,
+        |voc|::POLICY_ALPHA -> |alpha|::ARGUMENT_COUNT,
         _ -> 0u64
     }
 }
@@ -2542,7 +2596,7 @@ machine eval_split_bank(
     ) -> CallPlanSummary
         requires loc_len <= locs_out.length && clobbers_out.length >= 42u64
     {
-        let clob_n: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers_out);
+        let clob_n: u64 = |voc|::hosted_policy_ordinary_clobbers(policy, clobbers_out);
         let ctrl: |voc|::EntryControl = |voc|::EntryControl {
             kind: |voc|::ENTRY_CTRL_CALL_RETURN,
             number_register: |na|::reg_x86_gpr(0u8),
@@ -2709,7 +2763,7 @@ machine eval_syscall(
     ) -> CallPlanSummary
         requires loc_len <= locs_out.length && clobbers_out.length >= 42u64
     {
-        let clob_n: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers_out);
+        let clob_n: u64 = |voc|::hosted_policy_ordinary_clobbers(policy, clobbers_out);
         let num_reg: |na|::MachineRegister = match policy == |voc|::POLICY_LINUX_SYSCALL_AARCH64 {
             true -> |na|::reg_aarch64_x(8u8),
             _ -> |na|::reg_x86_gpr(0u8)
@@ -2979,6 +3033,88 @@ machine eval_wasm(
                     shadow_bytes: 0u16,
                     entry_control: ctrl
                 }
+        }
+    }
+}
+
+// One integer word per argument. The tape ABI has no stack-argument path.
+machine eval_alpha(
+    params: @[|voc|::ValueShape],
+    has_result: bool,
+    result_shape: |voc|::ValueShape,
+    placements: @mutable [|pi|::PlacementRef],
+    locations: @mutable [|voc|::ValueLocation],
+    clobbers: @mutable [|na|::MachineRegister]
+) -> CallPlanSummary
+    requires params.length <= placements.length
+{
+    let policy: u8 = |voc|::POLICY_ALPHA;
+    let n: u64 = params.length;
+    transition {
+        n > |alpha|::ARGUMENT_COUNT -> fail_summary(PLAN_ERR_ALPHA_ARGUMENT_COUNT, policy),
+        n > locations.length || (has_result && n == locations.length) || clobbers.length < |alpha|::CALLER_SAVED_COUNT ->
+            fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
+        (has_result && !is_word(result_shape)) || !put_arguments(params, placements, locations, 0) -> fail_summary(PLAN_ERR_ALPHA_WORD, policy),
+        _ -> {
+            let count: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers);
+            mutable result_ref: |pi|::PlacementRef = empty_placement(|voc|::shape_integer(0, 1), n);
+            match has_result && n < locations.length {
+                true -> {
+                    locations[n] = |voc|::loc_register(|na|::reg_alpha(|alpha|::RESULT), 0, result_shape.byte_size);
+                    result_ref = |pi|::PlacementRef {
+                        shape: result_shape,
+                        locations: |pi|::SliceRange { start: n, end: n + 1 }
+                    };
+                },
+                false -> {}
+            };
+            CallPlanSummary {
+                error: PLAN_OK,
+                policy: policy,
+                param_count: n,
+                loc_count: result_ref.locations.end,
+                has_result: has_result,
+                result: result_ref,
+                clobber_count: count,
+                stack_alignment: |alpha|::STACK_ALIGNMENT,
+                shadow_bytes: 0,
+                entry_control: |voc|::EntryControl {
+                    kind: |voc|::ENTRY_CTRL_CALL_RETURN,
+                    number_register: |na|::reg_alpha(0),
+                    immediate: 0
+                }
+            }
+        }
+    }
+
+    machine is_word(
+        shape: |voc|::ValueShape
+    ) -> bool {
+        shape.class_kind == |voc|::VAL_CLASS_INTEGER && shape.byte_size <= 8
+    }
+
+    machine put_arguments(
+        shapes: @[|voc|::ValueShape],
+        refs: @mutable [|pi|::PlacementRef],
+        locs: @mutable [|voc|::ValueLocation],
+        index: u64
+    ) -> bool
+        requires index <= shapes.length && shapes.length <= |alpha|::ARGUMENT_COUNT
+        requires shapes.length <= refs.length && shapes.length <= locs.length
+        terminates by shapes.length - index
+    {
+        transition {
+            index >= shapes.length -> true,
+            !is_word(shapes[index]) -> false,
+            _ -> {
+                let reg: |na|::MachineRegister = bank_int_reg(|voc|::POLICY_ALPHA, index);
+                locs[index] = |voc|::loc_register(reg, 0, shapes[index].byte_size);
+                refs[index] = |pi|::PlacementRef {
+                    shape: shapes[index],
+                    locations: |pi|::SliceRange { start: index, end: index + 1 }
+                };
+                put_arguments(shapes, refs, locs, index + 1)
+            }
         }
     }
 }
@@ -3306,6 +3442,7 @@ machine evaluate_signature(
             6u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
             7u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
             8u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
+            |voc|::POLICY_ALPHA -> eval_alpha(sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out),
             _ -> fail_summary(PLAN_ERR_UNKNOWN_POLICY, policy)
         }
     }

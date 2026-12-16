@@ -1,0 +1,89 @@
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use frame.omg;
+use tape.omg;
+
+public trait AlphaFrameTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_spills_do_not_overlap_saved_homes()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable program: |bound|::BoundFramedMachineProgram;
+    mutable func: |bound|::BoundFunctionEntry;
+    func.frame_size_bytes = 16;
+    func.spill_slot_count = 1;
+    func.callee_saved_mask = 1u32 << 31u32;
+    func.callee_saved_count = 1;
+    func.parameter_count = 8;
+    func.parameter_move_mask = 128;
+    program.functions[0] = func;
+    program.parameter_moves[7] = |bound|::ParameterMove {
+        source: 23,
+        destination: |bound|::PHYS_REG_NONE,
+        spill_slot: 1
+    };
+    mutable t: |tape|::Tape;
+    t.writing = true;
+    mutable out: [u8; 128];
+    require_true(|frame|::enter(@mutable t, @mutable out[..], @program, 0));
+    // Save R31 in the second word before spilling argument eight to the first.
+    require_true(t.length == 51 && out[2] == 16 && out[10] == |tape|::ADD && out[11] == 1);
+    require_true(out[15] == 16 && out[29] == |tape|::STORE && out[30] == 4 && out[31] == 31);
+    require_true(out[34] == 8 && out[48] == |tape|::STORE && out[49] == 4 && out[50] == 23);
+    require_true(|frame|::read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 1, 0));
+    require_true(out[53] == 8 && out[67] == |tape|::LOAD && out[68] == 0 && out[69] == 4);
+    require_true(!|frame|::read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 2, 0));
+    |frame|::leave(@mutable t, @mutable out[..], @func);
+    require_true(out[72] == 16 && out[86] == |tape|::LOAD && out[87] == 31 && out[88] == 4);
+    require_true(t.length == 102 && out[91] == 16 && out[99] == |tape|::SUB && out[100] == 1);
+    program.functions[0].frame_size_bytes = 24;
+    require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
+    program.functions[0].frame_size_bytes = 16;
+    program.functions[0].parameter_count = 9;
+    require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
+}
+
+machine test_call_captures_all_arguments_before_permuting()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable call: |bound|::BoundInstructionEntry;
+    call.call_arg_count = 8;
+    call.call_arg_0_preg = 23;
+    call.call_arg_1_preg = 17;
+    call.call_arg_2_preg = 18;
+    call.call_arg_3_preg = 19;
+    call.call_arg_4_preg = 20;
+    call.call_arg_5_preg = 21;
+    call.call_arg_6_preg = 22;
+    call.call_arg_7_preg = 16;
+    mutable t: |tape|::Tape;
+    t.writing = true;
+    mutable out: [u8; 48];
+    require_true(|frame|::marshal(@mutable t, @mutable out[..], @func, @call, 0));
+    require_true(t.length == 48);
+    require_true(out[0] == |tape|::MOV && out[1] == 128 && out[2] == 23);
+    require_true(out[21] == |tape|::MOV && out[22] == 135 && out[23] == 16);
+    require_true(out[24] == |tape|::MOV && out[25] == 23 && out[26] == 135);
+    require_true(out[45] == |tape|::MOV && out[46] == 16 && out[47] == 128);
+    call.call_arg_count = 9;
+    require_true(!|frame|::marshal(@mutable t, @mutable out[..], @func, @call, 0));
+    require_true(t.length == 48);
+}
