@@ -474,6 +474,7 @@ mod definitions;
 mod exports;
 mod expressions;
 pub mod package_openings;
+pub mod plan_laid_schema;
 pub mod side_table;
 pub use callables::finite_family;
 mod proofs;
