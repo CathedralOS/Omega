@@ -1246,6 +1246,7 @@ machine emit_replacement(
 }
 
 machine emit_projection(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -1289,6 +1290,8 @@ machine emit_projection(
                 false -> path.count -| 1
             };
             transition {
+                !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::fixed_storage_scalar(inst.type_id) != |typed_table|::TYPE_NONE ->
+                    emit_element_view(typed, verdict, program, root, state, workspace, slot, @path),
                 place == 0 || (membership && member == 0) -> invalid,
                 !write && !workspace.needs_value[slot] && (aggregate || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY) ->
                     state,
@@ -1518,7 +1521,9 @@ machine emit_array_access(
 
 // The read reuses the length operation's argument. No path, source or
 // selector is reconstructed from the original expression.
-machine emit_byte_read(
+machine emit_measured_read(
+    scalar: |scalar_body|::ScalarType,
+    path: @|projection|::Projection,
     fact: |facts|::OperandFact,
     minimum: u64,
     guarded_length: u64,
@@ -1534,21 +1539,25 @@ machine emit_byte_read(
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
     let obligation: u64 = state.next_obligation_id;
+    let first: u64 = workspace.input.path_seg_count;
     transition {
         argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             block_state_error(CANONICAL_PUB_CAPACITY),
+        path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) -> block_state_error(CANONICAL_PUB_CAPACITY),
         !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact, guarded_length) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
-            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
-                id: state.next_value_id,
-                scalar_type: |scalar_body|::unsigned_type(8u16)
-            };
+            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
             workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
-                op_tag: |structural|::OP_BYTE_SEQUENCE_READ,
+                op_tag: match path.count == 0 {
+                    true -> |structural|::OP_BYTE_SEQUENCE_READ,
+                    false -> |stores|::OP_ELEMENT_VIEW_READ_PROJECTED
+                },
                 result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
                 first_a: argument as u32,
                 count_a: 1,
+                first_b: first as u32,
+                count_b: path.count as u32,
                 id_a: index,
                 id_b: length,
                 id_c: obligation,
@@ -1584,9 +1593,11 @@ machine emit_element_view(
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     state: MachineBlockState,
-    workspace: @mutable CanonicalPsiPublishWorkspace
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: u64,
+    path: @|projection|::Projection
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS, output < |lowered_ir|::MAX_LOWERED_INSTS
 {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let a: u64 = inst.arg_a as u64;
@@ -1609,6 +1620,7 @@ machine emit_element_view(
             };
             let storage: u64 = source.storage;
             let byte: bool = read && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
+            let projected: bool = output != slot;
             let argument: u64 = workspace.input.struct_arg_count;
             let element: u64 = match read && record == 0 && tag == |structural|::OP_ELEMENT_VIEW_LENGTH && storage > 0 && storage <= workspace.input.structural_types.length {
                 true -> workspace.input.structural_types[storage - 1].target_type,
@@ -1638,6 +1650,27 @@ machine emit_element_view(
                 tag == 0 || (!length && !byte && element == 0) -> invalid,
                 read && record == 0 && (|projection|::whole(source) == 0 || (verdict.index_minimum_length[slot] == 0 && limit == 0)) -> invalid,
                 read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
+                projected && (!read || record == 0 || path.root != slot || path.count == 0 || workspace.value_places[slot].storage != record || workspace.needs_value[slot]) ->
+                    invalid,
+                // A field read on an affine element must not copy the
+                // record. Keep the checked index as the projection root
+                // and emit its proof together with the scalar result.
+                read && !projected && !workspace.needs_value[slot] && record > 0 && record <= workspace.input.structural_types.length && workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE -> {
+                    let field: u64 = slot + 1;
+                    transition {
+                        field >= program.insts.length || field >= (program.inst_count as u64) -> invalid,
+                        program.insts[field].op != |lowered_ir|::OP_FIELD_READ || (program.insts[field].arg_a as u64) != field -> invalid,
+                        |storage|::fixed_storage_scalar(program.insts[field].type_id) == |typed_table|::TYPE_NONE -> invalid,
+                        _ -> {
+                            workspace.value_places[slot] = |projection|::Place {
+                                storage: record,
+                                access: |declaration|::ACCESS_SHARED_BORROW,
+                                ..
+                            };
+                            state
+                        }
+                    }
+                },
                 !|collection_views|::measure(@mutable workspace.input, source, tag, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
                 length -> {
                     workspace.val_remap[slot] = measured.id;
@@ -1645,10 +1678,11 @@ machine emit_element_view(
                     next
                 },
                 b == 0 || b > slot || workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
-                byte -> {
+                byte || projected -> {
                     let index: u64 = workspace.val_remap[b - 1];
                     let bound: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, index, @workspace.input, state.first_op);
-                    emit_byte_read(bound, verdict.index_minimum_length[slot], limit, slot, index, argument, measured.id, next, workspace)
+                    let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, program.insts[output].type_id);
+                    emit_measured_read(scalar, path, bound, verdict.index_minimum_length[slot], limit, output, index, argument, measured.id, next, workspace)
                 },
                 _ -> {
                     let selector: u64 = workspace.val_remap[b - 1];
@@ -1743,6 +1777,7 @@ machine emit_place(
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS
 {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    mutable empty: |projection|::Projection;
     let transfer: u32 = verdict.moved_into_argument[slot];
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
@@ -1751,7 +1786,7 @@ machine emit_place(
         inst.op == |lowered_ir|::OP_INDEX_READ && a > 0 && a <= slot && |typed_table|::type_kind(@typed.pool, program.insts[a - 1].type_id) == |typed_table|::TY_KIND_ARRAY ->
             emit_array_access(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && b != 0) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id) || |views|::shared_bytes(@typed.pool, inst.type_id))) ->
-            emit_element_view(typed, verdict, program, slot, state, workspace),
+            emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(
                     @typed.pool,
@@ -1788,7 +1823,7 @@ machine emit_place(
                 }
             }
         },
-        projects_place(inst.op) -> emit_projection(typed, program, slot, state, workspace),
+        projects_place(inst.op) -> emit_projection(verdict, typed, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_BORROW -> {
             let loan: |projection|::Place = |projection|::lend(
                 typed,
@@ -1930,7 +1965,7 @@ machine emit_place(
             }
         },
         inst.op == |lowered_ir|::OP_INDEX_READ && a != 0 && a <= slot && |views|::shared_bytes(@typed.pool, program.insts[a - 1].type_id) ->
-            emit_element_view(typed, verdict, program, slot, state, workspace),
+            emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_INDEX_WRITE -> emit_array_access(typed, verdict, program, slot, state, workspace),
         a == 0 || a > program.locals.length || a >(program.local_count as u64) || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
         _ -> {

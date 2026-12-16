@@ -1114,6 +1114,39 @@ public machine test_shared_record_suffix_measures_the_formal_and_releases_the_re
     verdict.index_minimum_length[6] = 1;
     resolved.multiplicity[(token - 1) as u64] = |semantics|::MULTIPLICITY_AFFINE;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Project a scalar from the same affine element. The read has its
+    // own field path and refers to the exact measured view and seal.
+    let key: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, token, "key");
+    require_ok(key > 0 && (key as u64) <= typed.sym_types.length);
+    typed.sym_types[(key - 1) as u64] = |typed_table|::TYPE_U64;
+    program.records[(token - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |lowered_ir|::SourceField { symbol: key, type_id: |typed_table|::TYPE_U64, .. };
+    program.field_count = 1;
+    program.arg_count = 0;
+    program.insts[7] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_FIELD_READ,
+        type_id: |typed_table|::TYPE_U64,
+        arg_a: tail,
+        ..
+    };
+    program.machines[1].return_type = |typed_table|::TYPE_U64;
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, 8, 0, 0, 0);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_op_result_count == 0);
+    let measured: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[1];
+    let field: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[2];
+    require_ok(measured.op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH && field.op_tag == |stores|::OP_ELEMENT_VIEW_READ_PROJECTED);
+    require_ok(field.first_a == measured.first_a && field.count_a == 1 && field.first_b == 0 && field.count_b == 1);
+    require_ok(field.id_a != 0 && field.id_b != 0 && field.id_a != field.id_b);
+    require_ok(bufs.workspace.input.evidence_seal_count == 1 && bufs.workspace.input.evidence_seals[0].obligation_id == field.id_c);
+    require_ok(bufs.workspace.input.path_seg_count == 1 && bufs.workspace.input.path_segs[0].tag == |declaration|::SEG_FIELD);
+    require_ok(bufs.workspace.input.path_segs[0].field_index != 0);
+    verdict.index_minimum_length[6] = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.index_minimum_length[6] = 1;
+    program.insts[7].arg_b = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
 public machine test_fixed_array_places_and_constant_projections(

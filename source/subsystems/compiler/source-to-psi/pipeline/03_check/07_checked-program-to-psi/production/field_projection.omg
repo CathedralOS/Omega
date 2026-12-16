@@ -39,6 +39,12 @@ public machine trace(
             transition {
                 // A deferred index carries only its checked segment. Its
                 // storage remains part of the parent, even for affine elements.
+                // A shared element has no addressable place. Its field
+                // path starts at the index instruction itself.
+                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 && values[slot].storage != 0 && values[slot].access == |tags|::ACCESS_SHARED_BORROW && values[slot].seg_count == 0 -> {
+                    path.root = slot;
+                    true
+                },
                 op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
                     let segment: u64 = values[slot].first_seg as u64;
                     transition {

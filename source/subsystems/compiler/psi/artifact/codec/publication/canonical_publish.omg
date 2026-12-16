@@ -36,6 +36,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/codecs/storage/establish_reference.omg as eref;
+use {psi_artifact_wire}/codecs/storage/element_view_reads.omg as view_reads;
 use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layout;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
@@ -7893,12 +7894,13 @@ machine validate_machine_effects_and_ranks(
     }
 
     // The checked publisher emits a fresh length immediately before each
-    // byte read. Both operations share one argument row, including its path.
-    machine measured_byte_source(
+    // scalar read. Both operations share one argument row, including its path.
+    machine measured_source(
         input: @CanonicalPublishInput,
         first_op: u64,
         preceding: u64,
-        read: PublishedStructOp
+        read: PublishedStructOp,
+        tag: u8
     ) -> bool {
         transition {
             preceding == 0 || first_op >= input.ops.length || preceding > input.ops.length - first_op -> false,
@@ -7910,7 +7912,7 @@ machine validate_machine_effects_and_ranks(
                     slot >= input.struct_op_count || slot >= input.struct_ops.length -> false,
                     _ -> {
                         let length: PublishedStructOp = input.struct_ops[slot];
-                        length.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_LENGTH && length.first_a == read.first_a && length.count_a == 1
+                        length.op_tag == tag && length.first_a == read.first_a && length.count_a == 1
                     }
                 }
             }
@@ -8092,7 +8094,23 @@ machine validate_machine_effects_and_ranks(
                                     input,
                                     fa,
                                     @mutable sarg
-                                ) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW && measured_byte_source(input, first_op, preceding, sop),
+                                ) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW && measured_source(
+                                    input,
+                                    first_op,
+                                    preceding,
+                                    sop,
+                                    |sop_enc|::OP_BYTE_SEQUENCE_LENGTH
+                                ),
+                            sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED ->
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0 && sop.id_b != 0 && sop.id_a != sop.id_b && sop.id_c != 0
+                                    && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
+                                    && cb > 0 && materialize_operand_path(input, fb, cb, false, @mutable op_path) && measured_source(
+                                    input,
+                                    first_op,
+                                    preceding,
+                                    sop,
+                                    |sop_enc|::OP_ELEMENT_VIEW_LENGTH
+                                ),
                             |sop_enc|::is_collection_length(sop.op_tag) ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64u16))
                                     && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW,
@@ -11745,6 +11763,20 @@ machine encode_semantic_module(
             sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ ->
                 match materialize_struct_arg(input, fa, @mutable sarg) {
                     true -> |sop_enc|::encode_byte_sequence_read(w, out, @sarg, sop.id_a, sop.id_b, sop.id_c),
+                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+                },
+            sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED ->
+                match materialize_struct_arg(input, fa, @mutable sarg) && materialize_operand_path(input, fb, cb, false, @mutable op_path) {
+                    true -> {
+                        let read: |view_reads|::ElementViewRead = |view_reads|::ElementViewRead {
+                            source: sarg,
+                            index: sop.id_a,
+                            length: sop.id_b,
+                            obligation: sop.id_c,
+                            path: op_path
+                        };
+                        |view_reads|::encode_element_view_read(w, out, @read)
+                    },
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             |sop_enc|::is_collection_length(sop.op_tag) ->
