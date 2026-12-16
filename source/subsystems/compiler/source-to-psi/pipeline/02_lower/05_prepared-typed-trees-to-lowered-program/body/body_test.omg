@@ -838,14 +838,19 @@ public machine test_outcome_visit_storage_is_only_needed_for_cycles()
 }
 
 machine initialize_outcome_cycle(
-    specs: @mutable [|out|::MachineOutcomeSpec; 257],
-    calls: @mutable [|out|::CallSiteSpec; 257],
-    members: @mutable [u32; 257],
-    offsets: @mutable [u32; 258],
-    callers: @mutable [u32; 257],
+    specs: @mutable [|out|::MachineOutcomeSpec],
+    calls: @mutable [|out|::CallSiteSpec],
+    members: @mutable [u32],
+    offsets: @mutable [u32],
+    callers: @mutable [u32],
     index: u64
 )
-    requires index <= 257u64
+    requires specs.length >= 257u64
+        && calls.length >= 257u64
+        && members.length >= 257u64
+        && offsets.length >= 258u64
+        && callers.length >= 257u64
+        && index <= 257u64
     terminates by 257u64 - index
 {
     transition index < 257u64 {
@@ -879,7 +884,7 @@ public machine test_outcome_propagates_around_long_cycle()
     mutable members: [u32; 257];
     mutable offsets: [u32; 258];
     mutable callers: [u32; 257];
-    initialize_outcome_cycle(@mutable specs, @mutable calls, @mutable members, @mutable offsets, @mutable callers, 0u64);
+    initialize_outcome_cycle(@mutable specs[..], @mutable calls[..], @mutable members[..], @mutable offsets[..], @mutable callers[..], 0u64);
     let boundaries: [u32; 2] = [0u32, 257u32];
     let cyclic: [bool; 1] = [true];
     mutable components: [u32; 257];

@@ -233,13 +233,14 @@ public machine run_finish_closure(
 }
 
 machine insert_u64_down(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     key: u64,
     pos: u64
 ) -> bool
+    requires arr.length > 0u64
     terminates by pos
 {
-    match (pos > 0u64) && (pos < 8u64) {
+    match (pos > 0u64) && (pos < arr.length) {
         false -> {
             arr[0u64] = key;
             true
@@ -262,14 +263,15 @@ machine insert_u64_down(
 }
 
 machine sort_u64_insertion(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     len: u64,
     i: u64
 ) -> bool
-    requires i <= 8u64
-    terminates by 8u64 - i
+    requires arr.length > 0u64
+    requires i <= arr.length
+    terminates by arr.length - i
 {
-    match (i < len) && (i < 8u64) {
+    match (i < len) && (i < arr.length) {
         false -> true,
         true -> {
             let key: u64 = arr[i];
@@ -280,20 +282,20 @@ machine sort_u64_insertion(
 }
 
 machine dedup_sorted_u64(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     len: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires read_idx <= 8u64
-    terminates by 8u64 - read_idx
+    requires read_idx <= arr.length
+    terminates by arr.length - read_idx
 {
-    match (read_idx < len) && (read_idx < 8u64) && (write_idx > 0u64) && (write_idx <= 8u64) {
+    match (read_idx < len) && (read_idx < arr.length) && (write_idx > 0u64) && (write_idx <= arr.length) {
         false -> write_idx,
         true -> {
             let val: u64 = arr[read_idx];
             let prev_idx: u64 = write_idx - 1u64;
-            match (arr[prev_idx] != val) && (write_idx < 8u64) {
+            match (arr[prev_idx] != val) && (write_idx < arr.length) {
                 true -> {
                     arr[write_idx] = val;
                     dedup_sorted_u64(arr, len, read_idx + 1u64, write_idx + 1u64)
@@ -305,13 +307,13 @@ machine dedup_sorted_u64(
 }
 
 public machine dedup_requirements(
-    reqs: @mutable [u64; 8],
+    reqs: @mutable [u64],
     len: @mutable u64
 ) -> u64 {
     match $len <= 1u64 {
         true -> $len,
         false ->
-            match $len <= 8u64 {
+            match $len <= reqs.length {
                 false -> 0u64,
                 true -> {
                     _ = sort_u64_insertion(reqs, $len, 1u64);
@@ -324,7 +326,7 @@ public machine dedup_requirements(
 }
 
 machine bsearch_u64(
-    arr: @[u64; 8],
+    arr: @[u64],
     target: u64,
     lo: u64,
     hi: u64,
@@ -332,12 +334,12 @@ machine bsearch_u64(
 ) -> bool
     terminates by remaining_steps
 {
-    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
+    match (lo < hi) && (hi <= arr.length) && (remaining_steps > 0u64) {
         false -> false,
         true -> {
             let half: u64 = (hi - lo) / 2u64;
             let mid: u64 = lo + half;
-            match mid < 8u64 {
+            match mid < arr.length {
                 false -> false,
                 true -> {
                     let cur: u64 = arr[mid];
@@ -356,12 +358,12 @@ machine bsearch_u64(
 }
 
 public machine contains_sorted_u64(
-    arr: @[u64; 8],
+    arr: @[u64],
     len: u64,
     target: u64
 ) -> bool {
-    match (len > 0u64) && (len <= 8u64) {
-        true -> bsearch_u64(arr, target, 0u64, len, 8u64),
+    match (len > 0u64) && (len <= arr.length) {
+        true -> bsearch_u64(arr, target, 0u64, len, arr.length),
         false -> false
     }
 }
@@ -372,15 +374,15 @@ public data MachineEnvelopeSlot [copy] {
 }
 
 machine copy_u64_prefix(
-    src: @[u64; 8],
-    dst: @mutable [u64; 8],
+    src: @[u64],
+    dst: @mutable [u64],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= src.length
+    terminates by src.length - idx
 {
-    match (idx < len) && (idx < 8u64) {
+    match (idx < len) && (idx < src.length) && (idx < dst.length) {
         false -> true,
         true -> {
             dst[idx] = src[idx];
@@ -390,17 +392,17 @@ machine copy_u64_prefix(
 }
 
 machine clear_envelopes_loop(
-    envelopes: @mutable [MachineEnvelopeSlot; 8],
+    envelopes: @mutable [MachineEnvelopeSlot],
     envelope_count: u64,
-    sorted_reqs: @[u64; 8],
+    sorted_reqs: @[u64],
     req_len: u64,
     idx: u64,
     cleared: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= envelopes.length
+    terminates by envelopes.length - idx
 {
-    match (idx < envelope_count) && (idx < 8u64) {
+    match (idx < envelope_count) && (idx < envelopes.length) {
         false -> cleared,
         true -> {
             let slot: MachineEnvelopeSlot = envelopes[idx];
@@ -423,23 +425,23 @@ machine clear_envelopes_loop(
 }
 
 public machine clear_requirement_envelopes(
-    envelopes: @mutable [MachineEnvelopeSlot; 8],
+    envelopes: @mutable [MachineEnvelopeSlot],
     envelope_count: u64,
-    requirements: @[u64; 8],
+    requirements: @[u64],
     req_len: u64
 ) -> u64 {
-    match (req_len == 0u64) || (envelope_count == 0u64) || (req_len > 8u64) {
+    match (req_len == 0u64) || (envelope_count == 0u64) || (req_len > 8u64) || (req_len > requirements.length) {
         true -> 0u64,
         false -> {
             mutable sorted: [u64; 8];
-            _ = copy_u64_prefix(requirements, @mutable sorted, req_len, 0u64);
+            _ = copy_u64_prefix(requirements, @mutable sorted[..], req_len, 0u64);
             match req_len > 1u64 {
                 true -> {
-                    _ = sort_u64_insertion(@mutable sorted, req_len, 1u64);
+                    _ = sort_u64_insertion(@mutable sorted[..], req_len, 1u64);
                 },
                 false -> {}
             };
-            clear_envelopes_loop(envelopes, envelope_count, @sorted, req_len, 0u64, 0u64)
+            clear_envelopes_loop(envelopes, envelope_count, @sorted[..], req_len, 0u64, 0u64)
         }
     }
 }
@@ -464,13 +466,14 @@ machine reach_le(
 }
 
 machine insert_reach_down(
-    rows: @mutable [ReachApplicationRow; 8],
+    rows: @mutable [ReachApplicationRow],
     key: ReachApplicationRow,
     pos: u64
 ) -> bool
+    requires rows.length > 0u64
     terminates by pos
 {
-    match (pos > 0u64) && (pos < 8u64) {
+    match (pos > 0u64) && (pos < rows.length) {
         false -> {
             rows[0u64] = key;
             true
@@ -493,14 +496,15 @@ machine insert_reach_down(
 }
 
 machine sort_reach_insertion(
-    rows: @mutable [ReachApplicationRow; 8],
+    rows: @mutable [ReachApplicationRow],
     len: u64,
     i: u64
 ) -> bool
-    requires i <= 8u64
-    terminates by 8u64 - i
+    requires rows.length > 0u64
+    requires i <= rows.length
+    terminates by rows.length - i
 {
-    match (i < len) && (i < 8u64) {
+    match (i < len) && (i < rows.length) {
         false -> true,
         true -> {
             let key: ReachApplicationRow = rows[i];
@@ -511,10 +515,10 @@ machine sort_reach_insertion(
 }
 
 public machine sort_reach_applications(
-    rows: @mutable [ReachApplicationRow; 8],
+    rows: @mutable [ReachApplicationRow],
     len: u64
 ) -> bool {
-    match (len > 1u64) && (len <= 8u64) {
+    match (len > 1u64) && (len <= rows.length) {
         false -> false,
         true -> {
             _ = sort_reach_insertion(rows, len, 1u64);
@@ -563,16 +567,16 @@ machine find_ordinal_two_machine(
 }
 
 machine collect_interrupt_loop(
-    boundaries: @[StaticInterruptBoundary; 4],
+    boundaries: @[StaticInterruptBoundary],
     boundary_count: u64,
-    out_pairs: @mutable [InterruptInstallPair; 4],
+    out_pairs: @mutable [InterruptInstallPair],
     idx: u64,
     written: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
 {
-    match (idx < boundary_count) && (idx < 4u64) && (written < 4u64) {
+    match (idx < boundary_count) && (idx < boundaries.length) && (written < out_pairs.length) {
         false -> written,
         true -> {
             let row: StaticInterruptBoundary = boundaries[idx];
@@ -596,9 +600,9 @@ machine collect_interrupt_loop(
 }
 
 public machine collect_static_interrupt_install_work(
-    boundaries: @[StaticInterruptBoundary; 4],
+    boundaries: @[StaticInterruptBoundary],
     boundary_count: u64,
-    out_pairs: @mutable [InterruptInstallPair; 4]
+    out_pairs: @mutable [InterruptInstallPair]
 ) -> u64 {
     match boundary_count == 0u64 {
         true -> 0u64,

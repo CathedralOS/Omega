@@ -94,26 +94,26 @@ public machine test_signature_erased_borrowed_and_parameter_positions()
 {
     mutable erased: [u64; 8];
     // Fast path: 0 erased formals.
-    let r0: |s|::PositionResult = |s|::sig_runtime_parameter_position(4u64, @erased, 0u64, 2u64);
+    let r0: |s|::PositionResult = |s|::sig_runtime_parameter_position(4u64, @erased[..], 0u64, 2u64);
     assert_true(r0.found && (r0.position == 2u64));
-    let s0: |s|::PositionResult = |s|::sig_source_parameter_position(4u64, @erased, 0u64, 3u64);
+    let s0: |s|::PositionResult = |s|::sig_source_parameter_position(4u64, @erased[..], 0u64, 3u64);
     assert_true(s0.found && (s0.position == 3u64));
 
     // Erased formals at [1, 3] out of 5 params:
     // Source 0 -> runtime 0; Source 1 -> none; Source 2 -> runtime 1; Source 3 -> none; Source 4 -> runtime 2.
     erased[0u64] = 1u64;
     erased[1u64] = 3u64;
-    assert_true(|s|::sig_is_erased(@erased, 2u64, 1u64));
-    assert_true(!|s|::sig_is_erased(@erased, 2u64, 2u64));
+    assert_true(|s|::sig_is_erased(@erased[..], 2u64, 1u64));
+    assert_true(!|s|::sig_is_erased(@erased[..], 2u64, 2u64));
 
-    let rt2: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased, 2u64, 2u64);
+    let rt2: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 2u64);
     assert_true(rt2.found && (rt2.position == 1u64));
-    let rt3: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased, 2u64, 3u64);
+    let rt3: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 3u64);
     assert_true(!rt3.found);
-    let rt4: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased, 2u64, 4u64);
+    let rt4: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased[..], 2u64, 4u64);
     assert_true(rt4.found && (rt4.position == 2u64));
 
-    let src2: |s|::PositionResult = |s|::sig_source_parameter_position(5u64, @erased, 2u64, 2u64);
+    let src2: |s|::PositionResult = |s|::sig_source_parameter_position(5u64, @erased[..], 2u64, 2u64);
     assert_true(src2.found && (src2.position == 4u64));
 
     // Operational ceilings publication.
@@ -152,7 +152,7 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
     borrowed[0u64] = |s|::BorrowedSlot { position: 2u64, proof_field_count: 3u64 };
 
     mutable spans: [|s|::FormalSpan; 16];
-    let total: u64 = |s|::compute_formal_positions(@is_rec, 4u64, @erased, 2u64, @borrowed, 1u64, @mutable spans);
+    let total: u64 = |s|::compute_formal_positions(@is_rec[..], 4u64, @erased[..], 2u64, @borrowed[..], 1u64, @mutable spans[..]);
     assert_true(total == 5u64);
     assert_true((spans[0u64].start == 0u64) && (spans[0u64].end == 1u64));
     assert_true((spans[1u64].start == 1u64) && (spans[1u64].end == 1u64));
@@ -160,7 +160,7 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
     assert_true((spans[3u64].start == 4u64) && (spans[3u64].end == 5u64));
 
     // Only param 3 is a structural place (param 1 & 2 are erased) -> record result gets PlaceId 2.
-    let res_p: |s|::PositionResult = |s|::sig_structural_result_place(true, @is_rec, 4u64, @erased, 2u64, @borrowed, 1u64);
+    let res_p: |s|::PositionResult = |s|::sig_structural_result_place(true, @is_rec[..], 4u64, @erased[..], 2u64, @borrowed[..], 1u64);
     assert_true(res_p.found && (res_p.position == 2u64));
 
     // Crash route relaxation fast paths & filtering.
@@ -168,12 +168,12 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
     causes[0u64] = |s|::cause_trap();
     causes[1u64] = |s|::cause_abort();
 
-    let r_empty: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes, 0u64, true, true, true, false, false);
+    let r_empty: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes[..], 0u64, true, true, true, false, false);
     assert_true((r_empty.kept_count == 0u64) && r_empty.fast_path);
 
-    let r_noop: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes, 2u64, true, false, false, false, false);
+    let r_noop: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes[..], 2u64, true, false, false, false, false);
     assert_true((r_noop.kept_count == 2u64) && r_noop.fast_path);
 
-    let r_filt: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes, 2u64, true, true, false, false, false);
+    let r_filt: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes[..], 2u64, true, true, false, false, false);
     assert_true((r_filt.kept_count == 1u64) && !r_filt.fast_path);
 }

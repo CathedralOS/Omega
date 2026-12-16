@@ -336,16 +336,16 @@ public machine forwarded_lookup(
 machine forwarded_inputs_loop(
     source: @RankSignature,
     target: @RankSignature,
-    args: @[u64; 4],
+    args: @[u64],
     arg_count: u64,
     arena: @mutable RankExprArena,
     table: @mutable ForwardedTable,
     position: u64
 ) -> bool
-    requires position <= 4u64
-    terminates by 4u64 - position
+    requires position <= args.length
+    terminates by args.length - position
 {
-    match (position < arg_count) && (position < 4u64) {
+    match (position < arg_count) && (position < args.length) {
         false -> true,
         true -> {
             let arg_id: u64 = args[position];
@@ -396,7 +396,7 @@ machine forwarded_inputs_loop(
 public machine forwarded_inputs(
     source: @RankSignature,
     target: @RankSignature,
-    args: @[u64; 4],
+    args: @[u64],
     arg_count: u64,
     arena: @mutable RankExprArena
 ) -> ForwardedTable {
@@ -444,7 +444,7 @@ public machine formal_place(
 machine integer_input_step(
     arena: @RankExprArena,
     caller: @RankSignature,
-    stack: @mutable [u64; 8],
+    stack: @mutable [u64],
     top: @mutable u64,
     pop_idx: u64,
     node: RankExpr
@@ -468,7 +468,7 @@ machine integer_input_step(
         4u64 -> integer_push_binary(stack, top, pop_idx, node.a, node.b),
         5u64 -> integer_push_binary(stack, top, pop_idx, node.a, node.b),
         6u64 -> {
-            match pop_idx < 8u64 {
+            match pop_idx < stack.length {
                 false -> false,
                 true -> {
                     stack[pop_idx] = node.a;
@@ -491,13 +491,13 @@ machine integer_input_step(
 }
 
 machine integer_push_binary(
-    stack: @mutable [u64; 8],
+    stack: @mutable [u64],
     top: @mutable u64,
     pop_idx: u64,
     left: u64,
     right: u64
 ) -> bool {
-    match pop_idx < 7u64 {
+    match (stack.length > 1u64) && (pop_idx < stack.length - 1u64) {
         false -> false,
         true -> {
             stack[pop_idx] = left;
@@ -512,7 +512,7 @@ machine integer_push_binary(
 machine integer_input_loop(
     arena: @RankExprArena,
     caller: @RankSignature,
-    stack: @mutable [u64; 8],
+    stack: @mutable [u64],
     top: @mutable u64,
     steps: u64
 ) -> bool
@@ -522,7 +522,7 @@ machine integer_input_loop(
     match $top == 0u64 {
         true -> true,
         false ->
-            match (steps < 32u64) && ($top <= 8u64) {
+            match (steps < 32u64) && ($top <= stack.length) {
                 false -> false,
                 true -> {
                     let pop_idx: u64 = $top - 1u64;
@@ -548,20 +548,20 @@ public machine integer_input(
     mutable stack: [u64; 8];
     mutable top: u64 = 1u64;
     stack[0u64] = expr_id;
-    integer_input_loop(arena, caller, @mutable stack, @mutable top, 0u64)
+    integer_input_loop(arena, caller, @mutable stack[..], @mutable top, 0u64)
 }
 
 machine lookup_actual(
     use_table: bool,
     table: @ForwardedTable,
-    direct_args: @[u64; 4],
+    direct_args: @[u64],
     direct_count: u64,
     slot: u64
 ) -> u64 {
     match use_table {
         true -> forwarded_lookup(table, slot),
         false ->
-            match (slot < direct_count) && (slot < 4u64) {
+            match (slot < direct_count) && (slot < direct_args.length) {
                 true -> direct_args[slot],
                 false -> 0u64
             }
@@ -571,8 +571,8 @@ machine lookup_actual(
 machine unwind_place_fields(
     arena: @RankExprArena,
     cur_id: u64,
-    field_ids: @mutable [u64; 4],
-    field_types: @mutable [u64; 4],
+    field_ids: @mutable [u64],
+    field_types: @mutable [u64],
     depth: @mutable u64,
     remaining_steps: u64
 ) -> u64
@@ -585,7 +585,7 @@ machine unwind_place_fields(
             match node.kind {
                 1u64 -> cur_id,
                 8u64 ->
-                    match $depth < 4u64 {
+                    match ($depth < field_ids.length) && ($depth < field_types.length) {
                         false -> 0u64,
                         true -> {
                             let d: u64 = $depth;
@@ -604,13 +604,13 @@ machine unwind_place_fields(
 machine rebuild_place_fields(
     arena: @mutable RankExprArena,
     cur_id: u64,
-    field_ids: @[u64; 4],
-    field_types: @[u64; 4],
+    field_ids: @[u64],
+    field_types: @[u64],
     remaining: u64
 ) -> u64
     terminates by remaining
 {
-    match (remaining > 0u64) && (remaining <= 4u64) {
+    match (remaining > 0u64) && (remaining <= field_ids.length) && (remaining <= field_types.length) {
         false -> cur_id,
         true -> {
             let idx: u64 = remaining - 1u64;
@@ -630,13 +630,13 @@ public machine substitute_place(
     caller: @RankSignature,
     use_table: bool,
     table: @ForwardedTable,
-    direct_args: @[u64; 4],
+    direct_args: @[u64],
     direct_count: u64
 ) -> u64 {
     mutable field_ids: [u64; 4];
     mutable field_types: [u64; 4];
     mutable depth: u64 = 0u64;
-    let base_id: u64 = unwind_place_fields(@$arena, place_id, @mutable field_ids, @mutable field_types, @mutable depth, 5u64);
+    let base_id: u64 = unwind_place_fields(@$arena, place_id, @mutable field_ids[..], @mutable field_types[..], @mutable depth, 5u64);
     match base_id == 0u64 {
         true -> 0u64,
         false -> {
@@ -653,21 +653,22 @@ public machine substitute_place(
                 && (sig_param(caller, actual.a) == actual.result) && (vt_kind(actual.result) == 3u64);
             match ok {
                 false -> 0u64,
-                true -> rebuild_place_fields(arena, actual_id, @field_ids, @field_types, depth)
+                true -> rebuild_place_fields(arena, actual_id, @field_ids[..], @field_types[..], depth)
             }
         }
     }
 }
 
 machine substitute_push_binary(
-    work_node: @mutable [u64; 8],
-    work_phase: @mutable [u64; 8],
+    work_node: @mutable [u64],
+    work_phase: @mutable [u64],
     work_top: @mutable u64,
     idx: u64,
     left: u64,
     right: u64
 ) -> bool {
-    match ($work_top < 6u64) && (idx < 8u64) {
+    match (work_node.length > 1u64) && ($work_top < work_node.length - 1u64) && (work_phase.length > 1u64) && ($work_top < work_phase.length - 1u64)
+            && (idx < work_phase.length) {
         false -> false,
         true -> {
             let wt: u64 = $work_top;
@@ -677,20 +678,20 @@ machine substitute_push_binary(
             work_phase[wt] = 0u64;
             work_node[p2] = left;
             work_phase[p2] = 0u64;
-            $work_top = wt + 2u64;
+            $work_top = p2 + 1u64;
             true
         }
     }
 }
 
 machine substitute_push_unary(
-    work_node: @mutable [u64; 8],
-    work_phase: @mutable [u64; 8],
+    work_node: @mutable [u64],
+    work_phase: @mutable [u64],
     work_top: @mutable u64,
     idx: u64,
     inner: u64
 ) -> bool {
-    match ($work_top < 7u64) && (idx < 8u64) {
+    match ($work_top < work_node.length) && ($work_top < work_phase.length) && (idx < work_phase.length) {
         false -> false,
         true -> {
             let wt: u64 = $work_top;
@@ -709,16 +710,16 @@ machine substitute_place_wrap(
     caller: @RankSignature,
     use_table: bool,
     table: @ForwardedTable,
-    direct_args: @[u64; 4],
+    direct_args: @[u64],
     direct_count: u64,
-    val_stack: @mutable [u64; 8],
+    val_stack: @mutable [u64],
     val_top: @mutable u64,
     work_top: @mutable u64,
     idx: u64,
     node: RankExpr
 ) -> bool {
     let base_out: u64 = substitute_place(arena, node.a, owner, caller, use_table, table, direct_args, direct_count);
-    match (base_out != 0u64) && ($val_top < 8u64) {
+    match (base_out != 0u64) && ($val_top < val_stack.length) {
         false -> false,
         true -> {
             let out_id: u64 = arena_push(arena, RankExpr { kind: node.kind, a: base_out, b: node.b, result: node.result });
@@ -742,12 +743,12 @@ machine substitute_phase_down(
     caller: @RankSignature,
     use_table: bool,
     table: @ForwardedTable,
-    direct_args: @[u64; 4],
+    direct_args: @[u64],
     direct_count: u64,
-    work_node: @mutable [u64; 8],
-    work_phase: @mutable [u64; 8],
+    work_node: @mutable [u64],
+    work_phase: @mutable [u64],
     work_top: @mutable u64,
-    val_stack: @mutable [u64; 8],
+    val_stack: @mutable [u64],
     val_top: @mutable u64,
     idx: u64,
     node: RankExpr
@@ -756,7 +757,7 @@ machine substitute_phase_down(
         1u64 -> {
             let actual_id: u64 = lookup_actual(use_table, table, direct_args, direct_count, node.a);
             let actual: RankExpr = arena_get(@$arena, actual_id);
-            match (actual_id != 0u64) && ($val_top < 8u64) && (actual.result == node.result) && integer_input(@$arena, actual_id, caller) {
+            match (actual_id != 0u64) && ($val_top < val_stack.length) && (actual.result == node.result) && integer_input(@$arena, actual_id, caller) {
                 false -> false,
                 true -> {
                     let vt: u64 = $val_top;
@@ -769,7 +770,7 @@ machine substitute_phase_down(
         },
         2u64 -> {
             let out_id: u64 = arena_push(arena, node);
-            match (out_id != 0u64) && ($val_top < 8u64) {
+            match (out_id != 0u64) && ($val_top < val_stack.length) {
                 false -> false,
                 true -> {
                     let vt: u64 = $val_top;
@@ -793,7 +794,7 @@ machine substitute_phase_down(
 
 machine substitute_phase_up(
     arena: @mutable RankExprArena,
-    val_stack: @mutable [u64; 8],
+    val_stack: @mutable [u64],
     val_top: @mutable u64,
     work_top: @mutable u64,
     idx: u64,
@@ -801,7 +802,7 @@ machine substitute_phase_up(
 ) -> bool {
     match (node.kind == 3u64) || (node.kind == 4u64) || (node.kind == 5u64) {
         true ->
-            match ($val_top >= 2u64) && ($val_top <= 8u64) {
+            match ($val_top >= 2u64) && ($val_top <= val_stack.length) {
                 false -> false,
                 true -> {
                     let right_idx: u64 = $val_top - 1u64;
@@ -819,7 +820,7 @@ machine substitute_phase_up(
                 }
             },
         false ->
-            match ((node.kind == 6u64) || (node.kind == 7u64)) && ($val_top >= 1u64) && ($val_top <= 8u64) {
+            match ((node.kind == 6u64) || (node.kind == 7u64)) && ($val_top >= 1u64) && ($val_top <= val_stack.length) {
                 false -> false,
                 true -> {
                     let inner_idx: u64 = $val_top - 1u64;
@@ -843,12 +844,12 @@ machine substitute_loop(
     caller: @RankSignature,
     use_table: bool,
     table: @ForwardedTable,
-    direct_args: @[u64; 4],
+    direct_args: @[u64],
     direct_count: u64,
-    work_node: @mutable [u64; 8],
-    work_phase: @mutable [u64; 8],
+    work_node: @mutable [u64],
+    work_phase: @mutable [u64],
     work_top: @mutable u64,
-    val_stack: @mutable [u64; 8],
+    val_stack: @mutable [u64],
     val_top: @mutable u64,
     steps: u64
 ) -> u64
@@ -857,12 +858,12 @@ machine substitute_loop(
 {
     match $work_top == 0u64 {
         true ->
-            match $val_top == 1u64 {
+            match ($val_top == 1u64) && (val_stack.length > 0u64) {
                 true -> val_stack[0u64],
                 false -> 0u64
             },
         false ->
-            match (steps < 32u64) && ($work_top <= 8u64) && ($val_top <= 8u64) {
+            match (steps < 32u64) && ($work_top <= work_node.length) && ($work_top <= work_phase.length) && ($val_top <= val_stack.length) {
                 false -> 0u64,
                 true -> {
                     let idx: u64 = $work_top - 1u64;
@@ -918,7 +919,7 @@ public machine substitute(
     caller: @RankSignature,
     use_table: bool,
     table: @ForwardedTable,
-    direct_args: @[u64; 4],
+    direct_args: @[u64],
     direct_count: u64
 ) -> u64 {
     mutable work_node: [u64; 8];
@@ -936,10 +937,10 @@ public machine substitute(
         table,
         direct_args,
         direct_count,
-        @mutable work_node,
-        @mutable work_phase,
+        @mutable work_node[..],
+        @mutable work_phase[..],
         @mutable work_top,
-        @mutable val_stack,
+        @mutable val_stack[..],
         @mutable val_top,
         0u64
     )
@@ -964,19 +965,19 @@ public data RankCarryGraph [copy] {
 
 machine seed_pending_loop(
     graph: @RankCarryGraph,
-    signatures: @[RankSignature; 4],
-    pending: @mutable [u64; 8],
+    signatures: @[RankSignature],
+    pending: @mutable [u64],
     pending_len: @mutable u64,
     idx: u64
 ) -> bool
     requires idx <= 4u64
     terminates by 4u64 - idx
 {
-    match (idx < graph.machine_count) && (idx < 4u64) {
+    match (idx < graph.machine_count) && (idx < 4u64) && (idx < signatures.length) {
         false -> true,
         true -> {
             let sig: RankSignature = signatures[idx];
-            match sig.has_ranking && graph.in_cycle[idx] && ($pending_len < 8u64) {
+            match sig.has_ranking && graph.in_cycle[idx] && ($pending_len < pending.length) {
                 true -> {
                     let p: u64 = $pending_len;
                     pending[p] = idx;
@@ -991,17 +992,17 @@ machine seed_pending_loop(
 
 machine try_carry_one_forward(
     graph: @RankCarryGraph,
-    signatures: @mutable [RankSignature; 4],
+    signatures: @mutable [RankSignature],
     arena: @mutable RankExprArena,
-    pending: @mutable [u64; 8],
+    pending: @mutable [u64],
     pending_len: @mutable u64,
     caller: u64,
     site: RankCallSite,
     carried_count: @mutable u64
 ) -> bool {
     let callee: u64 = site.callee;
-    match (site.caller == caller) && (caller < 4u64) && (callee < 4u64) && (graph.component_id[caller] == graph.component_id[callee]) && site.terminal
-            && (!site.has_required_contract) {
+    match (site.caller == caller) && (caller < 4u64) && (caller < signatures.length) && (callee < 4u64) && (callee < signatures.length) && (graph.component_id[caller] == graph.component_id[callee])
+            && site.terminal && (!site.has_required_contract) {
         false -> true,
         true -> {
             let src: RankSignature = signatures[caller];
@@ -1009,11 +1010,11 @@ machine try_carry_one_forward(
             match src.has_ranking && (!dst.has_ranking) && (site.arg_count == dst.param_count) {
                 false -> true,
                 true -> {
-                    let table: ForwardedTable = forwarded_inputs(@src, @dst, @site.args, site.arg_count, arena);
+                    let table: ForwardedTable = forwarded_inputs(@src, @dst, @site.args[..], site.arg_count, arena);
                     mutable dummy_args: [u64; 4];
-                    let new_measure: u64 = substitute(arena, src.measure_root, @src, @dst, true, @table, @dummy_args, 0u64);
+                    let new_measure: u64 = substitute(arena, src.measure_root, @src, @dst, true, @table, @dummy_args[..], 0u64);
                     let new_bound: u64 = match (new_measure != 0u64) && src.has_fixed_bound {
-                        true -> substitute(arena, src.fixed_bound_root, @src, @dst, true, @table, @dummy_args, 0u64),
+                        true -> substitute(arena, src.fixed_bound_root, @src, @dst, true, @table, @dummy_args[..], 0u64),
                         false -> 0u64
                     };
                     let ok: bool = (new_measure != 0u64) && ((!src.has_fixed_bound) || (new_bound != 0u64));
@@ -1030,7 +1031,7 @@ machine try_carry_one_forward(
                                 has_fixed_bound: src.has_fixed_bound,
                                 fixed_bound_root: new_bound
                             };
-                            match $pending_len < 8u64 {
+                            match $pending_len < pending.length {
                                 true -> {
                                     let p: u64 = $pending_len;
                                     pending[p] = callee;
@@ -1055,17 +1056,17 @@ machine try_carry_one_forward(
 
 machine try_carry_one_reverse(
     graph: @RankCarryGraph,
-    signatures: @mutable [RankSignature; 4],
+    signatures: @mutable [RankSignature],
     arena: @mutable RankExprArena,
-    pending: @mutable [u64; 8],
+    pending: @mutable [u64],
     pending_len: @mutable u64,
     callee: u64,
     site: RankCallSite,
     carried_count: @mutable u64
 ) -> bool {
     let caller: u64 = site.caller;
-    match (site.callee == callee) && (caller < 4u64) && (callee < 4u64) && (graph.component_id[caller] == graph.component_id[callee]) && site.terminal
-            && (!site.has_required_contract) {
+    match (site.callee == callee) && (caller < 4u64) && (caller < signatures.length) && (callee < 4u64) && (callee < signatures.length) && (graph.component_id[caller] == graph.component_id[callee])
+            && site.terminal && (!site.has_required_contract) {
         false -> true,
         true -> {
             let src: RankSignature = signatures[caller];
@@ -1075,9 +1076,9 @@ machine try_carry_one_reverse(
                 true -> {
                     mutable empty_entries: [ForwardedEntry; 4];
                     let empty_table: ForwardedTable = ForwardedTable { count: 0u64, entries: empty_entries };
-                    let new_measure: u64 = substitute(arena, dst.measure_root, @dst, @src, false, @empty_table, @site.args, site.arg_count);
+                    let new_measure: u64 = substitute(arena, dst.measure_root, @dst, @src, false, @empty_table, @site.args[..], site.arg_count);
                     let new_bound: u64 = match (new_measure != 0u64) && dst.has_fixed_bound {
-                        true -> substitute(arena, dst.fixed_bound_root, @dst, @src, false, @empty_table, @site.args, site.arg_count),
+                        true -> substitute(arena, dst.fixed_bound_root, @dst, @src, false, @empty_table, @site.args[..], site.arg_count),
                         false -> 0u64
                     };
                     let ok: bool = (new_measure != 0u64) && ((!dst.has_fixed_bound) || (new_bound != 0u64));
@@ -1094,7 +1095,7 @@ machine try_carry_one_reverse(
                                 has_fixed_bound: dst.has_fixed_bound,
                                 fixed_bound_root: new_bound
                             };
-                            match $pending_len < 8u64 {
+                            match $pending_len < pending.length {
                                 true -> {
                                     let p: u64 = $pending_len;
                                     pending[p] = caller;
@@ -1119,9 +1120,9 @@ machine try_carry_one_reverse(
 
 machine carry_forward_sites(
     graph: @RankCarryGraph,
-    signatures: @mutable [RankSignature; 4],
+    signatures: @mutable [RankSignature],
     arena: @mutable RankExprArena,
-    pending: @mutable [u64; 8],
+    pending: @mutable [u64],
     pending_len: @mutable u64,
     caller: u64,
     site_idx: u64,
@@ -1141,9 +1142,9 @@ machine carry_forward_sites(
 
 machine carry_reverse_sites(
     graph: @RankCarryGraph,
-    signatures: @mutable [RankSignature; 4],
+    signatures: @mutable [RankSignature],
     arena: @mutable RankExprArena,
-    pending: @mutable [u64; 8],
+    pending: @mutable [u64],
     pending_len: @mutable u64,
     callee: u64,
     site_idx: u64,
@@ -1163,9 +1164,9 @@ machine carry_reverse_sites(
 
 machine carry_outer_loop(
     graph: @RankCarryGraph,
-    signatures: @mutable [RankSignature; 4],
+    signatures: @mutable [RankSignature],
     arena: @mutable RankExprArena,
-    pending: @mutable [u64; 8],
+    pending: @mutable [u64],
     pending_len: @mutable u64,
     forward: u64,
     reverse: u64,
@@ -1179,14 +1180,14 @@ machine carry_outer_loop(
         false -> true,
         true -> {
             let next_steps: u64 = steps + 1u64;
-            match (forward < $pending_len) && (forward < 8u64) {
+            match (forward < $pending_len) && (forward < pending.length) {
                 true -> {
                     let caller: u64 = pending[forward];
                     _ = carry_forward_sites(graph, signatures, arena, pending, pending_len, caller, 0u64, carried_count);
                     carry_outer_loop(graph, signatures, arena, pending, pending_len, forward + 1u64, reverse, carried_count, next_steps)
                 },
                 false ->
-                    match (reverse < $pending_len) && (reverse < 8u64) {
+                    match (reverse < $pending_len) && (reverse < pending.length) {
                         false -> true,
                         true -> {
                             let callee: u64 = pending[reverse];
@@ -1201,17 +1202,17 @@ machine carry_outer_loop(
 
 public machine carry_rankings(
     graph: @RankCarryGraph,
-    signatures: @mutable [RankSignature; 4],
+    signatures: @mutable [RankSignature],
     arena: @mutable RankExprArena
 ) -> u64 {
     mutable pending: [u64; 8];
     mutable pending_len: u64 = 0u64;
-    _ = seed_pending_loop(graph, @$signatures, @mutable pending, @mutable pending_len, 0u64);
+    _ = seed_pending_loop(graph, @signatures[..], @mutable pending[..], @mutable pending_len, 0u64);
     match pending_len == 0u64 {
         true -> 0u64,
         false -> {
             mutable carried_count: u64 = 0u64;
-            _ = carry_outer_loop(graph, signatures, arena, @mutable pending, @mutable pending_len, 0u64, 0u64, @mutable carried_count, 0u64);
+            _ = carry_outer_loop(graph, signatures, arena, @mutable pending[..], @mutable pending_len, 0u64, 0u64, @mutable carried_count, 0u64);
             carried_count
         }
     }
