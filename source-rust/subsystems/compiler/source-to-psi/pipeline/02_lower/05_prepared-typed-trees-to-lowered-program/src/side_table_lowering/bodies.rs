@@ -2207,7 +2207,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
 
                 let mut arguments = Vec::new();
-                if call.receiver.is_valid() {
+                if call.receiver.is_valid() && !call.target_is_static {
                     arguments.push(self.lower_expression(call.receiver)?);
                 }
                 let arg_handles: Vec<ExpressionHandle> = self
