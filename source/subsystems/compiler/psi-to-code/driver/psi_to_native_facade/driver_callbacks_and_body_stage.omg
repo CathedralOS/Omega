@@ -114,14 +114,14 @@ machine failed_callback_body_result(
 }
 
 machine init_prepared_slots(
-    slots: @mutable [|callback_thunks|::PreparedEntrySlot; 16],
+    slots: @mutable [|callback_thunks|::PreparedEntrySlot],
     slot_index: u64
 )
-    requires slot_index <= MAX_DRIVER_ENTRY_SLOTS
+    requires slot_index <= slots.length
     reaches none
-    terminates by MAX_DRIVER_ENTRY_SLOTS - slot_index
+    terminates by slots.length - slot_index
 {
-    transition slot_index < MAX_DRIVER_ENTRY_SLOTS {
+    transition slot_index < slots.length {
         true -> {
             slots[slot_index] = |callback_thunks|::empty_slot();
             init_prepared_slots(slots, slot_index + 1u64)
@@ -191,7 +191,7 @@ public machine execute_callbacks_and_body_stage(
                 true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_DUPLICATE_APPLICATION, duplicate_status as u64, 0u64, 0u64),
                 false -> {
                     mutable prepared_slots: [|callback_thunks|::PreparedEntrySlot; 16];
-                    init_prepared_slots(@mutable prepared_slots, 0u64);
+                    init_prepared_slots(@mutable prepared_slots[..], 0u64);
                     let retain_status: u32 = match config.has_installed_scope {
                         false -> |callback_thunks|::OK,
                         true ->

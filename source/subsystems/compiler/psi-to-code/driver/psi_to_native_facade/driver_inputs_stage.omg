@@ -75,10 +75,10 @@ machine failed_inputs_result(
 
 machine project_u32_to_u64(
     source_items: @[u32],
-    destination: @mutable [u64; 16],
+    destination: @mutable [u64],
     item_index: u64
 )
-    requires source_items.length <= MAX_DRIVER_INPUT_ROWS
+    requires source_items.length <= destination.length
     requires item_index <= source_items.length
     reaches none
     terminates by source_items.length - item_index
@@ -94,10 +94,10 @@ machine project_u32_to_u64(
 
 machine project_assumptions(
     source_rows: @[|installation_inputs|::InstallationAssumptionRow],
-    destination: @mutable [|inputs_and_suppliers|::InstallationAssumptionRow; 16],
+    destination: @mutable [|inputs_and_suppliers|::InstallationAssumptionRow],
     row_index: u64
 )
-    requires source_rows.length <= MAX_DRIVER_INPUT_ROWS
+    requires source_rows.length <= destination.length
     requires row_index <= source_rows.length
     reaches none
     terminates by source_rows.length - row_index
@@ -137,9 +137,9 @@ public machine prepare_driver_inputs_stage(
             mutable callback_ids_wide: [u64; 16];
             mutable interrupt_ops_wide: [u64; 16];
             mutable projected_assumptions: [|inputs_and_suppliers|::InstallationAssumptionRow; 16];
-            project_u32_to_u64(callback_entries, @mutable callback_ids_wide, 0u64);
-            project_u32_to_u64(interrupt_operations, @mutable interrupt_ops_wide, 0u64);
-            project_assumptions(assumptions, @mutable projected_assumptions, 0u64);
+            project_u32_to_u64(callback_entries, @mutable callback_ids_wide[..], 0u64);
+            project_u32_to_u64(interrupt_operations, @mutable interrupt_ops_wide[..], 0u64);
+            project_assumptions(assumptions, @mutable projected_assumptions[..], 0u64);
 
             let wide_assumption_status: u64 = |inputs_and_suppliers|::validate_installation_assumptions(
                 config.artifact_psi_id,
