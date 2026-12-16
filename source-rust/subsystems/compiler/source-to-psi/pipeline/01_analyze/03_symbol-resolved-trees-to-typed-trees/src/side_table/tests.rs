@@ -1228,3 +1228,86 @@ fn types_generic_atomic_callable_alias_and_inherited_default_and_refuses_mismatc
         typed_invalid.refusals()
     );
 }
+
+#[test]
+fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equations_fail_closed() {
+    let valid = "
+        data Unary = machine(value: u32) -> u32 reaches none;
+        trait Increment { machine apply(value: u32) -> u32 reaches none; }
+        data Step { run: Unary; }
+        machine next(value: u32) -> u32 satisfies Increment::apply reaches none { value +% 1u32 }
+
+        const SIGNED_SUM: i = -10i + 52i;
+        const UNSIGNED_DIFF: u = 50u - 8u;
+        const NARROW_I: i32 = SIGNED_SUM as i32;
+        const NARROW_U: u32 = UNSIGNED_DIFF as u32;
+
+        machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x }
+
+        data Value<T> [copy]
+            requires ((self in Value::Integer) && T == i32)
+               || ((self in Value::Boolean) && T == bool)
+        {
+            case Integer(value: i32);
+            case Boolean(value: bool);
+        }
+        machine extract<T>(v: Value<T>) -> T {
+            match v {
+                Value::Integer { value } -> value,
+                Value::Boolean { value } -> value
+            }
+        }
+
+        data Packet<'bytes> [copy] { bytes: @'bytes [u8]; }
+        machine confirm<'bytes>(packet: Packet<'bytes>) -> Packet<'bytes> crashes? Trap {
+            bad(packet)
+            machine bad(packet: Packet<'bytes>) -> Packet<'bytes> crashes? Trap { crash Trap; }
+        }
+
+        machine main() -> address {
+            let source: Increment = Increment { apply: next };
+            let step: Step = Step { run: source.apply };
+            let _sum: u32 = step.run(41u32);
+            let _w: u<13> = keep::<13>(17u13);
+            let observed: f32 = -0.0f32;
+            let _bits: @u32 = @observed as @u32;
+            let number: Value<i32> = Value::Integer { value: NARROW_I };
+            let flag: Value<bool> = Value::Boolean { value: NARROW_U == 42u32 };
+            let _n: i32 = extract(number);
+            let _b: bool = extract(flag);
+            address_of(@observed)
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "trait projection, recast, unbounded i/u, u<N>, case type equations, nested lifetimes, and address_of must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    // Negative twin: without a `requires (self in Unconstrained::Integer) && T == i32` equation,
+    // returning `i32` for `-> T` must still fail closed with TypeMismatch.
+    let invalid_unconstrained = "
+        data Unconstrained<T> [copy] {
+            case Integer(value: i32);
+            case Boolean(value: bool);
+        }
+        machine extract_bad<T>(v: Unconstrained<T>) -> T {
+            match v {
+                Unconstrained::Integer { value } -> value,
+                Unconstrained::Boolean { value } -> value
+            }
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid_unconstrained);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "returning i32 for unconstrained generic T must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
