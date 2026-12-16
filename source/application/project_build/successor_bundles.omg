@@ -1,13 +1,11 @@
-// Resolve a deferred Build import from the original capture. A mixed
-// batch can hold just one selected registration at index zero. Its slot
-// still belongs to the complete planned dependency list.
+// The child scratch can now hold a different sibling. Recover the
+// directory from the checked return under the original registration.
+use {build_entry}/host/staged_children.omg as children;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use commands/packages/toolchain.omg;
 use project_build/bundled_input.omg as bundled;
 use {build_entry}/host/successor_libraries.omg as libraries;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
-use {pm_bundled_build_store}/member.omg;
-
 public machine select(
     plan: @|planner|::ValidatedBuildPlan,
     imports: @|authored|::EntryImports,
@@ -16,41 +14,29 @@ public machine select(
     generation: u32,
     ordinal: u64,
     workspace: @|bundled|::Workspace,
-    index: u64
+    children: @|children|::Workspace,
+    slot: u64
 ) -> |libraries|::Selection {
-    let count: u64 = workspace.batch.count;
-    let end: u64 = workspace.batch.used;
-    transition {
-        !workspace.opened || index >= count || index >= workspace.batch.sources.length || count > workspace.batch.sources.length || end > workspace.batch.members.length ->
-            |libraries|::Selection::Refused,
-        _ -> {
-            let row: |bundled|::Source = workspace.batch.sources[index];
-            let first: u64 = row.first;
-            transition workspace.library {
-                |toolchain|::Snapshot::Verified { count as entries, used, identity as digest } -> {
-                    transition {
-                        !(row.entry in |member|::EntryPath::Build) || row.directory >= entries || entries > workspace.audit.records.length || used > workspace.bytes.length ->
-                            |libraries|::Selection::Refused,
-                        first > end || row.count == 0 || row.count > end - first -> |libraries|::Selection::Refused,
-                        _ ->
-                            |libraries|::resolve(
-                                plan,
-                                imports,
-                                request,
-                                source_id,
-                                generation,
-                                ordinal,
-                                row.slot,
-                                @row.package_key,
-                                digest,
-                                workspace.audit.records[row.directory],
-                                @workspace.bytes[..used],
-                                @workspace.batch.members[first..first + row.count]
-                            )
-                    }
-                },
-                _ -> |libraries|::Selection::Refused
+    transition workspace.library {
+        |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
+            transition {
+                !workspace.opened || count > workspace.audit.records.length || used > workspace.bytes.length -> |libraries|::Selection::Refused,
+                _ ->
+                    |libraries|::resolve(
+                        plan,
+                        imports,
+                        request,
+                        source_id,
+                        generation,
+                        ordinal,
+                        slot,
+                        children,
+                        digest,
+                        @workspace.bytes[..used],
+                        @workspace.audit.records[..count]
+                    )
             }
-        }
+        },
+        _ -> |libraries|::Selection::Refused
     }
 }

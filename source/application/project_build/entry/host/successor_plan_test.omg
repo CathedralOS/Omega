@@ -71,6 +71,18 @@ machine plan_next(
 ) -> |successor|::Result
     crashes? Trap
 {
+    plan_member(buffers, root, target, |children|::Member::Unavailable, plan)
+}
+
+machine plan_member(
+    buffers: @mutable |staged|::Buffers,
+    root: u64,
+    target: @[u8],
+    member: |children|::Member,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> |successor|::Result
+    crashes? Trap
+{
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
@@ -78,7 +90,7 @@ machine plan_next(
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
     };
-    check(|children|::retain(0, buffers.host.issued[0].marker, child, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
+    check(|children|::retain_bundled(0, buffers.host.issued[0].marker, member, child, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
     let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: root,
         receiver_type: 8,
@@ -305,30 +317,27 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
         @mutable members[..]
     );
     transition acquired {
-        |bundled|::Acquisition::Acquired { slot, package_key, directory, count, entry,.. } -> {
+        |bundled|::Acquisition::Acquired { slot, package_key, directory, count, entry, content,.. } -> {
             check(directory == 0 && count == 3 && entry in |member|::EntryPath::Build);
             mutable plan: |planner|::ValidatedBuildPlan;
-            check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+            let retained: |children|::Member = |children|::Member::Installed {
+                directory: directory,
+                package_key: package_key,
+                content: content
+            };
+            check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
+            members = [
+                |member|::Entry { .. },
+                |member|::Entry { .. },
+                |member|::Entry { .. }
+            ];
             mutable imports: |authored|::EntryImports;
             check(request("use {clock}/time_host.omg as time;", 5, 21, 6, @mutable imports));
             check(request("use {clock}/virtual_memory.omg;", 5, 26, 7, @mutable imports));
             check(request("use {system}/time_host.omg;", 6, 22, 8, @mutable imports));
             check(request("use {clock}/build.omg;", 5, 17, 9, @mutable imports));
             check(request("use {clock}/missing.omg;", 5, 19, 10, @mutable imports));
-            let selected: |libraries|::Selection = |libraries|::resolve(
-                @plan,
-                @imports,
-                0,
-                25,
-                26,
-                6,
-                slot,
-                @package_key,
-                digest,
-                inventory[0],
-                bytes,
-                @members[..]
-            );
+            let selected: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]);
             match selected {
                 |libraries|::Selection::Captured { slot as index, package_key as owner, file,.. } -> {
                     supplied_file(selected, bytes, owner);
@@ -339,21 +348,22 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
                     crash Trap;
                 }
             };
-            check(|libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Captured);
-            check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 4, 25, 26, 10, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Absent);
-            check(|libraries|::resolve(@plan, @imports, 0, 24, 26, 6, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 27, 6, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 7, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Captured);
+            check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 4, 25, 26, 10, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Absent);
+            check(|libraries|::resolve(@plan, @imports, 0, 24, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 27, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 7, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             mutable changed: [u8; 32] = digest;
             changed[31] = 0;
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @package_key, changed, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, changed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(!buffers.host.issued[0].prepared);
             |children|::reset(@mutable buffers.work);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(plan_next(buffers, 3, "absent", @mutable plan) in |successor|::Result::InvalidPlan);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
         },
         _ -> {
             crash Trap;
