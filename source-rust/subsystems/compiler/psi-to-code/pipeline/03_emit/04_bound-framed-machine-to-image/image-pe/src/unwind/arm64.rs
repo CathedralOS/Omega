@@ -60,6 +60,11 @@ pub(super) fn append_xdata(
     codes: &mut Arm64CodeBuffer,
 ) -> Result<(), Diagnostic> {
     let frame = function.frame;
+    if !function.begin.is_multiple_of(4) {
+        return Err(unrepresentable(
+            "an ARM64 function starting off a 4-byte boundary",
+        ));
+    }
     let length = function.end.saturating_sub(function.begin);
     if length == 0 || !length.is_multiple_of(4) || length / 4 > MAX_SCALED_OFFSET {
         return Err(unrepresentable(

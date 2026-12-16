@@ -892,3 +892,163 @@ fn unwind_reader_rejects_out_of_range_arm64_save_reg_bad_x64_chain_and_truncated
         );
     }
 }
+
+#[test]
+fn x64_chained_rows_and_split_alloc_adjust_saved_register_offsets() {
+    // 1. Push r12 and rbx in parent row 0, then allocate 64 pages across 3 chained
+    //    rows and save rsi at the end. Parent pushes must shift by the child rows'
+    //    stack allocations so every saved offset is relative to post-prologue RSP.
+    let mut prologue = vec![
+        step(
+            2,
+            FrameProtocolEffect::PushPopRegister {
+                register: MachineRegister::X86R12,
+            },
+        ),
+        step(
+            3,
+            FrameProtocolEffect::PushPopRegister {
+                register: MachineRegister::X86Rbx,
+            },
+        ),
+    ];
+    for page in 0..64 {
+        prologue.push(step(
+            3 + 11 * page + 7,
+            FrameProtocolEffect::AdjustStack { bytes: 4_096 },
+        ));
+        prologue.push(step(3 + 11 * page + 11, FrameProtocolEffect::Unchanged));
+    }
+    prologue.push(step(715, saved(MachineRegister::X86Rsi, 262_136)));
+    let chained_frame = FunctionFrameUnwind {
+        prologue,
+        epilogue: Vec::new(),
+        epilogue_offsets: Vec::new(),
+    };
+    let output = emit_pe_executable(
+        image_with(NativeTarget::windows_x64(), 800, chained_frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("emit chained x64 image with pushed registers");
+    assert_eq!(
+        exception_directory(&output.bytes).1,
+        3 * 12,
+        "715 prologue bytes span three chained rows"
+    );
+    assert_eq!(
+        read_pe_function_frames(&output.bytes).unwrap(),
+        [PeFunctionFrame {
+            begin_rva: 0x1010,
+            end_rva: 0x1010 + 800,
+            frame_bytes: 262_160,
+            saved: vec![
+                (MachineRegister::X86Rbx, 262_144),
+                (MachineRegister::X86Rsi, 262_136),
+                (MachineRegister::X86R12, 262_152),
+            ],
+            epilogue_offsets: Vec::new(),
+        }]
+    );
+
+    // 2. Single-row split allocation: save rbx and xmm6 before a second stack
+    //    allocation. Unwinding adds the later 4096-byte allocation before reloading
+    //    both saves, so their post-prologue RSP offsets shift by +4096.
+    let split_frame = FunctionFrameUnwind {
+        prologue: vec![
+            step(4, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+            step(9, saved(MachineRegister::X86Rbx, 8)),
+            step(14, saved(MachineRegister::X86Xmm(6), 16)),
+            step(21, FrameProtocolEffect::AdjustStack { bytes: 4_096 }),
+        ],
+        epilogue: Vec::new(),
+        epilogue_offsets: Vec::new(),
+    };
+    let split_output = emit_pe_executable(
+        image_with(NativeTarget::windows_x64(), 64, split_frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("emit split-alloc x64 image");
+    assert_eq!(
+        read_pe_function_frames(&split_output.bytes).unwrap(),
+        [PeFunctionFrame {
+            begin_rva: 0x1010,
+            end_rva: 0x1050,
+            frame_bytes: 4_128,
+            saved: vec![
+                (MachineRegister::X86Rbx, 4_104),
+                (MachineRegister::X86Xmm(6), 4_112),
+            ],
+            epilogue_offsets: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn x64_and_arm64_reject_unsorted_out_of_bounds_and_misaligned_prologues() {
+    // 1. Unsorted x64 prologue steps must return Err rather than underflowing.
+    let unsorted = FunctionFrameUnwind {
+        prologue: vec![
+            step(12, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+            step(4, saved(MachineRegister::X86Rbx, 8)),
+        ],
+        epilogue: Vec::new(),
+        epilogue_offsets: Vec::new(),
+    };
+    let err = emit_pe_executable(
+        image_with(NativeTarget::windows_x64(), 32, unsorted),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        err.message.contains("out-of-order or out-of-bounds"),
+        "{err:?}"
+    );
+
+    // 2. x64 prologue step past the function end must be rejected.
+    let past_end = FunctionFrameUnwind {
+        prologue: vec![step(40, FrameProtocolEffect::AdjustStack { bytes: 32 })],
+        epilogue: Vec::new(),
+        epilogue_offsets: Vec::new(),
+    };
+    let err = emit_pe_executable(
+        image_with(NativeTarget::windows_x64(), 32, past_end),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        err.message.contains("out-of-order or out-of-bounds"),
+        "{err:?}"
+    );
+
+    // 3. ARM64 function starting off a 4-byte boundary must be rejected (positive twin at 16 succeeds).
+    let arm64_frame = FunctionFrameUnwind {
+        prologue: vec![
+            step(4, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+            step(8, saved(MachineRegister::Aarch64X(30), 24)),
+        ],
+        epilogue: vec![
+            step(4, saved(MachineRegister::Aarch64X(30), 24)),
+            step(8, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+        ],
+        epilogue_offsets: vec![16],
+    };
+    let mut misaligned = image_with(NativeTarget::windows_arm64(), 32, arm64_frame.clone());
+    misaligned.memory.text.resize(64, 0);
+    let sym_handle = misaligned.function_unwinds[0].symbol;
+    misaligned.symbol_table.symbols.get_mut(sym_handle).offset = 18;
+    let err =
+        emit_pe_executable(misaligned, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).unwrap_err();
+    assert!(err.message.contains("4-byte boundary"), "{err:?}");
+
+    let aligned = emit_pe_executable(
+        image_with(NativeTarget::windows_arm64(), 32, arm64_frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("aligned ARM64 function emits");
+    assert!(read_pe_function_frames(&aligned.bytes).is_ok());
+}
