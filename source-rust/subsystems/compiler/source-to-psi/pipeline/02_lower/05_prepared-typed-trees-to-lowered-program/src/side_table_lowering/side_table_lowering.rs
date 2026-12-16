@@ -105,7 +105,8 @@ pub fn lower_from_side_tables_with_metrics(
         input.prepared,
     );
 
-    let mut signatures = lower_declarations_and_signatures(&mut context)?;
+    let mut signatures =
+        lower_declarations_and_signatures(&mut context, input.entry_specialization)?;
     if context.machine_plans.is_empty() {
         return Err(refuse(
             entry_fallback,
@@ -158,12 +159,53 @@ pub fn lower_from_side_tables_with_metrics(
                 terminal_psi::TerminalCallableTermination::NotGuaranteed
             }
         };
+        let mut invocations = Vec::new();
         if let Some(plan) = context
             .machine_plans
             .iter()
             .find(|plan| plan.machine_id == machine_id)
             && let Some(machine_decl) = context.machine_decl(plan.source)
         {
+            if !machine_decl.invokes.is_empty()
+                && let Some(&state_handle) = context
+                    .syntax
+                    .items
+                    .state_handles(machine_decl.states)
+                    .get(plan.state_index)
+            {
+                let state_node = context.syntax.items.state(state_handle);
+                let param_handles = context.syntax.items.state_parameters(state_node.parameters);
+                for &invoke_ref in context
+                    .syntax
+                    .type_references
+                    .type_reference_handles(machine_decl.invokes)
+                {
+                    let target_name =
+                        match context.syntax.type_references.type_reference(invoke_ref) {
+                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                                Some(ident.as_str(context.syntax))
+                            }
+                            _ => None,
+                        };
+                    if let Some(name) = target_name {
+                        let mut runtime_coord = 0u32;
+                        for &param_handle in param_handles {
+                            let param = context.syntax.items.state_parameter(param_handle);
+                            if param.name.as_str(context.syntax) == name {
+                                invocations.push(
+                                    terminal_psi::TerminalCallableInvocation::Parameter(
+                                        runtime_coord,
+                                    ),
+                                );
+                                break;
+                            }
+                            if param.relevance == language_core::BindingRelevance::Relevant {
+                                runtime_coord += 1;
+                            }
+                        }
+                    }
+                }
+            }
             let machine_name = machine_decl.name.as_str(context.syntax);
             let state_name = context
                 .syntax
@@ -221,7 +263,7 @@ pub fn lower_from_side_tables_with_metrics(
             machine: machine_id,
             envelope: terminal_psi::TerminalCallableEnvelope {
                 service_reach: Vec::new(),
-                invocations: Vec::new(),
+                invocations,
                 suspends,
                 blocks,
                 termination,

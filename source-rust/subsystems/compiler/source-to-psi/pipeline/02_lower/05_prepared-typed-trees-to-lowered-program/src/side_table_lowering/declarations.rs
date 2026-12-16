@@ -12,7 +12,7 @@ use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, S
 use super::contracts::{lower_data_requires, lower_machine_contracts};
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
-    Signature, StorageShape, Termination, source_multiplicity,
+    Signature, Termination, source_multiplicity,
 };
 use crate::{Unserved, refuse};
 
@@ -21,6 +21,7 @@ use crate::{Unserved, refuse};
 /// the multi-state machine specialization plan and `IdTable<MachineId, Signature>`.
 pub(crate) fn lower_declarations_and_signatures(
     context: &mut SideTableContext<'_>,
+    entry_specialization: Option<SpecId>,
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
 
@@ -44,7 +45,7 @@ pub(crate) fn lower_declarations_and_signatures(
     // Pass 2: Reserve StructuralTypeId slots for all monomorphic Data declarations so
     // self-referential or forward-referenced record/sum fields resolve cleanly. Generic
     // Data templates are instantiated on demand via `TypeKind::GenericInstance`.
-    let mut monomorphic_data: Vec<(u32, ItemHandle)> = Vec::new();
+    let mut skipped_data_symbols: Vec<u32> = Vec::new();
     for &(symbol_id, item_handle) in &data_items {
         let Item::Data(definition) = context.syntax.items.item(item_handle) else {
             continue;
@@ -52,45 +53,61 @@ pub(crate) fn lower_declarations_and_signatures(
         if !definition.type_parameters.is_empty() {
             continue;
         }
-        let record_name = definition.name.as_str(context.syntax).to_owned();
-        let placeholder = RecordType {
-            multiplicity: source_multiplicity(definition.properties.multiplicity),
-            cleanup: None,
-            identity: record_name,
-            shape: StorageShape::Record(Vec::new()),
-            requires: Vec::new(),
-            authored_layout: None,
-            has_erased_lifetimes: !definition.lifetime_parameters.is_empty(),
-            erased: Vec::new(),
-        };
-        let record_id = context.records.push(placeholder);
-        context.bind_symbol_record(symbol_id, record_id);
-        context.record_metadata.push(LoweredRecordMetadata {
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: Vec::new(),
-        });
-        monomorphic_data.push((symbol_id, item_handle));
+        if is_directly_recursive_proof_data(context, symbol_id, definition) {
+            skipped_data_symbols.push(symbol_id);
+        }
     }
-
-    // Pass 3: Populate fields and sum cases for each monomorphic Data declaration.
-    for &(symbol_id, item_handle) in &monomorphic_data {
+    // Fixed-point: any monomorphic data whose fields depend on a skipped proof-only
+    // inductive type (e.g. `core/math/nat.omg`'s `data Division { quotient: Nat; ... }`)
+    // is also proof-only and skipped from runtime Terminal Psi layout lowering.
+    loop {
+        let before = skipped_data_symbols.len();
+        for &(symbol_id, item_handle) in &data_items {
+            if skipped_data_symbols.contains(&symbol_id) {
+                continue;
+            }
+            let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+                continue;
+            };
+            if !definition.type_parameters.is_empty() {
+                continue;
+            }
+            if data_references_any_symbol(context, definition, &skipped_data_symbols) {
+                skipped_data_symbols.push(symbol_id);
+            }
+        }
+        if skipped_data_symbols.len() == before {
+            break;
+        }
+    }
+    let skipped_proof_data = !skipped_data_symbols.is_empty();
+    // Pass 2 & 3: Lower all monomorphic Data declarations in topological order so every
+    // field/element/array type receives a smaller `StructuralTypeId` than its owning record
+    // (Terminal Psi requires acyclic topological StructuralTypeId ordering).
+    let mut visiting_data: Vec<u32> = Vec::new();
+    let mut lowered_monomorphic_data: Vec<(u32, ItemHandle)> = Vec::new();
+    for &(symbol_id, item_handle) in &data_items {
+        if skipped_data_symbols.contains(&symbol_id) {
+            continue;
+        }
+        lower_monomorphic_data_topological(
+            context,
+            bootstrap_machine,
+            symbol_id,
+            item_handle,
+            &data_items,
+            &skipped_data_symbols,
+            &mut visiting_data,
+            &mut lowered_monomorphic_data,
+        )?;
+    }
+    for &(symbol_id, item_handle) in &lowered_monomorphic_data {
         let Item::Data(definition) = context.syntax.items.item(item_handle) else {
             continue;
         };
         let Some(record_id) = context.record_for_symbol(symbol_id) else {
             continue;
         };
-        let (shape, field_names, case_names, case_field_names) =
-            context.lower_data_shape(bootstrap_machine, definition, &[])?;
-        if let Some(record_row) = context.records.get_mut(record_id) {
-            record_row.shape = shape;
-        }
-        if let Some(metadata) = context.record_metadata.get_mut(record_id) {
-            metadata.field_names = field_names;
-            metadata.case_names = case_names;
-            metadata.case_field_names = case_field_names;
-        }
         let data_requires =
             lower_data_requires(context, bootstrap_machine, record_id, definition, &[])?;
         if let Some(record_row) = context.records.get_mut(record_id) {
@@ -98,11 +115,30 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    // Pass 3b: Register bodyless / boundary machine declarations into `context.boundaries`.
+    // Pass 3b: Register monomorphic bodyless / boundary machine declarations into `context.boundaries`.
+    // Generic bodyless declarations (e.g. bundled `core/collections/indexing.omg` primitives)
+    // and compiler ranking primitives (e.g. `core/math/nat.omg`'s `Nat::BoundedDistance`) are
+    // handled directly as compiler primitives rather than emitted as runtime boundaries.
     for &(symbol_id, item_handle) in &boundary_items {
         let Item::Machine(machine_decl) = context.syntax.items.item(item_handle) else {
             continue;
         };
+        if !machine_decl.type_parameters.is_empty() {
+            continue;
+        }
+        if !machine_decl.boundary
+            && matches!(
+                machine_decl.name.as_str(context.syntax),
+                "Nat::Descending"
+                    | "Nat::BoundedDistance"
+                    | "Nat::IncreasingTo"
+                    | "Descending"
+                    | "BoundedDistance"
+                    | "IncreasingTo"
+            )
+        {
+            continue;
+        }
         let states = context.syntax.items.state_handles(machine_decl.states);
         let first_state = states
             .first()
@@ -128,6 +164,24 @@ pub(crate) fn lower_declarations_and_signatures(
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
     if context.prepared.specialization_count() > 0 {
+        let effective_entry = entry_specialization.or_else(|| {
+            if !skipped_proof_data {
+                return None;
+            }
+            for spec_slot in 0..context.prepared.specialization_count() {
+                let entry = context.prepared.specs[spec_slot];
+                if let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
+                    && let Some(decl) = context.machine_decl(source)
+                    && matches!(decl.name.as_str(context.syntax), "main" | "entry")
+                {
+                    return Some(SpecId::from_zero_based(spec_slot));
+                }
+            }
+            None
+        });
+        let reachable_sources = effective_entry.map(|entry_spec| {
+            collect_reachable_machine_sources(context, entry_spec, &machine_sources)
+        });
         for spec_slot in 0..context.prepared.specialization_count() {
             let spec_id = SpecId::from_zero_based(spec_slot);
             let entry = context.prepared.specs[spec_slot];
@@ -135,6 +189,18 @@ pub(crate) fn lower_declarations_and_signatures(
             else {
                 continue;
             };
+            if let Some(ref reachable) = reachable_sources
+                && !reachable.contains(&source)
+            {
+                continue;
+            }
+            if entry.type_args.is_empty()
+                && context
+                    .machine_decl(source)
+                    .is_some_and(|decl| !decl.type_parameters.is_empty())
+            {
+                continue;
+            }
             plan_machine_states(
                 context,
                 &mut signatures,
@@ -144,13 +210,187 @@ pub(crate) fn lower_declarations_and_signatures(
                 entry.type_args.is_empty(),
             )?;
         }
+        // Also plan any reachable monomorphic conformance member machines not directly registered in
+        // `prepared.specs` (e.g. `UnitCombine::combine` referenced as a callable value).
+        for &(symbol_id, source) in &machine_sources {
+            if !matches!(source, MachineSource::ConformanceMember { .. }) {
+                continue;
+            }
+            if let Some(ref reachable) = reachable_sources
+                && !reachable.contains(&source)
+            {
+                continue;
+            }
+            if context
+                .machine_plans
+                .iter()
+                .any(|plan| plan.source == source)
+            {
+                continue;
+            }
+            if context
+                .machine_decl(source)
+                .is_some_and(|decl| !decl.type_parameters.is_empty())
+            {
+                continue;
+            }
+            plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
+        }
     } else {
         for &(symbol_id, source) in &machine_sources {
+            if context
+                .machine_decl(source)
+                .is_some_and(|decl| !decl.type_parameters.is_empty())
+            {
+                continue;
+            }
             plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
         }
     }
 
     Ok(signatures)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_monomorphic_data_topological(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    symbol_id: u32,
+    item_handle: ItemHandle,
+    all_data_items: &[(u32, ItemHandle)],
+    skipped_data_symbols: &[u32],
+    visiting: &mut Vec<u32>,
+    lowered: &mut Vec<(u32, ItemHandle)>,
+) -> Checked<()> {
+    if context.record_for_symbol(symbol_id).is_some()
+        || skipped_data_symbols.contains(&symbol_id)
+        || visiting.contains(&symbol_id)
+    {
+        return Ok(());
+    }
+    let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+        return Ok(());
+    };
+    if !definition.type_parameters.is_empty() {
+        return Ok(());
+    }
+    visiting.push(symbol_id);
+
+    // Collect referenced monomorphic Data symbols from fields/variants and lower them first
+    // so every field/array/element type has a strictly smaller StructuralTypeId than this record.
+    let mut dep_symbols: Vec<u32> = Vec::new();
+    let members = context.syntax.items.data_members(definition.members);
+    for member in members {
+        match member {
+            syntax_trees::item::DataMember::Field(field) => {
+                collect_data_dep_symbols_in_type_ref(
+                    context,
+                    field.type_reference,
+                    &mut dep_symbols,
+                );
+            }
+            syntax_trees::item::DataMember::Variant(variant) => {
+                for field in context.syntax.items.data_payload_fields(variant.payload) {
+                    collect_data_dep_symbols_in_type_ref(
+                        context,
+                        field.type_reference,
+                        &mut dep_symbols,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    for dep_sym in dep_symbols {
+        if dep_sym == symbol_id {
+            continue;
+        }
+        if let Some(&(_, dep_handle)) = all_data_items.iter().find(|&&(sym, _)| sym == dep_sym) {
+            lower_monomorphic_data_topological(
+                context,
+                bootstrap_machine,
+                dep_sym,
+                dep_handle,
+                all_data_items,
+                skipped_data_symbols,
+                visiting,
+                lowered,
+            )?;
+        }
+    }
+
+    let (shape, field_names, case_names, case_field_names) =
+        context.lower_data_shape(bootstrap_machine, definition, &[])?;
+    let record_name = definition.name.as_str(context.syntax).to_owned();
+    let record_id = context.records.push(RecordType {
+        multiplicity: source_multiplicity(definition.properties.multiplicity),
+        cleanup: None,
+        identity: record_name,
+        shape,
+        requires: Vec::new(),
+        authored_layout: None,
+        has_erased_lifetimes: !definition.lifetime_parameters.is_empty(),
+        erased: Vec::new(),
+    });
+    context.bind_symbol_record(symbol_id, record_id);
+    context.record_metadata.push(LoweredRecordMetadata {
+        field_names,
+        case_names,
+        case_field_names,
+    });
+    visiting.pop();
+    lowered.push((symbol_id, item_handle));
+    Ok(())
+}
+
+fn collect_data_dep_symbols_in_type_ref(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<u32>,
+) {
+    if !type_ref.is_valid() {
+        return;
+    }
+    if let Some(type_id) = context.type_reference_type(type_ref) {
+        collect_data_dep_symbols_in_type_id(context, type_id, out);
+    }
+}
+
+fn collect_data_dep_symbols_in_type_id(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    out: &mut Vec<u32>,
+) {
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::Data => {
+            if !out.contains(&row.data_first) {
+                out.push(row.data_first);
+            }
+        }
+        typed_trees::side_table::TypeKind::Array
+        | typed_trees::side_table::TypeKind::Slice
+        | typed_trees::side_table::TypeKind::Reference => {
+            if let Some(inner) = TypeId::new(row.data_first) {
+                collect_data_dep_symbols_in_type_id(context, inner, out);
+            }
+        }
+        typed_trees::side_table::TypeKind::Tuple => {
+            let args: Vec<u32> = context
+                .typed
+                .type_pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
+            for raw in args {
+                if let Some(elem) = TypeId::new(raw) {
+                    collect_data_dep_symbols_in_type_id(context, elem, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn index_item_tree(
@@ -518,4 +758,376 @@ pub(crate) fn substitute_generic_param_type(
         return arg_type;
     }
     type_id
+}
+
+/// Returns `true` for proof-only directly recursive inductive types (such as `core/math/nat.omg`'s
+/// `data Nat { case Zero; case Succ(prev: Nat); }`) that have no runtime Terminal Psi layout.
+fn is_directly_recursive_proof_data(
+    context: &SideTableContext<'_>,
+    data_symbol_id: u32,
+    definition: &syntax_trees::item::DataDefinition,
+) -> bool {
+    let data_name = definition.name.as_str(context.syntax);
+    let members = context.syntax.items.data_members(definition.members);
+    for member in members {
+        match member {
+            syntax_trees::item::DataMember::Field(field) => {
+                if type_ref_mentions_self_data(
+                    context,
+                    field.type_reference,
+                    data_symbol_id,
+                    data_name,
+                ) {
+                    return true;
+                }
+            }
+            syntax_trees::item::DataMember::Variant(variant) => {
+                for field in context.syntax.items.data_payload_fields(variant.payload) {
+                    if type_ref_mentions_self_data(
+                        context,
+                        field.type_reference,
+                        data_symbol_id,
+                        data_name,
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn type_ref_mentions_self_data(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    data_symbol_id: u32,
+    data_name: &str,
+) -> bool {
+    if !type_ref.is_valid() {
+        return false;
+    }
+    if let Some(type_id) = context.type_reference_type(type_ref)
+        && let Some(row) = context.typed.type_pool.row(type_id)
+        && row.kind == typed_trees::side_table::TypeKind::Data
+        && row.data_first == data_symbol_id
+    {
+        return true;
+    }
+    match context.syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            ident.as_str(context.syntax) == data_name
+        }
+        _ => false,
+    }
+}
+
+fn data_references_any_symbol(
+    context: &SideTableContext<'_>,
+    definition: &syntax_trees::item::DataDefinition,
+    symbols: &[u32],
+) -> bool {
+    if symbols.is_empty() {
+        return false;
+    }
+    let type_ref_hits = |type_ref: syntax_trees::types::TypeReferenceHandle| -> bool {
+        if !type_ref.is_valid() {
+            return false;
+        }
+        if let Some(type_id) = context.type_reference_type(type_ref)
+            && let Some(row) = context.typed.type_pool.row(type_id)
+            && row.kind == typed_trees::side_table::TypeKind::Data
+            && symbols.contains(&row.data_first)
+        {
+            return true;
+        }
+        false
+    };
+    for member in context.syntax.items.data_members(definition.members) {
+        match member {
+            syntax_trees::item::DataMember::Field(field) => {
+                if type_ref_hits(field.type_reference) {
+                    return true;
+                }
+            }
+            syntax_trees::item::DataMember::Variant(variant) => {
+                for field in context.syntax.items.data_payload_fields(variant.payload) {
+                    if type_ref_hits(field.type_reference) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Collects all `MachineSource`s transitively reachable from `entry_specialization` so
+/// preloaded bundled `core/` proof-only machines (e.g. `core/math/nat.omg` lemmas) are not
+/// lowered into the user module.
+fn collect_reachable_machine_sources(
+    context: &SideTableContext<'_>,
+    entry_spec: SpecId,
+    all_sources: &[(u32, MachineSource)],
+) -> Vec<MachineSource> {
+    let mut reachable: Vec<MachineSource> = Vec::new();
+    let mut worklist: Vec<MachineSource> = Vec::new();
+
+    if let Some(entry_row) = context.prepared.specs.get(entry_spec.zero_based_index())
+        && let Some(entry_source) =
+            context.machine_source_for_symbol(entry_row.declaration_symbol_id)
+    {
+        reachable.push(entry_source);
+        worklist.push(entry_source);
+    } else {
+        return all_sources.iter().map(|&(_, src)| src).collect();
+    }
+
+    let enqueue = |src: MachineSource,
+                   reachable: &mut Vec<MachineSource>,
+                   worklist: &mut Vec<MachineSource>| {
+        if !reachable.contains(&src) {
+            reachable.push(src);
+            worklist.push(src);
+        }
+    };
+
+    while let Some(source) = worklist.pop() {
+        let Some(machine_decl) = context.machine_decl(source) else {
+            continue;
+        };
+        // Any nested machine declared directly inside a reachable machine is potentially reachable.
+        for nested_handle in machine_decl.nested_machines.handles() {
+            if matches!(context.syntax.items.item(nested_handle), Item::Machine(_)) {
+                enqueue(
+                    MachineSource::Item(nested_handle),
+                    &mut reachable,
+                    &mut worklist,
+                );
+            }
+        }
+        let mut referenced_symbols: Vec<u32> = Vec::new();
+        let mut referenced_names: Vec<String> = Vec::new();
+        let mut referenced_qualified: Vec<(String, String)> = Vec::new();
+
+        for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
+            let state = context.syntax.items.state(state_handle);
+            for &stmt_handle in context.syntax.items.statements(state.statements) {
+                collect_machine_refs_in_stmt(
+                    context,
+                    stmt_handle,
+                    &mut referenced_symbols,
+                    &mut referenced_names,
+                    &mut referenced_qualified,
+                );
+            }
+        }
+
+        for sym in referenced_symbols {
+            if let Some(target) = context.machine_source_for_symbol(sym) {
+                enqueue(target, &mut reachable, &mut worklist);
+            }
+        }
+        for &(sym, candidate) in all_sources {
+            if reachable.contains(&candidate) {
+                continue;
+            }
+            let Some(cand_decl) = context.machine_decl(candidate) else {
+                continue;
+            };
+            let cand_name = cand_decl.name.as_str(context.syntax);
+            let matched = match candidate {
+                MachineSource::ConformanceMember {
+                    conformance_item, ..
+                } => {
+                    if let Item::Conformance(conformance) =
+                        context.syntax.items.item(conformance_item)
+                        && let Some(ref alias) = conformance.alias
+                    {
+                        let qual = alias.as_str(context.syntax);
+                        referenced_qualified
+                            .iter()
+                            .any(|(q, m)| q == qual && m == cand_name)
+                    } else {
+                        false
+                    }
+                }
+                MachineSource::Item(_) => {
+                    (sym != 0 && referenced_names.iter().any(|name| name == cand_name))
+                        || referenced_names.iter().any(|name| name == cand_name)
+                }
+            };
+            if matched {
+                enqueue(candidate, &mut reachable, &mut worklist);
+            }
+        }
+    }
+
+    reachable
+}
+
+fn collect_machine_refs_in_stmt(
+    context: &SideTableContext<'_>,
+    stmt_handle: syntax_trees::statement::StatementHandle,
+    symbols: &mut Vec<u32>,
+    names: &mut Vec<String>,
+    qualified: &mut Vec<(String, String)>,
+) {
+    use syntax_trees::statement::{StatementNode, TransitionGuardNode};
+    if !stmt_handle.is_valid() {
+        return;
+    }
+    match context.syntax.statements.statement(stmt_handle) {
+        StatementNode::LocalData(local) => {
+            collect_machine_refs_in_expr(context, local.initial_value, symbols, names, qualified);
+        }
+        StatementNode::Assignment(assignment) => {
+            collect_machine_refs_in_expr(context, assignment.target, symbols, names, qualified);
+            collect_machine_refs_in_expr(context, assignment.value, symbols, names, qualified);
+        }
+        StatementNode::Call(call) => {
+            collect_machine_refs_in_expr(context, call.expression, symbols, names, qualified);
+        }
+        StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+            collect_machine_refs_in_expr(context, proof_stmt.call, symbols, names, qualified);
+        }
+        StatementNode::Expression(expr) => {
+            collect_machine_refs_in_expr(context, *expr, symbols, names, qualified);
+        }
+        StatementNode::Transition(transition) => {
+            if let TransitionGuardNode::When(expr) = transition.guard {
+                collect_machine_refs_in_expr(context, expr, symbols, names, qualified);
+            }
+            if let Some(expr) = context
+                .syntax
+                .statements
+                .transition_target(transition.target)
+                .expression()
+            {
+                collect_machine_refs_in_expr(context, expr, symbols, names, qualified);
+            }
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = context.syntax.statements.dispatch(*dispatch_handle);
+            for &subject in context
+                .syntax
+                .statements
+                .expression_handles(dispatch.subjects)
+            {
+                collect_machine_refs_in_expr(context, subject, symbols, names, qualified);
+            }
+            for arm in &dispatch.arms {
+                if let TransitionGuardNode::When(expr) = arm.guard {
+                    collect_machine_refs_in_expr(context, expr, symbols, names, qualified);
+                }
+                if let Some(expr) = context
+                    .syntax
+                    .statements
+                    .transition_target(arm.target)
+                    .expression()
+                {
+                    collect_machine_refs_in_expr(context, expr, symbols, names, qualified);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_machine_refs_in_expr(
+    context: &SideTableContext<'_>,
+    expr_handle: syntax_trees::expression::ExpressionHandle,
+    symbols: &mut Vec<u32>,
+    names: &mut Vec<String>,
+    qualified: &mut Vec<(String, String)>,
+) {
+    use syntax_trees::expression::ExpressionNode;
+    if !expr_handle.is_valid() {
+        return;
+    }
+    if let Some(sym) = context.effective_expression_symbol(None, expr_handle) {
+        symbols.push(sym.raw());
+    }
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() >= 2 {
+                let q = idents[idents.len() - 2].as_str(context.syntax).to_owned();
+                let m = idents[idents.len() - 1].as_str(context.syntax).to_owned();
+                qualified.push((q, m));
+            } else if let Some(first) = idents.first() {
+                names.push(first.as_str(context.syntax).to_owned());
+            }
+        }
+        ExpressionNode::Call(call) => {
+            let target_name = call.target.as_str(context.syntax);
+            if !target_name.is_empty() {
+                names.push(target_name.to_owned());
+            }
+            collect_machine_refs_in_expr(context, call.receiver, symbols, names, qualified);
+            collect_machine_refs_in_expr(context, call.callee, symbols, names, qualified);
+            for &arg in context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments)
+            {
+                collect_machine_refs_in_expr(context, arg, symbols, names, qualified);
+            }
+        }
+        ExpressionNode::Binary(bin) => {
+            collect_machine_refs_in_expr(context, bin.left, symbols, names, qualified);
+            collect_machine_refs_in_expr(context, bin.right, symbols, names, qualified);
+        }
+        ExpressionNode::Unary(unary) => {
+            collect_machine_refs_in_expr(context, unary.operand, symbols, names, qualified);
+        }
+        ExpressionNode::Cast(cast) => {
+            collect_machine_refs_in_expr(context, cast.value, symbols, names, qualified);
+        }
+        ExpressionNode::Borrow(borrow) => {
+            collect_machine_refs_in_expr(context, borrow.target, symbols, names, qualified);
+        }
+        ExpressionNode::Member(member) => {
+            collect_machine_refs_in_expr(context, member.receiver, symbols, names, qualified);
+        }
+        ExpressionNode::Indexed(indexed) => {
+            collect_machine_refs_in_expr(context, indexed.collection, symbols, names, qualified);
+            collect_machine_refs_in_expr(context, indexed.index, symbols, names, qualified);
+        }
+        ExpressionNode::ArrayLiteral(elements) => {
+            for &elem in context.syntax.expressions.expression_handles(*elements) {
+                collect_machine_refs_in_expr(context, elem, symbols, names, qualified);
+            }
+        }
+        ExpressionNode::StructLiteral(lit) => {
+            for field in context.syntax.expressions.struct_fields(lit.fields) {
+                collect_machine_refs_in_expr(context, field.value, symbols, names, qualified);
+            }
+        }
+        ExpressionNode::Block(block) => {
+            for &stmt in context.syntax.statements.block_statements(block.statements) {
+                collect_machine_refs_in_stmt(context, stmt, symbols, names, qualified);
+            }
+            collect_machine_refs_in_expr(context, block.tail, symbols, names, qualified);
+        }
+        ExpressionNode::Match(match_expr) => {
+            for &capture_handle in context.syntax.expressions.match_captures(*match_expr) {
+                let capture = context.syntax.expressions.match_subject(capture_handle);
+                collect_machine_refs_in_expr(context, capture.subject, symbols, names, qualified);
+            }
+            for arm in context.syntax.expressions.match_arms(match_expr.arms) {
+                collect_machine_refs_in_expr(context, arm.value, symbols, names, qualified);
+            }
+        }
+        ExpressionNode::Membership(membership) => {
+            collect_machine_refs_in_expr(context, membership.value, symbols, names, qualified);
+        }
+        ExpressionNode::Range(range) => {
+            collect_machine_refs_in_expr(context, range.start, symbols, names, qualified);
+            collect_machine_refs_in_expr(context, range.end, symbols, names, qualified);
+        }
+        _ => {}
+    }
 }

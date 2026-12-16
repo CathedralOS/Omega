@@ -38,6 +38,7 @@ struct ClauseScope<'a> {
         StructuralTypeId,
     )>,
     self_scalar: Option<(ScalarTerm, ScalarType)>,
+    const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
 }
 
 impl<'a> ClauseScope<'a> {
@@ -111,6 +112,7 @@ impl<'a> ClauseScope<'a> {
             result_place,
             self_structural: None,
             self_scalar: None,
+            const_bindings: Vec::new(),
         }
     }
 
@@ -164,6 +166,32 @@ impl<'a> ClauseScope<'a> {
                 record_id,
             )),
             self_scalar: None,
+            const_bindings: Vec::new(),
+        }
+    }
+
+    fn for_domain_entry(
+        machine_id: MachineId,
+        spec_type_args: &'a [u32],
+        scalar_type: ScalarType,
+        const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+    ) -> Self {
+        Self {
+            machine_id,
+            spec_type_args,
+            formal_names: Vec::new(),
+            formal_types: Vec::new(),
+            formal_values: Vec::new(),
+            formal_places: Vec::new(),
+            formal_is_borrowed: Vec::new(),
+            result_value: None,
+            result_place: None,
+            self_structural: None,
+            self_scalar: Some((
+                ScalarTerm::value(ValueId::new(1).expect("val1"), scalar_type),
+                scalar_type,
+            )),
+            const_bindings,
         }
     }
 
@@ -180,6 +208,7 @@ impl<'a> ClauseScope<'a> {
             result_place: self.result_place,
             self_structural: self.self_structural.clone(),
             self_scalar: Some((term, scalar_type)),
+            const_bindings: self.const_bindings.clone(),
         }
     }
 
@@ -201,6 +230,7 @@ impl<'a> ClauseScope<'a> {
             result_place: self.result_place,
             self_structural: Some((root, path, record_id)),
             self_scalar: None,
+            const_bindings: self.const_bindings.clone(),
         }
     }
 
@@ -355,6 +385,33 @@ pub(crate) fn lower_state_signature_contracts(
         )?;
     }
     Ok(())
+}
+
+/// Lowers `domain ... requires ...` predicates for an `as +Domain` domain-entry cast
+/// into canonical `ExpressionKind::Establish` clauses with `self` bound to `ValueId(1)`.
+pub(crate) fn lower_domain_entry_clauses(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    domain_def: &DomainDefinition,
+    scalar_type: ScalarType,
+    const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+) -> Checked<Vec<Proposition>> {
+    let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
+    if facts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let scope =
+        ClauseScope::for_domain_entry(machine_id, spec_type_args, scalar_type, const_bindings);
+    let mut lowered = Vec::new();
+    for fact in facts {
+        lower_proof_fact(context, &scope, fact, &mut lowered)?;
+    }
+    if lowered.is_empty() {
+        Ok(Vec::new())
+    } else {
+        crate::canonical::clauses(lowered, crate::canonical::Repeated::Merge, machine_id)
+    }
 }
 
 /// Lowers `data Name requires ...` standing invariants into `RecordType.requires`.
@@ -663,6 +720,13 @@ fn infer_operand_scalar_hint(
                 {
                     return Some(*ty);
                 }
+                if let Some((_, _, ty)) = scope
+                    .const_bindings
+                    .iter()
+                    .find(|(binding_name, _, _)| binding_name == name)
+                {
+                    return Some(*ty);
+                }
                 if let Some(pos) = scope.lookup_formal(name)
                     && let Some(scalar) = scope.formal_types[pos].scalar()
                 {
@@ -769,6 +833,13 @@ fn lower_scalar_term(
                 && let Some((ref self_term, self_scalar)) = scope.self_scalar
             {
                 return Ok((self_term.clone(), self_scalar));
+            }
+            if let Some((_, term, ty)) = scope
+                .const_bindings
+                .iter()
+                .find(|(binding_name, _, _)| binding_name == name)
+            {
+                return Ok((term.clone(), *ty));
             }
             if let Some(pos) = scope.lookup_formal(name) {
                 if let Some(value_id) = scope.formal_values.get(pos).copied().flatten()
