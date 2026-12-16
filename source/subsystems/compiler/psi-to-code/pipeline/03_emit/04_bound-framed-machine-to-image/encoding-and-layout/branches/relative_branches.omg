@@ -11,6 +11,17 @@ public data AlignmentPaddingResult [copy] {
     end_offset: u64;
 }
 
+// Mirrors `valid_fallthrough` in `relative_branches.rs`:
+// exact match, or x86-64 16-byte loop-header alignment NOP gap (`1..15` bytes).
+public machine is_valid_fallthrough(
+    arch: u8,
+    end_offset: u64,
+    fallthrough_offset: u64
+) -> bool {
+    fallthrough_offset == end_offset || (arch == |tp|::ARCH_X86_64 && fallthrough_offset > end_offset && (fallthrough_offset - end_offset) < 16u64
+        && (fallthrough_offset & 15u64) == 0u64)
+}
+
 // Mirrors `validate_branch_row` jump displacement verification:
 // x86-64 measures relative to instruction end (`offset + byte_len`);
 // AArch64 measures relative to instruction start (`offset`).
@@ -25,7 +36,7 @@ public machine validate_jump_displacement(
 ) -> bool {
     transition elided {
         true -> {
-            inst_len == 0u64 && target_offset == inst_offset && recorded_disp == 0i64
+            inst_len == 0u64 && is_valid_fallthrough(arch, inst_offset, target_offset) && recorded_disp == 0i64
         },
         _ -> {
             transition inst_len == 0u64 || decoded_target != target_offset {
@@ -74,7 +85,7 @@ public machine validate_conditional_branch(
                 true -> false,
                 _ -> {
                     let end: u64 = inst_offset + inst_len;
-                    transition fallthrough_offset != end {
+                    transition !is_valid_fallthrough(arch, end, fallthrough_offset) {
                         true -> false,
                         _ -> {
                             transition arch == |tp|::ARCH_X86_64 {

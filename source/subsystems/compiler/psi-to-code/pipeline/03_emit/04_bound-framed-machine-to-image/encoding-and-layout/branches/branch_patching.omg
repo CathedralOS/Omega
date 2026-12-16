@@ -809,8 +809,10 @@ public machine widen_and_patch_branches_with_scratch(
                                         },
                                     _ ->
                                         match row.byte_len == 0u64 {
-                                            true ->
-                                                match tgt.value != row.offset {
+                                            true -> {
+                                                let valid_ft: bool = tgt.value == row.offset || (arch == |tp|::ARCH_X86_64 && tgt.value > row.offset
+                                                    && (tgt.value - row.offset) < 16u64 && (tgt.value & 15u64) == 0u64);
+                                                match !valid_ft {
                                                     true ->
                                                         PatchOutcome {
                                                             status: PATCH_FALLTHROUGH_MISMATCH,
@@ -825,13 +827,14 @@ public machine widen_and_patch_branches_with_scratch(
                                                             branch_kind: row.branch_kind,
                                                             target_block: row.target_block,
                                                             fallthrough_block: row.fallthrough_block,
-                                                            target_offset: row.offset,
+                                                            target_offset: tgt.value,
                                                             fallthrough_offset: row.fallthrough_offset,
                                                             displacement: 0i64
                                                         };
                                                         patch_rows(arch, insts, i + 1u64, inst_count, offsets, block_count, widened_so_far, growth_so_far)
                                                     }
-                                                },
+                                                }
+                                            },
                                             _ ->
                                                 match arch == |tp|::ARCH_X86_64 && row.byte_len > 18446744073709551615u64 - row.offset {
                                                     true -> PatchOutcome {
@@ -915,7 +918,9 @@ public machine widen_and_patch_branches_with_scratch(
                                                         },
                                                     _ -> {
                                                         let end_off: u64 = row.offset + row.byte_len;
-                                                        match ft.value != end_off {
+                                                        let valid_ft: bool = ft.value == end_off || (arch == |tp|::ARCH_X86_64 && ft.value > end_off
+                                                            && (ft.value - end_off) < 16u64 && (ft.value & 15u64) == 0u64);
+                                                        match !valid_ft {
                                                             true ->
                                                                 PatchOutcome {
                                                                     status: PATCH_FALLTHROUGH_MISMATCH,

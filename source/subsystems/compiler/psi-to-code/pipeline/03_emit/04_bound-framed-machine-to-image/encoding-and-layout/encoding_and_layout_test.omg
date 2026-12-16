@@ -232,6 +232,164 @@ public machine test_fallthrough_elision_and_relative_branches()
     require_true(!|rb|::validate_jump_displacement(|tp|::ARCH_AARCH64, 16u64, 4u64, 8u64, 8u64, -12i64, false));
     require_true(|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 2u64, 126u64, 124i64));
     require_true(!|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 6u64, 126u64, 124i64));
+
+    // x86-64 16-byte loop-header alignment NOP padding (`1..15` bytes) is accepted on x86-64,
+    // while misaligned targets, >=16-byte gaps, and AArch64 gaps are rejected.
+    require_true(|rb|::validate_jump_displacement(|tp|::ARCH_X86_64, 3u64, 0u64, 16u64, 16u64, 0i64, true));
+    require_true(!|rb|::validate_jump_displacement(|tp|::ARCH_X86_64, 0u64, 0u64, 16u64, 16u64, 0i64, true));
+    require_true(!|rb|::validate_jump_displacement(|tp|::ARCH_X86_64, 3u64, 0u64, 12u64, 12u64, 0i64, true));
+    require_true(!|rb|::validate_jump_displacement(|tp|::ARCH_AARCH64, 4u64, 0u64, 16u64, 16u64, 0i64, true));
+    require_true(|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 16u64, 126u64, 124i64));
+    require_true(!|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 32u64, 126u64, 124i64));
+    require_true(!|rb|::validate_conditional_branch(|tp|::ARCH_AARCH64, 0u64, 4u64, 32u64, 16u64, 32u64, 32i64));
+
+    // branch_patching mirrors the same 16-byte x86-64 fallthrough alignment rule and records
+    // `target_offset = tgt.value` for elided jumps into 16-byte-aligned loop headers.
+    mutable align_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 3u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 16u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 32u64,
+            byte_count: 1u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable align_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 3u64,
+            byte_len: 0u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 16u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 3u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 32u64,
+            byte_len: 1u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable align_ep: [u64; 1] = [0u64];
+    mutable align_offs: [|br|::BlockOffsetEntry; 3] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let x86_align_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable align_blocks[..],
+        3u64,
+        @mutable align_insts[..],
+        3u64,
+        @mutable align_ep[..],
+        0u64,
+        @mutable align_offs[..]
+    );
+    require_true(x86_align_res.status == |bp|::PATCH_OK && align_insts[0u64].target_offset == 16u64 && align_insts[1u64].fallthrough_offset == 32u64
+        && align_insts[1u64].displacement == 14i64);
+    mutable arm_align_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 4u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 16u64,
+            byte_count: 4u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 32u64,
+            byte_count: 4u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable arm_align_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 4u64,
+            byte_len: 0u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 16u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 3u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 32u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    let arm_align_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_AARCH64,
+        @mutable arm_align_blocks[..],
+        3u64,
+        @mutable arm_align_insts[..],
+        3u64,
+        @mutable align_ep[..],
+        0u64,
+        @mutable align_offs[..]
+    );
+    require_true(arm_align_res.status == |bp|::PATCH_FALLTHROUGH_MISMATCH);
 }
 
 public machine test_jump_threading_chains_and_cycles()
