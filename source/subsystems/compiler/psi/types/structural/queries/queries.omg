@@ -388,11 +388,13 @@ public machine live_field_by_id(
 }
 
 // Fixed-capacity DFS workspace for structural-type containment walks (handles >16 nodes + cycles).
+// Capacity overflow fails closed (`overflowed = true` -> conservative `true` result).
 public data WalkScratch [copy] {
     pending: [u64; 64];
     pending_len: u64;
     visited: [u64; 64];
     visited_len: u64;
+    overflowed: bool;
 }
 
 machine scratch_push(
@@ -406,6 +408,7 @@ machine scratch_push(
             scratch.pending_len = n + 1u64;
         },
         false -> {
+            scratch.overflowed = true;
         }
     }
 }
@@ -416,7 +419,10 @@ machine scratch_mark_visited(
 ) -> bool {
     let visited_length: u64 = scratch.visited_len;
     transition visited_length <= 64u64 {
-        false -> false,
+        false -> {
+            scratch.overflowed = true;
+            false
+        },
         true -> {
             transition contains_u64_step(@scratch.visited[..], 0u64, visited_length, id) {
                 true -> false,
@@ -427,7 +433,10 @@ machine scratch_mark_visited(
                             scratch.visited_len = visited_length + 1u64;
                             true
                         },
-                        false -> false
+                        false -> {
+                            scratch.overflowed = true;
+                            false
+                        }
                     }
                 }
             }
@@ -453,8 +462,7 @@ machine maybe_push_structural_child(
         true -> {
             scratch_push(scratch, ft.structural_id);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -467,8 +475,7 @@ machine maybe_push_if(
         true -> {
             scratch_push(scratch, id);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -484,7 +491,7 @@ machine scan_fields_step(
     terminates by end - field_index
 {
     transition field_index == end {
-        true -> false,
+        true -> scratch.overflowed,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
             let field_hits: bool = mode == WALK_MODE_BORROWED_STORAGE && !field_decl.erased && |f|::field_has_borrowed_byte_view(field_decl.field_type);
@@ -492,7 +499,10 @@ machine scan_fields_step(
                 true -> true,
                 false -> {
                     maybe_push_structural_child(scratch, field_decl.field_type);
-                    scan_fields_step(fields, field_index + 1u64, end, mode, scratch)
+                    transition scratch.overflowed {
+                        true -> true,
+                        false -> scan_fields_step(fields, field_index + 1u64, end, mode, scratch)
+                    }
                 }
             }
         }
@@ -507,10 +517,16 @@ machine scan_fields_range(
     scratch: @mutable WalkScratch
 ) -> bool {
     transition start <= fields.length {
-        false -> false,
+        false -> {
+            scratch.overflowed = true;
+            true
+        },
         true -> {
             transition len <= fields.length - start {
-                false -> false,
+                false -> {
+                    scratch.overflowed = true;
+                    true
+                },
                 true -> scan_fields_step(fields, start, start + len, mode, scratch)
             }
         }
@@ -530,7 +546,7 @@ machine scan_cases_step(
     terminates by end - case_index
 {
     transition case_index == end {
-        true -> false,
+        true -> scratch.overflowed,
         false -> {
             let case_decl: |f|::StructuralCaseDecl = cases[case_index];
             transition scan_fields_range(fields, case_decl.fields_start, case_decl.fields_len, mode, scratch) {
@@ -550,10 +566,16 @@ machine scan_cases_range(
     scratch: @mutable WalkScratch
 ) -> bool {
     transition start <= cases.length {
-        false -> false,
+        false -> {
+            scratch.overflowed = true;
+            true
+        },
         true -> {
             transition len <= cases.length - start {
-                false -> false,
+                false -> {
+                    scratch.overflowed = true;
+                    true
+                },
                 true -> scan_cases_step(cases, fields, start, start + len, mode, scratch)
             }
         }
@@ -590,7 +612,7 @@ machine step_decl_children(
                                     transition shape_kind == |f|::SHAPE_FIXED_ARRAY {
                                         true -> {
                                             maybe_push_if(scratch, !decl.fixed_array_is_zero, decl.referent_or_element);
-                                            false
+                                            scratch.overflowed
                                         },
                                         false -> {
                                             maybe_push_if(
@@ -598,7 +620,7 @@ machine step_decl_children(
                                                 shape_kind == |f|::SHAPE_ELEMENT_VIEW && mode != WALK_MODE_CONCRETE_REFERENCE,
                                                 decl.referent_or_element
                                             );
-                                            false
+                                            scratch.overflowed
                                         }
                                     }
                                 }
@@ -626,35 +648,46 @@ machine walk_loop(
     requires sp <= 64u64
     terminates by 65u64 * rem_unvisited + sp
 {
-    transition sp == 0u64 {
-        true -> false,
+    transition scratch.overflowed {
+        true -> true,
         false -> {
-            let top_index: u64 = sp - 1u64;
-            let current: u64 = scratch.pending[top_index];
-            scratch.pending_len = top_index;
-            transition !scratch_mark_visited(scratch, current) {
-                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited, top_index),
+            transition sp == 0u64 {
+                true -> false,
                 false -> {
-                    let found: u64 = find_structural_type(types, types_len, current);
-                    transition found < types_len {
+                    let top_index: u64 = sp - 1u64;
+                    let current: u64 = scratch.pending[top_index];
+                    scratch.pending_len = top_index;
+                    let newly_visited: bool = scratch_mark_visited(scratch, current);
+                    transition scratch.overflowed {
+                        true -> true,
                         false -> {
-                            transition rem_unvisited > 0u64 && 65u64 * (rem_unvisited - 1u64) + top_index < 65u64 * rem_unvisited + sp {
-                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, top_index),
-                                false -> false
-                            }
-                        },
-                        true -> {
-                            let decl: |f|::StructuralTypeDecl = types[found];
-                            transition decl_matches_mode(decl, mode) {
-                                true -> true,
+                            transition !newly_visited {
+                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited, top_index),
                                 false -> {
-                                    transition step_decl_children(decl, cases, fields, mode, scratch) {
-                                        true -> true,
+                                    let found: u64 = find_structural_type(types, types_len, current);
+                                    transition found < types_len {
                                         false -> {
-                                            let next_sp: u64 = scratch.pending_len;
-                                            transition rem_unvisited > 0u64 && next_sp <= 64u64 && 65u64 * (rem_unvisited - 1u64) + next_sp < 65u64 * rem_unvisited + sp {
-                                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, next_sp),
-                                                false -> false
+                                            transition rem_unvisited > 0u64 && 65u64 * (rem_unvisited - 1u64) + top_index < 65u64 * rem_unvisited + sp {
+                                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, top_index),
+                                                false -> true
+                                            }
+                                        },
+                                        true -> {
+                                            let decl: |f|::StructuralTypeDecl = types[found];
+                                            transition decl_matches_mode(decl, mode) {
+                                                true -> true,
+                                                false -> {
+                                                    transition step_decl_children(decl, cases, fields, mode, scratch) || scratch.overflowed {
+                                                        true -> true,
+                                                        false -> {
+                                                            let next_sp: u64 = scratch.pending_len;
+                                                            transition rem_unvisited > 0u64 && next_sp <= 64u64 && 65u64 * (rem_unvisited - 1u64) + next_sp < 65u64 * rem_unvisited + sp {
+                                                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, next_sp),
+                                                                false -> true
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -687,15 +720,23 @@ machine walk_structural_type(
                 true -> true,
                 false -> {
                     mutable scratch: WalkScratch;
-                    transition step_decl_children(root_decl, cases, fields, mode, @mutable scratch) {
+                    transition step_decl_children(root_decl, cases, fields, mode, @mutable scratch) || scratch.overflowed {
                         true -> true,
                         false -> {
                             let init_sp: u64 = scratch.pending_len;
-                            transition init_sp == 0u64 || init_sp > 64u64 {
-                                true -> false,
+                            transition init_sp > 64u64 {
+                                true -> true,
                                 false -> {
-                                    _ = scratch_mark_visited(@mutable scratch, root);
-                                    walk_loop(types, types_len, cases, fields, mode, @mutable scratch, 64u64, init_sp)
+                                    transition init_sp == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            _ = scratch_mark_visited(@mutable scratch, root);
+                                            transition scratch.overflowed {
+                                                true -> true,
+                                                false -> walk_loop(types, types_len, cases, fields, mode, @mutable scratch, 64u64, init_sp)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -846,44 +887,9 @@ machine field_target_in_range(
     }
 }
 
-machine case_target_in_range(
-    cases: @[|f|::StructuralCaseDecl],
-    c_start: u64,
-    c_end: u64,
-    fields: @[|f|::StructuralFieldDecl],
-    selected_case: u64,
-    ordinal: u64,
-    expected_field_id: u64
-) -> InitializerTarget
-    requires c_start <= c_end
-    requires c_end <= cases.length
-{
-    let invalid: InitializerTarget = InitializerTarget {
-        valid: false,
-        has_case: false,
-        case_id: 0u64,
-        field_identity: 0u32
-    };
-    let case_index: u64 = find_case_step(cases, c_start, c_end, selected_case);
-    transition case_index < c_end {
-        false -> invalid,
-        true -> {
-            let case_decl: |f|::StructuralCaseDecl = cases[case_index];
-            let p_start: u64 = case_decl.fields_start;
-            let p_len: u64 = case_decl.fields_len;
-            transition p_start <= fields.length {
-                false -> invalid,
-                true -> {
-                    transition p_len <= fields.length - p_start {
-                        false -> invalid,
-                        true -> field_target_in_range(fields, p_start, p_start + p_len, ordinal, true, selected_case, expected_field_id)
-                    }
-                }
-            }
-        }
-    }
-}
-
+// Mirrors `queries.rs::structural_initializer_declarations` + `structural_initializer_path`:
+// Record requires no selected case; Sum/Mixed/TargetSum require an existing selected case
+// before even direct fields can be targeted.
 public machine structural_initializer_target(
     decl: |f|::StructuralTypeDecl,
     cases: @[|f|::StructuralCaseDecl],
@@ -899,7 +905,9 @@ public machine structural_initializer_target(
         case_id: 0u64,
         field_identity: 0u32
     };
-    let has_direct: bool = decl.shape_kind == |f|::SHAPE_RECORD || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
+    let is_record: bool = decl.shape_kind == |f|::SHAPE_RECORD;
+    let is_sum_like: bool = decl.shape_kind == |f|::SHAPE_SUM || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
+    let has_direct: bool = is_record || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
     let d_start: u64 = match has_direct {
         true -> decl.fields_start,
         false -> 0u64
@@ -909,36 +917,56 @@ public machine structural_initializer_target(
         false -> 0u64
     };
 
-    transition d_start <= fields.length {
+    transition d_start <= fields.length && d_len <= fields.length - d_start {
         false -> invalid,
         true -> {
-            transition d_len <= fields.length - d_start {
-                false -> invalid,
+            transition !has_selected_case {
                 true -> {
-                    let direct_live: u64 = count_live_fields_step(fields, d_start, d_start + d_len, 0u64);
-                    transition ordinal < direct_live {
-                        true -> field_target_in_range(fields, d_start, d_start + d_len, ordinal, false, 0u64, expected_field_id),
+                    transition !is_record {
+                        true -> invalid,
                         false -> {
-                            transition !has_selected_case {
-                                true -> invalid,
-                                false -> {
-                                    let c_start: u64 = decl.cases_start;
-                                    let c_len: u64 = decl.cases_len;
-                                    transition c_start <= cases.length {
+                            let direct_live: u64 = count_live_fields_step(fields, d_start, d_start + d_len, 0u64);
+                            transition ordinal < direct_live {
+                                true -> field_target_in_range(fields, d_start, d_start + d_len, ordinal, false, 0u64, expected_field_id),
+                                false -> invalid
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition !is_sum_like {
+                        true -> invalid,
+                        false -> {
+                            let c_start: u64 = decl.cases_start;
+                            let c_len: u64 = decl.cases_len;
+                            transition c_start <= cases.length && c_len <= cases.length - c_start {
+                                false -> invalid,
+                                true -> {
+                                    let case_index: u64 = find_structural_case(cases, c_start, c_len, selected_case);
+                                    transition case_index < c_start + c_len && case_index < cases.length {
                                         false -> invalid,
                                         true -> {
-                                            transition c_len <= cases.length - c_start {
-                                                false -> invalid,
-                                                true ->
-                                                    case_target_in_range(
-                                                        cases,
-                                                        c_start,
-                                                        c_start + c_len,
-                                                        fields,
-                                                        selected_case,
-                                                        ordinal - direct_live,
-                                                        expected_field_id
-                                                    )
+                                            let direct_live: u64 = count_live_fields_step(fields, d_start, d_start + d_len, 0u64);
+                                            transition ordinal < direct_live {
+                                                true -> field_target_in_range(fields, d_start, d_start + d_len, ordinal, false, 0u64, expected_field_id),
+                                                false -> {
+                                                    let case_decl: |f|::StructuralCaseDecl = cases[case_index];
+                                                    let p_start: u64 = case_decl.fields_start;
+                                                    let p_len: u64 = case_decl.fields_len;
+                                                    transition p_start <= fields.length && p_len <= fields.length - p_start {
+                                                        false -> invalid,
+                                                        true ->
+                                                            field_target_in_range(
+                                                                fields,
+                                                                p_start,
+                                                                p_start + p_len,
+                                                                ordinal - direct_live,
+                                                                true,
+                                                                selected_case,
+                                                                expected_field_id
+                                                            )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
