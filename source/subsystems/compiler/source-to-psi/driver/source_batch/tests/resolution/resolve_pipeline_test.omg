@@ -1564,13 +1564,8 @@ public machine test_defaulted_array_application()
     require_ok(!invalid.ok && invalid.written == 0);
 }
 
-public trait ByteArrayApplicationTests {
-    machine run()
-        crashes? Trap;
-}
-
 public machine test_direct_application_publishes_fixed_byte_literals()
-    satisfies ByteArrayApplicationTests::run
+    satisfies ResolvePipelineTests::run
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace;
