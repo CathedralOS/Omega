@@ -61,43 +61,55 @@ fn main() {
         1
     }
 
-    fn resolution_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
+    fn source_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut total = 0;
         let mut failures = 0;
-        for (declaration, owner) in [
+        for (declaration, reason) in [
             (
                 "public boundary trait Reader { machine take(value: @Missing) reaches none; }",
-                "trait of `Reader`",
+                "`Missing` while reading the trait of `Reader`",
             ),
             (
                 "public trait Reader { machine take() -> Missing; }",
-                "trait of `Reader`",
+                "`Missing` while reading the trait of `Reader`",
             ),
             (
                 "public data Item { value: Missing; }",
-                "data declaration of `Item`",
+                "`Missing` while reading the data declaration of `Item`",
             ),
-            ("machine read(value: Missing) {}", "signature of `read`"),
-            ("machine read() -> Missing {}", "signature of `read`"),
+            (
+                "machine read(value: Missing) {}",
+                "`Missing` while reading the signature of `read`",
+            ),
+            (
+                "machine read() -> Missing {}",
+                "`Missing` while reading the signature of `read`",
+            ),
+            (
+                "machine sum(a: u32, b: u32) -> u32 { let first: u32 = a; let x: u32 = first + b; x }",
+                "state `entry` local `x` may overflow `u32`",
+            ),
+            (
+                "machine gap(a: u64, b: u64) -> u64 { a - b }",
+                "state `entry` return value may overflow `u64`",
+            ),
+            (
+                "machine scale(a: u32, b: u32) -> u32 { let area: u32 = a * b; area }",
+                "state `entry` local `area` may overflow `u32`",
+            ),
         ] {
             fs::write(
                 dir.join("main.omg"),
-                format!("// unknown type\n{declaration}\nmachine main() {{}}\n"),
+                format!("// source check\n{declaration}\nmachine main() {{}}\n"),
             )
             .unwrap();
             for op in ["--check", "build"] {
                 total += 1;
-                failures += compare_rejection(
-                    dir,
-                    compilers,
-                    &[op, "main.omg"],
-                    1,
-                    &format!("`Missing` while reading the {owner}"),
-                );
+                failures += compare_rejection(dir, compilers, &[op, "main.omg"], 1, reason);
             }
         }
         println!(
-            "{}/{total} resolution diagnostics matched status, stdout and stderr",
+            "{}/{total} source diagnostics matched status, stdout and stderr",
             total - failures
         );
         failures
@@ -402,9 +414,9 @@ fn main() {
     fs::create_dir(&root.0).unwrap();
     let mut failures = 0;
     if !saved {
-        let dir = root.0.join("resolution");
+        let dir = root.0.join("source");
         fs::create_dir(&dir).unwrap();
-        failures += resolution_diagnostics(&dir, &args);
+        failures += source_diagnostics(&dir, &args);
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);
