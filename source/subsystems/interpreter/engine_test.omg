@@ -3638,6 +3638,11 @@ public machine test_canonical_nested_field_reads(
     require_ok(is_complete_unit(run_module_with_types(bufs, end, 0, 0, 2)));
     require_ok(bufs.vm.scalar_vals[2].lo == 17 && bufs.vm.scalar_vals[3].lo == 1);
 
+    // A Boolean child cannot supply a word result.
+    writer.offset = read;
+    require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 77) == 0);
+    require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 2)));
+
     // Neither a field on the child nor the outer field's storage identity
     // designates a field declaration on the outer record.
     writer.offset = read;
@@ -3734,6 +3739,14 @@ public machine test_constructed_case_projects_nested_selection(
     path[0].value = 5001;
     require_ok(|ops|::encode_structural_case_leaf_copy(@mutable writer, @mutable bufs.semantic[..], 3, @path[..]) == 0);
     require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 2)));
+    // A copy from the common field still needs an actual case selection.
+    writer.offset = copy;
+    path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_FIELD, value: 80 };
+    require_ok(|ops|::encode_structural_case_leaf_copy(@mutable writer, @mutable bufs.semantic[..], 3, @path[..1]) == 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    require_ok(is_malformed(run_module_with_types(bufs, writer.offset, 0, 0, 2)));
 }
 
 // Dispatch a zeroed case into a typed successor. A missing payload cannot be
