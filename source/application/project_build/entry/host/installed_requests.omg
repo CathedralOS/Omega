@@ -13,6 +13,7 @@ use host/selected_requests.omg as selected;
 use host/group_sites.omg as groups;
 use activation/returned_groups.omg;
 use host/native_sites.omg as native;
+use activation/returned_native.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
 public data Session {
@@ -24,6 +25,7 @@ public data Session {
     query_name: [u8; 4096];
     proof_path: |storage|::PathKey;
     host: |dependencies|::Host;
+    native: |returned_native|::Executed;
     // The interpreter indexes every published operation in order. The
     // dependency adapter only indexes actual registration calls.
     call_count: u64;
@@ -46,6 +48,7 @@ public machine clear(
     session.call_count = 0;
     |returned_groups|::clear(@mutable session.groups);
     |native|::clear(@mutable session.host.native_bindings);
+    |returned_native|::clear(@mutable session.native);
     session.query_serial = 0;
     session.query_variant = 0;
     session.query_length = 0;
