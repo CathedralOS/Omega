@@ -165,7 +165,7 @@ machine collect(
                             true
                         },
                         _ -> {
-                            transition kind in |dependencies|::Source::Unknown {
+                            match kind in |dependencies|::Source::Unknown {
                                 true -> false,
                                 false -> {
                                     sites[rows.registrations] = |dependencies|::Site { call: site, source: kind };
