@@ -4060,6 +4060,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
                 // 2. Declared domain or arithmetic policy membership check.
                 if let Some(domain_def) = self.context.domain_definition_by_name(&last_name) {
+                    if let Some(access_policy) = domain_def.access_policy.as_deref()
+                        && !self.access_policy_is_unrestricted(access_policy)
+                    {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression(
+                                "this executable membership test requires retained authorized provenance",
+                            ),
+                        ));
+                    }
                     let domain_facts: Vec<syntax_trees::item::ProofFact> = self
                         .context
                         .syntax
@@ -5498,33 +5509,125 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         handle: ExpressionHandle,
         expr: &Expression,
     ) -> Option<String> {
+        if let ExpressionNode::Cast(cast) = self.context.syntax.expressions.expression(handle) {
+            if !cast.semantic_domain.is_empty()
+                && matches!(
+                    cast.form,
+                    language_core::cast_form::CastForm::Entry(entry)
+                        if entry.kind == language_core::cast_form::CastEntryKind::Add
+                )
+            {
+                let raw = self
+                    .context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(cast.semantic_domain)
+                    .last()
+                    .map(|ident| ident.as_str(self.context.syntax))
+                    .unwrap_or("");
+                let leaf = raw.rsplit("::").next().unwrap_or(raw);
+                if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
+                    return Some(leaf.to_owned());
+                }
+            }
+            // A domain-removal (`as -Domain`) or carrier (`as f64`) cast strips any
+            // semantic domain carried by the inner slot operand.
+            return None;
+        }
         if let ExpressionKind::Slot(slot) = expr.kind
             && let Some(dom) = self.scope.domain_of(slot)
         {
             return Some(dom.to_owned());
         }
-        if let ExpressionNode::Cast(cast) = self.context.syntax.expressions.expression(handle)
-            && !cast.semantic_domain.is_empty()
-            && matches!(
-                cast.form,
-                language_core::cast_form::CastForm::Entry(entry)
-                    if entry.kind == language_core::cast_form::CastEntryKind::Add
-            )
-        {
-            let raw = self
-                .context
-                .syntax
-                .expressions
-                .identifier_path_members(cast.semantic_domain)
-                .last()
-                .map(|ident| ident.as_str(self.context.syntax))
-                .unwrap_or("");
-            let leaf = raw.rsplit("::").next().unwrap_or(raw);
-            if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
-                return Some(leaf.to_owned());
+        None
+    }
+
+    fn access_policy_is_unrestricted(
+        &self,
+        policy: &syntax_trees::expression::StaticMachineArgument,
+    ) -> bool {
+        if policy.application.is_some() {
+            return false;
+        }
+        let Some(policy_ident) = policy.path.last() else {
+            return false;
+        };
+        let policy_name = policy_ident.as_str(self.context.syntax);
+        let policy_leaf = policy_name.rsplit("::").next().unwrap_or(policy_name);
+        for item in self.context.syntax.root_items() {
+            let syntax_trees::item::Item::Conformance(conf) = item else {
+                continue;
+            };
+            let matches_alias = conf.alias.as_ref().is_some_and(|alias| {
+                let name = alias.as_str(self.context.syntax);
+                name == policy_name || name.rsplit("::").next() == Some(policy_leaf)
+            });
+            if !matches_alias {
+                continue;
+            }
+            for member in self.context.syntax.items.conformance_members(conf.members) {
+                let member_machine = match member {
+                    syntax_trees::item::ConformanceMember::Machine(m)
+                    | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
+                    | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
+                    syntax_trees::item::ConformanceMember::Selection { .. } => None,
+                };
+                let Some(plan_machine) = member_machine else {
+                    continue;
+                };
+                if plan_machine.name.as_str(self.context.syntax) != "plan" {
+                    continue;
+                }
+                let states = self.context.syntax.items.state_handles(plan_machine.states);
+                let Some(&first_state) = states.first() else {
+                    continue;
+                };
+                let stmts = self
+                    .context
+                    .syntax
+                    .items
+                    .statements(self.context.syntax.items.state(first_state).statements);
+                let Some(&last_stmt) = stmts.last() else {
+                    continue;
+                };
+                let expr_handle = match self.context.syntax.statements.statement(last_stmt) {
+                    StatementNode::Expression(expression) => *expression,
+                    StatementNode::Transition(trans) => match self
+                        .context
+                        .syntax
+                        .statements
+                        .transition_target(trans.target)
+                    {
+                        TransitionTargetNode::Value(expr) => *expr,
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                if let ExpressionNode::Call(call) =
+                    self.context.syntax.expressions.expression(expr_handle)
+                {
+                    let args = self
+                        .context
+                        .syntax
+                        .expressions
+                        .expression_handles(call.arguments);
+                    if let Some(&issuance_arg) = args.get(1)
+                        && let ExpressionNode::Name { members, .. } =
+                            self.context.syntax.expressions.expression(issuance_arg)
+                        && let Some(last_ident) = self
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(*members)
+                            .last()
+                        && last_ident.as_str(self.context.syntax) == "Unrestricted"
+                    {
+                        return true;
+                    }
+                }
             }
         }
-        None
+        false
     }
 
     fn resolve_case_index(

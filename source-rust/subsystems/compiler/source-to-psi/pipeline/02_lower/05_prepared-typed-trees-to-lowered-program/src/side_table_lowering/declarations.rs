@@ -1103,7 +1103,7 @@ fn lower_machine_signature(
         None
     };
 
-    let crashes = if machine_decl.declares_no_crash_route {
+    let crashes = if machine_decl.declares_no_crash_route || machine_decl.is_public {
         CrashCeiling::Authored(Vec::new())
     } else {
         CrashCeiling::Inferred
