@@ -87,18 +87,24 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
         .data_payload_fields
         .iter_from(cohort.resolved_data_payload_fields)
         .map(|(_, field)| (field.symbol, &field.type_reference));
+    let domains = source
+        .domain_definitions
+        .iter()
+        .skip(cohort.domain_definitions)
+        .map(|domain| (domain.symbol, &domain.target_type));
     for (symbol, reference) in parameters
         .chain(results)
         .chain(requirement_results)
         .chain(locals)
         .chain(fields)
         .chain(payloads)
+        .chain(domains)
     {
-        let Some(name) = unresolved_name(source, reference, false) else {
+        let Some(name) = undeclared_type_name(source, reference) else {
             continue;
         };
         let owner = declaration_of(source, symbol);
-        if owner.is_valid() && names_nothing(source, name) {
+        if owner.is_valid() {
             program.record_deferred_refusal_with_detail(
                 owner,
                 DeferredRequest::UndeclaredTypeName,
@@ -225,8 +231,18 @@ pub(super) fn unresolved_name<'p>(
     }
 }
 
-/// The declaration a reader demands for a parameter, local, state, field or
-/// payload field: the nearest enclosing state, machine or data declaration.
+/// The written plain type name `reference` holds when resolution bound it to
+/// nothing and no visible declaration of any kind shares that spelling.
+pub(super) fn undeclared_type_name<'p>(
+    source: &'p resolved::SymbolResolvedTrees,
+    reference: &'p TypeReference,
+) -> Option<&'p DiagnosticName> {
+    unresolved_name(source, reference, false).filter(|name| names_nothing(source, name))
+}
+
+/// The declaration a reader demands for a parameter, local, state, field,
+/// payload field, or domain: the nearest enclosing state, machine, data, or
+/// domain declaration.
 fn declaration_of(
     source: &resolved::SymbolResolvedTrees,
     mut symbol: SymbolHandle,
@@ -235,7 +251,7 @@ fn declaration_of(
         let row = source.symbols.get(symbol);
         if matches!(
             row.kind,
-            SymbolKind::State | SymbolKind::Machine | SymbolKind::Data
+            SymbolKind::State | SymbolKind::Machine | SymbolKind::Data | SymbolKind::Domain
         ) {
             return symbol;
         }
