@@ -36,6 +36,11 @@ use source_symbol_table::source_symbols;
 use typed_trees::source_state;
 
 mod passes;
+mod side_table_preparation;
+
+pub use side_table_preparation::{
+    SpecializationRequest, prepare_syntax_side_table, prepare_syntax_side_table_with_requests,
+};
 
 use crate::source_state::TypedTrees;
 use diagnostics::{Diagnostic, PreparationRefusalKind};
