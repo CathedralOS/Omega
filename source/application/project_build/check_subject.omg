@@ -2,6 +2,8 @@
 // different Build entry. Keep its bytes stable across target checks, separate
 // from the Build's syntax, names and manifest.
 use arguments/build_inputs.omg as capture;
+use project_build/staged_entry.omg as staged;
+use {system}/filesystem.omg as fs;
 use project_build/local_build_imports.omg as local;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/activation/returned_plan.omg as returned;
@@ -15,11 +17,38 @@ use {system}/virtual_memory.omg as vm;
 public data Subject {
     path: [u8; 12288];
     path_len: u64;
+    absent: bool;
     bytes: [u8; 1048576];
     source: |local|::Captured;
     checked: |frontend|::Stage06Workspace;
     manifest: |planner|::ParsedBuildManifest;
     plan: |planner|::ValidatedBuildPlan;
+}
+
+// StageRoots::prepare selects main.omg at the package root even when
+// the final Build lives in a subdirectory. Record absence before any
+// Build executes. A read failure or an omitted inventory row is not
+// evidence that the package has no Product source.
+public machine absent_main(
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    path: @mutable [u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let name: @[u8] = "main.omg";
+    let start: u64 = |src|::append_bytes(path, 0, prefix);
+    let end: u64 = |src|::append_bytes(path, start, name);
+    transition {
+        inventory.count != 0 || prefix.length == 0 || start != prefix.length || end <= start || end > path.length || end - start != name.length -> false,
+        _ ->
+            match blocks? |staged|::metadata(@path[..end]) {
+                |fs|::MetadataResult::Error { kind } -> kind in |fs|::ErrorKind::NotFound,
+                _ -> false
+            }
+    }
 }
 
 public machine retain(
@@ -68,9 +97,11 @@ public machine select(
     subject.manifest.authored_entry = entries.authored_entry;
     subject.manifest.has_malformed_statement = entries.malformed;
     transition {
-        !request.check_only || request.run_tests || request.compare_tests || request.is_successor -> false,
-        subject.path_len == 0 || subject.path_len > subject.path.length -> false,
+        request.run_tests || request.compare_tests || entries.free_main_machine_count != 0 -> false,
+        subject.absent && subject.path_len != 0 -> false,
+        !subject.absent && (!request.check_only || subject.path_len == 0 || subject.path_len > subject.path.length) -> false,
         !|returned|::apply(result, text, @mutable subject.manifest) -> false,
+        (subject.absent || request.is_successor) && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> false,
         subject.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> false,
         _ -> {
             |planner|::plan_build_manifest(@subject.manifest, path, |targets|::profile_target_name(target), request, @mutable subject.plan);
