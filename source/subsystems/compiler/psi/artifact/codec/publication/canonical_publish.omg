@@ -645,14 +645,7 @@ public data PublishedObligationSeal [copy] {
 
 public machine operand_fact_unknown(
 ) -> |evidence|::OperandFact {
-    |evidence|::OperandFact {
-        is_const: false,
-        has_bounds: false,
-        lo_neg: 0u8,
-        lo_mag: 0u64,
-        hi_neg: 0u8,
-        hi_mag: 0u64
-    }
+    |evidence|::OperandFact { .. }
 }
 
 public data IdentityLink [copy] {

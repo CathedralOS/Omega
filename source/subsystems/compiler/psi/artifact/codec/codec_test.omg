@@ -7665,6 +7665,15 @@ public machine test_checked_interval_arithmetic_evidence(
     check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_ADD, s, signed, small);
     check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, s, signed, negative);
     check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, s, signed, small);
+    // The intervals overlap. Only a comparison with this minuend proves the difference.
+    mutable guarded: |evidence|::OperandFact = small;
+    guarded.at_most_value = 1;
+    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, small, guarded);
+    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 3, 2, small, guarded));
+    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, 2, guarded, small));
+    mutable impossible: |evidence|::OperandFact = large;
+    impossible.at_most_value = 1;
+    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, 2, small, impossible));
     // The minimum times the negative minimum is +128. Other corners fit.
     require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, s, 1, 2, signed, negative));
     require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, 2, small, large));
@@ -8040,7 +8049,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         lo_neg: 0u8,
         lo_mag: 10u64,
         hi_neg: 0u8,
-        hi_mag: 10u64
+        hi_mag: 10u64,
+        ..
     };
     let c_pos_b: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: true,
@@ -8048,7 +8058,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         lo_neg: 0u8,
         lo_mag: 20u64,
         hi_neg: 0u8,
-        hi_mag: 20u64
+        hi_mag: 20u64,
+        ..
     };
     let c_shift: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: true,
@@ -8056,7 +8067,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         lo_neg: 0u8,
         lo_mag: 3u64,
         hi_neg: 0u8,
-        hi_mag: 3u64
+        hi_mag: 3u64,
+        ..
     };
     let c_neg: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: true,
@@ -8064,7 +8076,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         lo_neg: 1u8,
         lo_mag: 5u64,
         hi_neg: 1u8,
-        hi_mag: 5u64
+        hi_mag: 5u64,
+        ..
     };
     let b_zero_7: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: false,
@@ -8072,7 +8085,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         lo_neg: 0u8,
         lo_mag: 0u64,
         hi_neg: 0u8,
-        hi_mag: 7u64
+        hi_mag: 7u64,
+        ..
     };
     let b_pos_2_12: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: false,
@@ -8080,7 +8094,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         lo_neg: 0u8,
         lo_mag: 2u64,
         hi_neg: 0u8,
-        hi_mag: 12u64
+        hi_mag: 12u64,
+        ..
     };
     let b_neg_8_1: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: false,
@@ -8088,7 +8103,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         lo_neg: 1u8,
         lo_mag: 8u64,
         hi_neg: 1u8,
-        hi_mag: 1u64
+        hi_mag: 1u64,
+        ..
     };
     let unknown: |evidence|::OperandFact = |canon|::operand_fact_unknown();
 

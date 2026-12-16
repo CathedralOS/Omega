@@ -1475,7 +1475,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
     require_ok(bufs.decoded_ops[5].kind == |scalar_body|::BOOLEAN_EQUAL);
     require_ok(bufs.decoded_ops[6].kind == |scalar_body|::INTEGER_LESS_THAN);
     // Inspect the complete checked program and both crash masks.
-    mutable arguments: [u64; 1024];
+    mutable arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
     match |scalar_inspection|::read_for_native_admission(
             @bufs.out_bytes[0u64..res.written],
             load_limits,
@@ -2425,6 +2425,48 @@ public machine test_exact_binary_sites_retain_policy_and_local_obligation(
         @mutable bufs.out_bytes[..]
     );
     require_ok(wrapping.ok && bufs.workspace.input.ops[2].kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY && bufs.workspace.input.evidence_seal_count == 0);
+}
+
+public machine test_guarded_difference_requires_the_checked_pair(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::integer_evidence
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let difference: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_SUB, |typed_table|::TYPE_U64, 3, 2, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, difference, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[3] = true;
+    verdict.ranges[1] = |checked_verdict|::unsigned_interval(23, 23);
+    verdict.ranges[2] = |checked_verdict|::unsigned_interval(0, 100);
+    verdict.operand_order[3] = |checked_verdict|::ValueOrder { lower: 2, upper: 3 };
+    let valid: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(valid.ok && valid.written > 0 && bufs.workspace.input.evidence_seal_count == 1);
+    let site: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
+    require_ok(site.op_tag == |structural|::OP_EXACT_INTEGER_SUBTRACT && site.id_a == 4 && site.id_b == 3);
+    verdict.operand_order[3].upper = 1;
+    let stale: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!stale.ok && stale.written == 0 && bufs.workspace.input.evidence_seal_count == 0);
 }
 
 public machine test_exact_shift_obligations(
