@@ -125,6 +125,49 @@ public machine test_child_names_follow_the_issued_alias_and_the_returned_product
     require_ok(buffers.work.pending == 0);
 }
 
+public machine test_checked_directory_survives_sibling_reuse_until_reset(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    mutable key: [u8; 32];
+    mutable content: [u8; 32];
+    key[0] = 23;
+    content[0] = 58;
+    let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
+    let source: |children|::Member = |children|::Member::Installed { directory: 4, package_key: key, content: content };
+    require_ok(|children|::retain_bundled(0, buffers.host.issued[0].marker, source, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    key[0] = 71;
+    content[0] = 36;
+    let next: |children|::Member = |children|::Member::Installed { directory: 9, package_key: key, content: content };
+    require_ok(|children|::retain_bundled(1, buffers.host.issued[1].marker, next, second, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::installed(@buffers.work, 0) in |children|::Member::Unavailable);
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
+    match |children|::installed(@buffers.work, 0) {
+        |children|::Member::Installed { directory, package_key, content as digest } -> require_ok(directory == 4 && package_key[0] == 23 && digest[0] == 58),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |children|::installed(@buffers.work, 1) {
+        |children|::Member::Installed { directory, package_key, content as digest } -> require_ok(directory == 9 && package_key[0] == 71 && digest[0] == 36),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(|children|::installed(@buffers.work, 2) in |children|::Member::Unavailable);
+    buffers.host.issued[1].dependency.request_ordinal = 0;
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|children|::installed(@buffers.work, 0) in |children|::Member::Unavailable);
+    buffers.host.issued[1].dependency.request_ordinal = 1;
+    collect(buffers, "system");
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
+    require_ok(|children|::installed(@buffers.work, 0) in |children|::Member::Unavailable);
+}
+
 public machine test_bundled_child_cannot_return_the_explicit_alias_as_its_name(
     buffers: @mutable Buffers
 )

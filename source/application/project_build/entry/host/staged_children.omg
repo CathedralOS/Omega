@@ -16,14 +16,23 @@ use {omega_interpreter}/memory/storage.omg;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
 
+// The name alone suffices for alias planning. Source selection additionally
+// needs the original directory in the pinned inventory, never a range in
+// the recyclable member list. Neither the key nor content admits a library.
+public data Member [copy] {
+    case Unavailable;
+    case Installed(directory: u64, package_key: [u8; 32], content: [u8; 32]);
+}
+
 public data Captured [copy] {
-    case Bundled;
+    case Bundled(member: Member);
     case Path(alias: |views|::FieldSpan, locator: |views|::FieldSpan, saved: |views|::FieldSpan);
 }
 
 public data Workspace {
     sources: [Captured; |publish|::CANONICAL_MAX_STRUCT_OPS];
     pending: u64;
+    checked: bool;
     used: u64;
     names: [u8; |storage|::MAX_BYTE_ARENA];
     markers: [|handles|::MintedMarker; |publish|::CANONICAL_MAX_STRUCT_OPS];
@@ -48,6 +57,7 @@ public machine reset(
     work: @mutable Workspace
 ) {
     work.pending = 0;
+    work.checked = false;
     work.used = 0;
 }
 
@@ -59,7 +69,35 @@ public machine retain(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result {
-    retain_name(slot, marker, Captured::Bundled, child, dependencies, text, work)
+    retain_bundled(slot, marker, Member::Unavailable, child, dependencies, text, work)
+}
+
+public machine retain_bundled(
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    member: Member,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    retain_name(slot, marker, Captured::Bundled { member: member }, child, dependencies, text, work)
+}
+
+// Consume only after check, with the same immutable parent and snapshot.
+// A failed join or reset invalidates every directory at once.
+public machine installed(
+    work: @Workspace,
+    slot: u64
+) -> Member {
+    transition {
+        !work.checked || slot >= work.pending || work.pending > work.sources.length -> Member::Unavailable,
+        _ ->
+            match work.sources[slot] {
+                Captured::Bundled { member } -> member,
+                _ -> Member::Unavailable
+            }
+    }
 }
 
 // Only the caller that evaluated this captured member supplies its returned
@@ -259,6 +297,7 @@ machine retain_name(
                 true -> {
                     work.markers[slot] = marker;
                     work.sources[slot] = source;
+                    work.checked = false;
                     // No demanded sources or package graph yet. Leave the
                     // settled identity unset until resolution supplies it.
                     work.prepared[slot] = |staged|::PreparedEntry {
@@ -288,7 +327,7 @@ machine matches_source(
     names: @[u8]
 ) -> bool {
     match source {
-        Captured::Bundled -> row.source in |requests|::Source::Bundled,
+        Captured::Bundled { .. } -> row.source in |requests|::Source::Bundled,
         Captured::Path { alias, locator, saved } -> {
             let first: u64 = alias.offset;
             let end: u64 = locator.offset +| locator.length;
@@ -409,7 +448,9 @@ public machine check(
         }
     };
     match result {
-        Result::Checked { .. } -> {},
+        Result::Checked { .. } -> {
+            work.checked = true;
+        },
         _ -> reset(work)
     };
     result

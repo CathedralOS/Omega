@@ -51,6 +51,7 @@ public data Cursor {
     owner: u64;
     count: u64;
     selected: |requests|::Source;
+    member: |children|::Member;
     slot: u64;
     member_start: u64;
     member_end: u64;
@@ -225,6 +226,12 @@ public machine capture(
                                 !(package in |bundled|::Result::Captured) -> Result::BundleRefused { reason: package },
                                 library.batch.count != 1 || library.batch.sources[0].slot != slot -> Result::InvalidRequest,
                                 _ -> {
+                                    let source: |bundled|::Source = library.batch.sources[0];
+                                    cursor.member = |children|::Member::Installed {
+                                        directory: source.directory,
+                                        package_key: source.package_key,
+                                        content: source.content
+                                    };
                                     cursor.selected = |requests|::Source::Bundled;
                                     Result::Bundled { slot: slot }
                                 }
@@ -323,7 +330,7 @@ public machine retain(
         |requests|::Source::Bundled -> {
             match unchanged(host, cursor, slot) && slot < host.dependencies.length && host.dependencies[slot].source in |requests|::Source::Bundled {
                 false -> |children|::Result::InvalidRegistration,
-                true -> |children|::retain(slot, cursor.marker, child, dependencies, text, rows)
+                true -> |children|::retain_bundled(slot, cursor.marker, cursor.member, child, dependencies, text, rows)
             }
         },
         _ -> |children|::Result::InvalidRegistration
