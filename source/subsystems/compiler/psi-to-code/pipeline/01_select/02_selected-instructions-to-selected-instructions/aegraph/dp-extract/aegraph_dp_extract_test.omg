@@ -3068,3 +3068,104 @@ public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
     );
     require_true(!sched_unready.ok && sched_unready.len == 0u64);
 }
+
+public machine test_dag_oracle_rejects_invalid_arity_and_non_topological_children(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    let model: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let classes: [|dp|::EClassSpan; 2] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 }
+    ];
+    let topo_ok: [u32; 2] = [0u32, 1u32];
+    let topo_rev: [u32; 2] = [1u32, 0u32];
+    let roots: [u32; 1] = [1u32];
+
+    // 1. Positive twin: c0 external (0 latency), c1 ALU(c0) (1 latency).
+    let nodes_ok: [|dp|::ENodeRecord; 2] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let res_ok: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(@topo_ok[..], @classes[..], @nodes_ok[..], model, @roots[..], @mutable bufs.dag_oracle_ws);
+    require_true(res_ok.has_optimum && res_ok.optimum_latency == 1u32 && res_ok.combinations_checked == 1u64);
+
+    // 2. Negative twin: forward child edge (topo_rev places c1 before its child c0).
+    let res_fwd: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(@topo_rev[..], @classes[..], @nodes_ok[..], model, @roots[..], @mutable bufs.dag_oracle_ws);
+    require_true(!res_fwd.has_optimum && res_fwd.combinations_checked == 0u64);
+
+    // 3. Negative twin: self-cycle (c1 references itself).
+    let nodes_self: [|dp|::ENodeRecord; 2] = [
+        nodes_ok[0u64],
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 1u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let res_self: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(
+        @topo_ok[..],
+        @classes[..],
+        @nodes_self[..],
+        model,
+        @roots[..],
+        @mutable bufs.dag_oracle_ws
+    );
+    require_true(!res_self.has_optimum && res_self.combinations_checked == 0u64);
+
+    // 4. Negative twin: out-of-bounds child class ID.
+    let nodes_oob: [|dp|::ENodeRecord; 2] = [
+        nodes_ok[0u64],
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 99u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let res_oob: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(@topo_ok[..], @classes[..], @nodes_oob[..], model, @roots[..], @mutable bufs.dag_oracle_ws);
+    require_true(!res_oob.has_optimum && res_oob.combinations_checked == 0u64);
+
+    // 5. Negative twin: unsupported arity > 3.
+    let nodes_arity: [|dp|::ENodeRecord; 2] = [
+        nodes_ok[0u64],
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 4u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let res_arity: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(
+        @topo_ok[..],
+        @classes[..],
+        @nodes_arity[..],
+        model,
+        @roots[..],
+        @mutable bufs.dag_oracle_ws
+    );
+    require_true(!res_arity.has_optimum && res_arity.combinations_checked == 0u64);
+}
