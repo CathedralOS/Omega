@@ -8341,6 +8341,7 @@ mod contract_tests {
                 &mut context,
                 None,
                 &[],
+                &[],
             )
             .expect("declarations should lower");
             context
@@ -8592,6 +8593,7 @@ mod contract_tests {
             let signatures = super::super::declarations::lower_declarations_and_signatures(
                 &mut context,
                 Some(spec_id),
+                &[],
                 &[],
             )
             .expect("declarations should lower");

@@ -6043,6 +6043,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             });
         }
         if let Some(rest) = encoded.strip_prefix("string:") {
+            if let ValueType::Record(record_id, _, _) = expected_ty
+                && self
+                    .context
+                    .records
+                    .get(record_id)
+                    .is_some_and(|rec| matches!(rec.shape, StorageShape::FixedArray { .. }))
+            {
+                let u8_int = IntegerType::new(IntegerSign::Unsigned, 8).ok()?;
+                let u8_val_ty = ValueType::plain(ScalarType::Integer(u8_int));
+                let elements = rest
+                    .as_bytes()
+                    .iter()
+                    .map(|&byte| Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(byte))),
+                        result: Some(u8_val_ty),
+                        source,
+                    })
+                    .collect();
+                return Some(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Array { elements },
+                    result: Some(expected_ty),
+                    source,
+                });
+            }
             return Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::ByteLiteral(rest.as_bytes().to_vec()),
@@ -6097,11 +6123,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let ValueType::Record(record_id, _, _) = expected_ty else {
                 return None;
             };
-            let elem_ty = element_value_type_for_record(
-                self.context,
-                record_id,
-                crate::body::Qualification::NONE,
-            )?;
+            let StorageShape::FixedArray {
+                element,
+                qualification,
+                ..
+            } = self.context.records.get(record_id)?.shape
+            else {
+                return None;
+            };
+            let elem_ty = element_value_type_for_record(self.context, element, qualification)?;
             let mut elements = Vec::new();
             if !body.is_empty() {
                 for entry in Self::split_top_level_commas(body) {
