@@ -1,6 +1,7 @@
 // Build's adapter for the source-selected synchronous calls in
 // build/evaluation/host/requests/requests.rs. The embedding supplies sites
 // from the checked entry, never by reading names from a saved artifact.
+use host/binding_requests.omg as bindings;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_requests}/registrations.omg;
 use {build_host_requests}/dependency_options.omg as sets;
@@ -244,6 +245,7 @@ machine issue(
     let plan: |storage|::PlaceBinding = vm.tmp_places[0];
     let slot: u64 = host.registrations.count;
     transition {
+        call.aggregate || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
         !call.available || call.result_type == 0 || call.result_place == 0 || call.site.machine_id == 0 || call.site.operation_id == 0 || call.site.boundary_id == 0 ->
             0,
         receiver == 0 || receiver > vm.next_root_id || plan.kind != |storage|::PLACE_HOME || plan.root_id != receiver || plan.path.len != 0 -> 0,
@@ -359,6 +361,58 @@ public machine answer(
     }
 }
 
+// Share the single-use serial across both kinds of service. Only the
+// installed source rows may authorize a request in either adapter.
+machine response(
+    host: @mutable Host,
+    artifact: @[u8],
+    vm: @|storage|::InterpreterState
+) -> |requests|::Response {
+    let call: |requests|::Pending = vm.waiting.call;
+    transition {
+        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, artifact, vm) },
+        !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
+        _ -> {
+            host.last_serial = call.serial;
+            |bindings|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
+        }
+    }
+}
+
+machine complete(
+    host: @mutable Host,
+    invocation: |engine|::RecordInvocation
+) -> |engine|::RecordInvocation {
+    let returned: bool = invocation.event in |engine|::RunEvent::CompleteUnit;
+    let accepted: bool = match host.roots.active {
+        false -> host.roots.count == 0,
+        true -> {
+            let owner: |tickets|::Owner = |tickets|::Owner {
+                invocation: host.registrations.owner.activation_id,
+                fingerprint: host.roots.owner.fingerprint
+            };
+            let original: bool = invocation.root_id == host.roots.original.root && host.receiver_type == host.roots.original.record_type;
+            |tickets|::finish(@mutable host.roots, owner, returned && original) in |tickets|::Completion::Returned
+        }
+    };
+    transition returned && accepted {
+        true -> invocation,
+        false -> {
+            host.registrations.count = 0;
+            host.registrations.product_count = 0;
+            host.used = 0;
+            host.roots.committed = 0;
+            transition returned {
+                false -> invocation,
+                true -> |engine|::RecordInvocation {
+                        event: |engine|::RunEvent::SynchronizationRefused,
+                        root_id: 0
+                    }
+            }
+        }
+    }
+}
+
 // Keep the checked source call list, artifact and interpreter together
 // until the guest returns. Only a successful return exposes registrations.
 public machine finish(
@@ -372,20 +426,10 @@ public machine finish(
     terminates?
 {
     transition step {
-        |engine|::RecordStart::Finished { invocation } -> {
-            match invocation.event in |engine|::RunEvent::CompleteUnit {
-                true -> {},
-                false -> {
-                    host.registrations.count = 0;
-                    host.registrations.product_count = 0;
-                    host.used = 0;
-                }
-            };
-            invocation
-        },
+        |engine|::RecordStart::Finished { invocation } -> complete(host, invocation),
         |engine|::RecordStart::Requested { .. } -> {
-            let reply: |requests|::Reply = answer(host, artifact, vm);
-            let next: |engine|::RecordStart = |engine|::resume_record_with_requests(artifact, calls, reply, tables, vm);
+            let reply: |requests|::Response = response(host, artifact, vm);
+            let next: |engine|::RecordStart = |engine|::resume_record_response(artifact, calls, reply, tables, vm);
             finish(host, artifact, calls, next, tables, vm)
         }
     }

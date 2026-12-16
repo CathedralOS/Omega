@@ -61,6 +61,15 @@ portable verification and native emission diverge. The same checked Psi can
 supply the [Alpha tape backend](../subsystems/compiler/psi-to-code/targets/isa-alpha/README.md)
 for supported scalar programs.
 
+For an authored Build, the [site collector](project_build/entry/host/binding_sites.omg)
+orders each pair of root calls with the dependency calls. The
+[request loop](project_build/entry/host/dependency_requests.omg) shares the
+interpreter serial across both kinds of request. The
+[binding handler](project_build/entry/host/binding_requests.omg) checks the
+original receiver and the ticket. An unfinished binding at return cancels
+the pending registrations. The launcher still needs to supply the checked
+sites and retain the executed paths before Product publication.
+
 [Source parsing](commands/source.omg) reads through EOF, validates UTF-8
 and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg).
 For malformed input, follow [source diagnostics](project_build/source_diagnostics.omg)

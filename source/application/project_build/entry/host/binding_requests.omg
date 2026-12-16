@@ -1,0 +1,72 @@
+// Adapter for BuildBindingOperations.prepare and bind. The interpreter
+// provides the original receiver separately from the evaluated arguments.
+// A value copied into a different root is not that receiver.
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_declaration_encoding}/tags.omg;
+use host/binding_arguments.omg as binding;
+
+machine arguments(
+    call: |requests|::Pending,
+    vm: @|storage|::InterpreterState
+) -> |tickets|::Arguments {
+    transition {
+        call.aggregate || call.result_place != 0 || call.result_type != 0 -> |tickets|::Arguments::Invalid,
+        call.result_tag == |tags|::CALL_RESULT_SCALAR && call.result_scalar != 0 && call.scalar_count == 0 && call.structural_count == 1 -> {
+            let plan: |storage|::PlaceBinding = vm.tmp_places[0];
+            transition {
+                plan.kind != |storage|::PLACE_HOME || plan.access != |tags|::ACCESS_SHARED_BORROW || plan.path.len != 0 -> |tickets|::Arguments::Invalid,
+                plan.root_id != call.receiver_root || plan.root_id > vm.next_root_id -> |tickets|::Arguments::Invalid,
+                _ -> |tickets|::Arguments::Original {
+                        receiver: |tickets|::Receiver { root: plan.root_id, record_type: plan.type_id }
+                    }
+            }
+        },
+        call.result_tag == |tags|::CALL_RESULT_UNIT && call.result_scalar == 0 && call.scalar_count == 1 && call.structural_count == 0 -> {
+            let value: |values|::ScalarVal = vm.tmp_scalars[0];
+            transition {
+                !|binding|::unsigned(value) -> |tickets|::Arguments::Invalid,
+                _ -> |tickets|::Arguments::Unsigned { ticket: value.lo }
+            }
+        },
+        _ -> |tickets|::Arguments::Invalid
+    }
+}
+
+// A rejected pause must still be consumed by the interpreter. An opaque
+// reply with no identity cannot answer any of the three result shapes.
+public machine refuse(
+) -> |requests|::Response {
+    |requests|::Response::Opaque { reply: |requests|::Reply { .. } }
+}
+
+public machine respond(
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    vm: @|storage|::InterpreterState
+) -> |requests|::Response {
+    let call: |requests|::Pending = vm.waiting.call;
+    transition {
+        !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.receiver_root != host.original.root -> refuse(),
+        _ -> {
+            let owner: |tickets|::Owner = |tickets|::Owner {
+                invocation: invocation,
+                fingerprint: vm.waiting.summary.identity.program_fingerprint
+            };
+            let site: |tickets|::Site = |tickets|::Site {
+                machine_id: call.site.machine_id,
+                operation_id: call.site.operation_id,
+                boundary_id: call.site.boundary_id
+            };
+            let result: |tickets|::Result = |tickets|::dispatch(host, owner, site, arguments(call, vm));
+            transition result {
+                |tickets|::Result::Ticket { value } -> |requests|::Response::Unsigned { serial: call.serial, value: value },
+                |tickets|::Result::Unit -> |requests|::Response::Unit { serial: call.serial },
+                // This adapter cannot issue a service or test registration.
+                _ -> refuse()
+            }
+        }
+    }
+}
