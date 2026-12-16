@@ -469,8 +469,8 @@ machine verify_scalar_program_bodies(
             false,
             @mutable workspace.inspection
         ) {
-        |scalar_inspection|::Inspection::Program { summary } -> {
-            let audit: BodyAuditTotals = audit_all_machines(@summary, @workspace.scalar_operations[..]);
+        |scalar_inspection|::InspectionStatus::Program -> {
+            let audit: BodyAuditTotals = audit_all_machines(@workspace.inspection.summary, @workspace.scalar_operations[..]);
             transition !audit.ok {
                 true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: audit.refusal },
                 false ->
@@ -484,7 +484,7 @@ machine verify_scalar_program_bodies(
                             has_evidence: module_summary.sections.has_pub_evidence,
                             portable_scope: |closed_module|::closed_is_portable(admitted),
                             admitted_contained: |closed_module|::closed_admitted_for_contained(admitted),
-                            machine_count: summary.count,
+                            machine_count: workspace.inspection.summary.count,
                             entry_machine_id: entry_machine_id,
                             verified_block_count: audit.block_count,
                             verified_operation_count: audit.operation_count,
@@ -495,10 +495,10 @@ machine verify_scalar_program_bodies(
                     }
             }
         },
-        |scalar_inspection|::Inspection::RecordRefusal { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: map_record_refusal(reason) },
-        |scalar_inspection|::Inspection::MissingEntry { fingerprint as _ } ->
+        |scalar_inspection|::InspectionStatus::RecordRefusal { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: map_record_refusal(reason) },
+        |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
             |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
-        |scalar_inspection|::Inspection::UnsupportedShape ->
+        |scalar_inspection|::InspectionStatus::UnsupportedShape ->
             |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported }
     }
 }

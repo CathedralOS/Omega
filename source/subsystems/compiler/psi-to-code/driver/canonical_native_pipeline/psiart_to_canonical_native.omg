@@ -2604,21 +2604,21 @@ public machine compile_with_inspection(
                     true,
                     scratch
                 ) {
-                |scalar_inspection|::Inspection::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile),
-                |scalar_inspection|::Inspection::Program { summary } ->
-                    match summary.entry {
+                |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile),
+                |scalar_inspection|::InspectionStatus::Program ->
+                    match scratch.summary.entry {
                         |semantic_prefix|::CallableEntry::Machine { id } -> {
-                            let m_idx: u64 = find_machine_index(@summary, id);
+                            let m_idx: u64 = find_machine_index(@scratch.summary, id);
                             transition m_idx >= 128u64 {
                                 true -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),
                                 false -> {
-                                    let machine_count: u64 = summary.count;
+                                    let machine_count: u64 = scratch.summary.count;
                                     transition machine_count == 0u64 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
                                         true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),
                                         false -> {
                                             workspace.input_program.target_arch = target_arch;
                                             let translated: BlockTranslationStatus = translate_machines(
-                                                @summary,
+                                                @scratch.summary,
                                                 @workspace.parameters[..],
                                                 @workspace.operations[..],
                                                 @workspace.arguments[..],
@@ -2681,7 +2681,7 @@ public machine compile_with_inspection(
                                                         @mutable workspace.pipeline_workspace,
                                                         image_output
                                                     );
-                                                    res.program_fingerprint = summary.identity.program_fingerprint;
+                                                    res.program_fingerprint = scratch.summary.identity.program_fingerprint;
                                                     res
                                                 }
                                             }
