@@ -734,6 +734,32 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     program.blocks[1].term_val_a = zero;
     program.machines[1].return_type = |typed_table|::TYPE_UNIT;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // An unsupported input prevents result allocation for either return shape.
+    program.machines[1].return_type = ty;
+    _ = |lowered_ir|::append_local(@mutable program, 100, |typed_table|::TYPE_STR, true, false);
+    program.machines[0].param_count = 1;
+    program.machines[0].local_count = 1;
+    let scalar: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!scalar.ok && scalar.written == 0 && scalar.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+    program.machines[0].return_type = ty;
+    program.blocks[0].term_val_a = call;
+    let aggregate: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!aggregate.ok && aggregate.written == 0 && aggregate.error_code == scalar.error_code);
 }
 
 public machine test_zeroed_record_place(

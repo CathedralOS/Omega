@@ -1497,8 +1497,8 @@ machine publish_selected(
                                     false -> 0
                                 };
                                 transition {
-                                    shape.storage != 0 && result_place == 0 -> CANONICAL_PUB_CAPACITY,
                                     params_error != CANONICAL_PUB_OK -> params_error,
+                                    shape.storage != 0 && result_place == 0 -> CANONICAL_PUB_CAPACITY,
                                     workspace.input.param_count < first_param || workspace.input.structural_param_count < first_storage || workspace.input.machine_param_order_count < first_order ->
                                         CANONICAL_PUB_INVALID_OPERAND,
                                     _ -> {
