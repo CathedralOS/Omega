@@ -142,6 +142,83 @@ machine test_scalar_storage_and_loans()
     assert_true(p_bad_inc.status == |ss|::REPLACE_MALFORMED);
 }
 
+machine test_resident_hint_tracks_promotion_and_transfer()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    let zero_row: |ss|::CellRow = |ss|::CellRow {
+        key: 0u64,
+        cell: |ss|::ScalarCellMeta {
+            kind: |ss|::CELL_LOCAL,
+            scalar_type: 0u64,
+            backing_id: 0u64,
+            value: 0u64
+        }
+    };
+    mutable rows: [|ss|::CellRow; 4] = [zero_row, zero_row, zero_row, zero_row];
+    mutable st: |ss|::ScalarRowsState = |ss|::scalar_rows_empty();
+    assert_true(!|ss|::scalar_rows_may_have_residents(st));
+
+    // Local insert + ordinary write_existing keep may_have_residents false.
+    let r1: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_insert_local(@mutable rows[..], st, 13u64, 64u64, 10u64);
+    assert_true(r1.status == |ss|::ROWS_OK && r1.state.count == 1u64 && !|ss|::scalar_rows_may_have_residents(r1.state));
+    let r2: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_write_existing(@mutable rows[..], r1.state, 13u64, 64u64, 37u64);
+    assert_true(r2.status == |ss|::ROWS_OK && rows[0u64].cell.value == 37u64 && !|ss|::scalar_rows_may_have_residents(r2.state));
+
+    // Tracked preflight takes the O(1) skip for local-only tables even with empty incoming + full root coverage.
+    let empty_inc: [|ss|::CellRow; 0] = [];
+    let fast_ok: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement_tracked(@rows[..], r2.state, @empty_inc[..], 0u64, true);
+    assert_true(fast_ok.status == |ss|::REPLACE_OK && fast_ok.write_count == 0u64);
+
+    // Missed get_mut_cell does NOT invalidate the shortcut; hit get_mut_cell DOES invalidate it.
+    let miss: |ss|::ScalarRowsLookupResult = |ss|::scalar_rows_get_mut_cell(@rows[..], r2.state, 14u64);
+    assert_true(!miss.found && !|ss|::scalar_rows_may_have_residents(miss.state));
+    let hit: |ss|::ScalarRowsLookupResult = |ss|::scalar_rows_get_mut_cell(@rows[..], miss.state, 13u64);
+    assert_true(hit.found && hit.index == 0u64 && |ss|::scalar_rows_may_have_residents(hit.state));
+
+    // Promote cell 0 to resident in place; tracked preflight now catches missing active resident.
+    rows[0u64] = |ss|::CellRow {
+        key: 13u64,
+        cell: |ss|::ScalarCellMeta {
+            kind: |ss|::CELL_RESIDENT,
+            scalar_type: 64u64,
+            backing_id: 99u64,
+            value: 37u64
+        }
+    };
+    let miss_res: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement_tracked(@rows[..], hit.state, @empty_inc[..], 0u64, true);
+    assert_true(miss_res.status == |ss|::REPLACE_MISSING_ACTIVE_RESIDENT);
+
+    // take moves the residency flag to `taken` and clears `emptied`.
+    let tk: |ss|::ScalarRowsTakeResult = |ss|::scalar_rows_take(hit.state);
+    assert_true(|ss|::scalar_rows_may_have_residents(tk.taken));
+    assert_true(!|ss|::scalar_rows_may_have_residents(tk.emptied));
+
+    // append transfers rows and residency flag into destination and clears source.
+    mutable dst: [|ss|::CellRow; 4] = [zero_row, zero_row, zero_row, zero_row];
+    let app: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable dst[..], tk.emptied, @rows[..], tk.taken);
+    assert_true(app.status == |ss|::ROWS_OK && |ss|::scalar_rows_may_have_residents(app.dst) && !|ss|::scalar_rows_may_have_residents(app.src));
+
+    // write_existing on resident cell preserves resident backing and updates value.
+    let w3: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_write_existing(@mutable dst[..], app.dst, 13u64, 64u64, 91u64);
+    assert_true(w3.status == |ss|::ROWS_OK && dst[0u64].cell.kind == |ss|::CELL_RESIDENT && dst[0u64].cell.backing_id == 99u64 && dst[0u64].cell.value == 91u64);
+
+    // insert_cell with a resident cell flips may_have_residents on a fresh table.
+    mutable fresh: [|ss|::CellRow; 2] = [zero_row, zero_row];
+    let ins_res: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_insert_cell(
+        @mutable fresh[..],
+        |ss|::scalar_rows_empty(),
+        21u64,
+        |ss|::ScalarCellMeta {
+            kind: |ss|::CELL_RESIDENT,
+            scalar_type: 64u64,
+            backing_id: 77u64,
+            value: 5u64
+        }
+    );
+    assert_true(ins_res.status == |ss|::ROWS_OK && |ss|::scalar_rows_may_have_residents(ins_res.state));
+}
+
 machine test_entry_identities_borrow_arguments_and_referents()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
