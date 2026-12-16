@@ -1205,3 +1205,66 @@ public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknow
     require_ok(bad_sym == |resolver|::SYMBOL_NONE);
     require_ok(bad_resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
 }
+
+public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    // "WeightedCombine UnitCombine combine missing"
+    //  0..15           16..27      28..35  36..43
+    let source: @[u8] = "WeightedCombine UnitCombine combine missing";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    // Builtins "i" and "u" are seeded as KIND_BUILTIN_TYPE.
+    let i_id: u32 = |resolver|::lookup_name_id(@resolved.names, "i");
+    let u_id: u32 = |resolver|::lookup_name_id(@resolved.names, "u");
+    require_ok(i_id != 0u32 && u_id != 0u32);
+    let i_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, i_id, |resolver|::NS_TYPE);
+    let u_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u_id, |resolver|::NS_TYPE);
+    require_ok(i_sym != |resolver|::SYMBOL_NONE && u_sym != |resolver|::SYMBOL_NONE);
+
+    // Standalone (has_file_selection == false) conformance indexes its trait head
+    // so `UnitCombine::combine` resolves in value position while `UnitCombine::missing` refuses.
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.type_references.names[0] = make_ident(0, 15);
+    tables.type_references.used = 1;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.count = 1;
+
+    let trait_name: u32 = |rside|::intern_name(@mutable resolved.names, "WeightedCombine");
+    let combine_name: u32 = |rside|::intern_name(@mutable resolved.names, "combine");
+    let trait_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, trait_name, true, 0u32, 0u64, 15u64);
+    let req_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, trait_sym, combine_name, true, 0u32, 28u64, 35u64);
+
+    let conf_decl: |machines|::ConformanceItem = |machines|::ConformanceItem {
+        alias: make_ident(16, 27),
+        trait_reference: make_handle(0),
+        is_public: true,
+        ..
+    };
+    let conf_sym: u32 = |resolver|::index_conformance(source, @tables, conf_decl, 0u32, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && conf_sym != |resolver|::SYMBOL_NONE);
+    let conf_id: u64 = conf_sym as u64;
+    require_ok(conf_id > 0 && conf_id <= resolved.implementation_heads.length && resolved.implementation_heads[conf_id - 1].name == trait_name);
+
+    tables.expressions.path_members[0] = make_ident(16, 27);
+    tables.expressions.path_members[1] = make_ident(28, 35);
+    tables.expressions.path_members[2] = make_ident(16, 27);
+    tables.expressions.path_members[3] = make_ident(36, 43);
+    tables.expressions.path_count = 4;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(16, 27), members: make_span(0, 2), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(16, 27), members: make_span(2, 2), .. };
+    tables.expressions.count = 2;
+
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    let ok_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && ok_sym == req_sym);
+
+    // Negative twin: unknown conformance member refuses fail-closed.
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
