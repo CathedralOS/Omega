@@ -131,6 +131,16 @@ public machine test_move_structural_value_rules()
     require_true(|st|::validate_move_structural_value(move_borrowed_param) == |st|::ERR_MOVE_CUSTODY);
     require_true(|st|::validate_move_structural_value(move_routed_missing) == |st|::ERR_CURRENT_SOURCE_MEMBERSHIPS);
     require_true(|st|::validate_move_structural_value(move_override_ok) == |st|::ERR_OK);
+
+    // Invalid multiplicity tags must fail closed instead of passing as non-unrestricted.
+    mutable move_bad_result_mult: |st|::MoveStructuralSpec = move_ok;
+    move_bad_result_mult.result_multiplicity = 99u32;
+    move_bad_result_mult.whole_multiplicity = 99u32;
+    require_true(|st|::validate_move_structural_value(move_bad_result_mult) == |st|::ERR_MOVE_CUSTODY);
+
+    mutable move_bad_whole_mult: |st|::MoveStructuralSpec = move_override_ok;
+    move_bad_whole_mult.whole_multiplicity = 99u32;
+    require_true(|st|::validate_move_structural_value(move_bad_whole_mult) == |st|::ERR_MOVE_CUSTODY);
 }
 
 public machine test_structural_leaf_copy_rules()

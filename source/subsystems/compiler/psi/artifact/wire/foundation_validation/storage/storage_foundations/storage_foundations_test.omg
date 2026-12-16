@@ -107,6 +107,8 @@ public machine test_reference_and_native_borrow_validators()
         true,
         false
     ) == |sf|::ERR_EST_REF_ZERO_OFFSET);
+    // Unknown borrow access tag fails closed even when dest_access == source_access.
+    require_true(|sf|::validate_establish_reference(clean_affine, true, 99u32, 99u32, true, true, false, true, true, true, false, true, false, true, false) == |sf|::ERR_EST_REF_OWNERSHIP);
 
     let ok_steps: [u32; 2] = [|sf|::STEP_CASE, |sf|::STEP_FIELD];
     let bad_steps: [u32; 1] = [|sf|::STEP_OTHER];
@@ -245,6 +247,21 @@ public machine test_hardware_loans_and_descriptor_ops()
         true,
         8u16,
         1u16,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_SHARED_BORROW,
+        true,
+        gdt4_loan,
+        tss104_loan,
+        byte10_loan
+    ) == |sf|::ERR_DESC_ACTIVATE_ARGS);
+    // Unknown descriptor operation tag must fail closed instead of falling through to DESC_ACTIVATE_TASK.
+    require_true(|sf|::validate_descriptor_operation(
+        99u32,
+        true,
+        true,
+        8u16,
+        4u16,
         |sf|::ACCESS_MUTABLE_BORROW,
         |sf|::ACCESS_MUTABLE_BORROW,
         |sf|::ACCESS_SHARED_BORROW,

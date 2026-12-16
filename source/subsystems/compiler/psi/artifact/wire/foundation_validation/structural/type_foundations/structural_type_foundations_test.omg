@@ -252,4 +252,97 @@ public machine test_catalog_type_shape_validation()
         @no_fields[..],
         @mutable scratch[..]
     ) == |stf|::ERR_REFERENCE_INVALID);
+
+    // Valid write-only borrow reference and byte-sequence shape pass; invalid tags fail closed.
+    mutable ref_wo: |stf|::TypeDeclSpec = ref_ok;
+    ref_wo.access = |stf|::ACCESS_WRITE_ONLY_BORROW;
+    require_true(|stf|::validate_catalog_type_shape(
+        ref_wo,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_OK);
+
+    mutable ref_bad_access: |stf|::TypeDeclSpec = ref_ok;
+    ref_bad_access.access = 99u32;
+    require_true(|stf|::validate_catalog_type_shape(
+        ref_bad_access,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_REFERENCE_INVALID);
+
+    mutable bytes_ok: |stf|::TypeDeclSpec = ref_ok;
+    bytes_ok.shape_kind = |stf|::SHAPE_BYTE_SEQUENCE;
+    require_true(|stf|::validate_catalog_type_shape(
+        bytes_ok,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_OK);
+
+    mutable bad_shape: |stf|::TypeDeclSpec = bytes_ok;
+    bad_shape.shape_kind = 99u32;
+    require_true(|stf|::validate_catalog_type_shape(
+        bad_shape,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_INVALID_SHAPE);
+
+    mutable bad_mult: |stf|::TypeDeclSpec = bytes_ok;
+    bad_mult.multiplicity = 99u32;
+    require_true(|stf|::validate_catalog_type_shape(
+        bad_mult,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_LINEAR_CLAIM_MULT);
+
+    mutable bad_rec_storage: |stf|::TypeDeclSpec = rec_decl;
+    bad_rec_storage.record_storage_kind = 99u32;
+    require_true(|stf|::validate_catalog_type_shape(
+        bad_rec_storage,
+        @types[..],
+        @referents[..],
+        @attachments[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_FIELD_STORAGE_ENVELOPE);
+
+    mutable bad_field: |stf|::FieldDeclSpec = rec_fields_ok[0u64];
+    bad_field.field_kind = 99u32;
+    let bad_fields: [|stf|::FieldDeclSpec; 1] = [bad_field];
+    require_true(|stf|::validate_catalog_type_shape(
+        rec_decl,
+        @types[..],
+        @referents[..],
+        @attachments[..],
+        @bad_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_INVALID_FIELD_KIND);
 }
