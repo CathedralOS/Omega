@@ -287,6 +287,106 @@ public machine test_native_direct_calls_across_eighteen_machines(
     check_call(bufs, image, 0, 16);
     check_call(bufs, image, 16, 1);
 
+    // The same graph with four parameters on each helper occupies 68
+    // entries in each program-wide table, within every per-call ABI limit.
+    add_parameters(@mutable bufs.publish_input, 18);
+    let with_args: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable artifact[..]
+    );
+    require_ok(with_args.ok && with_args.written > 0 && with_args.written <= artifact.length);
+    let forwarded: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @artifact[..with_args.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(forwarded.admitted && forwarded.machine_count == 18 && forwarded.text_byte_length > 0);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == 17);
+    check_call(bufs, forwarded, 16, 1);
+
+    // Move each operation one slot later, starting at the end. The
+    // entry produces a constant and the helpers pass on all four words.
+    machine add_parameters(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        count: u64
+    )
+        requires count <= 18
+        terminates by count
+    {
+        let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+        transition count == 0 {
+            true -> {
+                input.ops[0] = |scalar_body|::ScalarOperation {
+                    id: 1,
+                    result: |scalar_body|::ScalarValue { id: 1, scalar_type: word },
+                    kind: |scalar_body|::INTEGER_CONSTANT,
+                    constant: 42,
+                    ..
+                };
+                input.ops[1].id = 2;
+                input.blocks.rows[0].first_op = 0;
+                input.blocks.rows[0].op_count = 2;
+                input.op_count = 19;
+                input.param_count = 68;
+                input.arg_count = 68;
+            },
+            false -> {
+                let index: u64 = count - 1;
+                input.ops[count] = input.ops[index];
+                input.ops[count].result.id = 5;
+                input.blocks.rows[index].first_op = count;
+                input.blocks.rows[index].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 5 };
+                input.machines[index].result.id = 5;
+                match index > 0 {
+                    true -> {
+                        input.machines[index].first_param = (index - 1) * 4;
+                        input.machines[index].param_count = 4;
+                    },
+                    false -> {}
+                };
+                match index < 17 {
+                    true -> {
+                        input.ops[count].argument_start = index * 4;
+                        input.ops[count].argument_count = 4;
+                        fill(input, index, 0);
+                    },
+                    false -> {}
+                };
+                add_parameters(input, index)
+            }
+        }
+    }
+
+    machine fill(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        group: u64,
+        offset: u64
+    )
+        requires group < 17 && offset <= 4
+        terminates by 4 - offset
+    {
+        transition offset < 4 {
+            false -> {},
+            true -> {
+                let slot: u64 = group * 4 + offset;
+                input.params[slot] = |canonical_publish|::PublishedParameter {
+                    value: |scalar_body|::ScalarValue {
+                        id: offset + 1,
+                        scalar_type: |scalar_body|::unsigned_type(64)
+                    },
+                    is_mutable: false
+                };
+                input.args[slot] = match group == 0 {
+                    true -> 1,
+                    false -> offset + 1
+                };
+                fill(input, group, offset + 1)
+            }
+        }
+    }
+
     // Read the signed rel32 from the published ELF, including negative displacements.
     machine check_call(
         bufs: @PsiartMultifuncTestBufs,

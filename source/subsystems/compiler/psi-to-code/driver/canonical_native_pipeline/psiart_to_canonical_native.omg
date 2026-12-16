@@ -7,6 +7,7 @@
 //     -> ELF64 / PE64 / ad-hoc signed Mach-O executable image.
 
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -29,9 +30,9 @@ const OP_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
 const VREG_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS;
 
 public data PsiartCanonicalNativeWorkspace {
-    parameters: [|scalar_body|::ScalarValue; 64];
+    parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
     operations: [|scalar_body|::ScalarOperation; OP_CAPACITY];
-    arguments: [u64; 64];
+    arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     pipeline_workspace: |driver|::CanonicalNativeWorkspace;
 }
