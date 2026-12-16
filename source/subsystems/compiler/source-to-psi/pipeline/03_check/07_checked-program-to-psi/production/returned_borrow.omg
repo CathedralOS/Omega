@@ -21,7 +21,7 @@ public machine establish(
     transition {
         index >= program.insts.length || param == 0 || param > input.structural_params.length -> 0,
         program.insts[index].op != |ir|::OP_LOAD_LOCAL && program.insts[index].op != |ir|::OP_PARAM -> 0,
-        (expected_access != |tags|::ACCESS_MUTABLE_BORROW && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
+        (expected_access != |tags|::ACCESS_MUTABLE_BORROW && expected_access != |tags|::ACCESS_SHARED_BORROW && expected_access != |tags|::ACCESS_WRITE_ONLY_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
             0,
         !matches_parameter(input, source.id, source.access, param) -> 0,
         _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
@@ -74,7 +74,7 @@ public machine project(
 ) -> |projection|::Place {
     let index: u64 = input.path_seg_count;
     transition {
-        place == 0 || index >= input.path_segs.length || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW) ->
+        place == 0 || index >= input.path_segs.length || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
             |projection|::Place { .. },
         _ -> {
             input.path_segs[index] = |codec|::PublishedPathSeg { tag: |tags|::SEG_REFERENT, .. };

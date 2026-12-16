@@ -6165,3 +6165,132 @@ public machine test_multiblock_shared_borrowed_return_and_byte_slice_return(
     );
     require_ok(slice_ok.ok && slice_ok.written > 0);
 }
+
+public machine test_write_only_borrowed_return_and_scalar_domain_cast(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    // Positive 1: @write i32 scalar cell borrowed return (returned_write_destination shape).
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let write_i32: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_I32,
+        |projection|::REF_ACCESS_WRITE_ONLY,
+        0
+    );
+    let shared_i32: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_I32,
+        |typed_table|::REF_ACCESS_SHARED,
+        0
+    );
+    program.machines[0].return_type = write_i32;
+    let target_param: u32 = |lowered_ir|::append_local(@mutable program, 100, write_i32, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    let b0: u32 = program.machines[0].entry_block;
+    let loaded_write: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, write_i32, target_param, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, loaded_write, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let write_scalar_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(write_scalar_ok.ok && write_scalar_ok.written > 0);
+
+    // Negative twin 1: returning a @shared i32 parameter from a @write i32 machine must be refused.
+    match target_param > 0 && (target_param as u64) <= program.locals.length && loaded_write > 0 && (loaded_write as u64) <= program.insts.length {
+        true -> {
+            program.locals[(target_param as u64) - 1].type_id = shared_i32;
+            program.insts[(loaded_write as u64) - 1].type_id = shared_i32;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Positive 2: @write Outer record borrowed return.
+    mutable resolved_rec: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_rec: |typed_table|::TypedSyntaxSideTable;
+    mutable program_rec: |lowered_ir|::LoweredProgram;
+    let write_rec: u32 = record_pair(@mutable resolved_rec, @mutable typed_rec, @mutable program_rec, |projection|::REF_ACCESS_WRITE_ONLY);
+    program_rec.machines[0].return_type = write_rec;
+    let rec_param: u32 = |lowered_ir|::append_local(@mutable program_rec, 100, write_rec, true, false);
+    program_rec.machines[0].local_count = 1;
+    program_rec.machines[0].param_count = 1;
+    let rb0: u32 = program_rec.machines[0].entry_block;
+    let loaded_rec: u32 = |lowered_ir|::append_inst(@mutable program_rec, rb0, |lowered_ir|::OP_LOAD_LOCAL, write_rec, rec_param, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program_rec, rb0, |lowered_ir|::TERM_RETURN, loaded_rec, 0, 0, 0);
+    let write_rec_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_rec,
+        @typed_rec,
+        @program_rec,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(write_rec_ok.ok && write_rec_ok.written > 0);
+
+    // Positive 3: scalar literal domain qualification cast (imm_u64 != 0) proved by Stage 06.
+    mutable resolved_cast: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_cast: |typed_table|::TypedSyntaxSideTable;
+    mutable program_cast: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved_cast, @mutable typed_cast, @mutable program_cast);
+    let cb0: u32 = program_cast.machines[0].entry_block;
+    let qualified: u32 = |lowered_ir|::append_inst(@mutable program_cast, cb0, |lowered_ir|::OP_CAST, |typed_table|::TYPE_U64, 3, 0, 77u64);
+    |lowered_ir|::set_block_terminator(@mutable program_cast, cb0, |lowered_ir|::TERM_RETURN, qualified, 0, 0, 0);
+    mutable verdict_cast: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict_cast);
+    verdict_cast.admitted = true;
+    verdict_cast.exact_arithmetic_proved[2] = true;
+    match qualified > 0 && (qualified as u64) <= verdict_cast.literal_domain.length {
+        true -> {
+            verdict_cast.literal_domain[(qualified as u64) - 1] = 77u32;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    let cast_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_cast,
+        @typed_cast,
+        @program_cast,
+        @verdict_cast,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(cast_ok.ok && cast_ok.written > 0);
+
+    // Negative twin 2: unproved scalar domain qualification cast (literal_domain == 0) must be refused.
+    match qualified > 0 && (qualified as u64) <= verdict_cast.literal_domain.length {
+        true -> {
+            verdict_cast.literal_domain[(qualified as u64) - 1] = 0u32;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(
+        @resolved_cast,
+        @typed_cast,
+        @program_cast,
+        @verdict_cast,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    ).ok);
+}
