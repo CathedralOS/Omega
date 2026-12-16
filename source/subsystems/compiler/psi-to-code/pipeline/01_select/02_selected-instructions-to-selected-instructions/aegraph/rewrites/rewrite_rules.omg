@@ -1408,7 +1408,12 @@ machine bypass_inner_extension_loop(
         true -> counts,
         false -> {
             let child: |cap|::ENode = nodes[nid];
-            let is_inner_ext: bool = child.kind == |cap|::ENODE_ZEXT || child.kind == |cap|::ENODE_SEXT || child.kind == |cap|::ENODE_AND_MASK;
+            // Only a well-formed producer can justify exposing its input.
+            let is_inner_ext: bool = match {
+                child.kind == |cap|::ENODE_ZEXT || child.kind == |cap|::ENODE_SEXT -> child.imm == 8u64 || child.imm == 16u64 || child.imm == 32u64,
+                child.kind == |cap|::ENODE_AND_MASK -> child.imm >= 1u64 && child.imm <= 64u64,
+                _ -> false
+            };
             let next_counts: EmitCounts = push_equiv_if(
                 is_inner_ext && width <= child.imm,
                 out_equivs,

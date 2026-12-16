@@ -1353,3 +1353,98 @@ public machine test_nested_shift_counts(
     bufs.class_head[4] = 4;
     check_inner_counts(bufs, 0)
 }
+
+machine check_extension_bypass(
+    bufs: @mutable TestBufs,
+    inner_width: u64,
+    outer_kind: u8,
+    outer_width: u64
+)
+    crashes? Trap
+{
+    let result: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        5,
+        |cap|::enode_unary(outer_kind, 4, outer_width),
+        |cap|::caps_aarch64(|cap|::known_flags_none()),
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        |rw|::EmitCounts { equiv_len: 0, union_len: 0 }
+    );
+    require_true(result.union_len == 0);
+    let valid: bool = match bufs.nodes[4].kind == |cap|::ENODE_AND_MASK {
+        true -> inner_width >= 1 && inner_width <= 64,
+        false -> inner_width == 8 || inner_width == 16 || inner_width == 32
+    };
+    transition valid && outer_width <= inner_width {
+        true -> {
+            require_true(result.equiv_len == 1 && bufs.equivs[0].class_id == 5);
+            let node: |cap|::ENode = bufs.equivs[0].node;
+            require_true(node.kind == outer_kind && node.a == 2 && node.imm == outer_width);
+        },
+        false -> {
+            require_true(result.equiv_len == 0);
+        }
+    }
+}
+
+machine check_inner_extension(
+    bufs: @mutable TestBufs,
+    kind: u8,
+    width: u64
+)
+    crashes? Trap
+{
+    bufs.nodes[4] = |cap|::enode_unary(kind, 2, width);
+    check_extension_bypass(bufs, width, |cap|::ENODE_ZEXT, 8);
+    check_extension_bypass(bufs, width, |cap|::ENODE_ZEXT, 16);
+    check_extension_bypass(bufs, width, |cap|::ENODE_ZEXT, 32);
+    check_extension_bypass(bufs, width, |cap|::ENODE_SEXT, 8);
+    check_extension_bypass(bufs, width, |cap|::ENODE_SEXT, 16);
+    check_extension_bypass(bufs, width, |cap|::ENODE_SEXT, 32);
+    check_extension_bypass(bufs, width, |cap|::ENODE_AND_MASK, 7)
+}
+
+machine check_extension_widths(
+    bufs: @mutable TestBufs,
+    index: u64
+)
+    requires index <= 260
+    terminates by 260 - index
+    crashes? Trap
+{
+    transition index < 260 {
+        true -> {
+            // The full immediate must be checked before narrowing it to a byte.
+            let width: u64 = match index {
+                256 -> 264,
+                257 -> 272,
+                258 -> 288,
+                259 -> 0xFFFFFFFFFFFFFFFFu64,
+                _ -> index
+            };
+            check_inner_extension(bufs, |cap|::ENODE_ZEXT, width);
+            check_inner_extension(bufs, |cap|::ENODE_SEXT, width);
+            check_inner_extension(bufs, |cap|::ENODE_AND_MASK, width);
+            check_extension_widths(bufs, index + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine test_nested_extension_widths(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    bufs.class_head[4] = 4;
+    check_extension_widths(bufs, 0)
+}
