@@ -168,14 +168,14 @@ public machine is_power_of_two_u64(
 // =========================================================================
 
 machine pack_args_loop(
-    args: @[ArgumentShape; 8],
+    args: @[ArgumentShape],
     i: u64,
     n: u64,
     cursor: u64,
     img_align: u64,
     out: @mutable TaskArgumentLayout
 ) -> u64
-    requires i <= n && n <= 8 && cursor <= MAX_SAFE_EXTENT && img_align >= 1 && img_align <= MAX_TASK_ARGUMENT_ALIGNMENT
+    requires i <= n && n <= args.length && n <= 8 && cursor <= MAX_SAFE_EXTENT && img_align >= 1 && img_align <= MAX_TASK_ARGUMENT_ALIGNMENT
     terminates by n - i
 {
     transition i < n {
@@ -228,11 +228,11 @@ machine pack_args_loop(
 }
 
 public machine pack_task_argument_layout(
-    args: @[ArgumentShape; 8],
+    args: @[ArgumentShape],
     count: u64
 ) -> TaskArgumentLayout {
     mutable out: TaskArgumentLayout;
-    transition count > MAX_ARGS {
+    transition count > MAX_ARGS || count > args.length {
         true -> {
             out.status = TA_ERR_CAPACITY_EXCEEDED;
             out
@@ -318,11 +318,11 @@ public machine verify_canonical_argument_layout(
 // =========================================================================
 
 machine claims_has_zero(
-    arr: @[u64; 4],
+    arr: @[u64],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 4
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -336,11 +336,11 @@ machine claims_has_zero(
 }
 
 machine check_carries_ids_loop(
-    carries: @[LiveCarryRow; 8],
+    carries: @[LiveCarryRow],
     i: u64,
     n: u64
 ) -> u64
-    requires i <= n && n <= 8
+    requires i <= n && n <= carries.length
     terminates by n - i
 {
     transition i < n {
@@ -355,7 +355,7 @@ machine check_carries_ids_loop(
                             match c.claim_count > MAX_CLAIMS {
                                 true -> TA_ERR_CAPACITY_EXCEEDED,
                                 _ ->
-                                    match claims_has_zero(@c.claims, 0, c.claim_count) {
+                                    match claims_has_zero(@c.claims[..], 0, c.claim_count) {
                                         true -> TA_ERR_ZERO_CARRY_CLAIM,
                                         _ -> check_carries_ids_loop(carries, i + 1, n)
                                     }
@@ -368,11 +368,11 @@ machine check_carries_ids_loop(
 }
 
 machine check_crossings_ids_loop(
-    crossings: @[SuspensionCrossingRow; 8],
+    crossings: @[SuspensionCrossingRow],
     i: u64,
     n: u64
 ) -> u64
-    requires i <= n && n <= 8
+    requires i <= n && n <= crossings.length
     terminates by n - i
 {
     transition i < n {
@@ -381,7 +381,7 @@ machine check_crossings_ids_loop(
             match cr.carry_count > MAX_CARRIES {
                 true -> TA_ERR_CAPACITY_EXCEEDED,
                 _ -> {
-                    let st: u64 = check_carries_ids_loop(@cr.carries, 0, cr.carry_count);
+                    let st: u64 = check_carries_ids_loop(@cr.carries[..], 0, cr.carry_count);
                     match st != TA_OK {
                         true -> st,
                         _ ->
@@ -398,22 +398,22 @@ machine check_crossings_ids_loop(
 }
 
 public machine validate_crossing_identities(
-    crossings: @[SuspensionCrossingRow; 8],
+    crossings: @[SuspensionCrossingRow],
     count: u64
 ) -> u64 {
-    transition count > MAX_CROSSINGS {
+    transition count > MAX_CROSSINGS || count > crossings.length {
         true -> TA_ERR_CAPACITY_EXCEEDED,
         _ -> check_crossings_ids_loop(crossings, 0, count)
     }
 }
 
 machine prefix_has_place(
-    carries: @[LiveCarryRow; 8],
+    carries: @[LiveCarryRow],
     j: u64,
     limit: u64,
     place: u64
 ) -> bool
-    requires j <= limit && limit <= 8
+    requires j <= limit && limit <= carries.length
     terminates by limit - j
 {
     transition j < limit {
@@ -427,12 +427,12 @@ machine prefix_has_place(
 }
 
 machine prefix_has_claim(
-    claims: @[u64; 4],
+    claims: @[u64],
     j: u64,
     limit: u64,
     claim: u64
 ) -> bool
-    requires j <= limit && limit <= 4
+    requires j <= limit && limit <= claims.length
     terminates by limit - j
 {
     transition j < limit {
@@ -446,11 +446,11 @@ machine prefix_has_claim(
 }
 
 machine check_claims_unique_loop(
-    claims: @[u64; 4],
+    claims: @[u64],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 4
+    requires i <= n && n <= claims.length
     terminates by n - i
 {
     transition i < n {
@@ -464,54 +464,57 @@ machine check_claims_unique_loop(
 }
 
 machine check_carries_unique_loop(
-    carries: @[LiveCarryRow; 8],
+    carries: @[LiveCarryRow],
     i: u64,
     n: u64
 ) -> u64
-    requires i <= n && n <= 8
+    requires i <= n && n <= carries.length
     terminates by n - i
 {
     transition i < n {
-        true ->
-            match prefix_has_place(carries, 0, i, carries[i].place) {
+        true -> {
+            let c: LiveCarryRow = carries[i];
+            match prefix_has_place(carries, 0, i, c.place) {
                 true -> TA_ERR_DUPLICATE_LIVE_PLACE,
                 _ ->
-                    match carries[i].claim_count > MAX_CLAIMS {
+                    match c.claim_count > MAX_CLAIMS {
                         true -> TA_ERR_CAPACITY_EXCEEDED,
                         _ ->
-                            match !check_claims_unique_loop(@carries[i].claims, 0, carries[i].claim_count) {
+                            match !check_claims_unique_loop(@c.claims[..], 0, c.claim_count) {
                                 true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
                                 _ -> check_carries_unique_loop(carries, i + 1, n)
                             }
                     }
-            },
+            }
+        },
         _ -> TA_OK
     }
 }
 
 machine check_crossings_order_loop(
-    crossings: @[SuspensionCrossingRow; 8],
+    crossings: @[SuspensionCrossingRow],
     i: u64,
     n: u64,
     has_prev: bool,
     prev_id: u64
 ) -> u64
-    requires i <= n && n <= 8
+    requires i <= n && n <= crossings.length
     terminates by n - i
 {
     transition i < n {
         true -> {
-            let id: u64 = crossings[i].identity;
+            let cr: SuspensionCrossingRow = crossings[i];
+            let id: u64 = cr.identity;
             match has_prev && id == prev_id {
                 true -> TA_ERR_DUPLICATE_CROSSING,
                 _ ->
                     match has_prev && id < prev_id {
                         true -> TA_ERR_CROSSING_ORDER,
                         _ ->
-                            match crossings[i].carry_count > MAX_CARRIES {
+                            match cr.carry_count > MAX_CARRIES {
                                 true -> TA_ERR_CAPACITY_EXCEEDED,
                                 _ -> {
-                                    let st: u64 = check_carries_unique_loop(@crossings[i].carries, 0, crossings[i].carry_count);
+                                    let st: u64 = check_carries_unique_loop(@cr.carries[..], 0, cr.carry_count);
                                     match st != TA_OK {
                                         true -> st,
                                         _ -> check_crossings_order_loop(crossings, i + 1, n, true, id)
@@ -527,10 +530,10 @@ machine check_crossings_order_loop(
 
 public machine validate_crossings(
     may_suspend: bool,
-    crossings: @[SuspensionCrossingRow; 8],
+    crossings: @[SuspensionCrossingRow],
     count: u64
 ) -> u64 {
-    transition count > MAX_CROSSINGS {
+    transition count > MAX_CROSSINGS || count > crossings.length {
         true -> TA_ERR_CAPACITY_EXCEEDED,
         _ ->
             match may_suspend && count == 0 {
@@ -554,11 +557,11 @@ data MatchAcc [copy] {
 }
 
 machine plans_method_counts_valid(
-    plans: @[RuntimePlanRow; 8],
+    plans: @[RuntimePlanRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 8
+    requires i <= n && n <= plans.length
     terminates by n - i
 {
     transition i < n {
@@ -572,14 +575,14 @@ machine plans_method_counts_valid(
 }
 
 machine plan_has_method(
-    methods: @[ProviderMethodRow; 8],
+    methods: @[ProviderMethodRow],
     i: u64,
     n: u64,
     owner: u64,
     pkg: u64,
     req_id: u64
 ) -> bool
-    requires i <= n && n <= 8
+    requires i <= n && n <= methods.length
     terminates by n - i
 {
     transition i < n {
@@ -593,7 +596,7 @@ machine plan_has_method(
 }
 
 machine scan_matching_plans(
-    plans: @[RuntimePlanRow; 8],
+    plans: @[RuntimePlanRow],
     i: u64,
     n: u64,
     owner: u64,
@@ -601,14 +604,14 @@ machine scan_matching_plans(
     req_id: u64,
     acc: MatchAcc
 ) -> MatchAcc
-    requires i <= n && n <= 8 && acc.count <= i
+    requires i <= n && n <= plans.length && acc.count <= i
     terminates by n - i
 {
     transition i < n {
         true -> {
             let p: RuntimePlanRow = plans[i];
             let m_n: u64 = clamp_u64(p.method_count, MAX_METHODS);
-            match p.trait_name == owner && p.trait_pkg == pkg && plan_has_method(@p.methods, 0, m_n, owner, pkg, req_id) {
+            match p.trait_name == owner && p.trait_pkg == pkg && plan_has_method(@p.methods[..], 0, m_n, owner, pkg, req_id) {
                 true -> {
                     let first: u64 = match acc.count == 0 {
                         true -> i,
@@ -624,7 +627,7 @@ machine scan_matching_plans(
 }
 
 machine scan_matching_methods(
-    methods: @[ProviderMethodRow; 8],
+    methods: @[ProviderMethodRow],
     i: u64,
     n: u64,
     owner: u64,
@@ -632,7 +635,7 @@ machine scan_matching_methods(
     req_id: u64,
     acc: MatchAcc
 ) -> MatchAcc
-    requires i <= n && n <= 8 && acc.count <= i
+    requires i <= n && n <= methods.length && acc.count <= i
     terminates by n - i
 {
     transition i < n {
@@ -652,11 +655,11 @@ machine scan_matching_methods(
 }
 
 public machine validate_selected_runtime(
-    plans: @[RuntimePlanRow; 8],
+    plans: @[RuntimePlanRow],
     plan_count: u64,
     sel: @TaskRuntimeSelection
 ) -> u64 {
-    transition plan_count > MAX_PLANS {
+    transition plan_count > MAX_PLANS || plan_count > plans.length {
         true -> TA_ERR_CAPACITY_EXCEEDED,
         _ ->
             match !plans_method_counts_valid(plans, 0, plan_count) {
@@ -672,7 +675,7 @@ public machine validate_selected_runtime(
                                 sel.requirement_owner_path,
                                 sel.requirement_owner_pkg,
                                 sel.authored_requirement_identity,
-                                MatchAcc { count: 0, first_idx: 8 }
+                                MatchAcc { count: 0, first_idx: plans.length }
                             );
                             match found_p.count == 0 {
                                 true -> TA_ERR_RUNTIME_NO_PLAN,
@@ -685,13 +688,13 @@ public machine validate_selected_runtime(
                                                 true -> TA_ERR_CAPACITY_EXCEEDED,
                                                 _ -> {
                                                     let found_m: MatchAcc = scan_matching_methods(
-                                                        @p.methods,
+                                                        @p.methods[..],
                                                         0,
                                                         p.method_count,
                                                         sel.requirement_owner_path,
                                                         sel.requirement_owner_pkg,
                                                         sel.authored_requirement_identity,
-                                                        MatchAcc { count: 0, first_idx: 8 }
+                                                        MatchAcc { count: 0, first_idx: MAX_METHODS }
                                                     );
                                                     match found_m.count == 0 {
                                                         true -> TA_ERR_RUNTIME_NO_METHOD,
@@ -732,7 +735,7 @@ machine validate_single_demand(
         true -> TA_ERR_UNKNOWN_TAG,
         _ -> {
             let origin_st: u64 = match d.origin == ORIGIN_TASK_RUNTIME {
-                true -> validate_selected_runtime(@input.plans, input.plan_count, @d.runtime),
+                true -> validate_selected_runtime(@input.plans[..], input.plan_count, @d.runtime),
                 _ ->
                     match !d.has_prepared_worker || d.caller_entry_id != d.prepared_worker_entry_id {
                         true -> TA_ERR_CALLER_PREPARED_MISMATCH,
@@ -745,15 +748,15 @@ machine validate_single_demand(
                     match d.root_frame == 0 || d.contract_fingerprint == 0 || d.entry_fingerprint == 0 {
                         true -> TA_ERR_ZERO_DEMAND_IDENTITY,
                         _ -> {
-                            let layout: TaskArgumentLayout = pack_task_argument_layout(@d.args, d.arg_count);
+                            let layout: TaskArgumentLayout = pack_task_argument_layout(@d.args[..], d.arg_count);
                             match layout.status != TA_OK {
                                 true -> layout.status,
                                 _ -> {
-                                    let cid_st: u64 = validate_crossing_identities(@d.crossings, d.crossing_count);
+                                    let cid_st: u64 = validate_crossing_identities(@d.crossings[..], d.crossing_count);
                                     match cid_st != TA_OK {
                                         true -> cid_st,
                                         _ -> {
-                                            let c_st: u64 = validate_crossings(d.may_suspend, @d.crossings, d.crossing_count);
+                                            let c_st: u64 = validate_crossings(d.may_suspend, @d.crossings[..], d.crossing_count);
                                             match c_st != TA_OK {
                                                 true -> c_st,
                                                 _ -> {

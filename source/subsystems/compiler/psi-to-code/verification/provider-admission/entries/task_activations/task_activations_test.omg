@@ -123,7 +123,7 @@ public machine test_argument_packing_and_crossings()
 {
     // 1. Argument packing offsets & trailing alignment
     let inp: |ta|::ValidateActivationsInput = make_valid_input();
-    let lay: |ta|::TaskArgumentLayout = |ta|::pack_task_argument_layout(@inp.demands[0].args, 3);
+    let lay: |ta|::TaskArgumentLayout = |ta|::pack_task_argument_layout(@inp.demands[0].args[..], 3);
     require_true(lay.status == |ta|::TA_OK && lay.alignment == 8 && lay.bytes == 24);
     require_true(lay.fields[0].offset == 0 && lay.fields[1].offset == 8 && lay.fields[2].offset == 16);
     require_true(|ta|::verify_canonical_argument_layout(@lay) == |ta|::TA_OK);
@@ -136,35 +136,35 @@ public machine test_argument_packing_and_crossings()
     // Non-power-of-two & over-bound alignment refused
     mutable bad_args: [|ta|::ArgumentShape; 8];
     bad_args[0] = |ta|::ArgumentShape { bytes: 4, alignment: 3 };
-    require_true(|ta|::pack_task_argument_layout(@bad_args, 1).status == |ta|::TA_ERR_ALIGN_NOT_POW2);
+    require_true(|ta|::pack_task_argument_layout(@bad_args[..], 1).status == |ta|::TA_ERR_ALIGN_NOT_POW2);
     bad_args[0] = |ta|::ArgumentShape { bytes: 4, alignment: 131072 };
-    require_true(|ta|::pack_task_argument_layout(@bad_args, 1).status == |ta|::TA_ERR_ALIGN_EXCEEDS_BOUND);
+    require_true(|ta|::pack_task_argument_layout(@bad_args[..], 1).status == |ta|::TA_ERR_ALIGN_EXCEEDS_BOUND);
 
     // 2. Crossing identities & ordering & duplicate live place / claim checks
-    require_true(|ta|::validate_crossing_identities(@inp.demands[0].crossings, 2) == |ta|::TA_OK);
-    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings, 2) == |ta|::TA_OK);
+    require_true(|ta|::validate_crossing_identities(@inp.demands[0].crossings[..], 2) == |ta|::TA_OK);
+    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings[..], 2) == |ta|::TA_OK);
 
     mutable bad_cr: [|ta|::SuspensionCrossingRow; 8] = inp.demands[0].crossings;
     bad_cr[0].carries[0].claims[1] = 0;
-    require_true(|ta|::validate_crossing_identities(@bad_cr, 2) == |ta|::TA_ERR_ZERO_CARRY_CLAIM);
+    require_true(|ta|::validate_crossing_identities(@bad_cr[..], 2) == |ta|::TA_ERR_ZERO_CARRY_CLAIM);
 
     bad_cr = inp.demands[0].crossings;
     bad_cr[0].carries[0].claims[1] = 5;
-    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
+    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
 
     bad_cr = inp.demands[0].crossings;
     bad_cr[0].carries[1].place = 1;
-    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
+    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
 
     bad_cr = inp.demands[0].crossings;
     bad_cr[1].identity = 10;
-    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_DUPLICATE_CROSSING);
+    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_DUPLICATE_CROSSING);
 
     bad_cr[1].identity = 5;
-    require_true(|ta|::validate_crossings(true, @bad_cr, 2) == |ta|::TA_ERR_CROSSING_ORDER);
+    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_CROSSING_ORDER);
 
-    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings, 0) == |ta|::TA_ERR_SUSPEND_NO_CROSSINGS);
-    require_true(|ta|::validate_crossings(false, @inp.demands[0].crossings, 1) == |ta|::TA_ERR_NONSUSPEND_HAS_CROSSINGS);
+    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings[..], 0) == |ta|::TA_ERR_SUSPEND_NO_CROSSINGS);
+    require_true(|ta|::validate_crossings(false, @inp.demands[0].crossings[..], 1) == |ta|::TA_ERR_NONSUSPEND_HAS_CROSSINGS);
 }
 
 public machine test_validate_task_activations()
@@ -247,5 +247,5 @@ public machine test_validate_task_activations()
     require_true(|ta|::validate_task_activations(@over_crossings) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 
     mutable dummy_args: [|ta|::ArgumentShape; 8];
-    require_true(|ta|::pack_task_argument_layout(@dummy_args, 9).status == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+    require_true(|ta|::pack_task_argument_layout(@dummy_args[..], 9).status == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 }
