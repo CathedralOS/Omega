@@ -34,6 +34,7 @@ public machine test_wire_tags_scalar_return_and_adjacent()
     assert_eq_u32(|ae|::validate_scalar_return(|ae|::TERM_RETURN, 0u64, |ae|::TARGET_X86_64, |ae|::TARGET_X86_64, true), |ae|::OK);
     assert_eq_u32(|ae|::validate_scalar_return(|ae|::TERM_RETURN, 1u64, |ae|::TARGET_X86_64, |ae|::TARGET_X86_64, true), |ae|::ERR_SCALAR_RETURN_CLEANUP);
     assert_eq_u32(|ae|::validate_scalar_return(|ae|::TERM_RETURN, 0u64, |ae|::TARGET_X86_64, |ae|::TARGET_AARCH64, true), |ae|::ERR_REGISTER_TARGET);
+    assert_eq_u32(|ae|::validate_scalar_return(|ae|::TERM_RETURN, 0u64, |ae|::TARGET_ANY, |ae|::TARGET_ANY, true), |ae|::ERR_REGISTER_TARGET);
 
     // Adjacent exit: valid, duplicate register, and type mismatch.
     let bindings_ok: [|ae|::RegisterEdgeBinding; 2] = [
@@ -68,10 +69,15 @@ public machine test_wire_tags_scalar_return_and_adjacent()
             successor_param_scalar_type: 32u64
         }
     ];
+    let bindings_any: [|ae|::RegisterEdgeBinding; 1] = [|ae|::RegisterEdgeBinding { slot: 0u8, reg_target: |ae|::TARGET_ANY, value_live_32bit_non_addr: true, value_scalar_type: 32u64, successor_param_scalar_type: 32u64 }];
     assert_eq_u32(|ae|::validate_adjacent(|ae|::TERM_JUMP, 1u64, 2u64, 2u64, 0u64, true, 2u64, 2u64, |ae|::TARGET_X86_64, @bindings_ok[..]), |ae|::OK);
     assert_eq_u32(
         |ae|::validate_adjacent(|ae|::TERM_JUMP, 1u64, 2u64, 2u64, 0u64, true, 2u64, 2u64, |ae|::TARGET_X86_64, @bindings_dup[..]),
         |ae|::ERR_ADJACENT_DUPLICATE_REG
+    );
+    assert_eq_u32(
+        |ae|::validate_adjacent(|ae|::TERM_JUMP, 1u64, 2u64, 2u64, 0u64, true, 1u64, 1u64, |ae|::TARGET_ANY, @bindings_any[..]),
+        |ae|::ERR_REGISTER_TARGET
     );
     // Self-loop rejects.
     assert_eq_u32(
@@ -142,5 +148,15 @@ public machine test_hardware_entry_idt_and_syscall()
     assert_eq_u32(
         |ae|::validate_hardware_entry(|ae|::TERM_PRIVILEGE_EXIT, |ae|::TARGET_X86_64, true, |ae|::HW_SYSCALL, @syscall_blocks[..], 2u64, true, @ack_only[..]),
         |ae|::ERR_HW_SYSCALL_SCALAR_PARAMS
+    );
+    // Unknown hardware entry tag rejects instead of falling through to SYSCALL.
+    let bad_blocks: [|ae|::MachineBlockSummary; 1] = [|ae|::MachineBlockSummary { is_ordinary_return: false, has_hw_exit: true, hw_entry: 99u8 }];
+    assert_eq_u32(
+        |ae|::validate_hardware_entry(|ae|::TERM_PRIVILEGE_EXIT, |ae|::TARGET_X86_64, true, 99u8, @bad_blocks[..], 3u64, true, @ack_only[..]),
+        |ae|::ERR_INVALID_TAG
+    );
+    assert_eq_u32(
+        |ae|::validate_hardware_entry(|ae|::TERM_PRIVILEGE_EXIT, |ae|::TARGET_X86_64, true, 0u8, @bad_blocks[..], 0u64, true, @empty_params[..]),
+        |ae|::ERR_INVALID_TAG
     );
 }

@@ -41,12 +41,51 @@ public machine test_lattices_ptr_origins_and_local_store_invalidation()
     require_true(|ess|::is_specializable_codec_width(264u64));
     require_true(!|ess|::is_specializable_codec_width(3u64));
 
-    // Pointer origin checked offset shift.
+    // Pointer origin checked offset shift and unknown kind rejection.
     let local_ptr: |ess|::PtrOrigin = |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 2u32, offset: 8u32 };
     let shifted: |ess|::PtrOrigin = |ess|::shift_ptr_origin(local_ptr, 8u32);
     require_true(shifted.kind == |ess|::PTR_ORIGIN_LOCAL && shifted.id == 2u32 && shifted.offset == 16u32);
     let overflowed: |ess|::PtrOrigin = |ess|::shift_ptr_origin(local_ptr, 4294967295u32);
     require_true(overflowed.kind == |ess|::PTR_ORIGIN_NONE);
+    let unknown_ptr: |ess|::PtrOrigin = |ess|::PtrOrigin { kind: 99u8, id: 2u32, offset: 0u32 };
+    let shifted_unknown: |ess|::PtrOrigin = |ess|::shift_ptr_origin(unknown_ptr, 8u32);
+    require_true(shifted_unknown.kind == |ess|::PTR_ORIGIN_NONE);
+
+    // resolve_ptr_deref_8 distinguishes PTR_ORIGIN_INCOMING (direct stack slot) from PTR_ORIGIN_INCOMING_DEREF.
+    let ext_flags: [bool; 1] = [false];
+    let safe_masks: [u64; 1] = [0u64];
+    let no_qwords: [|ess|::LocalQwordEntry; 0] = [];
+    let no_params: [|ess|::ParamLatticeEntry; 0] = [];
+    let in_direct: [|ess|::ParamLatticeEntry; 1] = [|ess|::ParamLatticeEntry { active: true, function_index: 0u32, key_id: 0u32, lattice: c4 }];
+    let in_deref: [|ess|::ParamLatticeEntry; 1] = [|ess|::ParamLatticeEntry { active: true, function_index: 0u32, key_id: 0u32, lattice: c8 }];
+    let res_direct: |ess|::ConstLattice = |ess|::resolve_ptr_deref_8(
+        0u32,
+        |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_INCOMING, id: 0u32, offset: 0u32 },
+        @ext_flags[..],
+        @safe_masks[..],
+        @no_qwords[..],
+        @no_params[..],
+        @no_params[..],
+        @in_direct[..],
+        @in_deref[..]
+    );
+    let res_deref: |ess|::ConstLattice = |ess|::resolve_ptr_deref_8(
+        0u32,
+        |ess|::PtrOrigin {
+            kind: |ess|::PTR_ORIGIN_INCOMING_DEREF,
+            id: 0u32,
+            offset: 0u32
+        },
+        @ext_flags[..],
+        @safe_masks[..],
+        @no_qwords[..],
+        @no_params[..],
+        @no_params[..],
+        @in_direct[..],
+        @in_deref[..]
+    );
+    require_true(|ess|::const_lattice_equal(res_direct, c4));
+    require_true(|ess|::const_lattice_equal(res_deref, c8));
 
     // Local qword store joining, overlapping invalidation, and unaligned escape.
     let blank_local: |ess|::LocalQwordEntry = |ess|::LocalQwordEntry {

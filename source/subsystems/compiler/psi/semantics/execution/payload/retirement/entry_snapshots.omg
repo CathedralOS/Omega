@@ -3,6 +3,7 @@
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
 public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
 
 public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
 public const SHAPE_RECORD: u8 = 1u8;
@@ -421,7 +422,7 @@ public machine collect_parameter_entry_snapshots(
     out: @mutable [SnapshotEntry],
     budget: u64
 ) -> SnapshotWalkResult {
-    transition access > ACCESS_MUTABLE_BORROW {
+    transition access > ACCESS_WRITE_ONLY_BORROW {
         true -> SnapshotWalkResult { ok: false, count: 0u64 },
         false -> {
             transition access != ACCESS_OWNED {

@@ -86,7 +86,7 @@ machine entry_snapshots_walk_test()
     mutable ancestors: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out: [|snap|::SnapshotEntry; 8] = [ee, ee, ee, ee, ee, ee, ee, ee];
 
-    // Non-owned parameter returns 0 snapshots immediately.
+    // Non-owned parameters (including write-only borrow) return 0 snapshots immediately.
     let r_bor: |snap|::SnapshotWalkResult = |snap|::collect_parameter_entry_snapshots(
         |snap|::ACCESS_SHARED_BORROW,
         10u64,
@@ -99,6 +99,30 @@ machine entry_snapshots_walk_test()
         64u64
     );
     assert_true(r_bor.ok && r_bor.count == 0u64);
+    let r_wo: |snap|::SnapshotWalkResult = |snap|::collect_parameter_entry_snapshots(
+        |snap|::ACCESS_WRITE_ONLY_BORROW,
+        10u64,
+        2u64,
+        @types[..],
+        @fields[..],
+        @mutable stack[..],
+        @mutable ancestors[..],
+        @mutable out[..],
+        64u64
+    );
+    assert_true(r_wo.ok && r_wo.count == 0u64);
+    let r_oob_acc: |snap|::SnapshotWalkResult = |snap|::collect_parameter_entry_snapshots(
+        4u8,
+        10u64,
+        2u64,
+        @types[..],
+        @fields[..],
+        @mutable stack[..],
+        @mutable ancestors[..],
+        @mutable out[..],
+        64u64
+    );
+    assert_true(!r_oob_acc.ok && r_oob_acc.count == 0u64);
 
     // Owned Record emits 1 inline scalar (depth 1, type 3) + 2 array leaves (depth 2, type 7).
     let r_own: |snap|::SnapshotWalkResult = |snap|::collect_parameter_entry_snapshots(
