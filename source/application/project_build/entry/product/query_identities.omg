@@ -204,7 +204,7 @@ public machine prepare(
                     let valid: bool = match tables.data_members[at] {
                         |decl|::DataMember::Field { value } -> {
                             child.name = value.name.source_span;
-                            child.has_stable_number = value.identity.has;
+                            child.has_stable_number = value.identity.some;
                             child.stable_number = value.identity.value;
                             child.is_erased = value.is_erased;
                             child.qualified_type = field_type(value, tables, product, typed, typed.sym_types[slot], identities, @mutable writer);
@@ -219,7 +219,7 @@ public machine prepare(
                         },
                         |decl|::DataMember::Variant { identity, name, payload,.. } -> {
                             child.name = name.source_span;
-                            child.has_stable_number = identity.has;
+                            child.has_stable_number = identity.some;
                             child.stable_number = identity.value;
                             product.symbol_kind[slot] == |symbols|::KIND_VARIANT && typed.sym_types[slot] == typed.sym_types[outer] && slot < typed.variant_owner.length
                                 && slot < typed.variant_arity.length && typed.variant_owner[slot] == owner && typed.variant_arity[slot] == payload.count
