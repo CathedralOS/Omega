@@ -28,4 +28,3 @@ worker-budget = { path = "../../../../foundation/worker-budget" }
 [dev-dependencies]
 post-allocation-machine = { path = "../../post-allocation-machine", features = ["test-support"] }
 machine-code = { path = "..", features = ["test-support"] }
-register-homes = { path = "../../register-homes" }

@@ -15,6 +15,4 @@ selected-instructions = { path = "../selected-instructions" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 
 [dev-dependencies]
-access-vocabulary = { path = "../../../psi/access/policies" }
-access-admission = { path = "../../../psi/access/validated-placements" }
 terminal-psi = { path = "../../../psi" }

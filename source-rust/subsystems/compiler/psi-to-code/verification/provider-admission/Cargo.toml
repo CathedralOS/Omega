@@ -25,7 +25,6 @@ runtime-abi = { path = "../../targets/runtime-abi" }
 provider-correspondence = { path = "../provider-correspondence" }
 component-description = { path = "../component-description" }
 numerics = { path = "../../../foundation/numerics" }
-layout-plans = { path = "../../../psi/layouts/geometry" }
 target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }
 provider-stack-contribution = { path = "same-stack" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
