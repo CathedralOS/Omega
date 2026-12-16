@@ -12,7 +12,7 @@ use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, S
 use super::contracts::{lower_data_requires, lower_machine_contracts};
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
-    Signature, StorageShape, Termination, source_multiplicity,
+    Signature, StorageShape, Termination,
 };
 use crate::{Unserved, refuse};
 
@@ -582,25 +582,8 @@ fn lower_monomorphic_data_topological(
         }
     }
 
-    let (shape, field_names, case_names, case_field_names) =
-        context.lower_data_shape(bootstrap_machine, definition, &[])?;
-    let record_name = definition.name.as_str(context.syntax).to_owned();
-    let record_id = context.records.push(RecordType {
-        multiplicity: source_multiplicity(definition.properties.multiplicity),
-        cleanup: None,
-        identity: record_name,
-        shape,
-        requires: Vec::new(),
-        authored_layout: None,
-        has_erased_lifetimes: !definition.lifetime_parameters.is_empty(),
-        erased: Vec::new(),
-    });
+    let record_id = context.declare_data_record(bootstrap_machine, symbol_id, definition, &[])?;
     context.bind_symbol_record(symbol_id, record_id);
-    context.record_metadata.push(LoweredRecordMetadata {
-        field_names,
-        case_names,
-        case_field_names,
-    });
     visiting.pop();
     lowered.push((symbol_id, item_handle));
     Ok(())

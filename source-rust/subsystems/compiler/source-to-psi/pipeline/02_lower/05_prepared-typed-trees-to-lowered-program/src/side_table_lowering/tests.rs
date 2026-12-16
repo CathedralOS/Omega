@@ -154,8 +154,7 @@ fn build_side_tables(
     (dense_index, resolved, typed, prepared)
 }
 
-#[test]
-fn lowers_monomorphic_scalar_arithmetic_with_safety_obligation() {
+fn lowered_addition() -> super::Elaboration {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let u64_a = make_named_type(&mut syntax, "u64");
     let u64_b = make_named_type(&mut syntax, "u64");
@@ -237,7 +236,7 @@ fn lowers_monomorphic_scalar_arithmetic_with_safety_obligation() {
         )
         .unwrap();
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+    lower_from_side_tables(SideTableLoweringInput {
         syntax: &syntax,
         dense_index: &dense_index,
         resolved: &resolved,
@@ -245,7 +244,55 @@ fn lowers_monomorphic_scalar_arithmetic_with_safety_obligation() {
         prepared: &prepared,
         entry_specialization: Some(spec_id),
     })
-    .expect("scalar arithmetic lowering should succeed");
+    .expect("scalar arithmetic lowering should succeed")
+}
+
+#[test]
+fn entry_signatures_keep_complete_structural_backing() {
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+
+    let mut elaboration = lowered_addition();
+    let entry = super::MachineId::new(1).unwrap();
+    elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+    super::attach_side_table_program_entry_contracts(
+        &mut elaboration,
+        &[super::SideTableEntryContractInput {
+            target_name: "linux_x86_64",
+            boundary_schema: "Startup",
+            semantic_arrival_requirement: "Startup::arrive",
+            physical_arrival_requirement: Some("Startup::enter"),
+            physical_parameters: &["u64", "address", "i32"],
+            physical_result: Some("i32"),
+            physical_source_digest: [1; 32],
+            policy_machine: Some(entry),
+            custody: DeclarationCustody::Toolchain,
+        }],
+    );
+
+    let signatures = &elaboration.module.interfaces.calling_abi_signatures;
+    assert_eq!(signatures.len(), 2);
+    let mut arities = Vec::new();
+    for signature in signatures {
+        let storage = signature.storage.as_ref().unwrap();
+        arities.push(storage.parameters.len());
+        assert_eq!(storage.telescope.parameters.len(), storage.parameters.len());
+        for param in &storage.parameters {
+            assert_eq!(param.callback_backing, Some(param.structural_type));
+            assert!(
+                elaboration
+                    .module
+                    .structural_type(param.structural_type)
+                    .is_some()
+            );
+        }
+    }
+    arities.sort_unstable();
+    assert_eq!(arities, [2, 3]);
+}
+
+#[test]
+fn lowers_monomorphic_scalar_arithmetic_with_safety_obligation() {
+    let elaboration = lowered_addition();
 
     assert_eq!(elaboration.module.machines.len(), 1);
     let machine_tables = elaboration
@@ -414,6 +461,21 @@ fn lowers_locals_records_and_field_projection() {
         members,
     }));
 
+    // An imported declaration can have the same spelling and shape. Both
+    // structural identities must survive the saved-Psi uniqueness check.
+    let Item::Data(point) = syntax.items.item(data_item) else {
+        unreachable!()
+    };
+    let mut imported = point.clone();
+    imported.name = Identifier::new(
+        "Point".to_owned(),
+        SourceSpan {
+            source_id: SourceId(2),
+            ..dummy_span(1, 6)
+        },
+    );
+    let imported_item = syntax.push_root_item(Item::Data(imported));
+
     let point_ty_ref = make_named_type(&mut syntax, "Point");
     let ret_u64 = make_named_type(&mut syntax, "u64");
 
@@ -512,6 +574,7 @@ fn lowers_locals_records_and_field_projection() {
     let acc_local_sym = SymbolId::new(5).unwrap();
 
     resolved.bind_item_symbol(&dense_index, data_item, data_sym);
+    resolved.bind_item_symbol(&dense_index, imported_item, SymbolId::new(6).unwrap());
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
     resolved.bind_local_symbol(&dense_index, local_p, point_local_sym);
     resolved.bind_local_symbol(&dense_index, local_copy, acc_local_sym);
@@ -568,10 +631,16 @@ fn lowers_locals_records_and_field_projection() {
     .expect("record + field projection lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
-    assert!(
-        !elaboration.module.types.structural_types.is_empty(),
-        "lowered module must declare the Point structural type"
-    );
+    let types = &elaboration.module.types.structural_types;
+    assert!(types.len() >= 2);
+    for (i, declaration) in types.iter().enumerate() {
+        assert!(
+            types
+                .iter()
+                .take(i)
+                .all(|other| other.identity != declaration.identity)
+        );
+    }
 }
 
 #[test]
@@ -1867,6 +1936,27 @@ fn lowers_generic_data_instance_and_tuple() {
         dense_index.expressions.len() as u32,
     );
 
+    // Substituting Boxed<T> has no concrete cache TypeId. It must still
+    // denote the same instance as an explicit Boxed<u64> use.
+    let boxed_t = typed
+        .type_pool
+        .intern_generic_instance(box_sym.raw(), &[t_type.raw()]);
+    let mut context =
+        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    context.bind_symbol_item(box_sym.raw(), box_item);
+    let machine = super::MachineId::new(1).unwrap();
+    let substituted = context
+        .lower_type(machine, boxed_t, &[TypeId::U64.raw()])
+        .unwrap();
+    let concrete = context.lower_type(machine, boxed_u64, &[]).unwrap();
+    assert!(substituted.is_some() && substituted == concrete);
+    assert_ne!(
+        context
+            .lower_type(machine, boxed_t, &[TypeId::U32.raw()])
+            .unwrap(),
+        concrete
+    );
+
     let elaboration = lower_from_side_tables(SideTableLoweringInput {
         syntax: &syntax,
         dense_index: &dense_index,
@@ -2813,9 +2903,31 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
     let zero_expr = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
-    let empty_target = syntax
+    // The empty case returns through a nested transition. Its block has
+    // no tail value, but this machine must never return unit.
+    let target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(zero_expr));
+    let nested = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(60, 72),
+            ..Default::default()
+        }));
+    let statements = syntax.statements.insert_block_statements([nested]);
+    let block = syntax.expressions.insert(ExpressionNode::Block(
+        syntax_trees::expression::TableBlockExpression {
+            statements,
+            tail: ExpressionHandle::invalid(),
+        },
+    ));
+    let empty_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(block));
 
     let subjects = syntax.statements.insert_expression_handles([subject_expr]);
     let dispatch_handle = syntax.statements.insert_dispatch(TableDispatch {
@@ -2909,6 +3021,7 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
         dense_index.expression_slot(payload_member).unwrap(),
         TypeId::U64,
     );
+    typed.bind_expression_type(dense_index.expression_slot(block).unwrap(), TypeId::UNIT);
     typed.bind_expression_type(dense_index.expression_slot(zero_expr).unwrap(), TypeId::U64);
 
     prepared.register_monomorphic_specialization(
@@ -2930,6 +3043,12 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
     .expect("transition sum destructuring with SavedSubject + case_variant should lower");
 
     assert_eq!(elaboration.module.machines.len(), 1);
+    for block in &elaboration.module.machines[0].blocks {
+        assert!(!matches!(
+            block.terminator,
+            terminal_psi::Terminator::ReturnUnit { .. }
+        ));
+    }
 }
 
 #[test]
