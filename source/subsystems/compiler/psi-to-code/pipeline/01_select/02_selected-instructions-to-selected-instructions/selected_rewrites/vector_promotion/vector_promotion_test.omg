@@ -521,3 +521,86 @@ public machine test_vector_promotion_and_vzeroupper_fail_closed()
     require_true(bfs_bad_callee.any_dirty_ymm && bfs_bad_callee.may_dirty_ymm[0u64] && bfs_bad_callee.may_dirty_ymm[1u64] && bfs_bad_callee.may_dirty_ymm[2u64]);
     require_true(bfs_bad_callee.returns_to_foreign[0u64] && bfs_bad_callee.returns_to_foreign[1u64] && bfs_bad_callee.returns_to_foreign[2u64]);
 }
+
+public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // 1. Late VZeroUpper settlement remapping across SaveFloatingControl and pre-return insertion (#19192):
+    //    Input: [0: Other, 1: SaveFloatingControl(op=7), 2: Other, 3: NormalizedForeignCall(op=7)] + Return terminator (idx 4)
+    //    After VZeroUpper inserted before SaveFloatingControl (at 1) and before Return (at 5):
+    //    [0: Other, 1: VZeroUpper, 2: SaveFloatingControl, 3: Other, 4: ForeignCall, 5: VZeroUpper] -> terminator at 6.
+    mutable vz_in: [|vz|::BlockInstructionItem; 4];
+    vz_in[0u64].kind_tag = |vz|::INST_OTHER;
+    vz_in[1u64].kind_tag = |vz|::INST_SAVE_FLOATING_CONTROL;
+    vz_in[1u64].has_boundary_operation = true;
+    vz_in[1u64].boundary_operation_id = 7u32;
+    vz_in[2u64].kind_tag = |vz|::INST_OTHER;
+    vz_in[3u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
+    vz_in[3u64].has_boundary_operation = true;
+    vz_in[3u64].boundary_operation_id = 7u32;
+
+    mutable vz_out: [|vz|::BlockInstructionItem; 8];
+    mutable pos_map: [u32; 5];
+    let vz_res: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_with_settlements_into(
+        @vz_in[..],
+        true,
+        true,
+        500u32,
+        @mutable vz_out[..],
+        @mutable pos_map[..]
+    );
+    require_true(vz_res.inserted && !vz_res.overflow && vz_res.instruction_count == 6u64);
+    require_true(|vz|::remap_settlement_index(@pos_map[..], 0u32) == 0u32);
+    require_true(|vz|::remap_settlement_index(@pos_map[..], 1u32) == 2u32);
+    require_true(|vz|::remap_settlement_index(@pos_map[..], 2u32) == 3u32);
+    require_true(|vz|::remap_settlement_index(@pos_map[..], 3u32) == 4u32);
+    require_true(|vz|::remap_settlement_index(@pos_map[..], 4u32) == 6u32);
+
+    // 2. Movemask bitwise fusion: positive twin fuses, negative twins refuse on
+    //    settled block, downstream flag reader, or origin-dependent chain instruction (#19232).
+    mutable base_mm: [|vz|::BlockInstructionItem; 4];
+    base_mm[0u64].instruction_id = 1u32;
+    base_mm[0u64].kind_tag = |vz|::INST_PACKED_MOVEMASK_U8X16;
+    base_mm[0u64].operand_0 = 0u32;
+    base_mm[0u64].operand_1 = 2u32;
+    base_mm[1u64].instruction_id = 2u32;
+    base_mm[1u64].kind_tag = |vz|::INST_ZERO_EXTEND_U32;
+    base_mm[1u64].operand_0 = 2u32;
+    base_mm[1u64].operand_1 = 3u32;
+    base_mm[2u64].instruction_id = 3u32;
+    base_mm[2u64].kind_tag = |vz|::INST_PACKED_MOVEMASK_U8X16;
+    base_mm[2u64].operand_0 = 1u32;
+    base_mm[2u64].operand_1 = 4u32;
+    base_mm[3u64].instruction_id = 4u32;
+    base_mm[3u64].kind_tag = |vz|::INST_BITWISE_OR_I64;
+    base_mm[3u64].operand_0 = 3u32;
+    base_mm[3u64].operand_1 = 4u32;
+    base_mm[3u64].operand_2 = 5u32;
+
+    mutable uses: [u32; 8];
+    uses[2u64] = 1u32;
+    uses[3u64] = 1u32;
+    uses[4u64] = 1u32;
+
+    let pos_mm: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@base_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    require_true(pos_mm.changed && !pos_mm.overflow && pos_mm.instruction_count == 2u64);
+
+    // Negative twin 1: settled block skips fusion completely.
+    mutable settled_mm: [|vz|::BlockInstructionItem; 4] = base_mm;
+    settled_mm[0u64].in_settlement_block = true;
+    let settled_res: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@settled_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    require_true(!settled_res.changed && !settled_res.overflow && settled_res.instruction_count == 4u64);
+
+    // Negative twin 2: downstream flag reader on BitwiseOrI64 refuses fusion.
+    mutable flags_mm: [|vz|::BlockInstructionItem; 4] = base_mm;
+    flags_mm[3u64].flags_read_downstream = true;
+    let flags_res: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@flags_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    require_true(!flags_res.changed && !flags_res.overflow && flags_res.instruction_count == 4u64);
+
+    // Negative twin 3: origin-dependent ZeroExtendU32 (e.g. StructuralObservation) refuses fusion.
+    mutable origin_mm: [|vz|::BlockInstructionItem; 4] = base_mm;
+    origin_mm[1u64].has_origin_dependent = true;
+    let origin_res: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@origin_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
+    require_true(!origin_res.changed && !origin_res.overflow && origin_res.instruction_count == 4u64);
+}

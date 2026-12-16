@@ -68,6 +68,9 @@ public data BlockInstructionItem [copy] {
     has_fixed_view: bool;
     has_tied_operand: bool;
     has_obligations: bool;
+    has_origin_dependent: bool;
+    flags_read_downstream: bool;
+    in_settlement_block: bool;
     operand_0: u32;
     operand_1: u32;
     operand_2: u32;
@@ -525,13 +528,53 @@ machine shift_items_right_loop(
     }
 }
 
+machine shift_pos_map_from_loop(
+    pos_map: @mutable [u32],
+    cursor: u64,
+    limit: u64,
+    threshold: u64
+)
+    requires cursor <= limit && limit <= pos_map.length
+    terminates by limit - cursor
+{
+    transition cursor < limit {
+        false -> {},
+        true -> {
+            let cur: u32 = pos_map[cursor];
+            match (cur as u64) >= threshold && cur < 4294967295u32 {
+                true -> {
+                    pos_map[cursor] = cur + 1u32;
+                },
+                false -> {}
+            };
+            shift_pos_map_from_loop(pos_map, cursor + 1u64, limit, threshold)
+        }
+    }
+}
+
+machine record_pos_if_tracked(
+    track_pos_map: bool,
+    pos_map: @mutable [u32],
+    old_index: u64,
+    new_pos: u64
+) {
+    match track_pos_map && old_index < pos_map.length && new_pos <= 4294967295u64 {
+        true -> {
+            pos_map[old_index] = new_pos as u32;
+        },
+        false -> {}
+    };
+}
+
 machine insert_vzeroupper_block_loop(
     input_items: @[BlockInstructionItem],
     input_index: u64,
     out_items: @mutable [BlockInstructionItem],
     out_count: u64,
     next_instruction_id: u32,
-    inserted: bool
+    inserted: bool,
+    track_pos_map: bool,
+    pos_map: @mutable [u32]
 ) -> VzeroupperSliceResult
     requires input_index <= input_items.length && out_count <= out_items.length
     ensures result.instruction_count <= out_items.length
@@ -564,13 +607,20 @@ machine insert_vzeroupper_block_loop(
                                                     shift_items_right_loop(out_items, save_index, out_count);
                                                     out_items[save_index] = make_vzeroupper_item(next_instruction_id);
                                                     out_items[next_slot] = inst;
+                                                    match track_pos_map && input_index <= pos_map.length {
+                                                        true -> shift_pos_map_from_loop(pos_map, 0u64, input_index, save_index),
+                                                        false -> {}
+                                                    };
+                                                    record_pos_if_tracked(track_pos_map, pos_map, input_index, next_slot);
                                                     insert_vzeroupper_block_loop(
                                                         input_items,
                                                         input_index + 1u64,
                                                         out_items,
                                                         next_slot + 1u64,
                                                         next_instruction_id + 1u32,
-                                                        true
+                                                        true,
+                                                        track_pos_map,
+                                                        pos_map
                                                     )
                                                 },
                                                 false ->
@@ -594,13 +644,16 @@ machine insert_vzeroupper_block_loop(
                                     match out_count < out_items.length {
                                         true -> {
                                             out_items[out_count] = inst;
+                                            record_pos_if_tracked(track_pos_map, pos_map, input_index, out_count);
                                             insert_vzeroupper_block_loop(
                                                 input_items,
                                                 input_index + 1u64,
                                                 out_items,
                                                 out_count + 1u64,
                                                 next_instruction_id,
-                                                inserted
+                                                inserted,
+                                                track_pos_map,
+                                                pos_map
                                             )
                                         },
                                         false ->
@@ -627,13 +680,16 @@ machine insert_vzeroupper_block_loop(
                                                 true -> {
                                                     out_items[out_count] = make_vzeroupper_item(next_instruction_id);
                                                     out_items[next_slot] = inst;
+                                                    record_pos_if_tracked(track_pos_map, pos_map, input_index, next_slot);
                                                     insert_vzeroupper_block_loop(
                                                         input_items,
                                                         input_index + 1u64,
                                                         out_items,
                                                         next_slot + 1u64,
                                                         next_instruction_id + 1u32,
-                                                        true
+                                                        true,
+                                                        track_pos_map,
+                                                        pos_map
                                                     )
                                                 },
                                                 false ->
@@ -657,13 +713,16 @@ machine insert_vzeroupper_block_loop(
                                     match out_count < out_items.length {
                                         true -> {
                                             out_items[out_count] = inst;
+                                            record_pos_if_tracked(track_pos_map, pos_map, input_index, out_count);
                                             insert_vzeroupper_block_loop(
                                                 input_items,
                                                 input_index + 1u64,
                                                 out_items,
                                                 out_count + 1u64,
                                                 next_instruction_id,
-                                                inserted
+                                                inserted,
+                                                track_pos_map,
+                                                pos_map
                                             )
                                         },
                                         false ->
@@ -682,7 +741,17 @@ machine insert_vzeroupper_block_loop(
                     match out_count < out_items.length {
                         true -> {
                             out_items[out_count] = inst;
-                            insert_vzeroupper_block_loop(input_items, input_index + 1u64, out_items, out_count + 1u64, next_instruction_id, inserted)
+                            record_pos_if_tracked(track_pos_map, pos_map, input_index, out_count);
+                            insert_vzeroupper_block_loop(
+                                input_items,
+                                input_index + 1u64,
+                                out_items,
+                                out_count + 1u64,
+                                next_instruction_id,
+                                inserted,
+                                track_pos_map,
+                                pos_map
+                            )
                         },
                         false ->
                             VzeroupperSliceResult {
@@ -703,6 +772,65 @@ machine insert_vzeroupper_block_loop(
     }
 }
 
+// Mirrors Rust #19192 `insert_late_vzeroupper` settlement index remapping:
+// populates `pos_map[0..=input_items.length]` with the post-insertion index of
+// each original instruction and of the block terminator (`input_items.length`).
+public machine insert_late_vzeroupper_block_with_settlements_into(
+    input_items: @[BlockInstructionItem],
+    emit_before_return: bool,
+    block_ends_in_return: bool,
+    next_instruction_id: u32,
+    out_items: @mutable [BlockInstructionItem],
+    pos_map: @mutable [u32]
+) -> VzeroupperSliceResult
+    requires pos_map.length > input_items.length
+    ensures result.instruction_count <= out_items.length
+{
+    mutable summary: VzeroupperSliceResult = insert_vzeroupper_block_loop(input_items, 0u64, out_items, 0u64, next_instruction_id, false, true, pos_map);
+    match summary.overflow {
+        true -> summary,
+        false -> {
+            let last_is_vzeroupper: bool = match summary.instruction_count > 0u64 {
+                true -> out_items[summary.instruction_count - 1u64].kind_tag == INST_VZEROUPPER,
+                false -> false
+            };
+            match emit_before_return && block_ends_in_return && !last_is_vzeroupper {
+                true ->
+                    match summary.instruction_count < out_items.length && summary.next_instruction_id < 4294967295u32 {
+                        true -> {
+                            out_items[summary.instruction_count] = make_vzeroupper_item(summary.next_instruction_id);
+                            summary.instruction_count = summary.instruction_count + 1u64;
+                            summary.next_instruction_id = summary.next_instruction_id + 1u32;
+                            summary.inserted = true;
+                            record_pos_if_tracked(true, pos_map, input_items.length, summary.instruction_count);
+                            summary
+                        },
+                        false -> {
+                            summary.inserted = false;
+                            summary.overflow = true;
+                            summary
+                        }
+                    },
+                false -> {
+                    record_pos_if_tracked(true, pos_map, input_items.length, summary.instruction_count);
+                    summary
+                }
+            }
+        }
+    }
+}
+
+public machine remap_settlement_index(
+    pos_map: @[u32],
+    old_index: u32
+) -> u32 {
+    let idx: u64 = old_index as u64;
+    transition idx < pos_map.length {
+        true -> pos_map[idx],
+        false -> old_index
+    }
+}
+
 public machine insert_late_vzeroupper_block_into(
     input_items: @[BlockInstructionItem],
     emit_before_return: bool,
@@ -712,7 +840,17 @@ public machine insert_late_vzeroupper_block_into(
 ) -> VzeroupperSliceResult
     ensures result.instruction_count <= out_items.length
 {
-    mutable summary: VzeroupperSliceResult = insert_vzeroupper_block_loop(input_items, 0u64, out_items, 0u64, next_instruction_id, false);
+    mutable unused_pos: [u32; 1];
+    mutable summary: VzeroupperSliceResult = insert_vzeroupper_block_loop(
+        input_items,
+        0u64,
+        out_items,
+        0u64,
+        next_instruction_id,
+        false,
+        false,
+        @mutable unused_pos[..]
+    );
     match summary.overflow {
         true -> summary,
         false -> {
@@ -853,7 +991,7 @@ machine scan_movemask_fusion_loop(
                         next_vreg_id
                     ),
                 false -> {
-                    match inst.kind_tag == INST_PACKED_MOVEMASK_U8X16 && !inst.has_tied_operand {
+                    match inst.kind_tag == INST_PACKED_MOVEMASK_U8X16 && !inst.has_tied_operand && !inst.has_origin_dependent {
                         true -> {
                             let src: u64 = inst.operand_0 as u64;
                             let dst: u64 = inst.operand_1 as u64;
@@ -889,7 +1027,7 @@ machine scan_movemask_fusion_loop(
                             )
                         },
                         false -> {
-                            match (inst.kind_tag == INST_COPY_I64 || inst.kind_tag == INST_ZERO_EXTEND_U32) && !inst.has_tied_operand {
+                            match (inst.kind_tag == INST_COPY_I64 || inst.kind_tag == INST_ZERO_EXTEND_U32) && !inst.has_tied_operand && !inst.has_origin_dependent {
                                 true -> {
                                     let src: u64 = inst.operand_0 as u64;
                                     let dst: u64 = inst.operand_1 as u64;
@@ -927,7 +1065,8 @@ machine scan_movemask_fusion_loop(
                                 false -> {
                                     let is_or: bool = inst.kind_tag == INST_BITWISE_OR_I64 && supports_vec_or;
                                     let is_and: bool = inst.kind_tag == INST_BITWISE_AND_I64 && supports_vec_and;
-                                    match (is_or || is_and) && !inst.has_tied_operand && next_instruction_id < 4294967295u32 && next_vreg_id < 4294967295u32 {
+                                    match (is_or || is_and) && !inst.has_tied_operand && !inst.flags_read_downstream && next_instruction_id < 4294967295u32
+                                            && next_vreg_id < 4294967295u32 {
                                         true -> {
                                             let lhs: u64 = inst.operand_0 as u64;
                                             let rhs: u64 = inst.operand_1 as u64;
@@ -1174,6 +1313,23 @@ machine rebuild_movemask_block_loop(
     }
 }
 
+machine block_has_settlement_loop(
+    items: @[BlockInstructionItem],
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition idx < items.length {
+        false -> false,
+        true ->
+            match items[idx].in_settlement_block {
+                true -> true,
+                false -> block_has_settlement_loop(items, idx + 1u64)
+            }
+    }
+}
+
 public machine fuse_movemask_bitwise_block_into(
     input_items: @[BlockInstructionItem],
     supports_vec_or: bool,
@@ -1198,21 +1354,26 @@ public machine fuse_movemask_bitwise_block_into(
                 next_vreg_id: next_vreg_id
             },
         false -> {
-            clear_mm_defs_loop(mm_defs_scratch, 0u64);
-            clear_fused_sites_loop(fused_sites_scratch, 0u64, input_items.length);
-            let deleted_mask: u64 = scan_movemask_fusion_loop(
-                input_items,
-                0u64,
-                supports_vec_or,
-                supports_vec_and,
-                vreg_use_counts,
-                multi_def_vreg_mask,
-                mm_defs_scratch,
-                fused_sites_scratch,
-                0u64,
-                next_instruction_id,
-                next_vreg_id
-            );
+            let deleted_mask: u64 = match block_has_settlement_loop(input_items, 0u64) {
+                true -> 0u64,
+                false -> {
+                    clear_mm_defs_loop(mm_defs_scratch, 0u64);
+                    clear_fused_sites_loop(fused_sites_scratch, 0u64, input_items.length);
+                    scan_movemask_fusion_loop(
+                        input_items,
+                        0u64,
+                        supports_vec_or,
+                        supports_vec_and,
+                        vreg_use_counts,
+                        multi_def_vreg_mask,
+                        mm_defs_scratch,
+                        fused_sites_scratch,
+                        0u64,
+                        next_instruction_id,
+                        next_vreg_id
+                    )
+                }
+            };
             match deleted_mask == 0u64 {
                 true ->
                     match input_items.length <= out_items.length {
