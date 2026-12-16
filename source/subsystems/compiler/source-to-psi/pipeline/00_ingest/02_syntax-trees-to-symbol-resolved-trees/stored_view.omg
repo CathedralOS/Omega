@@ -82,7 +82,7 @@ public machine uses_binder(
     binder: |ids|::Identifier
 ) -> bool {
     transition !field.is_erased && follows(binder, field.name, source.length) {
-        true -> shared_slice(source, table, field.type_reference, binder.source_span.span, field.name, 2),
+        true -> stored_field(source, table, field.type_reference, binder.source_span.span, field.name, 2),
         false -> false
     }
 }
@@ -118,9 +118,34 @@ machine qualified_slice(
     }
 }
 
+// A nested declaration may pass through the enclosing lifetime, as in
+// Rejected(reason: CallingPolicyRejection<'reason>). Retain only the
+// written argument here. The child layout must still store that lifetime.
+machine forwarded(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    field: |ids|::Identifier,
+    spelling: |rel|::SyntaxSpan,
+    base: |types|::StaticName,
+    lifetimes: |rel|::PageHandleSpan
+) -> bool {
+    let name: u64 = base.path.start.arena_index as u64;
+    let argument: u64 = lifetimes.start.arena_index as u64;
+    transition {
+        base.path.count != 1 || base.path.start.generation != field.source_gen || name == 0 || name > table.used || name > table.names.length -> false,
+        lifetimes.count != 1 || lifetimes.start.generation != field.source_gen || argument == 0 || argument > table.lifetime_count || argument > table.lifetimes.length ->
+            false,
+        _ -> {
+            let owner: |ids|::Identifier = table.names[name - 1];
+            let lifetime: |ids|::Identifier = table.lifetimes[argument - 1];
+            follows(field, owner, source.length) && follows(owner, lifetime, source.length) && matches(source, spelling, lifetime.source_span.span)
+        }
+    }
+}
+
 // A sequence of borrowed slices must carry the same binder at both
 // references. Stop only at a named leaf, whose meaning is checked by typing.
-machine shared_slice(
+machine stored_field(
     source: @[u8],
     table: @|types|::TypeReferenceTable,
     handle: |rel|::PageHandle,
@@ -135,6 +160,8 @@ machine shared_slice(
         false -> false,
         true -> {
             transition table.nodes[index - 1] {
+                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
+                    remaining == 2 && arguments.count == 0 && forwarded(source, table, previous, spelling, base_name, lifetime_arguments),
                 |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                     let span: |rel|::SyntaxSpan = lifetime.source_span.span;
                     let slice: u64 = referee.arena_index as u64;
@@ -152,7 +179,7 @@ machine shared_slice(
                                         element_type.generation != handle.generation || element == 0 || element > table.count || element > table.nodes.length ->
                                             false,
                                         table.nodes[element - 1] in |types|::TypeReferenceNode::Named -> true,
-                                        _ -> shared_slice(source, table, element_type, spelling, lifetime, remaining - 1)
+                                        _ -> stored_field(source, table, element_type, spelling, lifetime, remaining - 1)
                                     }
                                 },
                                 _ -> false

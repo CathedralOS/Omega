@@ -259,8 +259,8 @@ public data ResolvedSyntaxSideTable {
     type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
     // Lifetime binders are separate from type and constant parameters.
     data_lifetime_count: [u32; MAX_SYMBOLS];
-    // Direct shared slice fields whose references all name the sole
-    // lifetime of this data symbol. Zero gives no storage evidence.
+    // Direct shared slices or nominal fields explicitly passing the sole
+    // binder. A nominal child still needs a non-erased layout at publication.
     stored_view_owner: [u32; MAX_SYMBOLS];
     // The caller can be on another page. Retain each named type's
     // property and each type binder's requirement under its own symbol.

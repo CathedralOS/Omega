@@ -3600,6 +3600,21 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
     let container: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, plan, 0, 0);
     let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, container, |typed_table|::REF_ACCESS_MUTABLE, 0);
     program.locals[0].type_id = borrow;
+    // Only the nested choice stores the plan lifetime. The child's
+    // layout and the parent's explicit argument are both necessary.
+    program.records[(plan - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 2, count: 1 };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.stored_view_owner[(choice - 1) as u64] = plan;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 3 && !bufs.workspace.input.structural_types[2].has_erased_lifetimes);
+    resolved.stored_view_owner[(payload - 1) as u64] = 0;
+    typed.sym_types[(payload - 1) as u64] = |typed_table|::TYPE_U64;
+    program.fields[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.stored_view_owner[(payload - 1) as u64] = owner;
+    typed.sym_types[(payload - 1) as u64] = bytes;
+    program.fields[0].type_id = bytes;
+    program.records[(plan - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 1, count: 2 };
     let base: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, borrow, 1, 0, 0);
     let literal: u32 = |lowered_ir|::append_bytes(@mutable program, 1, bytes, "app");
     require_ok(|lowered_ir|::append_arg(@mutable program, literal));

@@ -720,6 +720,23 @@ machine byte_predicate(
     }
 }
 
+// Only a completed child with a single *stored* region can witness
+// a corresponding argument on its parent. An erased parameter, a
+// substitution or an array of applications gives no such evidence.
+machine retains_lifetime(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    ty: u32,
+    row: |canonical_publish|::PublishedStructuralTypeSpec
+) -> bool {
+    let child: u64 = |typed_table|::type_data_a(@typed.pool, ty) as u64;
+    transition {
+        |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_GENERIC_INSTANCE || |typed_table|::type_data_c(@typed.pool, ty) != 0 -> false,
+        child == 0 || child > resolved.data_lifetime_count.length || resolved.data_lifetime_count[child - 1] != 1 -> false,
+        _ -> !row.has_erased_lifetimes && |applications|::is_record(resolved, typed, ty)
+    }
+}
+
 machine members(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -769,6 +786,13 @@ machine members(
                             let value: |field_wire|::FieldType = match child > 0 {
                                 true -> {
                                     let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[child - 1];
+                                    match application.owner != 0 && resolved.stored_view_owner[index] == application.owner && applied == field.type_id
+                                            && row.id == child && retains_lifetime(resolved, typed, applied, row) {
+                                        true -> {
+                                            application.witnessed = true;
+                                        },
+                                        false -> {}
+                                    };
                                     // A parent containing a linear claim does not issue another one.
                                     spec.owns_linear_claim = spec.owns_linear_claim && row.multiplicity != |declaration|::MULTIPLICITY_LINEAR;
                                     spec.no_code_affine_cleanup = spec.no_code_affine_cleanup && row.no_code_affine_cleanup;
