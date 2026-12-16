@@ -992,7 +992,7 @@ machine merge_predecessor_local_states(
                     false -> 0
                 };
                 let skip_infeasible: bool = pred_slot < MAX_MACHINE_BLOCKS && workspace.normal_entry[block_local_slot] && (!workspace.normal_exit[pred_slot]
-                    || (workspace.known_taken[pred_slot] != 0u32 && target != (workspace.known_taken[pred_slot] as u64)));
+                    || (workspace.known_taken[pred_slot] != 0u32 && (workspace.known_taken[pred_slot] as u64) != block_local_slot + 1u64));
                 transition {
                     pred_slot >= MAX_MACHINE_BLOCKS -> false,
                     !workspace.block_checked[pred_slot] || skip_infeasible ->
@@ -6150,7 +6150,10 @@ machine check_block(
                 blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
                 blk.terminator_kind == |lpir|::TERM_BRANCH -> {
                     let taken: u32 = known_successor(program, typed, verdict, blk);
-                    workspace.known_taken[block_local_slot] = taken;
+                    workspace.known_taken[block_local_slot] = match taken > 0u32 && (taken as u64) > first {
+                        true -> ((taken as u64) - first) as u32,
+                        false -> 0u32
+                    };
                     match taken != 0 {
                         true -> {
                             mark_successor(workspace, first, taken);
