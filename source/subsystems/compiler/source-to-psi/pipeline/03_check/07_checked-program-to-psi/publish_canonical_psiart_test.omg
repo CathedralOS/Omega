@@ -627,6 +627,48 @@ public machine test_interleaved_structural_and_scalar_parameters(
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
 }
 
+public machine test_structural_arrays_use_owned_places_in_source_order(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let token: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Token");
+    require_ok(token > 0 && (token as u64) <= program.records.length);
+    require_ok((token as u64) <= resolved.multiplicity.length);
+    resolved.multiplicity[(token - 1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    program.records[(token - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
+    let element: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, token, 0, 0);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, element, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let param: u32 = |lowered_ir|::append_local(@mutable program, 100, element, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    let first: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_PARAM, element, param, 0, 0);
+    let second: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STRUCT_INIT, element, 0, 0, 0);
+    require_ok(|lowered_ir|::append_arg(@mutable program, second));
+    require_ok(|lowered_ir|::append_arg(@mutable program, first));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_ARRAY_INIT, array, 0, 2, 2);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_types[1].target_type == 1);
+    require_ok(bufs.workspace.input.struct_op_count == 2 && bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY);
+    require_ok(bufs.workspace.input.struct_op_results[1].place_id == 3 && bufs.workspace.input.struct_op_results[1].structural_type == 2);
+    require_ok(bufs.workspace.input.struct_id_count == 2 && bufs.workspace.input.struct_ids[0] == 2 && bufs.workspace.input.struct_ids[1] == 1);
+    // A scalar ID numerically equal to a place is not a structural argument.
+    program.args[1] = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.args[1] = first;
+    resolved.multiplicity[(token - 1) as u64] = |semantics|::MULTIPLICITY_AFFINE;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_fixed_array_places_and_constant_projections(
     bufs: @mutable CanonicalPsiartTestBufs
 )

@@ -70,6 +70,7 @@ public const OP_ESTABLISH_ZEROED_STRUCTURAL: u8 = 94u8;
 public const OP_ELEMENT_VIEW_WRITE: u8 = 97u8;
 public const OP_ESTABLISH_MUTABLE_ELEMENT_VIEW: u8 = 98u8;
 public const OP_ESTABLISH_STRUCTURAL_LOCAL: u8 = 103u8;
+public const OP_ESTABLISH_STRUCTURAL_ARRAY: u8 = 107u8;
 public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
 public const OP_ELEMENT_VIEW_LENGTH: u8 = 112u8;
 public const OP_BYTE_SEQUENCE_SUBSLICE: u8 = 113u8;
@@ -1684,24 +1685,40 @@ public machine encode_structural_scalar_field_store(
     }
 }
 
-// EstablishScalarArray is an ordered Ids row. Repeated values are valid.
-public machine encode_establish_scalar_array(
+// Scalar constructors carry ordered value IDs. The structural constructor
+// takes whole places and emits each as an owned argument with an empty path.
+public machine encode_establish_array(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
+    operation: u8,
     elements: @[u64]
 ) -> u8 {
+    let structural: bool = operation == OP_ESTABLISH_STRUCTURAL_ARRAY;
     let payload: SizeCheck = validate_ids_size(elements);
-    let total: SizeCheck = add_size(1, payload.size);
+    // A structural operand adds an access tag and a zero segment count.
+    let extra: u64 = match structural {
+        true -> elements.length *| 5,
+        false -> 0
+    };
+    let total: SizeCheck = add_size(1 +| extra, payload.size);
     transition {
+        !structural && operation != OP_ESTABLISH_SCALAR_ARRAY -> |codec|::CODEC_ERR_INVALID_TAG,
         payload.status != |codec|::CODEC_OK -> payload.status,
         total.status != |codec|::CODEC_OK -> total.status,
         !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let tag: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_SCALAR_ARRAY);
-            let status: u8 = match tag == |codec|::CODEC_OK {
-                true -> |wire|::write_ids(@mutable cursor, buf, elements),
-                false -> tag
+            let tag: u8 = |wire|::write_u8(@mutable cursor, buf, operation);
+            let status: u8 = match {
+                tag != |codec|::CODEC_OK -> tag,
+                !structural -> |wire|::write_ids(@mutable cursor, buf, elements),
+                _ -> {
+                    let size: u8 = |wire|::write_len(@mutable cursor, buf, elements.length);
+                    match size == |codec|::CODEC_OK {
+                        true -> owned(@mutable cursor, buf, elements, 0),
+                        false -> size
+                    }
+                }
             };
             match status == |codec|::CODEC_OK {
                 true -> {
@@ -1710,6 +1727,28 @@ public machine encode_establish_scalar_array(
                 false -> {}
             };
             status
+        }
+    }
+
+    machine owned(
+        cursor: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        elements: @[u64],
+        index: u64
+    ) -> u8
+        requires index <= elements.length
+        terminates by elements.length - index
+    {
+        transition index < elements.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: elements[index], access: |tags|::ACCESS_OWNED, .. };
+                let status: u8 = |operands|::encode_structural_argument(cursor, buf, @argument);
+                transition status == |codec|::CODEC_OK {
+                    true -> owned(cursor, buf, elements, index + 1),
+                    false -> status
+                }
+            }
         }
     }
 }
