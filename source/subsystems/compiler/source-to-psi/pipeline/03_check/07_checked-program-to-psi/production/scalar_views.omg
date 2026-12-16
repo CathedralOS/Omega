@@ -7,6 +7,7 @@ use production/storage_types.omg as storage;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 
 machine integer(
@@ -96,6 +97,20 @@ public machine retain(
     }
 }
 
+machine readable_scalar_ref(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> u32 {
+    let target: u32 = |types|::type_data_a(pool, ty);
+    let access: u32 = |types|::type_data_b(pool, ty);
+    transition {
+        |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
+        access != |types|::REF_ACCESS_SHARED && access != |types|::REF_ACCESS_MUTABLE -> 0,
+        !integer(target) -> 0,
+        _ -> target
+    }
+}
+
 public machine read(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
@@ -116,24 +131,40 @@ public machine read(
             transition {
                 inst.op != |ir|::OP_DEREF || inst.arg_b != 0 || inst.imm_u64 != 0 || !integer(inst.type_id) -> false,
                 ref_id == 0 || ref_id <= block || ref_id > slot || ref_id > values.length || ref_id > program.insts.length -> false,
-                shared(@typed.pool, program.insts[ref_id - 1].type_id) != inst.type_id -> false,
                 _ -> {
-                    let id: u64 = values[ref_id - 1].scalar_source as u64;
-                    let origin: u64 = id -| 1;
-                    transition {
-                        id <= block || id >= ref_id || origin >= program.insts.length || origin >= remap.length || origin >= carriers.length -> false,
-                        _ -> {
-                            let source: u32 = program.insts[origin].type_id;
-                            let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
+                    let place: |projection|::Place = values[ref_id - 1];
+                    let id: u64 = place.scalar_source as u64;
+                    transition id == 0 {
+                        true -> {
+                            let place_id: u64 = |projection|::whole(place);
                             let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
-                            integer(source) && from.width == to.width && |scalar|::same_type(from, carriers[origin]) && publish(
+                            place_id != 0 && (place.access == |declaration|::ACCESS_SHARED_BORROW || place.access == |declaration|::ACCESS_MUTABLE_BORROW)
+                                && readable_scalar_ref(@typed.pool, program.insts[ref_id - 1].type_id) == inst.type_id && |codec|::push_referent_read(
                                 input,
                                 op,
-                                value,
-                                remap[origin],
-                                from,
-                                to
+                                place_id,
+                                |scalar|::ScalarValue { id: value, scalar_type: to }
                             )
+                        },
+                        false -> {
+                            let origin: u64 = id -| 1;
+                            transition {
+                                shared(@typed.pool, program.insts[ref_id - 1].type_id) != inst.type_id -> false,
+                                id <= block || id >= ref_id || origin >= program.insts.length || origin >= remap.length || origin >= carriers.length -> false,
+                                _ -> {
+                                    let source: u32 = program.insts[origin].type_id;
+                                    let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
+                                    let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
+                                    integer(source) && from.width == to.width && |scalar|::same_type(from, carriers[origin]) && publish(
+                                        input,
+                                        op,
+                                        value,
+                                        remap[origin],
+                                        from,
+                                        to
+                                    )
+                                }
+                            }
                         }
                     }
                 }
