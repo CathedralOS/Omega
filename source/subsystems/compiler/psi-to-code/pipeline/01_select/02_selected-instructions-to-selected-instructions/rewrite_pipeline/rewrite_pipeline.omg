@@ -4817,7 +4817,12 @@ machine find_block_slot_by_id(
 ) -> u64
     requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
 {
-    scan_slot(program, block_start, block_end, wanted_id)
+    // Admitted IDs are one-based program slots. Recheck the row because
+    // standalone rewrites may receive sparse or reordered blocks.
+    transition wanted_id > block_start && wanted_id > 0 && wanted_id <= block_end && wanted_id <= program.blocks.length && program.blocks[wanted_id - 1].block_id == wanted_id {
+        true -> wanted_id - 1,
+        false -> scan_slot(program, block_start, block_end, wanted_id)
+    }
 
     machine scan_slot(
         src: @|selected_ir|::SelectedInstructionProgram,

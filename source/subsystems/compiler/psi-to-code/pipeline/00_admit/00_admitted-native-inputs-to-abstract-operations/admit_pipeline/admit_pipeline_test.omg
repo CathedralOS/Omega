@@ -434,3 +434,41 @@ public machine test_competing_applications_and_oversized_policy_instance_count(
     let oversized: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(oversized == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
 }
+
+public machine test_sparse_block_identity_and_duplicate_refusal(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    // The IDs occupy the same initial bucket. Both edges must be resolved
+    // by original key, including the backedge to the entry.
+    bufs.input_program.block_count = 2;
+    bufs.input_program.functions[0].blocks_len = 2;
+    bufs.input_program.functions[0].entry_block_id = 1025;
+    bufs.input_program.blocks[0].block_id = 1025;
+    bufs.input_program.blocks[1] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1,
+        scalar_param_count: 1,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        terminator_value_id: 2,
+        ..
+    };
+    bufs.input_program.blocks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
+    bufs.input_program.blocks[0].true_target_block = 1;
+    bufs.input_program.blocks[0].false_target_block = 1025;
+    bufs.input_program.blocks[0].edge_scalar_arg_count = 1;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.functions[0].row.entry_block_id == 1);
+    require_ok(bufs.abstract_program.blocks[1].row.block_id == 2);
+    require_ok(bufs.abstract_program.terminators[0].true_target_block == 2);
+    require_ok(bufs.abstract_program.terminators[0].false_target_block == 1);
+    // A dense slot is not an input identity.
+    bufs.input_program.blocks[0].true_target_block = 2;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.input_program.blocks[1].block_id = 1025;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    require_ok(!bufs.abstract_program.admitted);
+}
