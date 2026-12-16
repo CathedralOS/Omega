@@ -1607,6 +1607,19 @@ public machine test_encoded_ranked_scc_and_structural_body_roundtrip_and_refusal
     buffer[strict_cmp_offset] = |mw|::TAG_RANK_COMPARISON_STRICT;
     require_true(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64).status == |codec|::CODEC_OK);
 
+    // Both rows still have two valid integers. Block 2 cannot reverse
+    // the signature, and the strict edge cannot change only its second sign.
+    require_true(c_rb1.offset < 990 && c_re1.offset < 980);
+    buffer[c_rb1.offset + 13] = 64;
+    buffer[c_rb1.offset + 24] = 32;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_len], 0), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 0);
+    buffer[c_rb1.offset + 13] = 32;
+    buffer[c_rb1.offset + 24] = 64;
+    buffer[c_re1.offset + 39] = |places|::INT_WIRE_SIGNED;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_len], 0), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 0);
+    buffer[c_re1.offset + 39] = |places|::INT_WIRE_UNSIGNED;
+    require_true(|catalog|::decode_machine_body_prefix(@buffer[..encoded_len], 0).status == |codec|::CODEC_OK);
+
     // Negative twin 3: invalid integer widths (0 and 4097) in ranked_scc fail closed in both places and machine_body_catalog.
     buffer[first_int_type_offset + 1u64] = 0u8;
     buffer[first_int_type_offset + 2u64] = 0u8;

@@ -489,36 +489,32 @@ machine decode_ranked_components(
     }
 }
 
+// The first block defines the ordered integer types of this component.
+// Keep its wire span so tuples of any admitted arity can be checked in
+// linear time without copying value IDs or allocating a signature table.
+data RankSignature [copy] {
+    start: u64;
+    width: u64;
+}
+
 machine decode_single_ranked_component(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    let rank_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
+    let blocks: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12);
     transition {
-        rank_count.status != |codec|::CODEC_OK -> rank_count.status,
-        rank_count.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        blocks.status != |codec|::CODEC_OK -> blocks.status,
+        blocks.value == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let first_block: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match first_block.status != |codec|::CODEC_OK {
-                true -> first_block.status,
+            mutable signature: RankSignature;
+            let status: u8 = rank_rows(reader, bytes, @mutable signature, blocks.value, false);
+            transition status != |codec|::CODEC_OK {
+                true -> status,
                 false -> {
-                    let first_tuple: |wire|::ReadU64Result = decode_rank_tuple(reader, bytes);
-                    match first_tuple.status != |codec|::CODEC_OK {
-                        true -> first_tuple.status,
-                        false -> {
-                            let expected_width: u64 = first_tuple.value;
-                            let rest_ranks_status: u8 = decode_remaining_block_ranks(reader, bytes, rank_count.value - 1u64, expected_width);
-                            match rest_ranks_status != |codec|::CODEC_OK {
-                                true -> rest_ranks_status,
-                                false -> {
-                                    let edge_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 29u64);
-                                    match edge_count.status != |codec|::CODEC_OK {
-                                        true -> edge_count.status,
-                                        false -> decode_rank_edges(reader, bytes, edge_count.value, expected_width)
-                                    }
-                                }
-                            }
-                        }
+                    let edges: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 29);
+                    transition edges.status != |codec|::CODEC_OK {
+                        true -> edges.status,
+                        false -> rank_rows(reader, bytes, @mutable signature, edges.value, true)
                     }
                 }
             }
@@ -526,58 +522,36 @@ machine decode_single_ranked_component(
     }
 }
 
-machine decode_remaining_block_ranks(
+machine rank_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_ranks: u64,
-    expected_width: u64
+    signature: @mutable RankSignature,
+    remaining: u64,
+    edges: bool
 ) -> u8
-    terminates by remaining_ranks
+    terminates by remaining
 {
-    match remaining_ranks == 0u64 {
+    transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let block_id_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match block_id_result.status != |codec|::CODEC_OK {
-                true -> block_id_result.status,
+            let ids: u64 = match edges {
+                true -> 3,
+                false -> 1
+            };
+            let status: u8 = skip_fixed_ids(reader, bytes, ids);
+            transition status != |codec|::CODEC_OK {
+                true -> status,
                 false -> {
-                    let tuple_result: |wire|::ReadU64Result = decode_rank_tuple(reader, bytes);
+                    let tuple: u8 = decode_rank_tuple(reader, bytes, signature);
                     transition {
-                        tuple_result.status != |codec|::CODEC_OK -> tuple_result.status,
-                        tuple_result.value != expected_width -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> decode_remaining_block_ranks(reader, bytes, remaining_ranks - 1u64, expected_width)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_rank_edges(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_edges: u64,
-    expected_width: u64
-) -> u8
-    terminates by remaining_edges
-{
-    match remaining_edges == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let ids_status: u8 = skip_fixed_ids(reader, bytes, 3u64);
-            match ids_status != |codec|::CODEC_OK {
-                true -> ids_status,
-                false -> {
-                    let tuple_result: |wire|::ReadU64Result = decode_rank_tuple(reader, bytes);
-                    transition {
-                        tuple_result.status != |codec|::CODEC_OK -> tuple_result.status,
-                        tuple_result.value != expected_width -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        tuple != |codec|::CODEC_OK -> tuple,
+                        !edges -> rank_rows(reader, bytes, signature, remaining - 1, edges),
                         _ -> {
-                            let comparison_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                            let comparison: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                             transition {
-                                comparison_result.status != |codec|::CODEC_OK -> comparison_result.status,
-                                comparison_result.value != 1u8 && comparison_result.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                                _ -> decode_rank_edges(reader, bytes, remaining_edges - 1u64, expected_width)
+                                comparison.status != |codec|::CODEC_OK -> comparison.status,
+                                comparison.value != 1 && comparison.value != 2 -> |codec|::CODEC_ERR_INVALID_TAG,
+                                _ -> rank_rows(reader, bytes, signature, remaining - 1, edges)
                             }
                         }
                     }
@@ -589,40 +563,66 @@ machine decode_rank_edges(
 
 machine decode_rank_tuple(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> |wire|::ReadU64Result {
-    let value_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10u64);
+    bytes: @[u8],
+    signature: @mutable RankSignature
+) -> u8 {
+    let width: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10);
+    let compare: bool = signature.width != 0;
     transition {
-        value_count.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: value_count.status, value: 0u64 },
-        value_count.value == 0u64 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 },
+        width.status != |codec|::CODEC_OK -> width.status,
+        width.value == 0 || (compare && width.value != signature.width) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let status: u8 = decode_rank_tuple_entries(reader, bytes, value_count.value);
-            match status == |codec|::CODEC_OK {
-                true -> |wire|::ReadU64Result { status: status, value: value_count.value },
-                false -> |wire|::ReadU64Result { status: status, value: 0u64 }
-            }
+            match !compare {
+                true -> {
+                    signature.start = reader.offset;
+                    signature.width = width.value;
+                },
+                false -> {}
+            };
+            mutable first: |wire|::WireReader = |wire|::WireReader { offset: signature.start };
+            rank_values(reader, bytes, @mutable first, compare, width.value)
         }
     }
 }
 
-machine decode_rank_tuple_entries(
+// Each value ID is local to its block or edge. Compare only the integer type.
+machine rank_type(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |places|::ReadScalarTypeResult {
+    let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+    transition ty.status != |codec|::CODEC_OK {
+        true -> ty,
+        false -> |places|::ReadScalarTypeResult {
+                status: |wire|::read_id(reader, bytes).status,
+                value: ty.value
+            }
+    }
+}
+
+machine rank_values(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_entries: u64
+    first: @mutable |wire|::WireReader,
+    compare: bool,
+    remaining: u64
 ) -> u8
-    terminates by remaining_entries
+    terminates by remaining
 {
-    match remaining_entries == 0u64 {
+    transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let type_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
-            match type_status != |codec|::CODEC_OK {
-                true -> type_status,
-                false -> {
-                    let value_id_status: u8 = |wire|::read_id(reader, bytes).status;
-                    match value_id_status != |codec|::CODEC_OK {
-                        true -> value_id_status,
-                        false -> decode_rank_tuple_entries(reader, bytes, remaining_entries - 1u64)
+            let actual: |places|::ReadScalarTypeResult = rank_type(reader, bytes);
+            transition {
+                actual.status != |codec|::CODEC_OK -> actual.status,
+                !compare -> rank_values(reader, bytes, first, compare, remaining - 1),
+                _ -> {
+                    let expected: |places|::ReadScalarTypeResult = rank_type(first, bytes);
+                    transition {
+                        expected.status != |codec|::CODEC_OK -> expected.status,
+                        expected.value.sub_tag != actual.value.sub_tag || expected.value.width_bits != actual.value.width_bits ->
+                            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        _ -> rank_values(reader, bytes, first, compare, remaining - 1)
                     }
                 }
             }
