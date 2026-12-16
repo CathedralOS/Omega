@@ -2867,3 +2867,465 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
     |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
 }
+
+public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    // Source text supplying field names for BuildProduct::Application and Source::Git:
+    //   0..4: "name"
+    //   5..15: "repository"
+    //  16..24: "revision"
+    //  25..34: "selection"
+    //  35..40: "bogus"
+    let source: @[u8] = "name repository revision selection bogus";
+    let decoded: @[u8] = "apphttps://xabc";
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.has_file_selection = true;
+    resolved.module_in_build_scope[0] = true;
+
+    let build_plan_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildPlan");
+    let build_plan_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        build_plan_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let product_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "product");
+    let product_field_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        build_plan_sym,
+        product_field_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let target_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "target");
+    let target_field_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        build_plan_sym,
+        target_field_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    let build_product_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildProduct");
+    let build_product_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        build_product_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let app_variant_name: u32 = |rside|::intern_name(@mutable resolved.names, "Application");
+    let app_variant_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_VARIANT,
+        build_product_sym,
+        app_variant_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    let source_data_name: u32 = |rside|::intern_name(@mutable resolved.names, "Source");
+    let source_data_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        source_data_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let git_variant_name: u32 = |rside|::intern_name(@mutable resolved.names, "Git");
+    let git_variant_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_VARIANT,
+        source_data_sym,
+        git_variant_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    let target_data_name: u32 = |rside|::intern_name(@mutable resolved.names, "Target");
+    let target_data_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        target_data_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let win_target_name: u32 = |rside|::intern_name(@mutable resolved.names, "windows_x86_64");
+    let win_target_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_CONSTANT,
+        |rside|::ROOT_SYMBOL,
+        win_target_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    let build_ns_name: u32 = |rside|::intern_name(@mutable resolved.names, "Build");
+    let build_ns_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MODULE,
+        |rside|::ROOT_SYMBOL,
+        build_ns_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let artifact_only_name: u32 = |rside|::intern_name(@mutable resolved.names, "artifact_only");
+    let artifact_only_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        build_ns_sym,
+        artifact_only_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    let build_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "build");
+    let build_fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, build_fn_name, true, 0u32, 0u64, 0u64);
+    let builder_param_name: u32 = |rside|::intern_name(@mutable resolved.names, "builder");
+    let builder_param_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        build_fn_sym,
+        builder_param_name,
+        false,
+        0u32,
+        0u64,
+        0u64
+    );
+
+    require_ok(build_plan_sym > 0u32 && (build_plan_sym as u64) <= |rside|::MAX_SYMBOLS && product_field_sym > 0u32 && (product_field_sym as u64) <= |rside|::MAX_SYMBOLS
+        && target_field_sym > 0u32 && (target_field_sym as u64) <= |rside|::MAX_SYMBOLS && build_product_sym > 0u32 && (build_product_sym as u64) <= |rside|::MAX_SYMBOLS
+        && app_variant_sym > 0u32 && (app_variant_sym as u64) <= |rside|::MAX_SYMBOLS && source_data_sym > 0u32 && (source_data_sym as u64) <= |rside|::MAX_SYMBOLS
+        && git_variant_sym > 0u32 && (git_variant_sym as u64) <= |rside|::MAX_SYMBOLS && target_data_sym > 0u32 && (target_data_sym as u64) <= |rside|::MAX_SYMBOLS);
+    resolved.build_plan = build_plan_sym;
+    resolved.build_prelude_data[(build_plan_sym - 1u32) as u64] = true;
+    resolved.build_prelude_data[(build_product_sym - 1u32) as u64] = true;
+    resolved.build_prelude_data[(source_data_sym - 1u32) as u64] = true;
+    resolved.build_prelude_data[(target_data_sym - 1u32) as u64] = true;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let u8_slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let byte_slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, u8_slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let build_plan_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, build_plan_sym, 0u32, 0u32);
+    let mut_plan_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, build_plan_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let build_product_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, build_product_sym, 0u32, 0u32);
+    let source_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, source_data_sym, 0u32, 0u32);
+    let target_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, target_data_sym, 0u32, 0u32);
+
+    let build_fn_arg_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, mut_plan_ty));
+    let build_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, build_fn_arg_start, 1u32, |tside|::TYPE_UNIT);
+
+    let artifact_arg_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, mut_plan_ty));
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_BOOL));
+    let artifact_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, artifact_arg_start, 2u32, |tside|::TYPE_UNIT);
+
+    set_sym_type(@mutable typed, build_fn_sym, build_fn_ty);
+    set_sym_type(@mutable typed, builder_param_sym, mut_plan_ty);
+    set_sym_type(@mutable typed, product_field_sym, build_product_ty);
+    set_sym_type(@mutable typed, target_field_sym, target_ty);
+    set_sym_type(@mutable typed, win_target_sym, target_ty);
+    set_sym_type(@mutable typed, artifact_only_sym, artifact_fn_ty);
+    typed.variant_owner[(app_variant_sym - 1u32) as u64] = build_product_sym;
+    typed.variant_owner[(git_variant_sym - 1u32) as u64] = source_data_sym;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    let build_spec: u32 = |pside|::register_monomorphic_spec(@mutable prepared, build_fn_sym, 0u32, false);
+    let artifact_spec: u32 = |pside|::register_monomorphic_spec(@mutable prepared, artifact_only_sym, 0u32, false);
+    require_ok(build_spec != |pside|::SPEC_NONE && artifact_spec != |pside|::SPEC_NONE);
+    |pside|::set_sym_flag_bits(@mutable prepared, artifact_only_sym, |pside|::SYM_FLAG_PARAM_COUNT_KNOWN | |pside|::SYM_FLAG_BODYLESS);
+    prepared.sym_field_offset[(product_field_sym - 1u32) as u64] = 0u32;
+    prepared.sym_field_offset[(target_field_sym - 1u32) as u64] = 1u32;
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.used = 1u32;
+
+    // Expressions:
+    //  0: "app"
+    //  1: BuildProduct::Application { name: "app" }
+    //  2: builder
+    //  3: builder.product
+    //  4: windows_x86_64
+    //  5: builder.target
+    //  6: true
+    //  7: Build::artifact_only(builder, true)
+    //  8: "https://x"
+    //  9: "abc"
+    // 10: windows_x86_64 (stand-in selection value)
+    // 11: Source::Git { revision: "abc", repository: "https://x", selection: ... } (out-of-order!)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 0u32, byte_end: 3u32 };
+    typed.expr_types[0] = byte_slice_ty;
+
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField { name: make_ident(0u64, 4u64), value: make_handle(0u64), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(0u64, 1u64), zero_omitted_fields: false, .. }
+    };
+    resolved.expr_syms[1] = app_variant_sym;
+    typed.expr_types[1] = build_product_ty;
+
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[2] = builder_param_sym;
+    typed.expr_types[2] = mut_plan_ty;
+
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression { receiver: make_handle(2u64), .. }
+    };
+    typed.member_fields[3] = product_field_sym;
+    typed.expr_types[3] = build_product_ty;
+
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[4] = win_target_sym;
+    typed.expr_types[4] = target_ty;
+
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression { receiver: make_handle(2u64), .. }
+    };
+    typed.member_fields[5] = target_field_sym;
+    typed.expr_types[5] = target_ty;
+
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Boolean { value: true };
+    typed.expr_types[6] = |tside|::TYPE_BOOL;
+
+    tables.expressions.expression_handles[0] = make_handle(2u64);
+    tables.expressions.expression_handles[1] = make_handle(6u64);
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: |rel|::PageHandle { arena_index: 0u32, generation: 0u32 },
+            arguments: make_span(0u64, 2u64),
+            ..
+        }
+    };
+    resolved.expr_syms[7] = artifact_only_sym;
+    typed.expr_types[7] = |tside|::TYPE_UNIT;
+    prepared.calls[7].target = |pside|::CallTarget::Machine { spec: artifact_spec };
+
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::String { byte_start: 3u32, byte_end: 12u32 };
+    typed.expr_types[8] = byte_slice_ty;
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::String { byte_start: 12u32, byte_end: 15u32 };
+    typed.expr_types[9] = byte_slice_ty;
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[10] = win_target_sym;
+    typed.expr_types[10] = target_ty;
+
+    // Out-of-order Source::Git fields: revision (slot 1), repository (slot 0), selection (slot 2).
+    tables.expressions.fields[1] = |exprs|::TableStructLiteralField { name: make_ident(16u64, 24u64), value: make_handle(9u64), .. };
+    tables.expressions.fields[2] = |exprs|::TableStructLiteralField { name: make_ident(5u64, 15u64), value: make_handle(8u64), .. };
+    tables.expressions.fields[3] = |exprs|::TableStructLiteralField { name: make_ident(25u64, 34u64), value: make_handle(10u64), .. };
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(1u64, 3u64), zero_omitted_fields: false, .. }
+    };
+    resolved.expr_syms[11] = git_variant_sym;
+    typed.expr_types[11] = source_ty;
+    tables.expressions.count = 12u64;
+
+    // Statements:
+    //  0: builder.product = BuildProduct::Application { name: "app" }
+    //  1: builder.target = windows_x86_64
+    //  2: Build::artifact_only(builder, true)
+    //  3: Source::Git { revision: "abc", repository: "https://x", selection: windows_x86_64 }
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
+        value: |flow|::TableAssignment { target: make_handle(3u64), value: make_handle(1u64) }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::Assignment {
+        value: |flow|::TableAssignment { target: make_handle(5u64), value: make_handle(4u64) }
+    };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(7u64) };
+    tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(11u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.handles[3] = make_handle(3u64);
+    tables.statements.count = 4u32;
+    tables.statements.handle_count = 4u32;
+
+    let build_decl: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0u64, 1u64),
+        statements: make_span(0u64, 4u64),
+        ..
+    };
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, build_decl, build_fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    // Machine 1 = build, Machine 2 = materialized Build::artifact_only stub.
+    require_ok(program.machine_count == 2u32);
+    let stub_id: u32 = |lpir|::find_machine_by_spec(@program, artifact_spec);
+    require_ok(stub_id == 2u32);
+    require_ok(program.machines[1].sym_id == artifact_only_sym && program.machines[1].param_count == 2u32 && program.machines[1].return_type == |tside|::TYPE_UNIT);
+    require_ok(program.machines[1].block_count == 1u32);
+
+    // Verify BuildProduct::Application emitted OP_CASE_INIT, windows_x86_64 emitted non-zero OP_STRUCT_INIT,
+    // and Source::Git reordered repository ("https://x", 9 bytes) before revision ("abc", 3 bytes).
+    mutable saw_app_case: bool = false;
+    mutable saw_target_const: bool = false;
+    mutable saw_git_case: bool = false;
+    mutable saw_artifact_call: bool = false;
+    scan_emitted(
+        @program,
+        0u64,
+        app_variant_sym,
+        win_target_sym,
+        git_variant_sym,
+        artifact_spec,
+        @mutable saw_app_case,
+        @mutable saw_target_const,
+        @mutable saw_git_case,
+        @mutable saw_artifact_call
+    );
+    require_ok(saw_app_case && saw_target_const && saw_git_case && saw_artifact_call);
+
+    // Negative twin 1: unknown field name on synthetic prelude variant must refuse LOWER_REFUSAL_INVALID_HANDLE.
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField { name: make_ident(35u64, 40u64), value: make_handle(0u64), .. };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, build_decl, build_fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE && program.refusal.related_symbol == app_variant_sym);
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField { name: make_ident(0u64, 4u64), value: make_handle(0u64), .. };
+
+    // Negative twin 2: missing required fields on Source::Git must refuse LOWER_REFUSAL_UNSUPPORTED_EXPR.
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(2u64, 1u64), zero_omitted_fields: false, .. }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, build_decl, build_fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == git_variant_sym);
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(1u64, 3u64), zero_omitted_fields: false, .. }
+    };
+
+    // Negative twin 3: ordinary non-build module must fail closed on synthetic prelude variants
+    // and never materialize prelude stubs.
+    resolved.module_in_build_scope[0] = false;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, build_decl, build_fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+    require_ok(|lpir|::find_machine_by_spec(@program, artifact_spec) == |lpir|::MACHINE_NONE);
+
+    machine make_ident(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::Identifier {
+            kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+            source_span: |rel|::SyntaxSourceSpan {
+                source_id: 0u64,
+                span: |rel|::SyntaxSpan { start: start, end: end }
+            },
+            ..
+        }
+    }
+
+    machine scan_emitted(
+        program: @|lpir|::LoweredProgram,
+        index: u64,
+        app_sym: u32,
+        win_sym: u32,
+        git_sym: u32,
+        art_spec: u32,
+        saw_app: @mutable bool,
+        saw_target: @mutable bool,
+        saw_git: @mutable bool,
+        saw_call: @mutable bool
+    )
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
+    {
+        transition index >= (program.inst_count as u64) || index >= program.insts.length {
+            true -> {},
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[index];
+                match {
+                    inst.op == |lpir|::OP_CASE_INIT && inst.imm_u64 == (app_sym as u64) && inst.arg_b == 1u32 -> {
+                        $saw_app = true;
+                    },
+                    inst.op == |lpir|::OP_STRUCT_INIT && inst.imm_u64 == (win_sym as u64) && inst.arg_b == 0u32 -> {
+                        $saw_target = true;
+                    },
+                    inst.op == |lpir|::OP_CASE_INIT && inst.imm_u64 == (git_sym as u64) && inst.arg_b == 3u32 -> {
+                        let a0_slot: u64 = inst.arg_a as u64;
+                        match a0_slot + 1u64 < program.args.length {
+                            true -> {
+                                let repo_val: u32 = program.args[a0_slot];
+                                let rev_val: u32 = program.args[a0_slot + 1u64];
+                                let repo_slot: u64 = (repo_val -| 1u32) as u64;
+                                let rev_slot: u64 = (rev_val -| 1u32) as u64;
+                                match repo_val > 0u32 && rev_val > 0u32 && repo_slot < program.insts.length && rev_slot < program.insts.length {
+                                    true -> {
+                                        let repo_inst: |lpir|::LoweredInst = program.insts[repo_slot];
+                                        let rev_inst: |lpir|::LoweredInst = program.insts[rev_slot];
+                                        match repo_inst.op == |lpir|::OP_CONST_BYTES && repo_inst.arg_b == 9u32 && rev_inst.op == |lpir|::OP_CONST_BYTES
+                                                && rev_inst.arg_b == 3u32 {
+                                            true -> {
+                                                $saw_git = true;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    inst.op == |lpir|::OP_CALL && inst.arg_a == art_spec && inst.imm_u64 == 2u64 -> {
+                        $saw_call = true;
+                    },
+                    _ -> {}
+                };
+                scan_emitted(program, index + 1u64, app_sym, win_sym, git_sym, art_spec, saw_app, saw_target, saw_git, saw_call)
+            }
+        }
+    }
+}
