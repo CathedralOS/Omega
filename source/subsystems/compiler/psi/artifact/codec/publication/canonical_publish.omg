@@ -7554,6 +7554,7 @@ machine validate_machine_effects_and_ranks(
         producer: u64,
         view: PublishedStructOp
     ) -> bool {
+        let stored: u64 = view.id_b;
         let arg: u64 = view.first_a as u64;
         let dst: u64 = view.result_idx as u64;
         transition {
@@ -7564,31 +7565,32 @@ machine validate_machine_effects_and_ranks(
                 let source: PublishedStructArg = input.struct_args[arg];
                 let result: PublishedStructOpResult = input.struct_op_results[dst];
                 let local: |scalar|::ScalarOperation = input.ops[first + preceding - 2];
+                let operation: u64 = local.constant;
                 let zero: |scalar|::ScalarOperation = input.ops[first + preceding - 1];
                 let start: u64 = owner.first_structural_place as u64;
                 let count: u64 = owner.structural_place_count as u64;
                 transition {
                     source.access != |decl_tags|::ACCESS_SHARED_BORROW || source.seg_count != 0 || source.place_id == result.place_id -> false,
-                    result.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE || !scalar_view_storage(input, result.structural_type, view.id_b) -> false,
+                    result.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE || !scalar_view_storage(input, result.structural_type, stored) -> false,
                     !operation_result_home(input, result, producer, start, count) -> false,
                     zero.kind != |scalar|::INTEGER_CONSTANT || zero.constant != 0 || zero.constant_high != 0 || zero.result.id != view.id_a || view.id_a == 0 ->
                         false,
                     !|scalar|::same_type(zero.result.scalar_type, |scalar|::unsigned_type(64)) -> false,
-                    local.kind != OP_STRUCTURAL_DISPATCH || local.constant >= input.struct_op_count || local.constant >= input.struct_ops.length -> false,
+                    local.kind != OP_STRUCTURAL_DISPATCH || operation >= input.struct_op_count || operation >= input.struct_ops.length -> false,
                     _ -> {
-                        let cell: PublishedStructOp = input.struct_ops[local.constant];
+                        let cell: PublishedStructOp = input.struct_ops[operation];
                         let src: u64 = cell.result_idx as u64;
                         transition {
                             cell.op_tag != |sop_enc|::OP_ESTABLISH_PRIMITIVE_LOCAL || cell.flag || cell.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL ->
                                 false,
-                            src >= input.struct_op_result_count || src >= input.struct_op_results.length || view.id_b == 0 || view.id_b > input.structural_types.length ->
+                            src >= input.struct_op_result_count || src >= input.struct_op_results.length || stored == 0 || stored > input.structural_types.length ->
                                 false,
                             _ -> {
                                 let home: PublishedStructOpResult = input.struct_op_results[src];
                                 let actual: |scalar|::ScalarType = element_type(input, cell.id_a, owner.first_param, owner.param_count, first, preceding - 2);
-                                home.place_id == source.place_id && home.structural_type == view.id_b && home.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+                                home.place_id == source.place_id && home.structural_type == stored && home.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
                                     && operation_result_home(input, home, local.id, start, count) && same_scalar_wire(
-                                    input.structural_types[view.id_b - 1].primitive_scalar,
+                                    input.structural_types[stored - 1].primitive_scalar,
                                     |scalar|::scalar_type_to_wire(actual)
                                 )
                             }
@@ -11212,17 +11214,18 @@ machine encode_semantic_module(
             sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE || sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE ->
                 match materialize_struct_arg(input, fa, @mutable sarg) {
                     true -> {
+                        let stored: u64 = sop.id_b;
                         mutable er: |eref|::EstablishReference;
                         er.source = sarg;
                         transition {
                             sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE -> |eref|::encode_establish_reference(w, out, @er),
-                            sop.id_b == 0 || sop.id_b > input.structural_type_count || sop.id_b > input.structural_types.length ->
+                            stored == 0 || stored > input.structural_type_count || stored > input.structural_types.length ->
                                 |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> {
                                 er.has_storage = true;
                                 er.storage_view.byte_offset = sop.id_a;
                                 er.storage_view.has_scalar = true;
-                                er.storage_view.stored_scalar = input.structural_types[sop.id_b - 1].primitive_scalar;
+                                er.storage_view.stored_scalar = input.structural_types[stored - 1].primitive_scalar;
                                 |eref|::encode_establish_reference(w, out, @er)
                             }
                         }
