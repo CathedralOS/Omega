@@ -416,11 +416,13 @@ pub use build::receiver::{
     SourceFreeBuildReceiverContext, StaticBuildReceiverContext, check_build_receiver,
 };
 pub use production::accepted::{
-    AcceptedTerminalSource, BoundaryRequirementSourceContext, BoundaryRequirementSourceSummary,
-    DeclaredBoundaryRequirement, DeclaredRequirementApplication, PreparedTerminalPublication,
-    SourceFreeBoundaryRequirementContext, StaticBoundaryRequirementContext,
-    boundary_requirements_declared_for, boundary_requirements_declared_with_context,
-    dependency_calls_from_summaries, publish_checked_program,
+    AcceptedTerminalSource, AcceptedTerminalSummary, BoundaryRequirementSourceContext,
+    BoundaryRequirementSourceSummary, BuildBackingSummary, DeclaredBoundaryRequirement,
+    DeclaredRequirementApplication, PreparedTerminalPublication,
+    SourceFreeBoundaryRequirementContext, SourceFreeBuildBackingSupply,
+    StaticBoundaryRequirementContext, boundary_requirements_declared_for,
+    boundary_requirements_declared_with_context, build_backing_supply_from_summaries,
+    dependency_calls_from_summaries, publish_checked_program, unsafe_services_from_identities,
 };
 pub use production::invocation_site::{
     InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceContext,
