@@ -5,15 +5,12 @@
 // `stage_trust.md` `admit_interface_summary` on the Psi interpreter.
 
 use {source_files}/file_set.omg as fset;
-use {psi_artifact_wire}/loading_and_sections.omg as loading;
-use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {checked_program_to_psi}/production/interface_summary.omg as summary;
 use driver/source_batch/mark3_end_to_end.omg as e2e;
 
 public data Mark3EndToEndTestBufs {
     scratch: |e2e|::Mark3EndToEndScratch;
-    decoded_machines: [|sec6|::MachineSummary; 16];
-    decoded_decls: [|sec6|::PublicDeclSummary; 4];
-    decoded_types: [|sec6|::PublicTypeSummary; 4];
+    reader: |summary|::Reader;
 }
 
 public trait Mark3EndToEndTests {
@@ -61,56 +58,52 @@ public machine test_mark3_end_to_end_pipeline_and_section6_admission(
     require_true(|fset|::file_set_contains(@bufs.scratch.file_set, @bufs.scratch.file_set_spill[..], 300u64));
     require_true(metrics.tokens_lexed > 0u64 && (metrics.cold_spans_recorded as u64) == metrics.tokens_lexed);
     require_true(metrics.machines_streamed == 3u64 && metrics.scratch_resets == 3u64);
-    require_true(metrics.summary_bytes == 129u64 + 3u64 * 64u64);
-    require_true(metrics.container_bytes > 2048u64 && metrics.container_bytes <= 4608u64);
-
-    // Downstream package loads Section 6 in O(summary size) without touching the 2048 B Section 5 body!
-    let container_len: u64 = metrics.container_bytes;
-    let summary_len: u64 = metrics.summary_bytes;
-    transition container_len <= 4608u64 {
+    let published: |summary|::Publication = metrics.publication;
+    let summary_len: u64 = published.summary_bytes;
+    let container_len: u64 = published.container_bytes;
+    require_true(summary_len == 129u64 + 3u64 * 64u64);
+    transition container_len > 2048 && container_len <= 4608 {
         true -> {
-            mutable tight_work: |loading|::LoadAccount = |loading|::LoadAccount { limit: summary_len, used: 0u64 };
-            let loaded: |sec6|::InterfaceSummaryDecodeResult = |sec6|::load_psi_interface_summary(
-                @bufs.scratch.container_buf[0u64..container_len],
-                @mutable bufs.scratch.digest_enc,
-                @mutable bufs.scratch.sha_hasher,
-                @mutable tight_work,
-                @mutable bufs.decoded_machines[..],
-                @mutable bufs.decoded_decls[..],
-                @mutable bufs.decoded_types[..]
-            );
-            require_true(loaded.status == |sec6|::SUMMARY_OK);
-            require_true(loaded.machines_written == 3u64 && tight_work.used == summary_len);
+            let container: @[u8] = @bufs.scratch.container_buf[0..container_len];
+            let loaded: |summary|::Inspection = |summary|::inspect(container, summary_len, 2, @mutable bufs.reader);
+            require_true(loaded.loaded && loaded.machines == 3 && loaded.work == summary_len);
+            require_true(loaded.found && loaded.index == 1);
+            require_true(!|summary|::admits(loaded, published, 42, false));
+            require_true(!|summary|::admits(loaded, published, 43, true));
+            require_true(|summary|::admits(loaded, published, 42, true));
 
-            // Binary lookup finds machine 2 in O(log N).
-            let found_m2: |sec6|::SummaryLookupResult = |sec6|::find_machine_summary(@bufs.decoded_machines[0u64..3u64], 2u64);
-            require_true(found_m2.found && found_m2.index == 1u64);
-
-            // `stage_trust.md` admission: untrusted producer MUST refuse; explicit host trust admits.
-            let untrusted_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
-                host_explicitly_trusts_producer: false,
-                expected_semantic: metrics.summary_header.semantic,
-                expected_package_id: 42u64,
-                require_abi_match: true,
-                expected_abi_hash: metrics.summary_header.abi_hash,
-                require_exact_section_digest: true,
-                expected_section_digest: metrics.summary_header.section_digest
-            };
-            require_true(!|sec6|::admit_interface_summary(loaded.header, untrusted_policy).admitted);
-
-            let trusted_policy: |sec6|::HostSummaryTrustPolicy = |sec6|::HostSummaryTrustPolicy {
-                host_explicitly_trusts_producer: true,
-                expected_semantic: metrics.summary_header.semantic,
-                expected_package_id: 42u64,
-                require_abi_match: true,
-                expected_abi_hash: metrics.summary_header.abi_hash,
-                require_exact_section_digest: true,
-                expected_section_digest: metrics.summary_header.section_digest
-            };
-            require_true(|sec6|::admit_interface_summary(loaded.header, trusted_policy).admitted);
+            // Do not reuse the previous successful decode if this read runs out of work.
+            let short: |summary|::Inspection = |summary|::inspect(container, 128, 2, @mutable bufs.reader);
+            require_true(!short.loaded && !|summary|::admits(short, published, 42, true));
         },
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+
+    // A partial check or a table larger than the publisher's storage must
+    // never be encoded as a successful empty summary.
+    bufs.scratch.checked.checked_machine_count = 2;
+    require_refused(@mutable bufs.scratch, src);
+    bufs.scratch.lowered.machine_count = 17;
+    bufs.scratch.checked.checked_machine_count = 17;
+    require_refused(@mutable bufs.scratch, src);
+}
+
+machine require_refused(
+    scratch: @mutable |e2e|::Mark3EndToEndScratch,
+    source: @[u8]
+)
+    crashes? Trap
+{
+    let published: |summary|::Publication = |summary|::publish(
+        @scratch.lowered,
+        @scratch.checked,
+        source,
+        42,
+        @scratch.opaque_body_buf[..],
+        @mutable scratch.publication,
+        @mutable scratch.container_buf[..]
+    );
+    require_true(published.summary_bytes == 0 && published.container_bytes == 0);
 }
