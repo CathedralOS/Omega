@@ -220,7 +220,8 @@ impl ProductStage<'_> {
                     None,
                     observed_usage.as_mut(),
                     &mut side_table_timings,
-                ) {
+                ) && Self::side_table_product_ready(&compiled, &realization_targets, false)
+                {
                     if let (Some(target_usage), Some(observed)) =
                         (declaration_usage, observed_usage)
                     {
@@ -313,7 +314,7 @@ impl ProductStage<'_> {
                     None,
                     observed_usage.as_mut(),
                     &mut side_table_timings,
-                ) && Self::side_table_psi_is_self_contained(&compiled.psi, true)
+                ) && Self::side_table_product_ready(&compiled, &calling_targets, true)
                 {
                     let prepared = side_table_timings.record_result(
                         artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
@@ -333,6 +334,7 @@ impl ProductStage<'_> {
                                             .published_side_table_program(
                                                 target,
                                                 std::sync::Arc::clone(&compiled.psi),
+                                                &compiled.behavior_exclusions,
                                                 Vec::new(),
                                             )
                                             .and_then(|program| {
@@ -656,5 +658,56 @@ mod tests {
                 .for_target(target)
                 .expect("abstract_signature_call/local sample should pass for_target");
         }
+    }
+
+    #[test]
+    fn boundary_trait_product_stage_is_eligible_and_publishes_via_side_table_gate() {
+        let target = TargetProfile::host();
+        let project = TemporaryDirectory::create("product-side-table-boundary", false).unwrap();
+        let console_path = project.path().join("console_app.omg");
+        std::fs::write(
+            &console_path,
+            "boundary trait Console {\n\
+                 machine write(code: u64) -> u64 reaches none;\n\
+             }\n\
+             \n\
+             machine main() {\n\
+                 let value: u64 = 42u64;\n\
+             }\n",
+        )
+        .unwrap();
+        let product = open_standalone_product(&console_path, target);
+        let stage = product.product_stage(&[target]).unwrap();
+        let source = stage.source();
+        assert!(
+            stage.is_side_table_eligible(&source),
+            "boundary-trait ProductStage should be eligible for side-table compilation"
+        );
+        let mut check_timings = source_compiler::CompileTimings::enabled();
+        let checked = stage
+            .check_targets(&[target], None, &mut check_timings)
+            .expect("boundary-trait ProductStage should pass check_targets");
+        checked
+            .for_target(target)
+            .expect("boundary-trait target row should pass");
+
+        let mut publish_advisories = Vec::new();
+        let mut publish_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut publish_timings = source_compiler::CompileTimings::enabled();
+        let published = stage
+            .publish(
+                &mut publish_advisories,
+                &mut publish_usage,
+                &mut publish_timings,
+            )
+            .expect("boundary-trait ProductStage should publish");
+        let mut target_timings = source_compiler::CompileTimings::default();
+        published
+            .program(target, Vec::new())
+            .expect("published boundary-trait deployment should build Program")
+            .check_target(None, &mut target_timings)
+            .expect("published boundary-trait Program should pass check_target")
+            .require_complete()
+            .expect("published boundary-trait Program should be complete");
     }
 }
