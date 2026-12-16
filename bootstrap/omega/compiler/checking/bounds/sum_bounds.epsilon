@@ -730,7 +730,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine endpoints(strict: i32, left_expr: i32, right_expr: i32, left: i32, right: i32, limit: i32) {
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
-            ((self.parameter_types[left] == 32) || (self.parameter_types[left] == 64)) &&
+            (omega_unsigned_width(self.parameter_types[left]) > 0) &&
             (self.bound_total < 16384) {
             true -> limit_kind(strict, left, right, limit, self.parser.expressions[limit])
             _ -> slice_addends(strict, left_expr, right_expr, limit)
@@ -832,7 +832,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine field_var_sum_left(strict: i32, left_expr: i32, root: i32, kind: i32, right_expr: i32, limit: i32) {
         let first: i32 = self.state_first_parameter(state);
-        transition ((kind == 32) || (kind == 64)) &&
+        transition (omega_unsigned_width(kind) > 0) &&
             (root >= first) && (root - first < self.state_parameter_count(state)) &&
             (((self.place_fields[left_expr] < 0) && (self.place_offsets[left_expr] == 0) &&
               (self.place_indirect[left_expr] == 0) &&
