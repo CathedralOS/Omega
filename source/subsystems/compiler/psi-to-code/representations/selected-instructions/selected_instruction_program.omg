@@ -127,8 +127,8 @@ public const REWRITE_REFUSAL_INVALID_CONDITION: u32 = 205u32;
 
 public const MAX_SELECTED_FUNCTIONS: u64 = 128u64;
 public const MAX_SELECTED_VREGS: u64 = 128u64;
-public const MAX_SELECTED_INSTRUCTIONS: u64 = 512u64;
-public const MAX_SELECTED_BLOCKS: u64 = MAX_SELECTED_INSTRUCTIONS;
+public const MAX_SELECTED_INSTRUCTIONS: u64 = 4096u64;
+public const MAX_SELECTED_BLOCKS: u64 = 2048u64;
 
 public data SelectedFunctionEntry [copy] {
     machine_id: u64;

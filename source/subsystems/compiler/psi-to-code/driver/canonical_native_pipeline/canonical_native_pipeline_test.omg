@@ -187,6 +187,95 @@ public machine test_block_span_256(
     check_span(bufs, 256u64);
 }
 
+public machine test_block_span_512(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    check_span(bufs, 512u64);
+}
+
+public machine test_full_operation_span_and_capacity_refusal(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    // Two stores per block keep both tables full without exhausting the
+    // per-function value namespace. The first parameter is the destination.
+    let count: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
+    let blocks: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
+    require_ok(blocks >= 1066u64 && count >= 3308u64 && count == blocks * 2u64);
+    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.functions[0].parameter_count = 2u64;
+    bufs.input_program.functions[0].blocks_len = blocks;
+    bufs.input_program.block_count = blocks;
+    bufs.input_program.operation_count = count;
+    fill(@mutable bufs.input_program, 0u64);
+    let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(full.admitted && full.image_byte_length > 0u64);
+    require_ok(bufs.workspace.bound_program.block_count == blocks);
+    require_ok(bufs.workspace.bound_program.instruction_count == count);
+    bufs.input_program.operation_count = count + 1u64;
+    let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!over.admitted && over.failed_stage == |driver|::STAGE_ADMIT);
+    require_ok(over.status_code == |abstract_ir|::ADMIT_REFUSAL_CAPACITY && over.image_byte_length == 0u64);
+
+    machine fill(
+        input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        index: u64
+    )
+        requires index < |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        terminates by |abstract_ir|::MAX_ABSTRACT_BLOCKS - index
+    {
+        let start: u64 = index * 2u64;
+        let store: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+            register_class: |abstract_ir|::REG_CLASS_GPR64,
+            left_value_id: 1u64,
+            right_value_id: 2u64,
+            storage_required_access: 2u8,
+            storage_actual_access: 2u8,
+            storage_has_unique_decl: true,
+            storage_access_bytes: 8u8,
+            ..
+        };
+        input.operations[start] = store;
+        input.operations[start + 1u64] = store;
+        input.operations[start + 1u64].storage_byte_offset = 8u32;
+        input.blocks[index] = |abstract_ir|::AdmittedBlockInput {
+            block_id: index + 1u64,
+            operations_start: start,
+            operations_len: 2u64,
+            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+            terminator_value_id: 2u64,
+            terminator_return_kind: 1u8,
+            ..
+        };
+        transition index + 1u64 < |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+            true -> {
+                input.blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+                input.blocks[index].terminator_value_id = 0u64;
+                input.blocks[index].terminator_return_kind = 0u8;
+                input.blocks[index].true_target_block = index + 2u64;
+                fill(input, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_full_block_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
@@ -194,7 +283,7 @@ public machine test_full_block_span_and_capacity_refusal(
     crashes? Trap
 {
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
-    require_ok(count >= 512u64);
+    require_ok(count >= 2048u64);
     check_span(bufs, count);
     bufs.input_program.block_count = count + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
