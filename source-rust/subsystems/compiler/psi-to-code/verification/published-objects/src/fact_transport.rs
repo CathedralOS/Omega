@@ -2882,12 +2882,16 @@ fn checked_exact_definition<'source>(
         }
         _ => return Ok(Some(definition)),
     };
-    let ScalarType::Integer(integer) = definition.scalar_type.as_checking() else {
+    let Some(integer) = definition.scalar_type.as_integer() else {
         return Err("non-integer exact result");
     };
-    // A zero-extended narrow unsigned operand fits a signed word. For full
-    // words the top bit changes the denotation of all three operations.
-    if integer.bits() == Some(64) && integer.sign() != selected_sign {
+    if integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed || integer.bits() > 64 {
+        return Err("exact result is not a fixed integer word");
+    }
+    // Zero extension keeps every narrow unsigned value nonnegative in a
+    // signed word. Sign extension does not provide the converse guarantee.
+    let fits_both = integer.sign() == IntegerSign::Unsigned && integer.bits() < 64;
+    if !fits_both && integer.sign() != selected_sign {
         return Err("exact word signedness changed");
     }
     Ok(Some(definition))
@@ -4562,16 +4566,11 @@ mod tests {
                 },
             ),
         ] {
-            for (sign, correct, swapped) in [
-                (IntegerSign::Unsigned, unsigned, signed),
-                (IntegerSign::Signed, signed, unsigned),
-            ] {
+            let check = |integer, kind, expected: bool| {
                 let definition = ExactDefinition {
                     operation: OperationId::new(1).unwrap(),
                     value: ValueId::new(3).unwrap(),
-                    scalar_type: ClosedScalarType::Integer(
-                        ClosedIntegerType::new(sign, 64).unwrap(),
-                    ),
+                    scalar_type: ClosedScalarType::Integer(integer),
                     token: ExactOperationTokenRecord {
                         machine,
                         operator,
@@ -4581,30 +4580,44 @@ mod tests {
                         right_value: ValueId::new(2),
                     },
                 };
-                let recover = |kind| {
-                    temporary_exact_result(
-                        &[&definition],
-                        machine,
-                        kind,
-                        definition.scalar_type.as_checking(),
-                    )
-                };
-                assert_eq!(recover(correct), Some(definition.value));
-                assert_eq!(recover(swapped), None, "{operator:?} {sign:?}");
+                let recovered = temporary_exact_result(
+                    &[&definition],
+                    machine,
+                    kind,
+                    definition.scalar_type.as_checking(),
+                );
+                assert_eq!(
+                    recovered,
+                    expected.then_some(definition.value),
+                    "{integer:?} {kind:?}"
+                );
                 let mut report = FactTransportAuditReport::default();
                 let key = proof_key(&definition.token);
-                assert!(
-                    audit_selected_word(&[&definition], key, operator, correct, &mut report)
-                        .is_ok()
-                );
-                assert!(report.is_clean(true));
-                assert!(
-                    audit_selected_word(&[&definition], key, operator, swapped, &mut report)
-                        .is_err()
-                );
-                assert_eq!(report.exact_tokens_substituted, 1);
-                assert!(!report.is_clean(false));
+                let verdict = audit_selected_word(&[&definition], key, operator, kind, &mut report);
+                assert_eq!(verdict.is_ok(), expected);
+                assert_eq!(report.is_clean(false), expected);
+                assert_eq!(report.is_clean(true), expected);
+                assert_eq!(report.exact_tokens_substituted, usize::from(!expected));
                 assert!(report.denominators_conserved());
+            };
+            for width in 1..=64 {
+                let signed_type = ClosedIntegerType::new(IntegerSign::Signed, width).unwrap();
+                let unsigned_type = ClosedIntegerType::new(IntegerSign::Unsigned, width).unwrap();
+                check(signed_type, signed, true);
+                check(signed_type, unsigned, false);
+                check(unsigned_type, unsigned, true);
+                // Every zero-extended input must have the same interpretation
+                // in the signed word, including the largest possible value.
+                let maximum = (1_u128 << width) - 1;
+                check(unsigned_type, signed, i64::try_from(maximum).is_ok());
+            }
+            for invalid in [
+                ClosedIntegerType::address(64).unwrap(),
+                ClosedIntegerType::new(IntegerSign::Signed, 65).unwrap(),
+                ClosedIntegerType::new(IntegerSign::Unsigned, 128).unwrap(),
+            ] {
+                check(invalid, signed, false);
+                check(invalid, unsigned, false);
             }
         }
     }
