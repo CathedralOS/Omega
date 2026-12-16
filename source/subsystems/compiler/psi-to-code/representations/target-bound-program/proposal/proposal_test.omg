@@ -433,6 +433,28 @@ public machine test_component_inputs_and_independent_roster(
     require_true(roster_bad_mode.status == |ci|::COMP_ERR_INVALID_PLAN);
     bufs.ci_choices[0u64].composition_mode = |ci|::COMP_MODE_INDEPENDENT;
 
+    // A duplicate matching choice paired with a foreign-receiver import of the
+    // same plan_digest must fail closed instead of satisfying the roster count.
+    bufs.ci_choices[1u64] = bufs.ci_choices[0u64];
+    bufs.ci_imports[1u64] = |ci|::ComponentImportHeader {
+        receiver_psi: 0x7002u64,
+        plan_digest: 0xABCDu64,
+        component_artifact: 0x8002u64,
+        call_count: 1u64
+    };
+    let roster_foreign: |ci|::LocalAdaptersCheckOutcome = |ci|::validate_local_adapters_roster(
+        0x7001u64,
+        2u32,
+        @bufs.ci_choices[..],
+        2u64,
+        @bufs.ci_plans[..],
+        1u64,
+        @bufs.ci_imports[..],
+        2u64,
+        @mutable bufs.ci_imported_digests[..]
+    );
+    require_true(roster_foreign.status == |ci|::COMP_ERR_IMPORT_ROSTER_DRIFT);
+
     bufs.ci_calling[0u64] = |ci|::ComponentCallingApp {
         abi_hash: 0x200u64,
         target_id: 2u32,
@@ -463,6 +485,74 @@ public machine test_component_inputs_and_independent_roster(
     require_true(call_ok.status == |ci|::COMP_OK);
     require_true(call_ok.export_id == 99u64);
     require_true(call_ok.plan_digest == 0xABCDu64);
+
+    // Producer and receiver calling applications must agree on is_native_policy,
+    // dispatch_only_formal, and recomputed_commitment on both sides.
+    bufs.ci_calling[1u64] = bufs.ci_calling[0u64];
+    bufs.ci_calling[1u64].is_native_policy = false;
+    let call_policy_diff: |ci|::ComponentCallAdmissionResult = |ci|::admit_native_component_call(
+        bufs.ci_imports[0u64],
+        @bufs.ci_import_calls[..],
+        0u64,
+        0x8001u64,
+        2u32,
+        true,
+        99u64,
+        0xABCDu64,
+        2u32,
+        true,
+        0xF001u64,
+        0xF002u64,
+        @bufs.ci_calling[0u64..1u64],
+        1u64,
+        @bufs.ci_calling[1u64..2u64],
+        1u64
+    );
+    require_true(call_policy_diff.status == |ci|::COMP_ERR_CALLING_APPS_DIFFER);
+
+    bufs.ci_calling[1u64] = bufs.ci_calling[0u64];
+    bufs.ci_calling[1u64].dispatch_only_formal = true;
+    let call_recv_formal: |ci|::ComponentCallAdmissionResult = |ci|::admit_native_component_call(
+        bufs.ci_imports[0u64],
+        @bufs.ci_import_calls[..],
+        0u64,
+        0x8001u64,
+        2u32,
+        true,
+        99u64,
+        0xABCDu64,
+        2u32,
+        true,
+        0xF001u64,
+        0xF002u64,
+        @bufs.ci_calling[0u64..1u64],
+        1u64,
+        @bufs.ci_calling[1u64..2u64],
+        1u64
+    );
+    require_true(call_recv_formal.status == |ci|::COMP_ERR_CALLING_APPS_DIFFER);
+
+    bufs.ci_calling[1u64] = bufs.ci_calling[0u64];
+    bufs.ci_calling[1u64].recomputed_commitment = 0xF999u64;
+    let call_recv_recomp: |ci|::ComponentCallAdmissionResult = |ci|::admit_native_component_call(
+        bufs.ci_imports[0u64],
+        @bufs.ci_import_calls[..],
+        0u64,
+        0x8001u64,
+        2u32,
+        true,
+        99u64,
+        0xABCDu64,
+        2u32,
+        true,
+        0xF001u64,
+        0xF002u64,
+        @bufs.ci_calling[0u64..1u64],
+        1u64,
+        @bufs.ci_calling[1u64..2u64],
+        1u64
+    );
+    require_true(call_recv_recomp.status == |ci|::COMP_ERR_CALLING_APPS_DIFFER);
 }
 
 public machine test_boundary_and_comparison_settlement(
