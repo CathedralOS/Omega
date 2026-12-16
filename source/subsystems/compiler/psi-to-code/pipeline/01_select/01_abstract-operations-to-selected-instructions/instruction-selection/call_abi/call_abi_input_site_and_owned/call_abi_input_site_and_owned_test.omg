@@ -1,5 +1,6 @@
 use call_abi_input_site_and_owned.omg as ci;
 use call_abi.omg as cabi;
+use normalized_foreign.omg as nf;
 
 public trait CallAbiInputSiteAndOwnedTests {
     machine run()
@@ -227,4 +228,326 @@ public machine test_call_abi_ordering_banks_and_transfers()
     assert_true(|cabi|::classify_float_transfer(false, true, true, true) == |cabi|::FLOAT_TRANSFER_F64);
     assert_true(|cabi|::classify_load_transfer(4u64) == |cabi|::LOAD_32);
     assert_true(|cabi|::classify_load_transfer(3u64) == |cabi|::LOAD_NONE);
+}
+
+public machine test_normalized_foreign_keys_ordinals_and_validation()
+    satisfies CallAbiInputSiteAndOwnedTests::run
+    crashes? Trap
+{
+    // entry_family & select_call_key
+    assert_true(|nf|::entry_family(|nf|::MECH_FIXED_ACTIVATION) == |nf|::FAMILY_CALL);
+    assert_true(|nf|::entry_family(|nf|::MECH_IMPORT) == |nf|::FAMILY_CALL);
+    assert_true(|nf|::entry_family(|nf|::MECH_TABLE) == |nf|::FAMILY_CALL);
+    assert_true(|nf|::entry_family(|nf|::MECH_SYSTEM_CALL) == |nf|::FAMILY_SYSTEM_CALL);
+    assert_true(|nf|::entry_family(99u8) == |nf|::FAMILY_INVALID);
+
+    let key_rows: [|nf|::ForeignCallKeyRow; 3] = [
+        |nf|::ForeignCallKeyRow {
+            key_id: 10u64,
+            family: |nf|::FAMILY_CALL,
+            operand_count: 1u64
+        },
+        |nf|::ForeignCallKeyRow {
+            key_id: 20u64,
+            family: |nf|::FAMILY_CALL,
+            operand_count: 0u64
+        },
+        |nf|::ForeignCallKeyRow {
+            key_id: 30u64,
+            family: |nf|::FAMILY_SYSTEM_CALL,
+            operand_count: 0u64
+        }
+    ];
+    let k_call: |nf|::OptKeyId = |nf|::select_call_key(|nf|::MECH_IMPORT, @key_rows[..]);
+    let k_sys: |nf|::OptKeyId = |nf|::select_call_key(|nf|::MECH_SYSTEM_CALL, @key_rows[..]);
+    let k_bad: |nf|::OptKeyId = |nf|::select_call_key(99u8, @key_rows[..]);
+    assert_true(k_call.found && k_call.key_id == 20u64);
+    assert_true(k_sys.found && k_sys.key_id == 30u64);
+    assert_true(!k_bad.found);
+
+    // Callbacks: unsorted private parameter ordinals (4, 1) plus one field callback.
+    let ptr_shape: |nf|::AbiValueShape = |nf|::abi_shape_integer(8u32, 8u16);
+    let callbacks: [|nf|::CallbackEntry; 3] = [
+        |nf|::CallbackEntry {
+            terminal_operation: 7u64,
+            registrar_plan_matches: true,
+            registrar_context_id: 101u64,
+            callback_function_valid: true,
+            placement_index: 0u32,
+            thunk_placement_index_matches: true,
+            destination_kind: |nf|::DEST_PARAMETER,
+            dest_parameter: 4u32,
+            dest_field_hash: 0u64,
+            app_parameter: 4u32,
+            resolved_operand_ordinal: 4u64,
+            has_field_placements: false,
+            placed_in_plan: true,
+            single_reg_zero_offset: true,
+            single_reg_byte_size: 8u32,
+            app_shape: ptr_shape,
+            placement_shape: ptr_shape,
+            matches_plan_materialization: true
+        },
+        |nf|::CallbackEntry {
+            terminal_operation: 7u64,
+            registrar_plan_matches: true,
+            registrar_context_id: 101u64,
+            callback_function_valid: true,
+            placement_index: 1u32,
+            thunk_placement_index_matches: true,
+            destination_kind: |nf|::DEST_FIELD,
+            dest_parameter: 2u32,
+            dest_field_hash: 888u64,
+            app_parameter: 2u32,
+            resolved_operand_ordinal: 2u64,
+            has_field_placements: true,
+            placed_in_plan: true,
+            single_reg_zero_offset: true,
+            single_reg_byte_size: 8u32,
+            app_shape: ptr_shape,
+            placement_shape: ptr_shape,
+            matches_plan_materialization: true
+        },
+        |nf|::CallbackEntry {
+            terminal_operation: 7u64,
+            registrar_plan_matches: true,
+            registrar_context_id: 101u64,
+            callback_function_valid: true,
+            placement_index: 2u32,
+            thunk_placement_index_matches: true,
+            destination_kind: |nf|::DEST_PARAMETER,
+            dest_parameter: 1u32,
+            dest_field_hash: 0u64,
+            app_parameter: 1u32,
+            resolved_operand_ordinal: 1u64,
+            has_field_placements: false,
+            placed_in_plan: true,
+            single_reg_zero_offset: true,
+            single_reg_byte_size: 8u32,
+            app_shape: ptr_shape,
+            placement_shape: ptr_shape,
+            matches_plan_materialization: true
+        }
+    ];
+    let scalars: [|nf|::ScalarArgEntry; 2] = [
+        |nf|::ScalarArgEntry {
+            parameter_index: 0u64,
+            placement_matches_operand: true,
+            scalar_shape_matches_placement: true,
+            immediate_in_range: true
+        },
+        |nf|::ScalarArgEntry {
+            parameter_index: 3u64,
+            placement_matches_operand: true,
+            scalar_shape_matches_placement: true,
+            immediate_in_range: true
+        }
+    ];
+    let struct_proj: |nf|::AbiValueShape = |nf|::AbiValueShape {
+        value_class: |cabi|::CLASS_INTEGER_AGGREGATE,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let structurals: [|nf|::StructuralArgEntry; 2] = [
+        // Owned structural arg from placement at operand 2.
+        |nf|::StructuralArgEntry {
+            has_opened_referent: false,
+            source_kind: |nf|::SRC_PLACEMENT,
+            source_matches_expected: true,
+            path_empty: true,
+            path_has_referent: false,
+            path_has_unsupported_segment: false,
+            access: |nf|::ACCESS_OWNED,
+            root_access: |nf|::ACCESS_OWNED,
+            established_view_accepted: false,
+            has_presentation: false,
+            presentation_debt: false,
+            is_scalar_descriptor: false,
+            scalar_foreign_export_ok: false,
+            is_borrowed_view_byte_sequence: false,
+            is_opaque: false,
+            opaque_shape: ptr_shape,
+            projected_shape: struct_proj,
+            classified_shape_ok: true,
+            classified_shape: struct_proj,
+            storage_shape: struct_proj,
+            dest_shape: struct_proj,
+            dest_single_reg_or_stack_zero_offset: false,
+            dest_single_loc_byte_size: 0u32,
+            dest_matches_operand: true,
+            root_type_matches: true,
+            projected_type_matches: true,
+            source_offset_matches: true,
+            fixed_array_length_matches: true,
+            element_stride_matches: true,
+            runtime_indices_match: true,
+            target_indices_match: true
+        },
+        // Borrowed structural arg passed by pointer at operand 5.
+        |nf|::StructuralArgEntry {
+            has_opened_referent: false,
+            source_kind: |nf|::SRC_STRUCTURAL_HOME,
+            source_matches_expected: true,
+            path_empty: false,
+            path_has_referent: false,
+            path_has_unsupported_segment: false,
+            access: |nf|::ACCESS_SHARED_BORROW,
+            root_access: |nf|::ACCESS_OWNED,
+            established_view_accepted: false,
+            has_presentation: false,
+            presentation_debt: false,
+            is_scalar_descriptor: false,
+            scalar_foreign_export_ok: false,
+            is_borrowed_view_byte_sequence: false,
+            is_opaque: false,
+            opaque_shape: ptr_shape,
+            projected_shape: struct_proj,
+            classified_shape_ok: true,
+            classified_shape: struct_proj,
+            storage_shape: |nf|::abi_shape_borrowed_ref(16u32, 8u16),
+            dest_shape: ptr_shape,
+            dest_single_reg_or_stack_zero_offset: true,
+            dest_single_loc_byte_size: 8u32,
+            dest_matches_operand: true,
+            root_type_matches: true,
+            projected_type_matches: true,
+            source_offset_matches: true,
+            fixed_array_length_matches: true,
+            element_stride_matches: true,
+            runtime_indices_match: true,
+            target_indices_match: true
+        }
+    ];
+
+    // Check sorted private callback ordinals [1, 4] and structural positions [2, 5] out of 6 operands.
+    mutable priv_ords: [u64; 4];
+    let priv_n: u64 = |nf|::collect_private_callback_ordinals(@callbacks[..], @mutable priv_ords[..]);
+    assert_true(priv_n == 2u64 && priv_ords[0u64] == 1u64 && priv_ords[1u64] == 4u64);
+
+    mutable struct_pos: [u64; 4];
+    let struct_n: u64 = |nf|::collect_structural_parameter_positions(6u64, @priv_ords[..], priv_n, @scalars[..], @mutable struct_pos[..]);
+    assert_true(struct_n == 2u64 && struct_pos[0u64] == 2u64 && struct_pos[1u64] == 5u64);
+
+    // Full valid call with scalar result.
+    let hdr_ok: |nf|::ForeignCallHeader = |nf|::ForeignCallHeader {
+        has_invocation_op: true,
+        invocation_op: 7u64,
+        mechanism: |nf|::MECH_IMPORT,
+        target_matches: true,
+        valid_entry_mechanism: true,
+        execution_matches: true,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16,
+        operand_count: 6u64,
+        plan_callback_count: 3u64,
+        has_structural_signature: true,
+        structural_indices_len: 2u64,
+        result_kind: |nf|::RESULT_SCALAR,
+        plan_has_result: true,
+        has_scalar_result: true,
+        result_scalar_shape_ok: true,
+        result_defining_op_matches: true,
+        result_value_matches: true,
+        result_type_matches: true,
+        result_home_shape_matches_scalar: true,
+        result_plan_shape_matches_expected: true,
+        result_complete_scalar: true,
+        result_has_op_result: false,
+        result_storage_shape_ok: false,
+        result_codec_matches_expected: false,
+        result_aggregate_home_matches: false,
+        boundary_plan_valid_and_equal: true,
+        call_key_matches: true,
+        call_constraint_matches: true
+    };
+    assert_true(|nf|::validate_normalized_foreign_call(hdr_ok, @callbacks[..], @scalars[..], @structurals[..], @mutable priv_ords[..]) == |nf|::NF_OK);
+
+    // Negative control 1: non-op invocation site rejects non-unit result or callbacks/structurals.
+    let mut_non_op: |nf|::ForeignCallHeader = |nf|::ForeignCallHeader {
+        has_invocation_op: false,
+        invocation_op: 0u64,
+        mechanism: |nf|::MECH_IMPORT,
+        target_matches: true,
+        valid_entry_mechanism: true,
+        execution_matches: true,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16,
+        operand_count: 6u64,
+        plan_callback_count: 3u64,
+        has_structural_signature: true,
+        structural_indices_len: 2u64,
+        result_kind: |nf|::RESULT_SCALAR,
+        plan_has_result: true,
+        has_scalar_result: true,
+        result_scalar_shape_ok: true,
+        result_defining_op_matches: true,
+        result_value_matches: true,
+        result_type_matches: true,
+        result_home_shape_matches_scalar: true,
+        result_plan_shape_matches_expected: true,
+        result_complete_scalar: true,
+        result_has_op_result: false,
+        result_storage_shape_ok: false,
+        result_codec_matches_expected: false,
+        result_aggregate_home_matches: false,
+        boundary_plan_valid_and_equal: true,
+        call_key_matches: true,
+        call_constraint_matches: true
+    };
+    assert_true(|nf|::validate_normalized_foreign_call(mut_non_op, @callbacks[..], @scalars[..], @structurals[..], @mutable priv_ords[..]) == |nf|::NF_ERR_NON_OP_SITE);
+
+    // Negative control 2: scalar arg colliding with private callback ordinal 1 fails closed.
+    let bad_scalars: [|nf|::ScalarArgEntry; 2] = [
+        scalars[0u64],
+        |nf|::ScalarArgEntry {
+            parameter_index: 1u64,
+            placement_matches_operand: true,
+            scalar_shape_matches_placement: true,
+            immediate_in_range: true
+        }
+    ];
+    assert_true(|nf|::validate_normalized_foreign_call(hdr_ok, @callbacks[..], @bad_scalars[..], @structurals[..], @mutable priv_ords[..]) == |nf|::NF_ERR_SCALAR_ARG);
+
+    // Negative control 3: borrowed presentation with presentation_debt rejected.
+    let bad_struct: [|nf|::StructuralArgEntry; 2] = [
+        structurals[0u64],
+        |nf|::StructuralArgEntry {
+            has_opened_referent: false,
+            source_kind: |nf|::SRC_STRUCTURAL_HOME,
+            source_matches_expected: true,
+            path_empty: false,
+            path_has_referent: false,
+            path_has_unsupported_segment: false,
+            access: |nf|::ACCESS_SHARED_BORROW,
+            root_access: |nf|::ACCESS_OWNED,
+            established_view_accepted: false,
+            has_presentation: true,
+            presentation_debt: true,
+            is_scalar_descriptor: false,
+            scalar_foreign_export_ok: false,
+            is_borrowed_view_byte_sequence: false,
+            is_opaque: false,
+            opaque_shape: ptr_shape,
+            projected_shape: struct_proj,
+            classified_shape_ok: true,
+            classified_shape: struct_proj,
+            storage_shape: |nf|::abi_shape_borrowed_ref(16u32, 8u16),
+            dest_shape: ptr_shape,
+            dest_single_reg_or_stack_zero_offset: true,
+            dest_single_loc_byte_size: 8u32,
+            dest_matches_operand: true,
+            root_type_matches: true,
+            projected_type_matches: true,
+            source_offset_matches: true,
+            fixed_array_length_matches: true,
+            element_stride_matches: true,
+            runtime_indices_match: true,
+            target_indices_match: true
+        }
+    ];
+    assert_true(|nf|::validate_normalized_foreign_call(hdr_ok, @callbacks[..], @scalars[..], @bad_struct[..], @mutable priv_ords[..]) == |nf|::NF_ERR_STRUCTURAL_ARG);
+
+    // Negative control 4: duplicate callback placement_index rejected.
+    let dup_cbs: [|nf|::CallbackEntry; 3] = [callbacks[0u64], callbacks[1u64], callbacks[0u64]];
+    assert_true(|nf|::validate_normalized_foreign_call(hdr_ok, @dup_cbs[..], @scalars[..], @structurals[..], @mutable priv_ords[..]) == |nf|::NF_ERR_CALLBACK_INVALID);
 }
