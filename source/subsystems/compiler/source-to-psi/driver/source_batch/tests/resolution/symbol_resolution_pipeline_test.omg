@@ -134,6 +134,99 @@ public machine test_end_to_end_multi_declaration_positive_resolution()
     require_ok(contains (@first.expr_syms[..], bindings[0].root_syms[1], expressions));
 }
 
+public machine test_local_aliases_reuse_the_standalone_entry_declarations()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use dep.omg; use main.omg as own; data Cell { value: u64; } machine identify(x: |own|::Cell) -> |own|::Cell { x }use main.omg; public data Boxed { item: |main|::Cell; }";
+    let split: u64 = 113;
+    require_ok(split <= bytes.length);
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    let imports: [|sources|::SourceImportBinding; 3] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 0,
+            declaration_source_id: 1
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 1,
+            declaration_source_id: 0
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 1,
+            import_ordinal: 0,
+            declaration_source_id: 0
+        }
+    ];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    let entry: @[u8] = @bytes[..split];
+    require_ok(resolve(entry, bytes, @pages, @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    let cell: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
+    require_ok(symbols.file_alias_count == 3 && symbols.file_aliases[1].scope == first.module_scope && symbols.file_aliases[2].scope == first.module_scope);
+    require_ok(contains (@first.type_syms[..], cell, pages[0].parsed.roots.tables.type_references.count));
+    require_ok(contains (@bindings[0].type_syms[..], cell, pages[1].parsed.roots.tables.type_references.count));
+    require_ok(resolve(entry, bytes, @pages, @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    pages[1].file.has_package_identity = true;
+    require_ok(resolve(entry, bytes, @pages, @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+
+    machine resolve(
+        entry: @[u8],
+        bytes: @[u8],
+        pages: @[|batch|::ParsedSource; 2],
+        imports: @[|sources|::SourceImportBinding],
+        shared: u64,
+        first: @mutable |resolve_batch|::ResolvedPage,
+        bindings: @mutable [|resolve_batch|::ResolvedPage],
+        symbols: @mutable |side|::ResolvedSyntaxSideTable
+    ) -> |resolve_batch|::ModuleResult {
+        |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            pages[0].file,
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            |sources|::SourceRoots { shared_count: shared, .. },
+            imports,
+            first,
+            bindings,
+            symbols
+        )
+    }
+}
+
+public machine test_an_entry_alias_does_not_export_builtin_types()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "use main.omg as own; data Cell { value: |own|::u64; }";
+    let files: [|custody|::SourceFile; 1] = [file(0, 0, entry.length)];
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 0 }];
+    mutable pages: [|batch|::ParsedSource; 1];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    require_ok(|batch|::parse_selected(@files[..], entry, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    require_ok(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        entry,
+        @pages[..0],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..0],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Refused);
+}
+
 public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
     satisfies SymbolResolutionTests::run
     crashes? Trap
