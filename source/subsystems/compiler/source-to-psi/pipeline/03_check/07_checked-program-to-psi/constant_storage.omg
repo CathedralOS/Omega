@@ -1,0 +1,192 @@
+// A storage coordinate carries the actual integers in declaration order.
+// The same declaration slots determine the length of each dependent field.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_application_identity}/encoding.omg as identity;
+
+machine argument(
+    pool: @|types|::TypePool,
+    receiver: u32,
+    offset: u64
+) -> u32 {
+    let index: u64 = (|types|::type_data_b(pool, receiver) as u64) +| offset;
+    transition offset < (|types|::type_data_c(pool, receiver) as u64) && index < pool.args.length && index < (pool.args_count as u64) {
+        true -> pool.args[index],
+        false -> |types|::TYPE_NONE
+    }
+}
+
+public machine closed(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    receiver: u32
+) -> bool {
+    let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
+    let slot: u64 = (owner as u64) -| 1;
+    let count: u32 = |types|::type_data_c(@typed.pool, receiver);
+    transition {
+        !|types|::valid_data_application(typed, receiver) || count == 0 -> false,
+        owner == 0 || owner > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.data_parameters.length -> false,
+        resolved.symbol_kind[slot] != |symbols|::KIND_DATA || resolved.type_parameters[slot].count != count -> false,
+        resolved.data_lifetime_count[slot] != 0 || typed.data_parameters[slot].lifetimes != 0 -> false,
+        _ -> check(resolved, typed, receiver, owner, resolved.type_parameters[slot].start.arena_index, count)
+    }
+
+    machine check(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        receiver: u32,
+        owner: u32,
+        start: u32,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            start == 0 -> false,
+            remaining == 0 -> true,
+            _ -> {
+                let offset: u64 = (remaining - 1) as u64;
+                let index: u64 = ((start - 1) as u64) + offset;
+                transition {
+                    index > 4294967295 -> false,
+                    _ -> {
+                        let parameter: u64 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_GENERIC_PARAM) as u64;
+                        let value: u32 = argument(@typed.pool, receiver, offset);
+                        transition {
+                            parameter == 0 || parameter > typed.sym_types.length || typed.sym_types[parameter - 1] != |types|::TYPE_U64 -> false,
+                            !(|types|::argument_extent(@typed.pool, value) in |types|::FixedArrayLength::Literal) -> false,
+                            _ -> check(resolved, typed, receiver, owner, start, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bound_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    receiver: u32,
+    symbol: u32
+) -> u32 {
+    let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
+    let key: u64 = (owner as u64) -| 1;
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        owner == 0 || key >= |symbols|::MAX_SYMBOLS || symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        resolved.symbol_parent[slot] != owner || resolved.symbol_kind[slot] != |symbols|::KIND_GENERIC_PARAM -> 0,
+        _ -> {
+            let first: u64 = resolved.type_parameters[key].start.arena_index as u64;
+            let position: u64 = (resolved.symbol_decl_index[slot] as u64) + 1;
+            transition first > 0 && position >= first && |symbols|::find_child_by_decl_and_kind(
+                    resolved,
+                    owner,
+                    resolved.symbol_decl_index[slot],
+                    |symbols|::KIND_GENERIC_PARAM
+                ) == symbol {
+                true -> argument(@typed.pool, receiver, position - first),
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine substitution(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    receiver: u32,
+    declared: u32,
+    applied: u32
+) -> bool {
+    let kind: u8 = |types|::type_kind(@typed.pool, declared);
+    transition {
+        !closed(resolved, typed, receiver) || kind != |types|::type_kind(@typed.pool, applied) -> false,
+        |types|::type_data_a(@typed.pool, declared) != |types|::type_data_a(@typed.pool, applied) -> false,
+        kind == |types|::TY_KIND_ARRAY ->
+            match |types|::array_length(@typed.pool, declared) {
+                |types|::FixedArrayLength::ConstParameter { symbol } -> {
+                    let expected: u32 = bound_argument(resolved, typed, receiver, symbol);
+                    match |types|::argument_extent(@typed.pool, expected) {
+                        |types|::FixedArrayLength::Literal { value } ->
+                            match |types|::array_length(@typed.pool, applied) {
+                                |types|::FixedArrayLength::Literal { value as length } -> value == length,
+                                _ -> false
+                            },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+        !|types|::valid_data_application(typed, declared) || !closed(resolved, typed, applied) -> false,
+        _ -> nested(resolved, typed, receiver, declared, applied, |types|::type_data_c(@typed.pool, declared))
+    }
+
+    machine nested(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        receiver: u32,
+        declared: u32,
+        applied: u32,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let offset: u64 = (remaining - 1) as u64;
+                let parameter: u32 = argument(@typed.pool, declared, offset);
+                let expected: u32 = match |types|::type_kind(@typed.pool, parameter) {
+                    |types|::TY_KIND_GENERIC_PARAM -> bound_argument(resolved, typed, receiver, |types|::type_data_a(@typed.pool, parameter)),
+                    _ -> parameter
+                };
+                transition expected != 0 && expected == argument(@typed.pool, applied, offset) {
+                    false -> false,
+                    true -> nested(resolved, typed, receiver, declared, applied, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine append_arguments(
+    pool: @|types|::TypePool,
+    receiver: u32,
+    input: @mutable |publish|::CanonicalPublishInput
+) -> bool {
+    append(pool, receiver, input, 0, |types|::type_data_c(pool, receiver) as u64)
+
+    machine append(
+        pool: @|types|::TypePool,
+        receiver: u32,
+        input: @mutable |publish|::CanonicalPublishInput,
+        index: u64,
+        count: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index
+    {
+        transition index == count {
+            true -> true,
+            false ->
+                match |types|::argument_extent(pool, argument(pool, receiver, index)) {
+                    |types|::FixedArrayLength::Literal { value } -> {
+                        mutable bytes: [u8; 32];
+                        mutable writer: |identity|::Writer = |identity|::start();
+                        |identity|::append(@mutable bytes[..], @mutable writer, ",integer(");
+                        |identity|::decimal(@mutable bytes[..], @mutable writer, value);
+                        |identity|::append(@mutable bytes[..], @mutable writer, ")");
+                        transition {
+                            !writer.ok || writer.length > bytes.length -> false,
+                            |publish|::push_name_bytes(input, @bytes[0..writer.length]) >= |publish|::CANONICAL_MAX_NAMES -> false,
+                            _ -> append(pool, receiver, input, index + 1, count)
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+}

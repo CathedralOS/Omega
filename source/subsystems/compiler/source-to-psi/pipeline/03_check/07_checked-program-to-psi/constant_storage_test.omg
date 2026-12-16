@@ -1,0 +1,156 @@
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+use publish_canonical_psiart.omg as publisher;
+use publish_canonical_psiart_test.omg as fixtures;
+
+public trait ConstantStorageTests {
+    machine run(
+        bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+    )
+        crashes? Trap;
+}
+
+machine parameter(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    owner: u32,
+    name: @[u8],
+    index: u32
+) -> u32
+    crashes? Trap
+{
+    let id: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_GENERIC_PARAM, owner, name);
+    |fixtures|::require_ok(id > 0 && (id as u64) <= typed.sym_types.length && (id as u64) <= resolved.symbol_decl_index.length);
+    resolved.symbol_decl_index[(id - 1) as u64] = index;
+    typed.sym_types[(id - 1) as u64] = |types|::TYPE_U64;
+    id
+}
+
+machine application(
+    pool: @mutable |types|::TypePool,
+    owner: u32,
+    a: u32,
+    b: u32,
+    c: u32
+) -> u32
+    crashes? Trap
+{
+    let first: u32 = pool.args_count;
+    |fixtures|::require_ok(|types|::append_type_arg(pool, a));
+    |fixtures|::require_ok(|types|::append_type_arg(pool, b));
+    |fixtures|::require_ok(|types|::append_type_arg(pool, c));
+    |types|::intern_type(pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, first, 3)
+}
+
+machine locator(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    name: @[u8],
+    index: u32,
+    start: u32
+) -> u32
+    crashes? Trap
+{
+    let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name);
+    let slot: u64 = (owner as u64) -| 1;
+    |fixtures|::require_ok(owner > 0 && slot < program.records.length && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
+    resolved.type_parameters[slot].start.arena_index = start;
+    resolved.type_parameters[slot].count = 3;
+    resolved.build_prelude_data[slot] = true;
+    typed.data_parameters[slot].arguments = 3;
+    program.records[slot] = |ir|::SourceRecord::Cases { first: index, count: 1 };
+    owner
+}
+
+machine payload(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    receiver: u32,
+    declared: u32,
+    applied: u32,
+    index: u64,
+    name: @[u8],
+    label: @[u8]
+)
+    crashes? Trap
+{
+    let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
+    let variant: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_VARIANT, owner, name);
+    let field: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_FIELD, variant, label);
+    |fixtures|::require_ok(variant > 0 && (variant as u64) <= typed.variant_owner.length && field > 0 && (field as u64) <= typed.sym_types.length);
+    |fixtures|::require_ok(index < program.cases.length && index < program.fields.length && index < typed.field_applications.length);
+    typed.variant_owner[(variant - 1) as u64] = owner;
+    typed.variant_arity[(variant - 1) as u64] = 1;
+    typed.sym_types[(field - 1) as u64] = declared;
+    typed.field_applications[index] = |types|::FieldApplication { receiver: receiver, symbol: field, type_id: applied };
+    program.cases[index] = |ir|::SourceCase { symbol: variant, first: index as u32, count: 1, .. };
+    program.fields[index] = |ir|::SourceField { symbol: field, type_id: declared, .. };
+}
+
+public machine test_locator_widths_authenticate_nested_application_and_array(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies ConstantStorageTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let outer: u32 = locator(@mutable resolved, @mutable typed, @mutable program, "ForeignBinding", 0, 4);
+    let a: u32 = parameter(@mutable resolved, @mutable typed, outer, "ObjectLength", 3);
+    let b: u32 = parameter(@mutable resolved, @mutable typed, outer, "SymbolLength", 4);
+    let c: u32 = parameter(@mutable resolved, @mutable typed, outer, "VersionLength", 5);
+    let inner: u32 = locator(@mutable resolved, @mutable typed, @mutable program, "DllImport", 1, 1);
+    let width: u32 = parameter(@mutable resolved, @mutable typed, inner, "ObjectLength", 0);
+    _ = parameter(@mutable resolved, @mutable typed, inner, "SymbolLength", 1);
+    _ = parameter(@mutable resolved, @mutable typed, inner, "VersionLength", 2);
+    let first: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, a, 0, 0);
+    let second: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, b, 0, 0);
+    let third: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, c, 0, 0);
+    let formal: u32 = application(@mutable typed.pool, inner, first, second, third);
+    let nine: u32 = |types|::intern_u64_argument(@mutable typed.pool, 9);
+    let eight: u32 = |types|::intern_u64_argument(@mutable typed.pool, 8);
+    let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
+    let binding: u32 = application(@mutable typed.pool, outer, nine, eight, zero);
+    let dll: u32 = application(@mutable typed.pool, inner, nine, eight, zero);
+    let array: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::ConstParameter { symbol: width });
+    let bytes: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 9 });
+    payload(@mutable resolved, @mutable typed, @mutable program, binding, formal, dll, 0, "DllImport", "import");
+    payload(@mutable resolved, @mutable typed, @mutable program, dll, array, bytes, 1, "PeByOrdinal", "library");
+    program.case_count = 2;
+    program.field_count = 2;
+    typed.field_application_count = 2;
+    _ = |ir|::append_local(@mutable program, 100, binding, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checks|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |fixtures|::require_ok(bufs.workspace.input.structural_type_count == 4);
+    let row: |publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[3];
+    |fixtures|::require_ok(row.name_start <= bufs.workspace.input.name_pool.length && row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
+    |fixtures|::require_ok(|fixtures|::slices_equal(
+        @bufs.workspace.input.name_pool[row.name_start..row.name_start + row.name_len],
+        "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(9),integer(8),integer(0))"
+    ));
+    typed.field_applications[1].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.field_applications[1].type_id = bytes;
+    let swapped: u32 = application(@mutable typed.pool, inner, nine, zero, eight);
+    typed.field_applications[0].type_id = swapped;
+    typed.field_applications[1].receiver = swapped;
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.field_applications[0].type_id = dll;
+    typed.field_applications[1].receiver = dll;
+    |fixtures|::require_ok(width > 0 && (width as u64) <= resolved.symbol_parent.length);
+    resolved.symbol_parent[(width - 1) as u64] = outer;
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
