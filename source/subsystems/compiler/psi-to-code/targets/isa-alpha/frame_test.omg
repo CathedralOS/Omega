@@ -1476,3 +1476,145 @@ machine test_bitwise_or_xor_ror_and_mneg()
         }
     }
 }
+
+machine test_bitfield_extract_mul_add_and_shifted_alu()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let i64_min: u64 = 9223372036854775808u64;
+    let pat: u64 = 81985529216486895u64; // 0x0123_4567_89ab_cdef
+
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable op: |bound|::BoundInstructionEntry;
+    op.source_left_preg = 16;
+    op.source_right_preg = |bound|::PHYS_REG_NONE;
+    op.source_right_spill_slot = |bound|::SPILL_SLOT_NONE;
+    op.destination_preg = 17;
+
+    mutable code: [u8; 768];
+
+    // 1. SEL_OP_UBFX & SEL_OP_SBFX + fail-closed invalid lsb/width/rhs checks.
+    op.opcode = |selected|::SEL_OP_UBFX;
+    op.shift_amount = 8u8;
+    op.immediate_value = 16u64;
+    let len_ubfx: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_ubfx, pat, 0u64, 43981u64); // 0xabcd
+
+    op.opcode = |selected|::SEL_OP_SBFX;
+    op.shift_amount = 4u8;
+    op.immediate_value = 4u64;
+    let len_sbfx4: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_sbfx4, 240u64, 0u64, u64_max); // 0xf0 >> 4 -> -1
+    check_ok(@code[..], len_sbfx4, 112u64, 0u64, 7u64); // 0x70 >> 4 -> 7
+
+    op.shift_amount = 1u8;
+    op.immediate_value = 63u64;
+    let len_sbfx63: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_sbfx63, i64_min, 0u64, 0u64 -% 4611686018427387904u64);
+
+    mutable t_bad: |tape|::Tape;
+    op.shift_amount = 0u8;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+    op.shift_amount = 60u8;
+    op.immediate_value = 5u64;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    // 2. SEL_OP_MUL_ADD_SHIFTED: `lhs * ((1 + 2^a) * 2^b)`.
+    op.opcode = |selected|::SEL_OP_MUL_ADD_SHIFTED;
+    op.auxiliary_kind = 2u8; // 1 + 4 = 5
+    op.shift_amount = 1u8; // * 2 = 10
+    let len_mul10: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_mul10, 7u64, 0u64, 70u64);
+    check_ok(@code[..], len_mul10, 0u64 -% 3u64, 0u64, 0u64 -% 30u64);
+
+    op.auxiliary_kind = 0u8;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    // 3. SEL_OP_SHIFTED_ALU_RR: ADD<<3, SUB>>u2, BIC>>s1, ORN ror4, ADD_EXT sxtb<<2.
+    op.opcode = |selected|::SEL_OP_SHIFTED_ALU_RR;
+    op.source_right_preg = 17;
+
+    // aux=1 (ADD), LSL #3 -> `lhs + (rhs << 3)`.
+    op.auxiliary_kind = 1u8;
+    op.shift_amount = 3u8;
+    let len_add_lsl: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_add_lsl, 100u64, 5u64, 140u64);
+
+    // aux=2 (SUB), LSR #2 (shift_kind=1 -> 64 | 2 = 66) -> `lhs - (rhs >>_u 2)`.
+    op.auxiliary_kind = 2u8;
+    op.shift_amount = 66u8;
+    let len_sub_lsr: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_sub_lsr, 100u64, 40u64, 90u64);
+
+    // aux=6 (BIC = lhs & ~(rhs << 4)), LSL #4.
+    op.auxiliary_kind = 6u8;
+    op.shift_amount = 4u8;
+    let len_bic: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_bic, 255u64, 15u64, 15u64);
+
+    // aux=8 (EON = lhs ^ ~(rhs ror 1)), ROR #1 (shift_kind=3 -> 192 | 1 = 193).
+    op.auxiliary_kind = 8u8;
+    op.shift_amount = 193u8;
+    let len_eon: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_eon, 0u64, 1u64, u64_max ^ i64_min);
+
+    // aux=9 (ADD_EXT), SXTB (ext_opt=4 -> 32) << 2 -> 34: `lhs + (sxt8(rhs) << 2)`.
+    op.auxiliary_kind = 9u8;
+    op.shift_amount = 34u8;
+    let len_add_ext: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_add_ext, 100u64, 255u64, 96u64);
+
+    // Negative twins: ADD with ROR (invalid), ADD_EXT with ext_imm3=5 (invalid), aux=11 (invalid).
+    op.auxiliary_kind = 1u8;
+    op.shift_amount = 193u8;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+    op.auxiliary_kind = 9u8;
+    op.shift_amount = 5u8;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+    op.auxiliary_kind = 11u8;
+    op.shift_amount = 0u8;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    machine emit_one(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        inst: @|bound|::BoundInstructionEntry,
+        out_buf: @mutable [u8]
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        let total: u64 = t.length;
+        require_true(total <= out_buf.length);
+        t.length = 0;
+        t.writing = true;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        require_true(t.length == total);
+        total
+    }
+
+    machine check_ok(
+        buf: @[u8],
+        len: u64,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, a, b, 17);
+                require_true(r.ok && r.value == expected);
+            }
+        }
+    }
+}
