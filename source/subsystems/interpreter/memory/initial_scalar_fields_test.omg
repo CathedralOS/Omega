@@ -142,3 +142,34 @@ public machine test_indexed_parent_must_fit_the_declared_array_and_path(
     let result: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, root, key);
     check(result.found && result.val.lo == 23 && bufs.vm.cell_count == 1);
 }
+
+public machine test_nested_array_copy_uses_the_final_live_cell(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialScalarFieldTests::run
+    terminates?
+    crashes? Trap
+{
+    let source: u64 = stage(@mutable bufs.vm, 1);
+    let pair: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let outer: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let empty: |storage|::PathKey = |storage|::empty_path();
+    let element: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_INDEX, 1365);
+    let field: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, 2);
+    let inner: |storage|::PathKey = |storage|::path_append(field, |storage|::SEG_KIND_INDEX, 1365);
+    let nested: |storage|::PathKey = |storage|::path_append(field, |storage|::SEG_KIND_FIELD, 2);
+    let last: |storage|::PathKey = |storage|::path_append(nested, |storage|::SEG_KIND_INDEX, 1365);
+    let limit: u64 = bufs.vm.cells.length;
+    // Two 1,366-element arrays, the pair and its wrapper need 8,196
+    // cells. Exercise the final three positions without filling the prefix.
+    check(limit == |storage|::MAX_LEAF_CELLS && limit >= 8196);
+    bufs.vm.cell_count = limit - 3;
+    check(|storage|::cell_set(@mutable bufs.vm, source, element, |vals|::u64_val(7)));
+    check(|storage|::copy_payload(@mutable bufs.vm, source, empty, pair, field));
+    check(|storage|::copy_payload(@mutable bufs.vm, pair, empty, outer, field));
+    check(bufs.vm.cell_count == limit && |storage|::cell_get(@bufs.vm, outer, last).val.lo == 7);
+    check(!|storage|::cell_set(@mutable bufs.vm, outer, empty, |vals|::u64_val(8)));
+    check(|storage|::cell_set(@mutable bufs.vm, pair, inner, |vals|::u64_val(9)));
+    check(bufs.vm.cell_count == limit && |storage|::cell_get(@bufs.vm, pair, inner).val.lo == 9);
+    check(|storage|::cell_get(@bufs.vm, source, element).val.lo == 7 && |storage|::cell_get(@bufs.vm, outer, last).val.lo == 7);
+}
