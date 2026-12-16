@@ -1,4 +1,4 @@
-// Transfer a complete set of bundled Product requests before the command
+// Transfer a complete set of bundled and local Product requests before the command
 // reuses the interpreter or its child buffers. The request owns the locator.
 // The issuer owns an explicit alias and the selected child owns its default.
 use {build_host_requests}/workspace_catalogs.omg as paths;
@@ -72,14 +72,21 @@ machine append(
             let locator: |views|::FieldSpan = rows[i].locator;
             let alias: |views|::FieldSpan = binding.name;
             transition {
+                !(rows[i].source in |requests|::Source::Path) && !(rows[i].source in |requests|::Source::Bundled) -> |children|::Result::InvalidRegistration,
                 binding.prepared_index != i || !binding.supply_library || !binding.retain_input -> |children|::Result::InvalidRegistration,
                 locator.length == 0 || locator.offset > issued.length || locator.length > issued.length - locator.offset ->
                     |children|::Result::InvalidRegistration,
                 _ -> {
+                    // Preserve the authored locator. The planner resolves
+                    // it once relative to the authoring manifest.
+                    let kind: u8 = match rows[i].source in |requests|::Source::Path {
+                        true -> |planner|::DEP_SOURCE_PATH,
+                        false -> |planner|::DEP_SOURCE_BUNDLED
+                    };
                     let source: @[u8] = @issued[locator.offset..locator.offset + locator.length];
                     let result: |children|::Result = match binding.explicit {
-                        true -> store(manifest, source, issued, alias),
-                        false -> store(manifest, source, names, alias)
+                        true -> store(manifest, kind, source, issued, alias),
+                        false -> store(manifest, kind, source, names, alias)
                     };
                     let transferred: |children|::Result = match result in |children|::Result::Retained {
                         false -> result,
@@ -174,6 +181,7 @@ machine declared_name(
 // locator would lose a package's declared name.
 machine store(
     manifest: @mutable |planner|::ParsedBuildManifest,
+    kind: u8,
     locator: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
@@ -183,7 +191,7 @@ machine store(
         _ -> {
             transition |planner|::manifest_add_dependency(
                     manifest,
-                    |planner|::DEP_SOURCE_BUNDLED,
+                    kind,
                     |declarations|::PURPOSE_PRODUCT,
                     locator,
                     true,
