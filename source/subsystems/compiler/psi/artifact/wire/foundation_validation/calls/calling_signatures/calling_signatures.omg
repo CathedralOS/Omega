@@ -149,7 +149,7 @@ public machine validate_boundary_calling_signature(
                                                 false -> ERR_RESULT_CARRIER_MISMATCH
                                             },
                                         false ->
-                                            match has_abi_result && abi_result_structural == boundary_result_structural {
+                                            match boundary_result_kind == RESULT_STRUCTURAL && has_abi_result && abi_result_structural == boundary_result_structural {
                                                 true -> ERR_OK,
                                                 false -> ERR_RESULT_CARRIER_MISMATCH
                                             }
@@ -181,7 +181,8 @@ public machine validate_boundary_calling_signature(
                             false -> check_params(bp, ap, idx + 1u64)
                         },
                     false ->
-                        match a.structural_type_id != b.structural_type_id || a.access != b.access {
+                        match b.kind != PARAM_STRUCTURAL || b.access > ACCESS_WRITE_ONLY_BORROW || a.structural_type_id != b.structural_type_id
+                                || a.access != b.access {
                             true -> ERR_STRUCTURAL_CARRIER_MISMATCH,
                             false -> check_params(bp, ap, idx + 1u64)
                         }
@@ -234,19 +235,23 @@ public machine validate_abi_storage_and_operands(
             true -> ERR_OK,
             false -> {
                 let p: AbiParamSpec = params[idx];
-                match p.has_complete_type {
-                    true ->
-                        match p.has_callback_backing && p.callback_backing_id == p.structural_type_id {
-                            true -> check_abi_params(params, idx + 1u64),
-                            false -> ERR_CALLBACK_BACKING
-                        },
+                match p.access > ACCESS_WRITE_ONLY_BORROW {
+                    true -> ERR_STORAGE_LOST_TYPE,
                     false ->
-                        match p.access == ACCESS_OWNED || p.has_callback_backing || !p.has_foreign_descriptor {
-                            true -> ERR_STORAGE_LOST_TYPE,
-                            false ->
-                                match p.is_abstract_opaque_referent {
+                        match p.has_complete_type {
+                            true ->
+                                match p.has_callback_backing && p.callback_backing_id == p.structural_type_id {
                                     true -> check_abi_params(params, idx + 1u64),
                                     false -> ERR_CALLBACK_BACKING
+                                },
+                            false ->
+                                match p.access == ACCESS_OWNED || p.has_callback_backing || !p.has_foreign_descriptor {
+                                    true -> ERR_STORAGE_LOST_TYPE,
+                                    false ->
+                                        match p.is_abstract_opaque_referent {
+                                            true -> check_abi_params(params, idx + 1u64),
+                                            false -> ERR_CALLBACK_BACKING
+                                        }
                                 }
                         }
                 }
@@ -265,7 +270,7 @@ public machine validate_abi_storage_and_operands(
             true -> ERR_OK,
             false -> {
                 let f: GenericFormalSpec = formals[idx];
-                match (f.ordinal as u64) != idx || (f.has_callback && f.kind != OPERAND_MACHINE) {
+                match (f.ordinal as u64) != idx || f.kind > OPERAND_MACHINE || (f.has_callback && f.kind != OPERAND_MACHINE) {
                     true -> ERR_FORMAL_ROSTER,
                     false -> check_formal_roster(formals, idx + 1u64)
                 }

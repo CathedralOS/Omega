@@ -63,6 +63,16 @@ public machine test_boundary_roster_and_callback_backing()
     require_true(|cs|::validate_boundary_calling_signature(true, @bp[..], @ap_ok[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 11u32) == |cs|::ERR_OK);
     require_true(|cs|::validate_boundary_calling_signature(false, @bp[..], @ap_ok[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 11u32) == |cs|::ERR_MISSING_DECLARATION);
     require_true(|cs|::validate_boundary_calling_signature(true, @bp[..], @ap_ok[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 99u32) == |cs|::ERR_RESULT_CARRIER_MISMATCH);
+    // Invalid result kind, param kind, and access tags must fail closed.
+    require_true(|cs|::validate_boundary_calling_signature(true, @bp[..], @ap_ok[..], 99u32, 0u32, 1u64, true, 1u64, 0u32) == |cs|::ERR_RESULT_CARRIER_MISMATCH);
+    mutable bp_bad_kind: [|cs|::BoundaryParamSpec; 2] = bp;
+    bp_bad_kind[1u64].kind = 99u32;
+    require_true(|cs|::validate_boundary_calling_signature(true, @bp_bad_kind[..], @ap_ok[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 11u32) == |cs|::ERR_STRUCTURAL_CARRIER_MISMATCH);
+    mutable bp_bad_access: [|cs|::BoundaryParamSpec; 2] = bp;
+    mutable ap_bad_access: [|cs|::AbiParamSpec; 2] = ap_ok;
+    bp_bad_access[1u64].access = 99u32;
+    ap_bad_access[1u64].access = 99u32;
+    require_true(|cs|::validate_boundary_calling_signature(true, @bp_bad_access[..], @ap_bad_access[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 11u32) == |cs|::ERR_STRUCTURAL_CARRIER_MISMATCH);
 
     // Abstract opaque borrowed referent may omit callback backing; owned or concrete referent cannot.
     let abstract_ref: [|cs|::AbiParamSpec; 1] = [|cs|::AbiParamSpec { structural_type_id: 3u64, has_callback_backing: false, callback_backing_id: 0u64, access: |cs|::ACCESS_SHARED_BORROW, has_complete_type: false, primitive_scalar_type_id: 0u32, has_foreign_descriptor: true, is_abstract_opaque_referent: true }];
@@ -86,6 +96,12 @@ public machine test_boundary_roster_and_callback_backing()
     require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @abstract_ref[..], false, false, @formals[..], @ops_ok[..]) == |cs|::ERR_OK);
     require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @concrete_ref_missing_cb[..], false, false, @formals[..], @ops_ok[..]) == |cs|::ERR_CALLBACK_BACKING);
     require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @abstract_ref[..], false, false, @formals[..], @ops_bad[..]) == |cs|::ERR_OPERAND_ROSTER);
+    mutable abstract_bad_access: [|cs|::AbiParamSpec; 1] = abstract_ref;
+    abstract_bad_access[0u64].access = 99u32;
+    require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @abstract_bad_access[..], false, false, @formals[..], @ops_ok[..]) == |cs|::ERR_STORAGE_LOST_TYPE);
+    mutable formals_bad_kind: [|cs|::GenericFormalSpec; 2] = formals;
+    formals_bad_kind[0u64].kind = 99u32;
+    require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @abstract_ref[..], false, false, @formals_bad_kind[..], @ops_ok[..]) == |cs|::ERR_FORMAL_ROSTER);
 }
 
 public machine test_bijection_telescope_and_policy_instance()

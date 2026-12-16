@@ -192,7 +192,7 @@ public machine validate_native_layout_record(
                 false ->
                     match policy_absent {
                         true ->
-                            match realizations.length != 0u64 || storage_kind == STORAGE_TARGET_LAYOUT {
+                            match realizations.length != 0u64 || (storage_kind != STORAGE_NATURAL && storage_kind != STORAGE_AUTHORED) {
                                 true -> ERR_NATURAL_CARRIES_POLICY,
                                 false -> ERR_OK
                             },
@@ -211,15 +211,19 @@ public machine validate_native_layout_record(
                                                     }
                                             },
                                         false ->
-                                            match realizations.length != 1u64 || realizations[0u64].has_target {
-                                                true -> ERR_TARGET_ROSTER,
-                                                false -> {
-                                                    let r: RealizationSpec = realizations[0u64];
-                                                    match !r.has_report_size || r.report_size != authored_byte_size || r.report_align != authored_byte_align {
-                                                        true -> ERR_REPORT_EXTENT_ALIGN,
-                                                        false -> ERR_OK
+                                            match storage_kind != STORAGE_AUTHORED {
+                                                true -> ERR_PLANNED_NO_AUTHORED,
+                                                false ->
+                                                    match realizations.length != 1u64 || realizations[0u64].has_target {
+                                                        true -> ERR_TARGET_ROSTER,
+                                                        false -> {
+                                                            let r: RealizationSpec = realizations[0u64];
+                                                            match !r.has_report_size || r.report_size != authored_byte_size || r.report_align != authored_byte_align {
+                                                                true -> ERR_REPORT_EXTENT_ALIGN,
+                                                                false -> ERR_OK
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
                                     }
                             }

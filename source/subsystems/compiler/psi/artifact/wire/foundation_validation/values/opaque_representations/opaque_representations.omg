@@ -118,8 +118,9 @@ public machine validate_opaque_relations(
                                 match r.opaque_id == r.carrier_id || !r.opaque_identity_matches || !r.carrier_identity_matches || !r.identities_nonempty {
                                     true -> ERR_IDENTITY_SUBSTITUTED,
                                     false -> {
+                                        let valid_tags: bool = r.copy_disposition <= DISP_CHECKED_SEMANTIC_COPY && r.opaque_multiplicity <= MULT_LINEAR;
                                         let checked_copy: bool = r.copy_disposition == DISP_CHECKED_SEMANTIC_COPY;
-                                        match checked_copy != (r.opaque_multiplicity == MULT_UNRESTRICTED) {
+                                        match !valid_tags || checked_copy != (r.opaque_multiplicity == MULT_UNRESTRICTED) {
                                             true -> ERR_COPY_DISPOSITION,
                                             false ->
                                                 match !r.same_scalar_restriction || !r.same_shape {
@@ -149,8 +150,9 @@ public machine is_inert_carrier(
     disposition: u32,
     sorted_opaque_ids: @[u64]
 ) -> bool {
-    let basic_ok: bool = !spec.owns_linear_claim && spec.multiplicity != MULT_LINEAR && !spec.has_nominal_cleanup && spec.no_code_affine_cleanup
-        && (disposition != DISP_CHECKED_SEMANTIC_COPY || spec.multiplicity == MULT_UNRESTRICTED) && !spec.is_dynamic_fixed_array && !spec.is_forbidden_shape;
+    let basic_ok: bool = !spec.owns_linear_claim && spec.multiplicity <= MULT_AFFINE && disposition <= DISP_CHECKED_SEMANTIC_COPY && !spec.has_nominal_cleanup
+        && spec.no_code_affine_cleanup && (disposition != DISP_CHECKED_SEMANTIC_COPY || spec.multiplicity == MULT_UNRESTRICTED) && !spec.is_dynamic_fixed_array
+        && !spec.is_forbidden_shape;
     match !basic_ok {
         true -> false,
         false -> !contains_sorted_u64(sorted_opaque_ids, spec.type_id)

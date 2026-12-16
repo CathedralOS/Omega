@@ -110,6 +110,13 @@ public machine test_byte_view_and_seq_field_stores()
     require_true(|bs|::validate_structural_byte_sequence_field_store(subslice_store) == |bs|::ERR_OK);
     require_true(|bs|::validate_structural_byte_sequence_field_store(concat_store) == |bs|::ERR_OK);
     require_true(|bs|::validate_structural_byte_sequence_field_store(dup_producer_store) == |bs|::ERR_SEQ_STORE_SOURCE_PRODUCER);
+
+    // Arrival param with unknown multiplicity tag fails closed instead of passing as non-linear.
+    mutable arrival_bad_mult: |bs|::ByteSeqStoreSpec = subslice_store;
+    arrival_bad_mult.has_reference_or_owned_carrier = false;
+    arrival_bad_mult.has_arrival_param = true;
+    arrival_bad_mult.arrival_multiplicity = 99u32;
+    require_true(|bs|::validate_structural_byte_sequence_field_store(arrival_bad_mult) == |bs|::ERR_SEQ_STORE_DEST_CUSTODY);
 }
 
 public machine test_subslice_length_read_and_write()
@@ -132,6 +139,19 @@ public machine test_subslice_length_read_and_write()
     require_true(|bs|::validate_byte_sequence_subslice(
         true,
         |bs|::MULT_LINEAR,
+        true,
+        true,
+        |bs|::ACCESS_SHARED_BORROW,
+        true,
+        10u64,
+        20u64,
+        |bs|::CARRIER_BORROWED_VIEW,
+        true,
+        true
+    ) == |bs|::ERR_SUBSLICE_RESULT);
+    require_true(|bs|::validate_byte_sequence_subslice(
+        true,
+        99u32,
         true,
         true,
         |bs|::ACCESS_SHARED_BORROW,
@@ -168,6 +188,7 @@ public machine test_subslice_length_read_and_write()
         true,
         true
     ) == |bs|::ERR_DESC_READABLE);
+    require_true(|bs|::validate_byte_sequence_subslice(true, |bs|::MULT_AFFINE, true, true, 99u32, true, 10u64, 20u64, |bs|::CARRIER_BORROWED_VIEW, true, true) == |bs|::ERR_DESC_READABLE);
 
     require_true(|bs|::validate_byte_sequence_length(true, |bs|::ACCESS_SHARED_BORROW, true, 10u64, 20u64, |bs|::CARRIER_FIXED_BYTE_ARRAY) == |bs|::ERR_OK);
     require_true(|bs|::validate_byte_sequence_length(false, |bs|::ACCESS_SHARED_BORROW, true, 10u64, 20u64, |bs|::CARRIER_FIXED_BYTE_ARRAY) == |bs|::ERR_LEN_RESULT_U64);
