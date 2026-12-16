@@ -38,6 +38,66 @@ public machine retain_default(
     }
 }
 
+// Stage 06 proves each explicit construction and checks restoration on
+// later writes. Require a retained integer bound for every source clause.
+// A residual predicate or a case guard needs a different representation.
+public machine explicit_bounds(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    owner: u32,
+    clauses: u64
+) -> bool {
+    transition {
+        clauses == 0 -> true,
+        program.field_bound_count > program.field_bounds.length -> false,
+        _ ->
+            match |ir|::record_for(program, owner) {
+                |ir|::SourceRecord::Fields { first, count } -> retained(program, pool, owner, first as u64, count as u64, program.field_bound_count, clauses),
+                _ -> false
+            }
+    }
+
+    machine retained(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        first: u64,
+        count: u64,
+        remaining: u64,
+        missing: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> missing == 0,
+            remaining > program.field_bounds.length -> false,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
+                transition {
+                    bound.owner != owner -> retained(program, pool, owner, first, count, remaining - 1, missing),
+                    !integer_bound(program, pool, first, count, bound) -> false,
+                    _ -> retained(program, pool, owner, first, count, remaining - 1, missing -| 1)
+                }
+            }
+        }
+    }
+}
+
+machine integer_bound(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    first: u64,
+    count: u64,
+    bound: |ir|::FieldBound
+) -> bool {
+    let offset: u64 = bound.offsets[0] as u64;
+    let slot: u64 = first +| offset;
+    bound.depth == 1 && (bound.lower || bound.upper) && offset < count && slot < program.field_count && slot < program.fields.length && |types|::type_kind(
+        pool,
+        program.fields[slot].type_id
+    ) == |types|::TY_KIND_INT
+}
+
 // Every retained clause must hold on the initial value. The first case
 // can satisfy a case guard, but never a constraint on an inactive field.
 machine zero_satisfies_bounds(
@@ -101,12 +161,8 @@ machine zero_satisfies_bounds(
             false -> true,
             true -> {
                 let bound: |ir|::FieldBound = program.field_bounds[index];
-                let offset: u64 = bound.offsets[0] as u64;
-                let slot: u64 = first +| offset;
                 transition {
-                    bound.owner != owner || bound.depth != 1 || (!bound.lower && !bound.upper) || !|ir|::field_range_holds(bound, 0, 0) -> false,
-                    offset >= count || slot >= program.field_count || slot >= program.fields.length -> false,
-                    |types|::type_kind(pool, program.fields[slot].type_id) != |types|::TY_KIND_INT -> false,
+                    bound.owner != owner || !integer_bound(program, pool, first, count, bound) || !|ir|::field_range_holds(bound, 0, 0) -> false,
                     _ -> holds(program, pool, owner, first, count, index + 1, end)
                 }
             }
@@ -226,9 +282,9 @@ public machine plain_storage(
 ) -> bool {
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
-    let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (defaulting || definition.requires_facts.count == 0)
-        && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
-        && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
+    let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && definition.generics.type_parameters.count == 0
+        && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0 && definition.quotient.carrier.arena_index == 0
+        && definition.retired.count == 0;
     transition plain && first > 0 && count > 0 {
         false -> false,
         true -> {

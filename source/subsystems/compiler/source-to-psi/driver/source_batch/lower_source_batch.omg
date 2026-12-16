@@ -37,7 +37,13 @@ public machine direct_storage(
                     count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length,
                 _ -> false
             };
-            layout && |record_storage|::plain_storage(@roots.tables, resolved, typed, definition, false)
+            layout && |record_storage|::explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && |record_storage|::plain_storage(
+                @roots.tables,
+                resolved,
+                typed,
+                definition,
+                false
+            )
         },
         _ -> false
     }

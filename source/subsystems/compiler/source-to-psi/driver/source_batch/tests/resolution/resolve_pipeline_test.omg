@@ -1564,6 +1564,37 @@ public machine test_defaulted_array_application()
     require_ok(!invalid.ok && invalid.written == 0);
 }
 
+public machine test_record_bounds_at_construction_and_publication()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let good: @[u8] = "data Row [copy] requires self.value > 10u64, self.value <= 12u64 { value: u64; } machine main() crashes? Trap { let row: Row = Row { value: 11 }; transition row.value == 11u64 { true -> {}, false -> { crash Trap; } } }";
+    let low: @[u8] = "data Row [copy] requires self.value > 10u64, self.value <= 12u64 { value: u64; } machine main() { let row: Row = Row { value: 10 }; }";
+    let high: @[u8] = "data Row [copy] requires self.value > 10u64, self.value <= 12u64 { value: u64; } machine main() { let row: Row = Row { value: 13 }; }";
+    let zero: @[u8] = "data Row [copy] requires self.value > 10u64 { value: u64; } machine main() { let row: Row; }";
+    require_ok(|envelope|::parse_through_check_text(good, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    require_ok(workspace.lowered.field_bound_count == 2);
+    workspace.lowered.field_bound_count = 1;
+    require_ok(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    workspace.lowered.field_bound_count = 2;
+    workspace.lowered.field_bounds[1].depth = 0;
+    require_ok(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(|envelope|::parse_through_check_text(low, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(|envelope|::parse_through_check_text(high, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Declaring unavailable storage is valid. Its first read needs proof.
+    require_ok(|envelope|::parse_through_check_text(zero, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(!workspace.lowered.locals[0].defaulted);
+    let read: @[u8] = "data Row [copy] requires self.value > 10u64 { value: u64; } machine main() { let row: Row; let x: u64 = row.value; }";
+    require_ok(|envelope|::parse_through_check_text(read, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
+
 public machine test_direct_record_and_case_construction()
     satisfies ResolvePipelineTests::run
     crashes? Trap
