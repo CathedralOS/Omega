@@ -100,6 +100,157 @@ impl TypedTrees {
             .ok_or("inline requirement row lost its exact declaring application")
     }
 
+    /// Every trait declaration that is itself a boundary trait or inherits
+    /// (transitively via `requires` or `refines`) from a boundary trait.
+    pub(crate) fn boundary_reaching_traits(&self) -> crate::storage::HandleSet<symbols::Symbol> {
+        let mut reaching = crate::storage::HandleSet::new();
+        for declaration in self.traits() {
+            if declaration.is_boundary {
+                reaching.insert(declaration.symbol);
+            }
+        }
+        if reaching.is_empty() {
+            return reaching;
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for declaration in self.traits() {
+                if reaching.contains(&declaration.symbol) {
+                    continue;
+                }
+                if self
+                    .trait_requirements(declaration)
+                    .iter()
+                    .chain(declaration.refines.iter())
+                    .any(|parent| reaching.contains(&parent.symbol))
+                {
+                    reaching.insert(declaration.symbol);
+                    changed = true;
+                }
+            }
+        }
+        reaching
+    }
+
+    /// Collect applied trait roots restricted to traits in `boundary_reaching`,
+    /// skipping ordinary non-boundary traits before constructing scopes.
+    pub(crate) fn applied_boundary_trait_roots(
+        &self,
+        boundary_reaching: &crate::storage::HandleSet<symbols::Symbol>,
+    ) -> Vec<AppliedTraitScope<'_>> {
+        if boundary_reaching.is_empty() {
+            return Vec::new();
+        }
+        let occurrences =
+            crate::source_state::references::collect_program_application_occurrences(self);
+        self.machines()
+            .iter()
+            .flat_map(|machine| {
+                self.machine_trait_conformances(machine)
+                    .iter()
+                    .filter(|edge| boundary_reaching.contains(&edge.symbol))
+                    .filter_map(move |edge| {
+                        AppliedTraitScope::from_machine_conformance(self, machine, edge)
+                    })
+            })
+            .chain(
+                self.conformances()
+                    .iter()
+                    .filter(|edge| boundary_reaching.contains(&edge.trait_symbol))
+                    .filter_map(|edge| AppliedTraitScope::from_conformance(self, edge)),
+            )
+            .chain(
+                self.machines()
+                    .iter()
+                    .map(|machine| (machine.symbol, &machine.conformance_bounds))
+                    .chain(
+                        self.traits().iter().map(|declaration| {
+                            (declaration.symbol, &declaration.conformance_bounds)
+                        }),
+                    )
+                    .flat_map(|(owner, bounds)| {
+                        bounds
+                            .iter()
+                            .filter(|bound| boundary_reaching.contains(&bound.trait_symbol))
+                            .filter_map(move |bound| {
+                                AppliedTraitScope::new(
+                                    self,
+                                    self.trait_definition_by_symbol(bound.trait_symbol)?,
+                                    TraitApplicationArguments {
+                                        lexical_owner: owner,
+                                        enclosing_data_applications: &[],
+                                        arguments: &bound.arguments,
+                                        lifetimes: &bound.lifetime_arguments,
+                                    },
+                                )
+                            })
+                    }),
+            )
+            .chain(
+                self.traits()
+                    .iter()
+                    .filter(|declaration| {
+                        boundary_reaching.contains(&declaration.symbol)
+                            && self.trait_type_parameters(declaration).is_empty()
+                    })
+                    .map(AppliedTraitScope::abstract_scope),
+            )
+            .chain(
+                self.closed_conformance_application_sites_from_occurrences(
+                    &occurrences.conformance_applications,
+                )
+                .into_iter()
+                .filter_map(|(_, _, _, application)| {
+                    application
+                        .trait_scope
+                        .scope(self)
+                        .filter(|scope| boundary_reaching.contains(&scope.declaration.symbol))
+                }),
+            )
+            .chain(
+                self.live_product_operand_applications()
+                    .into_iter()
+                    .filter_map(|handle| {
+                        let application = self.product_operand_applications.get(handle);
+                        matches!(
+                            self.product_operand_application_role(application),
+                            Ok(Some(
+                                crate::declaration_selection::ProductOperandRole::BoundarySubject
+                                    | crate::declaration_selection::ProductOperandRole::Requirement
+                                    | crate::declaration_selection::ProductOperandRole::TestRequirement
+                            ))
+                        )
+                        .then(|| {
+                            application.scope.scope(self).filter(|scope| {
+                                boundary_reaching.contains(&scope.declaration.symbol)
+                            })
+                        })
+                        .flatten()
+                    }),
+            )
+            .chain(self.service_reaches.all_definitions().filter_map(|(_, row)| {
+                row.application
+                    .as_ref()?
+                    .arguments
+                    .scope(self)
+                    .filter(|scope| boundary_reaching.contains(&scope.declaration.symbol))
+            }))
+            .chain(
+                occurrences
+                    .requirement_applications
+                    .into_iter()
+                    .filter_map(|occurrence| {
+                        self.applied_requirement_scope(
+                            occurrence.lexical_owner,
+                            occurrence.reference,
+                        )
+                        .filter(|scope| boundary_reaching.contains(&scope.declaration.symbol))
+                    }),
+            )
+            .collect()
+    }
+
     pub fn applied_trait_roots(&self) -> Vec<AppliedTraitScope<'_>> {
         self.applied_trait_roots_from(
             crate::source_state::references::collect_program_application_occurrences(self),

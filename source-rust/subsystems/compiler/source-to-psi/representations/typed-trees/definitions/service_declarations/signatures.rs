@@ -1196,34 +1196,65 @@ impl PreparedBoundarySignatures {
     }
 
     pub(crate) fn prepare(typed: &TypedTrees) -> Self {
-        let applied_roots = typed.applied_trait_roots();
-        Self::prepare_with_roots(typed, &applied_roots)
+        let boundary_reaching = typed.boundary_reaching_traits();
+        let applied_roots = typed.applied_boundary_trait_roots(&boundary_reaching);
+        Self::prepare_with_roots_mode(typed, &applied_roots, false)
     }
 
-    pub(crate) fn prepare_with_roots(
+    pub(crate) fn prepare_with_roots_mode(
         typed: &TypedTrees,
         applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
+        parallel: bool,
     ) -> Self {
         let product =
             ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
         let mut declarations = Arena::new();
-        for definition in typed.traits() {
-            if !definition.is_boundary {
-                continue;
+        let boundary_traits: Vec<_> = typed
+            .traits()
+            .iter()
+            .filter(|definition| definition.is_boundary)
+            .collect();
+        let build_trait_declarations =
+            |definition: &crate::source_state::trait_definition::TraitDefinition| {
+                let default_eligible = product.contains(definition.symbol);
+                let package = typed.symbols.symbol_package_identity(definition.symbol);
+                let path = typed.trait_declaration_path(definition);
+                typed
+                    .trait_machine_signatures(definition)
+                    .iter()
+                    .map(|signature| {
+                        let requirement_identity =
+                            typed.trait_requirement_callable_identity_text(definition, signature);
+                        let projection =
+                            prepare_trait_signature(typed, signature, &requirement_identity);
+                        BoundarySignatureDeclaration {
+                            default_eligible,
+                            symbol: signature.symbol,
+                            package,
+                            path: path.clone(),
+                            method: signature.name.as_str().to_owned(),
+                            requirement_identity,
+                            projection,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            };
+        if parallel && boundary_traits.len() >= 4 {
+            use worker_budget::prelude::*;
+            let batches: Vec<_> = boundary_traits
+                .par_iter()
+                .map(|definition| build_trait_declarations(definition))
+                .collect();
+            for batch in batches {
+                for declaration in batch {
+                    declarations.insert(declaration);
+                }
             }
-            for signature in typed.trait_machine_signatures(definition) {
-                let requirement_identity =
-                    typed.trait_requirement_callable_identity_text(definition, signature);
-                let projection = prepare_trait_signature(typed, signature, &requirement_identity);
-                declarations.insert(BoundarySignatureDeclaration {
-                    default_eligible: product.contains(definition.symbol),
-                    symbol: signature.symbol,
-                    package: typed.symbols.symbol_package_identity(definition.symbol),
-                    path: typed.trait_declaration_path(definition),
-                    method: signature.name.as_str().to_owned(),
-                    requirement_identity,
-                    projection,
-                });
+        } else {
+            for definition in boundary_traits {
+                for declaration in build_trait_declarations(definition) {
+                    declarations.insert(declaration);
+                }
             }
         }
         for machine in typed.machines().iter().filter(|machine| {
