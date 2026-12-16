@@ -288,6 +288,86 @@ public machine set_sym_type(
     }
 }
 
+public machine installed_numeric_policy(
+    typed: @|tside|::TypedSyntaxSideTable,
+    module: u32
+) -> bool {
+    let scope: u64 = module as u64;
+    transition scope != 0 && scope <= typed.numeric_policy_modules.length {
+        true -> typed.numeric_policy_modules[scope - 1],
+        false -> false
+    }
+}
+
+// Every machine type parameter in the digest-verified numeric policy
+// source requires is_fixed_width_integer. Keep the binder as its own type
+// until specialization supplies a width and sign.
+public machine policy_integer_parameter(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    transition {
+        |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_GENERIC_PARAM ||
+        !installed_numeric_policy(typed, resolved.active_module) -> false,
+        _ -> {
+            let binder: u32 = |tside|::type_data_a(@typed.pool, ty);
+            let owner: u32 = parent(resolved, binder);
+            lookup_symbol_kind(resolved, owner) == |rside|::KIND_MACHINE &&
+                parent(resolved, owner) == resolved.active_module
+        }
+    }
+
+    machine parent(symbols: @|rside|::ResolvedSyntaxSideTable, symbol: u32) -> u32 {
+        let id: u64 = symbol as u64;
+        transition {
+            id == 0 || id > symbols.symbol_parent.length -> |rside|::SYMBOL_NONE,
+            _ -> symbols.symbol_parent[id - 1]
+        }
+    }
+}
+
+public machine is_policy_domain(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    domain: u32
+) -> bool {
+    let id: u64 = domain as u64;
+    transition {
+        id == 0 || id > resolved.symbol_parent.length || lookup_symbol_kind(resolved, domain) != |rside|::KIND_DOMAIN -> false,
+        _ -> installed_numeric_policy(typed, resolved.symbol_parent[id - 1])
+    }
+}
+
+// Stage 02 binds a domain on the reference only for one closed
+// constraint. Keep ordinary refinement domains on the scalar binding.
+machine constrained_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64,
+    carrier: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition {
+        slot >= resolved.type_syms.length || |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, carrier) == 0 -> carrier,
+        _ -> {
+            let domain: u32 = resolved.type_syms[slot];
+            transition {
+                !is_policy_domain(resolved, typed, domain) -> carrier,
+                _ -> {
+                    let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, carrier, domain, 0);
+                    match tagged == |tside|::TYPE_NONE {
+                        true -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, carrier, 0);
+                        },
+                        false -> {}
+                    };
+                    tagged
+                }
+            }
+        }
+    }
+}
+
 machine get_type_ref_type(
     typed: @|tside|::TypedSyntaxSideTable,
     handle: |rel|::PageHandle
@@ -969,10 +1049,9 @@ public machine lower_type_or_application(
                                                         }
                                                     },
                                                     |types|::TypeReferenceNode::Constrained { base_type,.. } -> {
-                                                        let empty_subject: [u8; 0] = [];
-                                                        _ = |ref_arith|::classify_domain_constraint_subject(@empty_subject[..], 0u32);
                                                         typed.metrics.domain_checks = increment_metric_u32(typed.metrics.domain_checks);
-                                                        get_type_ref_type(typed, base_type)
+                                                        let carrier: u32 = get_type_ref_type(typed, base_type);
+                                                        constrained_type(resolved, slot, carrier, typed)
                                                     },
                                                     |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
                                                         let inner_ty: u32 = get_type_ref_type(typed, referee);

@@ -993,6 +993,32 @@ public machine visible_symbol(
     }
 }
 
+// A file-qualified domain denotes the same declaration in an annotation
+// and in a domain cast. Leave unqualified and indexed paths to their caller.
+public machine imported_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = name.path.start.arena_index as u64;
+    transition {
+        !resolved.has_file_selection || name.qualifier.kind == |ids|::IDENT_KIND_MISSING || name.path.count != 1 ||
+        at == 0 || at > tables.type_references.names.length -> |rside|::SYMBOL_NONE,
+        _ -> {
+            let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
+            let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+            transition {
+                alias == 0 || file.scope == 0 -> |rside|::SYMBOL_NONE,
+                _ -> {
+                    let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], false, resolved);
+                    visible_symbol(resolved, file, leaf, |rside|::NS_DOMAIN)
+                }
+            }
+        }
+    }
+}
+
 public machine resolve_static_name(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1005,9 +1031,10 @@ public machine resolve_static_name(
         true -> {
             // The single-file route still defers external names. An admitted
             // file import can only name declarations in its own target file.
-            transition resolved.has_file_selection && namespace_mask == |rside|::NS_TYPE {
-                true -> imported_type(scope_symbol, source, tables, static_name, resolved),
-                false -> |rside|::SYMBOL_NONE
+            transition {
+                namespace_mask == |rside|::NS_DOMAIN -> imported_domain(source, tables, static_name, resolved),
+                resolved.has_file_selection && namespace_mask == |rside|::NS_TYPE -> imported_type(scope_symbol, source, tables, static_name, resolved),
+                _ -> |rside|::SYMBOL_NONE
             }
         },
         false -> {

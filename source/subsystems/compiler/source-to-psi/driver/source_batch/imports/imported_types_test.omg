@@ -7,6 +7,7 @@ use driver/source_batch/imports/foundation_import.omg as foundation;
 use driver/source_batch/type_source_batch.omg as type_batch;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg;
 use {symbol_resolved_trees_to_typed_trees}/declarations/policy_casts.omg;
 use {symbol_resolved_trees_to_typed_trees}/declarations/policy_operators.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -827,6 +828,17 @@ public machine test_policy_operators_select_a_unique_declared_signature()
     check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 2, @mutable typed) == 0 && typed.call_targets[2] == 0);
 }
 
+public machine test_imported_domain_binds_the_annotation_and_both_casts()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> u64 { let x: u64 in |src|::Wrapping = 5u64 as + |src|::Wrapping; x as - |src|::Wrapping }public domain<T> T::Wrapping;",
+        125,
+        ConstructorResult::DomainSelection
+    );
+}
+
 public machine test_imported_spelling_does_not_grant_policy_authority()
     satisfies ImportedTypesTests::run
     crashes? Trap
@@ -839,6 +851,7 @@ public machine test_imported_spelling_does_not_grant_policy_authority()
 }
 
 data ConstructorResult [copy] {
+    case DomainSelection;
     case NotPolicy;
     case ByteView;
     case Lifetime(slot: u64);
@@ -1034,6 +1047,12 @@ machine constructor_fixture(
                     check(selected != 0 && output[0].membership_domains[1] == selected);
                     let view: u32 = output[0].expr_types[1];
                     check(|types|::type_kind(@typed.pool, view) == |types|::TY_KIND_REFERENCE && view == output[0].expr_types[0]);
+                },
+                ConstructorResult::DomainSelection -> {
+                    let selected: u32 = bindings[0].root_syms[0];
+                    check(selected != 0 && first.type_syms[2] == selected);
+                    check(first.expr_syms[1] == selected && first.expr_syms[3] == selected);
+                    check(!|type_declarations|::installed_numeric_policy(@typed, bindings[0].module_scope));
                 },
                 ConstructorResult::NotPolicy ->
                     check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT),

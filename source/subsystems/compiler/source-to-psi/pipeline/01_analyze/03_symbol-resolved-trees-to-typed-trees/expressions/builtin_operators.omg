@@ -265,6 +265,14 @@ machine is_type_operand(
 // As in expressions/operator_calls.rs::core_application, comparing two
 // exact fixed integers does not require a common arithmetic carrier. Keep
 // address integers (width zero) and anonymous landing on the ordinary path.
+public machine integer_operand(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    |tside|::is_int_type(@typed.pool, ty) || |type_declarations|::policy_integer_parameter(resolved, typed, ty)
+}
+
 public machine comparison(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -284,6 +292,7 @@ public machine comparison(
     let accepted: bool = match {
         // Ordinary equality must not turn a shared proof type into a runtime carrier.
         lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> mathematical,
+        left == right && |type_declarations|::policy_integer_parameter(resolved, typed, left) -> true,
         // Comparisons on a policy domain require its selected operator.
         lhs == |tside|::TY_KIND_POLICY_INTEGER || rhs == |tside|::TY_KIND_POLICY_INTEGER -> false,
         (lhs == |tside|::TY_KIND_CONST_INTEGER || lhs == |tside|::TY_KIND_GENERIC_PARAM) && |tside|::is_int_type(@typed.pool, right) -> true,

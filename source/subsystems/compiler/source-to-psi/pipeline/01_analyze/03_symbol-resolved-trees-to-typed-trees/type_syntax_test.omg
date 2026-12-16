@@ -1829,3 +1829,41 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
         }
     }
 }
+
+public machine test_integer_policy_annotations_use_the_selected_module()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let number: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    let installed: u32 = |rside|::intern_name(@mutable resolved.names, "policies");
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Wrapping");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, installed, true, 0, 0, 0);
+    let policy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, owner, name, true, 0, 0, 0);
+    let local: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, name, true, 0, 0, 0);
+    require_ok(number != 0 && owner != 0 && policy != 0 && local != 0 && local != policy);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
+    tables.type_references.nodes[2] = tables.type_references.nodes[1];
+    tables.type_references.count = 3;
+    resolved.type_syms[0] = number;
+    resolved.type_syms[1] = policy;
+    resolved.type_syms[2] = local;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let scope: u64 = owner as u64;
+    match scope > 0 && scope <= typed.numeric_policy_modules.length {
+        true -> {
+            typed.numeric_policy_modules[scope - 1] = true;
+        },
+        false -> { crash Trap; }
+    };
+    let tagged: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(1), @mutable typed);
+    let plain: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(2), @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && plain == |tside|::TYPE_U64);
+    require_ok(|tside|::type_kind(@typed.pool, tagged) == |tside|::TY_KIND_POLICY_INTEGER);
+    require_ok(|tside|::type_data_a(@typed.pool, tagged) == plain && |tside|::type_data_b(@typed.pool, tagged) == policy);
+}

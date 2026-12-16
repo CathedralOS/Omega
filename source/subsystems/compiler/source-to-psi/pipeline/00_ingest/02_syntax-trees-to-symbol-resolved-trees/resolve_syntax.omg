@@ -4358,10 +4358,13 @@ machine drain_worklist(
                             },
                             |exprs|::ExpressionNode::Cast { expression } -> {
                                 let base: u64 = expression.value.arena_index as u64;
-                                match |semantics|::cast_form_has_entry(expression.form) && base > 0 && base <= tables.expressions.count && base <= tables.expressions.nodes.length
-                                        && tables.expressions.nodes[base - 1] in |exprs|::ExpressionNode::String {
+                                match |semantics|::cast_form_has_entry(expression.form) {
                                     true -> {
-                                        resolved.expr_syms[slot] = |declarations|::byte_cast_domain(source, tables, expression.semantic_domain.name, resolved);
+                                        resolved.expr_syms[slot] = match base > 0 && base <= tables.expressions.count && base <= tables.expressions.nodes.length
+                                            && tables.expressions.nodes[base - 1] in |exprs|::ExpressionNode::String {
+                                            true -> |declarations|::byte_cast_domain(source, tables, expression.semantic_domain.name, resolved),
+                                            false -> |declarations|::imported_domain(source, tables, expression.semantic_domain.name, resolved)
+                                        };
                                     },
                                     false -> {}
                                 };
