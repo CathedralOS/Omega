@@ -2310,3 +2310,109 @@ fn types_forward_declared_trait_conformance_and_refuses_signature_mismatch() {
         typed_invalid.refusals()
     );
 }
+
+#[test]
+fn types_generic_machine_const_callable_argument_application_and_refuses_mismatch() {
+    let valid_source = "
+        data CompactMeasure { bytes: u64; }
+        data CompactFieldMeasure<Payload> = machine(value: @Payload, steps: u64) -> CompactMeasure;
+        machine compact_length_field<const Measure: CompactFieldMeasure<Payload>, Payload>(items: @Payload) -> CompactMeasure {
+            Measure(items, 1u64)
+        }
+        machine compact_measure_packed<Element>(value: @[Element], steps: u64) -> CompactMeasure {
+            CompactMeasure { bytes: steps }
+        }
+        machine compact_packed_field<Element>(items: @[Element]) -> CompactMeasure {
+            compact_length_field::<compact_measure_packed<Element>>(items)
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid_source);
+    assert!(
+        typed_valid.is_ok(),
+        "generic machine const callable application must type-check: {:?}",
+        typed_valid.refusals()
+    );
+
+    let invalid_source = "
+        data CompactMeasure { bytes: u64; }
+        data CompactFieldMeasure<Payload> = machine(value: @Payload, steps: u64) -> CompactMeasure;
+        machine compact_length_field<const Measure: CompactFieldMeasure<Payload>, Payload>(items: @Payload) -> CompactMeasure {
+            Measure(items, 1u64)
+        }
+        machine compact_measure_packed<Element>(value: @[Element], steps: u64) -> CompactMeasure {
+            CompactMeasure { bytes: steps }
+        }
+        machine compact_packed_bad(items: @[u64]) -> CompactMeasure {
+            compact_length_field::<compact_measure_packed<u32>>(items)
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid_source);
+    assert!(
+        !typed_invalid.is_ok(),
+        "mismatched instantiated const callable payload must be refused"
+    );
+}
+
+#[test]
+fn types_chained_generic_type_alias_before_data_and_refuses_mismatch() {
+    let valid_source = "
+        data PairBox { values: Pair<u64>; }
+        data Pair<T> = RawPair<T>;
+        data RawPair<U> = [U; 2];
+        machine read_first(box_val: PairBox) -> u64 {
+            box_val.values[0u64]
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid_source);
+    assert!(
+        typed_valid.is_ok(),
+        "chained generic type alias referenced by data field must type-check: {:?}",
+        typed_valid.refusals()
+    );
+
+    let invalid_source = "
+        data PairBox { values: Pair<u64>; }
+        data Pair<T> = RawPair<T>;
+        data RawPair<U> = [U; 2];
+        machine read_first_bad(box_val: PairBox) -> u32 {
+            box_val.values[0u64]
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid_source);
+    assert!(
+        !typed_invalid.is_ok(),
+        "mismatched return type through chained generic type alias must be refused"
+    );
+}
+
+#[test]
+fn types_lifetime_only_generic_and_symbolic_array_extent_and_refuses_mismatch() {
+    let valid_source = "
+        data Request<'buffer> {
+            bytes: @'buffer [u8];
+        }
+        machine forward<'buffer>(req: Request<'buffer>) -> @'buffer [u8] {
+            req.bytes
+        }
+        machine symbolic_extent<const Count: u64>(items: @[u64; Count]) -> @[u64; Count] {
+            items
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid_source);
+    assert!(
+        typed_valid.is_ok(),
+        "lifetime-only generic and symbolic array extent must type-check: {:?}",
+        typed_valid.refusals()
+    );
+
+    let invalid_source = "
+        machine symbolic_extent_bad<const Count: u64>(items: @[u64; Count]) -> @[u32; Count] {
+            items
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid_source);
+    assert!(
+        !typed_invalid.is_ok(),
+        "mismatched element type with symbolic array extent must be refused"
+    );
+}
