@@ -1,75 +1,35 @@
-// Termination over the lowered machine call graph. Every cyclic edge
-// must be a tail transfer with a known comparison or an explicit opt-out.
-// Removing the strictly decreasing edges must leave no preserving cycle.
-use {stage06_effects}/ceilings.omg;
+// Termination over the lowered machine call graph using flat CSR adjacency
+// and iterative 2-state Tarjan SCC in O(V + E).
+//
+// Every cyclic edge must be a tail transfer with a known comparison or an
+// explicit opt-out. Removing strictly decreasing edges must leave no
+// preserving cycle, and no unproved edge may lie on any cycle in the full
+// call graph (`scc_id[caller] == scc_id[callee]`).
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
+use {stage06_effects}/ceilings.omg;
 
-// Each row covers the entire machine page. Store unproved calls in reverse
-// so one intersection detects an unproved edge with any path back.
-const WORDS: u64 = (|ir|::MAX_LOWERED_MACHINES + 63) / 64;
+public const MAX_CALL_EDGES: u64 = 1024u64;
 
-public data MachineSet [copy] {
-    nonempty: bool;
-    words: [u64; WORDS];
-}
+const EDGE_NONE: u8 = 0u8;
+const EDGE_STRICT: u8 = 1u8;
+const EDGE_PRESERVE: u8 = 2u8;
+const EDGE_UNPROVED: u8 = 3u8;
 
 public data CallGraph {
-    calls: [MachineSet; |ir|::MAX_LOWERED_MACHINES];
-    preserving: [MachineSet; |ir|::MAX_LOWERED_MACHINES];
-    unproved_callers: [MachineSet; |ir|::MAX_LOWERED_MACHINES];
-}
-
-machine include(
-    set: @mutable MachineSet,
-    slot: u64
-)
-    requires slot < |ir|::MAX_LOWERED_MACHINES
-{
-    let word: u64 = slot >> 6u64;
-    set.nonempty = true;
-    set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
-}
-
-machine contains(
-    set: @MachineSet,
-    slot: u64
-) -> bool {
-    let word: u64 = slot >> 6u64;
-    word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
-}
-
-machine overlaps(
-    left: @MachineSet,
-    right: @MachineSet,
-    word: u64
-) -> bool
-    requires word <= WORDS
-    terminates by WORDS - word
-{
-    transition {
-        word == WORDS -> false,
-        (left.words[word] & right.words[word]) != 0 -> true,
-        _ -> overlaps(left, right, word + 1)
-    }
-}
-
-machine include_all(
-    set: @mutable MachineSet,
-    added: @MachineSet,
-    word: u64
-)
-    requires word <= WORDS
-    terminates by WORDS - word
-{
-    transition word < WORDS {
-        false -> {},
-        true -> {
-            set.words[word] = set.words[word] | added.words[word];
-            include_all(set, added, word + 1)
-        }
-    }
+    has_edges: bool;
+    has_preserving_edges: bool;
+    has_unproved_edges: bool;
+    overflowed: bool;
+    // 1-based head edge index per caller slot (0 = no outgoing edges).
+    head: [u16; |ir|::MAX_LOWERED_MACHINES];
+    // 1-based edge pool indexed by `edge_id - 1` (0..edge_count).
+    edge_from: [u16; MAX_CALL_EDGES];
+    edge_to: [u16; MAX_CALL_EDGES];
+    edge_next: [u16; MAX_CALL_EDGES];
+    edge_kind: [u8; MAX_CALL_EDGES];
+    edge_count: u64;
 }
 
 data Rank [copy] {
@@ -141,62 +101,6 @@ machine compare_length(
     }
 }
 
-// For a checked load the local has definitely been initialized. Follow it
-// only if there is one possible store, and therefore one source value on
-// every incoming path. A mutable place can also change through a loan.
-machine producer(
-    program: @|ir|::LoweredProgram,
-    id: u64
-) -> u64
-    terminates by id
-{
-    transition {
-        id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> 0,
-        _ -> {
-            let value: |ir|::LoweredInst = program.insts[id - 1];
-            let local: u64 = value.arg_a as u64;
-            transition {
-                value.op != |ir|::OP_LOAD_LOCAL -> id,
-                local == 0 || local > program.locals.length || local >(program.local_count as u64) -> 0,
-                program.locals[local - 1].type_id != value.type_id -> 0,
-                program.locals[local - 1].is_param -> id,
-                program.locals[local - 1].is_mutable -> 0,
-                _ -> {
-                    let source: u64 = initializer(program, value.arg_a, id, program.inst_count as u64, 0);
-                    transition {
-                        source == 0 || source >= id || program.insts[source - 1].type_id != value.type_id -> 0,
-                        _ -> producer(program, source)
-                    }
-                }
-            }
-        }
-    }
-
-    machine initializer(
-        program: @|ir|::LoweredProgram,
-        local: u32,
-        load: u64,
-        n: u64,
-        found: u64
-    ) -> u64
-        terminates by n
-    {
-        transition {
-            n == 0 -> found,
-            n > program.insts.length -> 0,
-            _ -> {
-                let value: |ir|::LoweredInst = program.insts[n - 1];
-                let source: u64 = value.arg_b as u64;
-                transition {
-                    value.op != |ir|::OP_STORE_LOCAL || value.arg_a != local -> initializer(program, local, load, n - 1, found),
-                    found != 0 || n >= load || source == 0 || source >= n -> 0,
-                    _ -> initializer(program, local, load, n - 1, source)
-                }
-            }
-        }
-    }
-}
-
 // Use the instruction's exact subtraction proof or a separate operand
 // bound. A policy suffix alone cannot establish strict descent.
 machine compare(
@@ -211,7 +115,7 @@ machine compare(
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
         _ -> {
-            let id: u64 = producer(program, program.args[argument] as u64);
+            let id: u64 = program.args[argument] as u64;
             let slot: u64 = id -| 1;
             transition id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
@@ -244,6 +148,77 @@ machine compare(
     }
 }
 
+// Adds or strengthens deduplicated edge `(caller_slot -> callee_slot)` in the
+// flat CSR adjacency list (`EDGE_STRICT < EDGE_PRESERVE < EDGE_UNPROVED`).
+machine add_csr_edge(
+    graph: @mutable CallGraph,
+    caller_slot: u64,
+    callee_slot: u64,
+    kind: u8
+)
+    requires caller_slot < |ir|::MAX_LOWERED_MACHINES && callee_slot < |ir|::MAX_LOWERED_MACHINES
+{
+    graph.has_edges = true;
+    match {
+        kind == EDGE_PRESERVE -> {
+            graph.has_preserving_edges = true;
+        },
+        kind == EDGE_UNPROVED -> {
+            graph.has_unproved_edges = true;
+        },
+        _ -> {}
+    };
+    let head_edge: u64 = graph.head[caller_slot] as u64;
+    let existing: u64 = find_edge(graph, head_edge, callee_slot, MAX_CALL_EDGES);
+    transition existing > 0u64 && existing <= MAX_CALL_EDGES {
+        true -> {
+            let slot: u64 = existing - 1u64;
+            match kind > graph.edge_kind[slot] {
+                true -> {
+                    graph.edge_kind[slot] = kind;
+                },
+                false -> {}
+            };
+        },
+        false -> {
+            let next_slot: u64 = graph.edge_count;
+            transition next_slot < MAX_CALL_EDGES {
+                true -> {
+                    graph.edge_from[next_slot] = caller_slot as u16;
+                    graph.edge_to[next_slot] = callee_slot as u16;
+                    graph.edge_next[next_slot] = graph.head[caller_slot];
+                    graph.edge_kind[next_slot] = kind;
+                    graph.edge_count = next_slot + 1u64;
+                    graph.head[caller_slot] = (next_slot + 1u64) as u16;
+                },
+                false -> {
+                    graph.overflowed = true;
+                }
+            }
+        }
+    }
+
+    machine find_edge(
+        graph: @CallGraph,
+        edge_id: u64,
+        target: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition edge_id == 0u64 || edge_id > MAX_CALL_EDGES || remaining == 0u64 {
+            true -> 0u64,
+            false -> {
+                let slot: u64 = edge_id - 1u64;
+                transition (graph.edge_to[slot] as u64) == target {
+                    true -> edge_id,
+                    false -> find_edge(graph, graph.edge_next[slot] as u64, target, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine record(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
@@ -270,64 +245,468 @@ public machine record(
             let body: |ir|::LoweredBlock = program.blocks[owner - 1];
             let tail: bool = body.terminator_kind == |ir|::TERM_RETURN && value == (body.inst_start as u64) + (body.inst_count as u64) && (body.term_val_a == instruction
                 || (body.term_val_a == 0 && program.machines[caller_slot].return_type == |types|::TYPE_UNIT));
-            include(@mutable graph.calls[caller_slot], callee_slot);
-            transition tail && program.progress[caller_slot].may_diverge {
-                true -> {},
+            let kind: u8 = match tail && program.progress[caller_slot].may_diverge {
+                true -> EDGE_STRICT,
                 false -> {
                     let order: Comparison = match tail {
                         true -> compare(program, verdict, rank(program, typed, caller_slot), rank(program, typed, callee_slot), program.insts[value - 1]),
                         false -> Comparison::Unknown
                     };
-                    transition order {
-                        Comparison::Decreasing -> {},
-                        Comparison::NonIncreasing -> include(@mutable graph.preserving[caller_slot], callee_slot),
-                        Comparison::Unknown -> include(@mutable graph.unproved_callers[callee_slot], caller_slot)
+                    match order {
+                        Comparison::Decreasing -> EDGE_STRICT,
+                        Comparison::NonIncreasing -> EDGE_PRESERVE,
+                        Comparison::Unknown -> EDGE_UNPROVED
+                    }
+                }
+            };
+            add_csr_edge(graph, caller_slot, callee_slot, kind);
+        }
+    }
+}
+
+data TarjanCounters [copy] {
+    timer: u64;
+    scc_count: u64;
+    t_top: u64;
+}
+
+// General zero-cap iterative 2-state Tarjan SCC over flat CSR linked-list
+// adjacency (`head[u]` = 1-based first edge, `edge_to[e-1]`, `edge_next[e-1]`).
+//
+// Populates 1-based `scc_id[0..node_count]`, `scc_size[1..=scc_count]`, and
+// returns `scc_count`. When `filter_kind != 0`, only edges with
+// `edge_kind[e-1] == filter_kind` are traversed.
+public machine tarjan_scc_csr(
+    node_count: u64,
+    edge_count: u64,
+    head: @[u64],
+    edge_to: @[u64],
+    edge_next: @[u64],
+    edge_kind: @[u8],
+    filter_kind: u8,
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [u8],
+    t_stack: @mutable [u64],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u64],
+    scc_id: @mutable [u64],
+    scc_size: @mutable [u64]
+) -> u64
+    requires node_count <= head.length
+    requires edge_count <= edge_to.length && edge_count <= edge_next.length && edge_count <= edge_kind.length
+    requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
+    requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
+    requires node_count <= scc_id.length && node_count < scc_size.length
+{
+    zero_nodes(0u64, node_count, disc, low, on_stack, scc_id, scc_size);
+    let final_state: TarjanCounters = walk_roots(
+        0u64,
+        node_count,
+        edge_count,
+        head,
+        edge_to,
+        edge_next,
+        edge_kind,
+        filter_kind,
+        TarjanCounters { timer: 0u64, scc_count: 0u64, t_top: 0u64 },
+        disc,
+        low,
+        on_stack,
+        t_stack,
+        dfs_node,
+        dfs_edge,
+        scc_id,
+        scc_size
+    );
+    final_state.scc_count
+
+    machine zero_nodes(
+        slot: u64,
+        limit: u64,
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [u8],
+        scc_id: @mutable [u64],
+        scc_size: @mutable [u64]
+    )
+        requires slot <= limit && limit <= disc.length && limit <= low.length && limit <= on_stack.length && limit <= scc_id.length && limit < scc_size.length
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                disc[slot] = 0u64;
+                low[slot] = 0u64;
+                on_stack[slot] = 0u8;
+                scc_id[slot] = 0u64;
+                scc_size[slot + 1u64] = 0u64;
+                zero_nodes(slot + 1u64, limit, disc, low, on_stack, scc_id, scc_size)
+            },
+            false -> {}
+        }
+    }
+
+    machine walk_roots(
+        root: u64,
+        node_count: u64,
+        edge_count: u64,
+        head: @[u64],
+        edge_to: @[u64],
+        edge_next: @[u64],
+        edge_kind: @[u8],
+        filter_kind: u8,
+        counters: TarjanCounters,
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [u8],
+        t_stack: @mutable [u64],
+        dfs_node: @mutable [u64],
+        dfs_edge: @mutable [u64],
+        scc_id: @mutable [u64],
+        scc_size: @mutable [u64]
+    ) -> TarjanCounters
+        requires root <= node_count && node_count <= head.length
+        requires edge_count <= edge_to.length && edge_count <= edge_next.length && edge_count <= edge_kind.length
+        requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
+        requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
+        requires node_count <= scc_id.length && node_count < scc_size.length
+        terminates by node_count - root
+    {
+        transition root >= node_count {
+            true -> counters,
+            false -> {
+                transition disc[root] != 0u64 {
+                    true ->
+                        walk_roots(
+                            root + 1u64,
+                            node_count,
+                            edge_count,
+                            head,
+                            edge_to,
+                            edge_next,
+                            edge_kind,
+                            filter_kind,
+                            counters,
+                            disc,
+                            low,
+                            on_stack,
+                            t_stack,
+                            dfs_node,
+                            dfs_edge,
+                            scc_id,
+                            scc_size
+                        ),
+                    false -> {
+                        let next_timer: u64 = counters.timer +| 1u64;
+                        disc[root] = next_timer;
+                        low[root] = next_timer;
+                        let next_t_top: u64 = match counters.t_top < node_count {
+                            true -> {
+                                on_stack[root] = 1u8;
+                                t_stack[counters.t_top] = root;
+                                counters.t_top + 1u64
+                            },
+                            false -> counters.t_top
+                        };
+                        dfs_node[0u64] = root;
+                        dfs_edge[0u64] = head[root];
+                        let budget: u64 = (node_count *| 2u64) +| edge_count +| 1u64;
+                        let updated: TarjanCounters = tarjan_step(
+                            1u64,
+                            budget,
+                            node_count,
+                            edge_count,
+                            head,
+                            edge_to,
+                            edge_next,
+                            edge_kind,
+                            filter_kind,
+                            TarjanCounters {
+                                timer: next_timer,
+                                scc_count: counters.scc_count,
+                                t_top: next_t_top
+                            },
+                            disc,
+                            low,
+                            on_stack,
+                            t_stack,
+                            dfs_node,
+                            dfs_edge,
+                            scc_id,
+                            scc_size
+                        );
+                        walk_roots(
+                            root + 1u64,
+                            node_count,
+                            edge_count,
+                            head,
+                            edge_to,
+                            edge_next,
+                            edge_kind,
+                            filter_kind,
+                            updated,
+                            disc,
+                            low,
+                            on_stack,
+                            t_stack,
+                            dfs_node,
+                            dfs_edge,
+                            scc_id,
+                            scc_size
+                        )
                     }
                 }
             }
         }
     }
-}
 
-// Warshall's recurrence over bit rows. Follow every path, including those
-// crossing a strict edge on the way back to an unproved call.
-machine close(
-    rows: @mutable [MachineSet],
-    via: u64
-)
-    requires via <= rows.length
-    terminates by rows.length - via
-{
-    transition via < rows.length {
-        true -> {
-            let successors: MachineSet = rows[via];
-            match successors.nonempty {
-                true -> extend(rows, via, @successors, 0),
-                false -> {}
-            };
-            close(rows, via + 1)
-        },
-        false -> {}
-    }
-
-    machine extend(
-        rows: @mutable [MachineSet],
-        via: u64,
-        successors: @MachineSet,
-        index: u64
-    )
-        requires index <= rows.length
-        terminates by rows.length - index
+    machine pop_component(
+        root_node: u64,
+        comp_id: u64,
+        t_top: u64,
+        node_count: u64,
+        on_stack: @mutable [u8],
+        t_stack: @[u64],
+        scc_id: @mutable [u64],
+        scc_size: @mutable [u64]
+    ) -> u64
+        requires t_top <= node_count && node_count <= on_stack.length && node_count <= t_stack.length && node_count <= scc_id.length
+        requires comp_id > 0u64 && comp_id < scc_size.length
+        terminates by t_top
     {
-        transition index < rows.length {
-            true -> {
-                match contains (@rows[index], via) {
-                    true -> include_all(@mutable rows[index], successors, 0),
+        transition t_top == 0u64 {
+            true -> 0u64,
+            false -> {
+                let next_top: u64 = t_top - 1u64;
+                let member: u64 = t_stack[next_top];
+                match member < node_count {
+                    true -> {
+                        on_stack[member] = 0u8;
+                        scc_id[member] = comp_id;
+                        scc_size[comp_id] = scc_size[comp_id] +| 1u64;
+                    },
                     false -> {}
                 };
-                extend(rows, via, successors, index + 1)
-            },
-            false -> {}
+                transition member == root_node {
+                    true -> next_top,
+                    false -> pop_component(root_node, comp_id, next_top, node_count, on_stack, t_stack, scc_id, scc_size)
+                }
+            }
+        }
+    }
+
+    machine tarjan_step(
+        sp: u64,
+        budget: u64,
+        node_count: u64,
+        edge_count: u64,
+        head: @[u64],
+        edge_to: @[u64],
+        edge_next: @[u64],
+        edge_kind: @[u8],
+        filter_kind: u8,
+        counters: TarjanCounters,
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [u8],
+        t_stack: @mutable [u64],
+        dfs_node: @mutable [u64],
+        dfs_edge: @mutable [u64],
+        scc_id: @mutable [u64],
+        scc_size: @mutable [u64]
+    ) -> TarjanCounters
+        requires sp <= node_count && node_count <= head.length
+        requires edge_count <= edge_to.length && edge_count <= edge_next.length && edge_count <= edge_kind.length
+        requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
+        requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
+        requires node_count <= scc_id.length && node_count < scc_size.length
+        terminates by budget
+    {
+        transition sp == 0u64 || budget == 0u64 {
+            true -> counters,
+            false -> {
+                let top: u64 = sp - 1u64;
+                let cur: u64 = dfs_node[top];
+                let eid: u64 = dfs_edge[top];
+                transition cur >= node_count {
+                    true ->
+                        tarjan_step(
+                            top,
+                            budget - 1u64,
+                            node_count,
+                            edge_count,
+                            head,
+                            edge_to,
+                            edge_next,
+                            edge_kind,
+                            filter_kind,
+                            counters,
+                            disc,
+                            low,
+                            on_stack,
+                            t_stack,
+                            dfs_node,
+                            dfs_edge,
+                            scc_id,
+                            scc_size
+                        ),
+                    false -> {
+                        transition eid == 0u64 || eid > edge_count {
+                            true -> {
+                                // Finish `cur`: pop SCC if root, then propagate low-link to parent.
+                                let next_counters: TarjanCounters = match low[cur] == disc[cur] && counters.scc_count < node_count {
+                                    true -> {
+                                        let next_scc: u64 = counters.scc_count + 1u64;
+                                        let bounded_top: u64 = match counters.t_top <= node_count {
+                                            true -> counters.t_top,
+                                            false -> node_count
+                                        };
+                                        let popped_top: u64 = pop_component(cur, next_scc, bounded_top, node_count, on_stack, t_stack, scc_id, scc_size);
+                                        TarjanCounters {
+                                            timer: counters.timer,
+                                            scc_count: next_scc,
+                                            t_top: popped_top
+                                        }
+                                    },
+                                    false -> counters
+                                };
+                                match top > 0u64 {
+                                    true -> {
+                                        let parent: u64 = dfs_node[top - 1u64];
+                                        match parent < node_count && low[cur] < low[parent] {
+                                            true -> {
+                                                low[parent] = low[cur];
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                tarjan_step(
+                                    top,
+                                    budget - 1u64,
+                                    node_count,
+                                    edge_count,
+                                    head,
+                                    edge_to,
+                                    edge_next,
+                                    edge_kind,
+                                    filter_kind,
+                                    next_counters,
+                                    disc,
+                                    low,
+                                    on_stack,
+                                    t_stack,
+                                    dfs_node,
+                                    dfs_edge,
+                                    scc_id,
+                                    scc_size
+                                )
+                            },
+                            false -> {
+                                let eslot: u64 = eid - 1u64;
+                                dfs_edge[top] = edge_next[eslot];
+                                let active_edge: bool = filter_kind == EDGE_NONE || edge_kind[eslot] == filter_kind;
+                                let target: u64 = edge_to[eslot];
+                                transition !active_edge || target >= node_count {
+                                    true ->
+                                        tarjan_step(
+                                            sp,
+                                            budget - 1u64,
+                                            node_count,
+                                            edge_count,
+                                            head,
+                                            edge_to,
+                                            edge_next,
+                                            edge_kind,
+                                            filter_kind,
+                                            counters,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            t_stack,
+                                            dfs_node,
+                                            dfs_edge,
+                                            scc_id,
+                                            scc_size
+                                        ),
+                                    false -> {
+                                        transition disc[target] == 0u64 && sp < node_count {
+                                            true -> {
+                                                let next_timer: u64 = counters.timer +| 1u64;
+                                                disc[target] = next_timer;
+                                                low[target] = next_timer;
+                                                let next_t_top: u64 = match counters.t_top < node_count {
+                                                    true -> {
+                                                        on_stack[target] = 1u8;
+                                                        t_stack[counters.t_top] = target;
+                                                        counters.t_top + 1u64
+                                                    },
+                                                    false -> counters.t_top
+                                                };
+                                                dfs_node[sp] = target;
+                                                dfs_edge[sp] = head[target];
+                                                tarjan_step(
+                                                    sp + 1u64,
+                                                    budget - 1u64,
+                                                    node_count,
+                                                    edge_count,
+                                                    head,
+                                                    edge_to,
+                                                    edge_next,
+                                                    edge_kind,
+                                                    filter_kind,
+                                                    TarjanCounters {
+                                                        timer: next_timer,
+                                                        scc_count: counters.scc_count,
+                                                        t_top: next_t_top
+                                                    },
+                                                    disc,
+                                                    low,
+                                                    on_stack,
+                                                    t_stack,
+                                                    dfs_node,
+                                                    dfs_edge,
+                                                    scc_id,
+                                                    scc_size
+                                                )
+                                            },
+                                            false -> {
+                                                match on_stack[target] != 0u8 && disc[target] < low[cur] {
+                                                    true -> {
+                                                        low[cur] = disc[target];
+                                                    },
+                                                    false -> {}
+                                                };
+                                                tarjan_step(
+                                                    sp,
+                                                    budget - 1u64,
+                                                    node_count,
+                                                    edge_count,
+                                                    head,
+                                                    edge_to,
+                                                    edge_next,
+                                                    edge_kind,
+                                                    filter_kind,
+                                                    counters,
+                                                    disc,
+                                                    low,
+                                                    on_stack,
+                                                    t_stack,
+                                                    dfs_node,
+                                                    dfs_edge,
+                                                    scc_id,
+                                                    scc_size
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -341,17 +720,213 @@ public machine check(
 {
     transition {
         !|checked|::is_ok(verdict) -> {},
+        graph.overflowed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        // O(1) dirty-gated skip: no call edges or all edges strictly decreasing.
+        !graph.has_edges || (!graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
         _ -> {
-            close(@mutable graph.calls[..count], 0);
-            close(@mutable graph.preserving[..count], 0);
-            inspect(graph, 0, count, verdict)
+            let edge_count: u64 = match graph.edge_count <= MAX_CALL_EDGES {
+                true -> graph.edge_count,
+                false -> MAX_CALL_EDGES
+            };
+            mutable head_u64: [u64; |ir|::MAX_LOWERED_MACHINES];
+            mutable edge_to_u64: [u64; MAX_CALL_EDGES];
+            mutable edge_next_u64: [u64; MAX_CALL_EDGES];
+            copy_heads(graph, 0u64, count, @mutable head_u64);
+            copy_edges(graph, 0u64, edge_count, @mutable edge_to_u64, @mutable edge_next_u64);
+
+            mutable disc: [u64; |ir|::MAX_LOWERED_MACHINES];
+            mutable low: [u64; |ir|::MAX_LOWERED_MACHINES];
+            mutable on_stack: [u8; |ir|::MAX_LOWERED_MACHINES];
+            mutable t_stack: [u64; |ir|::MAX_LOWERED_MACHINES];
+            mutable dfs_node: [u64; |ir|::MAX_LOWERED_MACHINES];
+            mutable dfs_edge: [u64; |ir|::MAX_LOWERED_MACHINES];
+            mutable scc_id: [u64; |ir|::MAX_LOWERED_MACHINES];
+            mutable scc_size: [u64; |ir|::MAX_LOWERED_MACHINES + 1u64];
+            mutable cyclic_fail: [bool; |ir|::MAX_LOWERED_MACHINES];
+
+            match graph.has_unproved_edges {
+                true -> {
+                    _ = tarjan_scc_csr(
+                        count,
+                        edge_count,
+                        @head_u64[..],
+                        @edge_to_u64[..],
+                        @edge_next_u64[..],
+                        @graph.edge_kind[..],
+                        EDGE_NONE,
+                        @mutable disc[..],
+                        @mutable low[..],
+                        @mutable on_stack[..],
+                        @mutable t_stack[..],
+                        @mutable dfs_node[..],
+                        @mutable dfs_edge[..],
+                        @mutable scc_id[..],
+                        @mutable scc_size[..]
+                    );
+                    mark_unproved_cycles(graph, 0u64, edge_count, count, @scc_id, @mutable cyclic_fail);
+                },
+                false -> {}
+            };
+
+            match graph.has_preserving_edges {
+                true -> {
+                    _ = tarjan_scc_csr(
+                        count,
+                        edge_count,
+                        @head_u64[..],
+                        @edge_to_u64[..],
+                        @edge_next_u64[..],
+                        @graph.edge_kind[..],
+                        EDGE_PRESERVE,
+                        @mutable disc[..],
+                        @mutable low[..],
+                        @mutable on_stack[..],
+                        @mutable t_stack[..],
+                        @mutable dfs_node[..],
+                        @mutable dfs_edge[..],
+                        @mutable scc_id[..],
+                        @mutable scc_size[..]
+                    );
+                    mark_preserving_sccs(0u64, count, @scc_id, @scc_size, @mutable cyclic_fail);
+                    mark_preserving_self_loops(graph, 0u64, edge_count, count, @mutable cyclic_fail);
+                },
+                false -> {}
+            };
+
+            report_first_failure(0u64, count, @cyclic_fail, verdict);
         }
     }
 
-    machine inspect(
+    machine copy_heads(
         graph: @CallGraph,
+        slot: u64,
+        limit: u64,
+        out_head: @mutable [u64; |ir|::MAX_LOWERED_MACHINES]
+    )
+        requires slot <= limit && limit <= |ir|::MAX_LOWERED_MACHINES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                out_head[slot] = graph.head[slot] as u64;
+                copy_heads(graph, slot + 1u64, limit, out_head)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_edges(
+        graph: @CallGraph,
+        slot: u64,
+        limit: u64,
+        out_to: @mutable [u64; MAX_CALL_EDGES],
+        out_next: @mutable [u64; MAX_CALL_EDGES]
+    )
+        requires slot <= limit && limit <= MAX_CALL_EDGES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                out_to[slot] = graph.edge_to[slot] as u64;
+                out_next[slot] = graph.edge_next[slot] as u64;
+                copy_edges(graph, slot + 1u64, limit, out_to, out_next)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_unproved_cycles(
+        graph: @CallGraph,
+        slot: u64,
+        edge_count: u64,
+        node_count: u64,
+        scc_id: @[u64; |ir|::MAX_LOWERED_MACHINES],
+        cyclic_fail: @mutable [bool; |ir|::MAX_LOWERED_MACHINES]
+    )
+        requires slot <= edge_count && edge_count <= MAX_CALL_EDGES && node_count <= |ir|::MAX_LOWERED_MACHINES
+        terminates by edge_count - slot
+    {
+        transition slot < edge_count {
+            true -> {
+                match graph.edge_kind[slot] == EDGE_UNPROVED {
+                    true -> {
+                        let caller: u64 = graph.edge_from[slot] as u64;
+                        let callee: u64 = graph.edge_to[slot] as u64;
+                        match caller < node_count && callee < node_count && scc_id[caller] != 0u64 && scc_id[caller] == scc_id[callee] {
+                            true -> {
+                                cyclic_fail[callee] = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_unproved_cycles(graph, slot + 1u64, edge_count, node_count, scc_id, cyclic_fail)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_preserving_sccs(
+        slot: u64,
+        node_count: u64,
+        scc_id: @[u64; |ir|::MAX_LOWERED_MACHINES],
+        scc_size: @[u64; |ir|::MAX_LOWERED_MACHINES + 1u64],
+        cyclic_fail: @mutable [bool; |ir|::MAX_LOWERED_MACHINES]
+    )
+        requires slot <= node_count && node_count <= |ir|::MAX_LOWERED_MACHINES
+        terminates by node_count - slot
+    {
+        transition slot < node_count {
+            true -> {
+                let comp: u64 = scc_id[slot];
+                match comp > 0u64 && comp <= |ir|::MAX_LOWERED_MACHINES && scc_size[comp] > 1u64 {
+                    true -> {
+                        cyclic_fail[slot] = true;
+                    },
+                    false -> {}
+                };
+                mark_preserving_sccs(slot + 1u64, node_count, scc_id, scc_size, cyclic_fail)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_preserving_self_loops(
+        graph: @CallGraph,
+        slot: u64,
+        edge_count: u64,
+        node_count: u64,
+        cyclic_fail: @mutable [bool; |ir|::MAX_LOWERED_MACHINES]
+    )
+        requires slot <= edge_count && edge_count <= MAX_CALL_EDGES && node_count <= |ir|::MAX_LOWERED_MACHINES
+        terminates by edge_count - slot
+    {
+        transition slot < edge_count {
+            true -> {
+                match graph.edge_kind[slot] == EDGE_PRESERVE {
+                    true -> {
+                        let caller: u64 = graph.edge_from[slot] as u64;
+                        let callee: u64 = graph.edge_to[slot] as u64;
+                        match caller == callee && callee < node_count {
+                            true -> {
+                                cyclic_fail[callee] = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_preserving_self_loops(graph, slot + 1u64, edge_count, node_count, cyclic_fail)
+            },
+            false -> {}
+        }
+    }
+
+    machine report_first_failure(
         index: u64,
         count: u64,
+        cyclic_fail: @[bool; |ir|::MAX_LOWERED_MACHINES],
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         requires index <= count && count <= |ir|::MAX_LOWERED_MACHINES
@@ -359,9 +934,8 @@ public machine check(
     {
         transition {
             index == count -> {},
-            overlaps(@graph.calls[index], @graph.unproved_callers[index], 0) || contains (@graph.preserving[index], index) ->
-                |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1) as u32, 0, 0, 0),
-            _ -> inspect(graph, index + 1, count, verdict)
+            cyclic_fail[index] -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1u64) as u32, 0u32, 0u32, 0u32),
+            _ -> report_first_failure(index + 1u64, count, cyclic_fail, verdict)
         }
     }
 }

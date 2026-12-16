@@ -1,5 +1,8 @@
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/projection_bounds.omg as projections;
+use bitmask_set.omg as bitmasks;
+use deadlock_graph.omg as deadlock;
+use call_progress.omg as progress;
 use check_lowered.omg as checker;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -2040,4 +2043,272 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     program.insts[2] = program.insts[3];
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_inline_bitmask_fast_path_and_spill_over_64()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable left_set: |bitmasks|::InlineBitmaskSet = |bitmasks|::bitmask_empty();
+    mutable left_spill: [u64; 4];
+    mutable right_set: |bitmasks|::InlineBitmaskSet = |bitmasks|::bitmask_empty();
+    mutable right_spill: [u64; 4];
+
+    require_ok(|bitmasks|::bitmask_is_empty(@left_set, @left_spill[..]));
+    require_ok(!left_set.has_spill);
+
+    // Inline fast path (0..63) never touches spill.
+    require_ok(|bitmasks|::bitmask_insert(@mutable left_set, @mutable left_spill[..], 0u64));
+    require_ok(|bitmasks|::bitmask_insert(@mutable left_set, @mutable left_spill[..], 63u64));
+    require_ok(!left_set.has_spill);
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 0u64));
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 63u64));
+    require_ok(!|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 64u64));
+
+    // Transparent growable slice spill for indices >= 64 (zero hard caps).
+    require_ok(|bitmasks|::bitmask_insert(@mutable left_set, @mutable left_spill[..], 64u64));
+    require_ok(|bitmasks|::bitmask_insert(@mutable left_set, @mutable left_spill[..], 255u64));
+    require_ok(left_set.has_spill && left_set.spill_word_count == 3u64);
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 64u64));
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 255u64));
+
+    // Disjoint right set -> no overlap; adding shared spill bit 255 -> overlap.
+    require_ok(|bitmasks|::bitmask_insert(@mutable right_set, @mutable right_spill[..], 5u64));
+    require_ok(|bitmasks|::bitmask_insert(@mutable right_set, @mutable right_spill[..], 128u64));
+    require_ok(!|bitmasks|::bitmask_overlaps(@left_set, @left_spill[..], @right_set, @right_spill[..]));
+    require_ok(|bitmasks|::bitmask_insert(@mutable right_set, @mutable right_spill[..], 255u64));
+    require_ok(|bitmasks|::bitmask_overlaps(@left_set, @left_spill[..], @right_set, @right_spill[..]));
+
+    // Union and intersect preserve both inline and spilled bits.
+    require_ok(|bitmasks|::bitmask_union(@mutable left_set, @mutable left_spill[..], @right_set, @right_spill[..]));
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 5u64));
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 128u64));
+    |bitmasks|::bitmask_intersect(@mutable left_set, @mutable left_spill[..], @right_set, @right_spill[..]);
+    require_ok(!|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 0u64));
+    require_ok(!|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 64u64));
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 5u64));
+    require_ok(|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 255u64));
+
+    // Remove and O(dirty) clear.
+    |bitmasks|::bitmask_remove(@mutable left_set, @mutable left_spill[..], 255u64);
+    require_ok(!|bitmasks|::bitmask_contains(@left_set, @left_spill[..], 255u64));
+    |bitmasks|::bitmask_clear(@mutable left_set, @mutable left_spill[..]);
+    require_ok(|bitmasks|::bitmask_is_empty(@left_set, @left_spill[..]));
+    require_ok(!left_set.has_spill && left_set.spill_word_count == 0u64);
+}
+
+public machine test_deadlock_graph_gated_skip_cycles_and_csr_spill()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable graph: |deadlock|::DeadlockGraph;
+    // O(1) gated skip when !has_sync_ops.
+    require_ok(!graph.has_sync_ops);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+
+    // Positive twin: ordered acquisition 0 -> 1 -> 2, release, then 1 -> 2.
+    |deadlock|::record_lock_acquire(@mutable graph, 0u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 1u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 2u64, false);
+    |deadlock|::record_lock_release(@mutable graph, 2u64);
+    |deadlock|::record_lock_release(@mutable graph, 1u64);
+    |deadlock|::record_lock_release(@mutable graph, 0u64);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+
+    // Negative twin: multi-worker 3-lock cycle (2 -> 0 closes 0 -> 1 -> 2 -> 0).
+    |deadlock|::record_lock_acquire(@mutable graph, 2u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 0u64, false);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_LOCK_CYCLE);
+
+    // O(dirty) reset restores clean non-sync state.
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+    require_ok(!graph.has_sync_ops && graph.lock_count == 0u64);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+
+    // Negative twin: lock self-loop.
+    |deadlock|::record_lock_acquire(@mutable graph, 3u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 3u64, false);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_SELF_LOOP);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // Negative twin: resettable signal wait and held-lock wait.
+    |deadlock|::record_signal_wait(@mutable graph, true);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_SIGNAL_RESET);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    |deadlock|::record_lock_acquire(@mutable graph, 1u64, false);
+    |deadlock|::record_signal_wait(@mutable graph, false);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_HELD_WAIT);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // Negative twin: callback invoked while holding a lock.
+    |deadlock|::record_lock_acquire(@mutable graph, 4u64, false);
+    |deadlock|::record_callback_invoke(@mutable graph);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_CALLBACK_UNPROVED);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // Negative twin: IRQ preemption (same lock acquired unmasked and in IRQ).
+    |deadlock|::record_lock_acquire(@mutable graph, 5u64, false);
+    |deadlock|::record_lock_release(@mutable graph, 5u64);
+    |deadlock|::record_lock_acquire(@mutable graph, 5u64, true);
+    require_ok(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_IRQ_PREEMPT);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // Zero-cap >64 lock CSR cycle check (70 locks: DAG passes, adding 69 -> 65 rejects).
+    mutable offsets: [u64; 71];
+    mutable targets: [u64; 3];
+    mutable color: [u8; 70];
+    mutable stack_node: [u64; 70];
+    mutable stack_edge: [u64; 70];
+    // Lock 65 -> 68, Lock 68 -> 69 (acyclic).
+    offsets[66] = 1u64;
+    offsets[67] = 1u64;
+    offsets[68] = 1u64;
+    offsets[69] = 2u64;
+    offsets[70] = 2u64;
+    targets[0] = 68u64;
+    targets[1] = 69u64;
+    require_ok(|deadlock|::check_deadlock_csr(70u64, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]) == |deadlock|::DEADLOCK_OK);
+    // Add edge 69 -> 65 to close cycle across >64 lock IDs.
+    offsets[70] = 3u64;
+    targets[2] = 65u64;
+    require_ok(|deadlock|::check_deadlock_csr(70u64, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]) == |deadlock|::DEADLOCK_LOCK_CYCLE);
+}
+
+public machine test_tarjan_scc_csr_over_64_nodes_and_dirty_multi_machine_reset()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    // Direct zero-cap iterative 2-state Tarjan SCC over 70 nodes (>64):
+    // 3-node SCC {65, 66, 67} and 2-node SCC {2, 3}.
+    mutable head: [u64; 70];
+    mutable edge_to: [u64; 5];
+    mutable edge_next: [u64; 5];
+    mutable edge_kind: [u8; 5];
+    // Edge 1: 65 -> 66
+    head[65] = 1u64;
+    edge_to[0] = 66u64;
+    edge_kind[0] = 2u8;
+    // Edge 2: 66 -> 67
+    head[66] = 2u64;
+    edge_to[1] = 67u64;
+    edge_kind[1] = 2u8;
+    // Edge 3: 67 -> 65
+    head[67] = 3u64;
+    edge_to[2] = 65u64;
+    edge_kind[2] = 2u8;
+    // Edge 4: 2 -> 3
+    head[2] = 4u64;
+    edge_to[3] = 3u64;
+    edge_kind[3] = 1u8;
+    // Edge 5: 3 -> 2
+    head[3] = 5u64;
+    edge_to[4] = 2u64;
+    edge_kind[4] = 1u8;
+
+    mutable disc: [u64; 70];
+    mutable low: [u64; 70];
+    mutable on_stack: [u8; 70];
+    mutable t_stack: [u64; 70];
+    mutable dfs_node: [u64; 70];
+    mutable dfs_edge: [u64; 70];
+    mutable scc_id: [u64; 70];
+    mutable scc_size: [u64; 71];
+
+    let scc_count: u64 = |progress|::tarjan_scc_csr(
+        70u64,
+        5u64,
+        @head[..],
+        @edge_to[..],
+        @edge_next[..],
+        @edge_kind[..],
+        0u8,
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable t_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable scc_id[..],
+        @mutable scc_size[..]
+    );
+    // 70 nodes - 2 (merged into 3-node SCC) - 1 (merged into 2-node SCC) = 67 SCCs.
+    require_ok(scc_count == 67u64);
+    let comp65: u64 = scc_id[65];
+    let comp2: u64 = scc_id[2];
+    require_ok(comp65 == scc_id[66] && scc_id[66] == scc_id[67]);
+    match comp65 < 71u64 {
+        true -> require_ok(scc_size[comp65] == 3u64),
+        false -> require_ok(false)
+    };
+    require_ok(comp2 == scc_id[3]);
+    match comp2 < 71u64 {
+        true -> require_ok(scc_size[comp2] == 2u64),
+        false -> require_ok(false)
+    };
+    require_ok(comp65 != comp2);
+
+    // Filter to kind 2 only: {2, 3} splits into singletons while {65, 66, 67} stays size 3.
+    let filtered_count: u64 = |progress|::tarjan_scc_csr(
+        70u64,
+        5u64,
+        @head[..],
+        @edge_to[..],
+        @edge_next[..],
+        @edge_kind[..],
+        2u8,
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable t_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable scc_id[..],
+        @mutable scc_size[..]
+    );
+    require_ok(filtered_count == 68u64);
+    require_ok(scc_id[65] == scc_id[66] && scc_id[66] == scc_id[67]);
+    require_ok(scc_id[2] != scc_id[3]);
+
+    // O(dirty) multi-machine workspace reset: two sequential machines must not
+    // leak known-bits or SSA definitions across machine boundaries.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    let blk0: u32 = |lpir|::append_block(@mutable program);
+    let c10: u32 = |lpir|::append_inst(@mutable program, blk0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 10u64);
+    let c2: u32 = |lpir|::append_inst(@mutable program, blk0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 2u64);
+    let q0: u32 = |lpir|::append_inst(@mutable program, blk0, |lpir|::OP_DIV, |tside|::TYPE_U64, c10, c2, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk0, |lpir|::TERM_RETURN, q0, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 10u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: blk0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+
+    let blk1: u32 = |lpir|::append_block(@mutable program);
+    // Machine 1 attempts to reference machine 0's SSA value `c10` — must be rejected
+    // cleanly after O(dirty) reset cleared `val_def_block[0..3]`.
+    let bad_div: u32 = |lpir|::append_inst(@mutable program, blk1, |lpir|::OP_DIV, |tside|::TYPE_U64, c10, c2, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk1, |lpir|::TERM_RETURN, bad_div, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 11u32,
+        spec_id: 2u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: blk1,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }

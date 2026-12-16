@@ -1,0 +1,499 @@
+// Mark 3 M25 `has_sync_ops`-gated static deadlock soundness analysis.
+//
+// - O(1) zero-overhead skip on non-sync machines (`!graph.has_sync_ops`).
+// - O(dirty) reset clearing only `0..graph.lock_count` when `has_sync_ops` is true.
+// - Inline `u64` lock-order adjacency bitmask fast path for <= 64 lock classes,
+//   plus zero-cap CSR cycle check (`check_deadlock_csr`) for > 64 lock classes.
+// - Soundly rejects:
+//   * lock-order self-loops (`DEADLOCK_SELF_LOOP`)
+//   * multi-worker lock-order cycles (`DEADLOCK_LOCK_CYCLE`)
+//   * resettable signal waits (`DEADLOCK_SIGNAL_RESET`)
+//   * waiting while holding any lock (`DEADLOCK_HELD_WAIT`)
+//   * invoking callbacks while holding any lock (`DEADLOCK_CALLBACK_UNPROVED`)
+//   * IRQ preemption on unmasked locks (`DEADLOCK_IRQ_PREEMPT`)
+
+public const MAX_INLINE_LOCKS: u64 = 64u64;
+
+public const DEADLOCK_OK: u8 = 0u8;
+public const DEADLOCK_SELF_LOOP: u8 = 1u8;
+public const DEADLOCK_LOCK_CYCLE: u8 = 2u8;
+public const DEADLOCK_SIGNAL_RESET: u8 = 3u8;
+public const DEADLOCK_HELD_WAIT: u8 = 4u8;
+public const DEADLOCK_CALLBACK_UNPROVED: u8 = 5u8;
+public const DEADLOCK_IRQ_PREEMPT: u8 = 6u8;
+
+public data DeadlockGraph {
+    has_sync_ops: bool;
+    lock_count: u64;
+    // Inline lock-order adjacency: bit `dst` in `edge_adj[src]` means `src` was
+    // held when `dst` was acquired.
+    edge_adj: [u64; MAX_INLINE_LOCKS];
+    held_inline: u64;
+    irq_locks_inline: u64;
+    unmasked_locks_inline: u64;
+    irq_masked: bool;
+    self_loop_seen: bool;
+    signal_reset_seen: bool;
+    held_wait_seen: bool;
+    callback_with_held_seen: bool;
+    irq_preempt_seen: bool;
+}
+
+// O(1) clean skip when `!graph.has_sync_ops`; O(lock_count) otherwise.
+public machine reset_deadlock_graph(
+    graph: @mutable DeadlockGraph
+) {
+    transition !graph.has_sync_ops {
+        true -> {},
+        false -> {
+            let limit: u64 = match graph.lock_count <= MAX_INLINE_LOCKS {
+                true -> graph.lock_count,
+                false -> MAX_INLINE_LOCKS
+            };
+            clear_adj(graph, 0u64, limit);
+            graph.has_sync_ops = false;
+            graph.lock_count = 0u64;
+            graph.held_inline = 0u64;
+            graph.irq_locks_inline = 0u64;
+            graph.unmasked_locks_inline = 0u64;
+            graph.irq_masked = false;
+            graph.self_loop_seen = false;
+            graph.signal_reset_seen = false;
+            graph.held_wait_seen = false;
+            graph.callback_with_held_seen = false;
+            graph.irq_preempt_seen = false;
+        }
+    }
+
+    machine clear_adj(
+        graph: @mutable DeadlockGraph,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_INLINE_LOCKS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                graph.edge_adj[slot] = 0u64;
+                clear_adj(graph, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine record_lock_acquire(
+    graph: @mutable DeadlockGraph,
+    lock_id: u64,
+    in_irq: bool
+) {
+    graph.has_sync_ops = true;
+    transition lock_id < MAX_INLINE_LOCKS {
+        false -> {
+            // Fail closed if an inline-only caller passes a lock_id >= 64
+            // without using the CSR spill path.
+            graph.self_loop_seen = true;
+        },
+        true -> {
+            let bit: u64 = 1u64 << lock_id;
+            let needed: u64 = lock_id + 1u64;
+            match needed > graph.lock_count {
+                true -> {
+                    graph.lock_count = needed;
+                },
+                false -> {}
+            };
+            match (graph.held_inline & bit) != 0u64 {
+                true -> {
+                    graph.self_loop_seen = true;
+                },
+                false -> {}
+            };
+            match in_irq {
+                true -> {
+                    graph.irq_locks_inline = graph.irq_locks_inline | bit;
+                },
+                false -> {
+                    match !graph.irq_masked {
+                        true -> {
+                            graph.unmasked_locks_inline = graph.unmasked_locks_inline | bit;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            match (graph.irq_locks_inline & graph.unmasked_locks_inline) != 0u64 {
+                true -> {
+                    graph.irq_preempt_seen = true;
+                },
+                false -> {}
+            };
+            let held_snapshot: u64 = graph.held_inline;
+            add_edges_from_held(graph, held_snapshot, bit, 0u64);
+            graph.held_inline = held_snapshot | bit;
+        }
+    }
+
+    machine add_edges_from_held(
+        graph: @mutable DeadlockGraph,
+        held_mask: u64,
+        target_bit: u64,
+        src_lock: u64
+    )
+        requires src_lock <= MAX_INLINE_LOCKS
+        terminates by MAX_INLINE_LOCKS - src_lock
+    {
+        transition held_mask != 0u64 && src_lock < MAX_INLINE_LOCKS {
+            true -> {
+                let src_bit: u64 = 1u64 << src_lock;
+                match (held_mask & src_bit) != 0u64 {
+                    true -> {
+                        graph.edge_adj[src_lock] = graph.edge_adj[src_lock] | target_bit;
+                    },
+                    false -> {}
+                };
+                add_edges_from_held(graph, held_mask & (src_bit ^ 18446744073709551615u64), target_bit, src_lock + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine record_lock_release(
+    graph: @mutable DeadlockGraph,
+    lock_id: u64
+) {
+    transition graph.has_sync_ops && lock_id < MAX_INLINE_LOCKS {
+        true -> {
+            let bit: u64 = 1u64 << lock_id;
+            graph.held_inline = graph.held_inline & (bit ^ 18446744073709551615u64);
+        },
+        false -> {}
+    }
+}
+
+public machine record_signal_wait(
+    graph: @mutable DeadlockGraph,
+    is_resettable: bool
+) {
+    graph.has_sync_ops = true;
+    match is_resettable {
+        true -> {
+            graph.signal_reset_seen = true;
+        },
+        false -> {}
+    };
+    match graph.held_inline != 0u64 {
+        true -> {
+            graph.held_wait_seen = true;
+        },
+        false -> {}
+    };
+}
+
+public machine record_callback_invoke(
+    graph: @mutable DeadlockGraph
+) {
+    transition graph.has_sync_ops && graph.held_inline != 0u64 {
+        true -> {
+            graph.callback_with_held_seen = true;
+        },
+        false -> {}
+    }
+}
+
+public machine set_irq_masked(
+    graph: @mutable DeadlockGraph,
+    masked: bool
+) {
+    graph.has_sync_ops = true;
+    graph.irq_masked = masked;
+}
+
+// Checks whether the inline `u64` adjacency graph `edge_adj[0..lock_count]`
+// contains any directed cycle using iterative 3-color DFS (0=unvisited,
+// 1=on-stack, 2=done).
+machine inline_lock_graph_has_cycle(
+    graph: @DeadlockGraph,
+    limit: u64
+) -> bool
+    requires limit <= MAX_INLINE_LOCKS
+{
+    mutable color: [u8; MAX_INLINE_LOCKS];
+    mutable stack_node: [u64; MAX_INLINE_LOCKS];
+    mutable stack_rem: [u64; MAX_INLINE_LOCKS];
+    scan_roots(graph, limit, 0u64, @mutable color, @mutable stack_node, @mutable stack_rem)
+
+    machine scan_roots(
+        graph: @DeadlockGraph,
+        limit: u64,
+        root: u64,
+        color: @mutable [u8; MAX_INLINE_LOCKS],
+        stack_node: @mutable [u64; MAX_INLINE_LOCKS],
+        stack_rem: @mutable [u64; MAX_INLINE_LOCKS]
+    ) -> bool
+        requires root <= limit && limit <= MAX_INLINE_LOCKS
+        terminates by limit - root
+    {
+        transition root >= limit {
+            true -> false,
+            false -> {
+                transition color[root] != 0u8 || graph.edge_adj[root] == 0u64 {
+                    true -> scan_roots(graph, limit, root + 1u64, color, stack_node, stack_rem),
+                    false -> {
+                        color[root] = 1u8;
+                        stack_node[0u64] = root;
+                        stack_rem[0u64] = graph.edge_adj[root];
+                        let budget: u64 = (limit * 65u64) + 1u64;
+                        match dfs_step(graph, limit, 1u64, budget, color, stack_node, stack_rem) {
+                            true -> true,
+                            false -> scan_roots(graph, limit, root + 1u64, color, stack_node, stack_rem)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_next_bit(
+        mask: u64,
+        candidate: u64,
+        limit: u64
+    ) -> u64
+        requires candidate <= limit && limit <= MAX_INLINE_LOCKS
+        terminates by limit - candidate
+    {
+        transition candidate >= limit {
+            true -> limit,
+            false -> {
+                transition (mask & (1u64 << candidate)) != 0u64 {
+                    true -> candidate,
+                    false -> find_next_bit(mask, candidate + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine dfs_step(
+        graph: @DeadlockGraph,
+        limit: u64,
+        depth: u64,
+        budget: u64,
+        color: @mutable [u8; MAX_INLINE_LOCKS],
+        stack_node: @mutable [u64; MAX_INLINE_LOCKS],
+        stack_rem: @mutable [u64; MAX_INLINE_LOCKS]
+    ) -> bool
+        requires limit <= MAX_INLINE_LOCKS
+        requires depth <= MAX_INLINE_LOCKS
+        terminates by budget
+    {
+        transition depth == 0u64 || budget == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = depth - 1u64;
+                let node: u64 = stack_node[top];
+                let rem: u64 = stack_rem[top];
+                transition rem == 0u64 {
+                    true -> {
+                        match node < limit {
+                            true -> {
+                                color[node] = 2u8;
+                            },
+                            false -> {}
+                        };
+                        dfs_step(graph, limit, top, budget - 1u64, color, stack_node, stack_rem)
+                    },
+                    false -> {
+                        let next_nbr: u64 = find_next_bit(rem, 0u64, limit);
+                        transition next_nbr >= limit {
+                            true -> {
+                                stack_rem[top] = 0u64;
+                                dfs_step(graph, limit, depth, budget - 1u64, color, stack_node, stack_rem)
+                            },
+                            false -> {
+                                let bit: u64 = 1u64 << next_nbr;
+                                stack_rem[top] = rem & (bit ^ 18446744073709551615u64);
+                                transition {
+                                    color[next_nbr] == 1u8 -> true,
+                                    color[next_nbr] == 0u8 && depth < MAX_INLINE_LOCKS -> {
+                                        color[next_nbr] = 1u8;
+                                        stack_node[depth] = next_nbr;
+                                        stack_rem[depth] = graph.edge_adj[next_nbr];
+                                        dfs_step(graph, limit, depth + 1u64, budget - 1u64, color, stack_node, stack_rem)
+                                    },
+                                    _ -> dfs_step(graph, limit, depth, budget - 1u64, color, stack_node, stack_rem)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) gated soundness check: returns `DEADLOCK_OK` immediately when `!graph.has_sync_ops`.
+public machine check_deadlock_graph(
+    graph: @DeadlockGraph
+) -> u8 {
+    match !graph.has_sync_ops {
+        true -> DEADLOCK_OK,
+        false ->
+            match {
+                graph.self_loop_seen -> DEADLOCK_SELF_LOOP,
+                graph.signal_reset_seen -> DEADLOCK_SIGNAL_RESET,
+                graph.held_wait_seen -> DEADLOCK_HELD_WAIT,
+                graph.callback_with_held_seen -> DEADLOCK_CALLBACK_UNPROVED,
+                graph.irq_preempt_seen -> DEADLOCK_IRQ_PREEMPT,
+                _ -> {
+                    let limit: u64 = match graph.lock_count <= MAX_INLINE_LOCKS {
+                        true -> graph.lock_count,
+                        false -> MAX_INLINE_LOCKS
+                    };
+                    match inline_lock_graph_has_cycle(graph, limit) {
+                        true -> DEADLOCK_LOCK_CYCLE,
+                        false -> DEADLOCK_OK
+                    }
+                }
+            }
+    }
+}
+
+// Zero-cap CSR lock-order cycle check for >64 lock classes using iterative
+// 3-color DFS over caller-owned flat CSR adjacency slices (`offsets`, `targets`).
+public machine check_deadlock_csr(
+    lock_count: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64]
+) -> u8
+    requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
+    requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
+{
+    zero_colors(color, 0u64, lock_count);
+    let has_cycle: bool = scan_csr_roots(lock_count, offsets, targets, 0u64, color, stack_node, stack_edge);
+    match has_cycle {
+        true -> DEADLOCK_LOCK_CYCLE,
+        false -> DEADLOCK_OK
+    }
+
+    machine zero_colors(
+        color: @mutable [u8],
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= color.length
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                color[slot] = 0u8;
+                zero_colors(color, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine scan_csr_roots(
+        lock_count: u64,
+        offsets: @[u64],
+        targets: @[u64],
+        root: u64,
+        color: @mutable [u8],
+        stack_node: @mutable [u64],
+        stack_edge: @mutable [u64]
+    ) -> bool
+        requires root <= lock_count
+        requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
+        requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
+        terminates by lock_count - root
+    {
+        transition root >= lock_count {
+            true -> false,
+            false -> {
+                transition color[root] != 0u8 {
+                    true -> scan_csr_roots(lock_count, offsets, targets, root + 1u64, color, stack_node, stack_edge),
+                    false -> {
+                        let start_edge: u64 = offsets[root];
+                        let end_edge: u64 = offsets[root + 1u64];
+                        transition start_edge >= end_edge {
+                            true -> {
+                                color[root] = 2u8;
+                                scan_csr_roots(lock_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
+                            },
+                            false -> {
+                                color[root] = 1u8;
+                                stack_node[0u64] = root;
+                                stack_edge[0u64] = start_edge;
+                                let budget: u64 = (lock_count *| 2u64) +| targets.length +| 1u64;
+                                match csr_dfs_step(lock_count, offsets, targets, 1u64, budget, color, stack_node, stack_edge) {
+                                    true -> true,
+                                    false -> scan_csr_roots(lock_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine csr_dfs_step(
+        lock_count: u64,
+        offsets: @[u64],
+        targets: @[u64],
+        depth: u64,
+        budget: u64,
+        color: @mutable [u8],
+        stack_node: @mutable [u64],
+        stack_edge: @mutable [u64]
+    ) -> bool
+        requires depth <= lock_count
+        requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
+        requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
+        terminates by budget
+    {
+        transition depth == 0u64 || budget == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = depth - 1u64;
+                let node: u64 = stack_node[top];
+                let edge_idx: u64 = stack_edge[top];
+                transition node >= lock_count {
+                    true -> csr_dfs_step(lock_count, offsets, targets, top, budget - 1u64, color, stack_node, stack_edge),
+                    false -> {
+                        let edge_end: u64 = offsets[node + 1u64];
+                        transition edge_idx >= edge_end || edge_idx >= targets.length {
+                            true -> {
+                                color[node] = 2u8;
+                                csr_dfs_step(lock_count, offsets, targets, top, budget - 1u64, color, stack_node, stack_edge)
+                            },
+                            false -> {
+                                stack_edge[top] = edge_idx + 1u64;
+                                let next_node: u64 = targets[edge_idx];
+                                transition next_node >= lock_count {
+                                    true -> csr_dfs_step(lock_count, offsets, targets, depth, budget - 1u64, color, stack_node, stack_edge),
+                                    false -> {
+                                        transition {
+                                            color[next_node] == 1u8 -> true,
+                                            color[next_node] == 0u8 && depth < lock_count -> {
+                                                color[next_node] = 1u8;
+                                                stack_node[depth] = next_node;
+                                                stack_edge[depth] = offsets[next_node];
+                                                csr_dfs_step(lock_count, offsets, targets, depth + 1u64, budget - 1u64, color, stack_node, stack_edge)
+                                            },
+                                            _ -> csr_dfs_step(lock_count, offsets, targets, depth, budget - 1u64, color, stack_node, stack_edge)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -19,6 +19,7 @@
 use proofs/bounds/branch_bounds.omg;
 use result_fields.omg;
 use call_progress.omg;
+use deadlock_graph.omg;
 use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
@@ -39,7 +40,7 @@ const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 // Each machine reuses the same exit storage. Pack one row of its own
 // locals per block so short machines can spend the budget on wider rows.
 const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
-const MAX_ACTIVE_LOANS: u64 = 32u64;
+const MAX_ACTIVE_LOANS: u64 = 64u64;
 
 data LocalStateTable {
     initialized: [bool; |lpir|::MAX_LOWERED_LOCALS];
@@ -61,6 +62,7 @@ data CrashContract [copy] {
 // symbolic or unavailable bound still needs the check.
 data MachineCheckWorkspace {
     calls: |call_progress|::CallGraph;
+    deadlock: |deadlock_graph|::DeadlockGraph;
     unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
@@ -106,9 +108,14 @@ data MachineCheckWorkspace {
     loan_access: [u64; MAX_ACTIVE_LOANS];
     loan_region: [|s6_loans|::LoanRegionSpec; MAX_ACTIVE_LOANS];
     loan_segments: [|s6_loans|::PathSegment; MAX_ACTIVE_LOANS];
+    loan_root_slots: [u16; MAX_ACTIVE_LOANS];
+    local_loan_bits: [u64; |lpir|::MAX_LOWERED_LOCALS];
     loan_count: u64;
     loan_segment_count: u64;
     last_loan_instruction: u32;
+    dirty_val_min: u64;
+    dirty_val_max: u64;
+    val_retired_dirty: bool;
 }
 
 public machine is_admitted(
@@ -142,17 +149,94 @@ machine int_type_is_signed(
     |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, type_id) == 1u32
 }
 
+machine mark_val_dirty(
+    workspace: @mutable MachineCheckWorkspace,
+    value_slot: u64
+)
+    requires value_slot < |lpir|::MAX_LOWERED_INSTS
+{
+    match value_slot < workspace.dirty_val_min {
+        true -> {
+            workspace.dirty_val_min = value_slot;
+        },
+        false -> {}
+    };
+    let next_end: u64 = value_slot + 1u64;
+    match next_end > workspace.dirty_val_max {
+        true -> {
+            workspace.dirty_val_max = next_end;
+        },
+        false -> {}
+    };
+}
+
+// O(active loans) loan reset: clears only the `local_loan_bits` entries
+// touched by active loans, skipping in O(1) when `loan_count == 0`.
+machine clear_active_loans(
+    workspace: @mutable MachineCheckWorkspace
+) {
+    let count: u64 = workspace.loan_count;
+    transition count == 0u64 {
+        true -> {
+            workspace.loan_segment_count = 0u64;
+            workspace.last_loan_instruction = 0u32;
+        },
+        false -> {
+            let limit: u64 = match count <= MAX_ACTIVE_LOANS {
+                true -> count,
+                false -> MAX_ACTIVE_LOANS
+            };
+            clear_loan_bits(workspace, 0u64, limit);
+            workspace.loan_count = 0u64;
+            workspace.loan_segment_count = 0u64;
+            workspace.last_loan_instruction = 0u32;
+        }
+    }
+
+    machine clear_loan_bits(
+        workspace: @mutable MachineCheckWorkspace,
+        loan_index: u64,
+        limit: u64
+    )
+        requires loan_index <= limit && limit <= MAX_ACTIVE_LOANS
+        terminates by limit - loan_index
+    {
+        transition loan_index < limit {
+            true -> {
+                let root_slot: u64 = workspace.loan_root_slots[loan_index] as u64;
+                match root_slot < |lpir|::MAX_LOWERED_LOCALS {
+                    true -> {
+                        workspace.local_loan_bits[root_slot] = 0u64;
+                    },
+                    false -> {}
+                };
+                clear_loan_bits(workspace, loan_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine reset_machine_workspace(
     workspace: @mutable MachineCheckWorkspace,
     block_count: u64
 )
     requires block_count <= MAX_MACHINE_BLOCKS
 {
-    workspace.loan_count = 0u64;
-    workspace.loan_segment_count = 0u64;
+    clear_active_loans(workspace);
+    |deadlock_graph|::reset_deadlock_graph(@mutable workspace.deadlock);
     workspace.history.latest = 0;
     clear_blocks(workspace, 0u64, block_count);
-    clear_values(workspace, 0u64);
+    let dirty_start: u64 = workspace.dirty_val_min;
+    let dirty_end: u64 = workspace.dirty_val_max;
+    let clear_retired: bool = workspace.val_retired_dirty;
+    match dirty_start < dirty_end && dirty_end <= |lpir|::MAX_LOWERED_INSTS {
+        true -> clear_values(workspace, dirty_start, dirty_end, clear_retired),
+        false -> {}
+    };
+    workspace.dirty_val_min = |lpir|::MAX_LOWERED_INSTS;
+    workspace.dirty_val_max = 0u64;
+    workspace.val_retired_dirty = false;
 
     machine clear_blocks(
         workspace: @mutable MachineCheckWorkspace,
@@ -176,24 +260,31 @@ machine reset_machine_workspace(
 
     machine clear_values(
         workspace: @mutable MachineCheckWorkspace,
-        value_slot: u64
+        value_slot: u64,
+        limit: u64,
+        clear_retired: bool
     )
-        requires value_slot <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - value_slot
+        requires value_slot <= limit && limit <= |lpir|::MAX_LOWERED_INSTS
+        terminates by limit - value_slot
     {
-        transition value_slot < |lpir|::MAX_LOWERED_INSTS {
+        transition value_slot < limit {
             true -> {
                 workspace.val_def_block[value_slot] = 0u32;
-                workspace.val_retired_in[value_slot] = 0u32;
+                match clear_retired {
+                    true -> {
+                        workspace.val_retired_in[value_slot] = 0u32;
+                    },
+                    false -> {}
+                };
                 workspace.val_kb_mask[value_slot] = 0u64;
                 workspace.val_kb_value[value_slot] = 0u64;
-                workspace.val_kb_width[value_slot] = 64u32;
+                workspace.val_kb_width[value_slot] = 0u32;
                 workspace.val_origin_local[value_slot] = |lpir|::LOCAL_NONE;
                 workspace.val_projection_writable[value_slot] = false;
                 workspace.val_origin_has_field[value_slot] = false;
                 workspace.val_origin_field_offset[value_slot] = 0u64;
                 workspace.collection_lengths[value_slot] = |cverdict|::Interval { .. };
-                clear_values(workspace, value_slot + 1u64)
+                clear_values(workspace, value_slot + 1u64, limit, clear_retired)
             },
             false -> {}
         }
@@ -210,12 +301,17 @@ machine get_value_kb(
         false -> {
             let value_slot: u64 = (value_id - 1u32) as u64;
             transition value_slot < |lpir|::MAX_LOWERED_INSTS {
-                true ->
+                true -> {
+                    let stored_width: u32 = workspace.val_kb_width[value_slot];
                     |s6_kb|::KnownBits {
                         mask: workspace.val_kb_mask[value_slot],
                         value: workspace.val_kb_value[value_slot],
-                        width: workspace.val_kb_width[value_slot]
-                    },
+                        width: match stored_width == 0u32 {
+                            true -> 64u32,
+                            false -> stored_width
+                        }
+                    }
+                },
                 false -> |s6_kb|::kb_unknown(fallback_width)
             }
         }
@@ -236,6 +332,7 @@ machine store_value_kb(
             let value_slot: u64 = (value_id - 1u32) as u64;
             transition value_slot < |lpir|::MAX_LOWERED_INSTS {
                 true -> {
+                    mark_val_dirty(workspace, value_slot);
                     workspace.val_kb_mask[value_slot] = known.mask;
                     workspace.val_kb_value[value_slot] = known.value;
                     workspace.val_kb_width[value_slot] = known.width;
@@ -927,7 +1024,9 @@ machine move_argument(
                 let load: |lpir|::LoweredInst = program.insts[index];
                 match (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root {
                     true -> {
+                        mark_val_dirty(workspace, index);
                         workspace.val_retired_in[index] = block_id;
+                        workspace.val_retired_dirty = true;
                     },
                     false -> {}
                 };
@@ -1127,40 +1226,52 @@ machine check_write_against_active_loans(
     transition root_local == |lpir|::LOCAL_NONE || workspace.loan_count == 0u64 {
         true -> {},
         false -> {
-            let saved_seg_count: u64 = workspace.loan_segment_count;
-            let write_region: |s6_loans|::LoanRegionSpec = match has_field && saved_seg_count < MAX_ACTIVE_LOANS {
-                true -> {
-                    workspace.loan_segments[saved_seg_count] = |s6_loans|::PathSegment { kind: |s6_loans|::SEG_FIELD, index_or_field: field_offset };
-                    workspace.loan_segment_count = saved_seg_count + 1u64;
-                    |s6_loans|::LoanRegionSpec {
-                        kind: |s6_loans|::REGION_STORAGE,
-                        provider_access: 0u64,
-                        root_place: root_local as u64,
-                        path_start: saved_seg_count,
-                        path_len: 1u64
-                    }
-                },
-                false ->
-                    |s6_loans|::LoanRegionSpec {
-                        kind: |s6_loans|::REGION_STORAGE,
-                        provider_access: 0u64,
-                        root_place: root_local as u64,
-                        path_start: 0u64,
-                        path_len: 0u64
-                    }
+            let local_slot: u64 = (root_local - 1u32) as u64;
+            let local_mask: u64 = match local_slot < |lpir|::MAX_LOWERED_LOCALS {
+                true -> workspace.local_loan_bits[local_slot],
+                false -> 18446744073709551615u64
             };
-            let active_count: u64 = workspace.loan_count;
-            match active_count <= MAX_ACTIVE_LOANS {
-                true -> scan_loans(0u64, active_count, write_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict),
-                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local)
-            };
-            workspace.loan_segment_count = saved_seg_count;
+            // O(1) bitmask fast-path skip when this local has zero active loans.
+            transition local_mask == 0u64 {
+                true -> {},
+                false -> {
+                    let saved_seg_count: u64 = workspace.loan_segment_count;
+                    let write_region: |s6_loans|::LoanRegionSpec = match has_field && saved_seg_count < MAX_ACTIVE_LOANS {
+                        true -> {
+                            workspace.loan_segments[saved_seg_count] = |s6_loans|::PathSegment { kind: |s6_loans|::SEG_FIELD, index_or_field: field_offset };
+                            workspace.loan_segment_count = saved_seg_count + 1u64;
+                            |s6_loans|::LoanRegionSpec {
+                                kind: |s6_loans|::REGION_STORAGE,
+                                provider_access: 0u64,
+                                root_place: root_local as u64,
+                                path_start: saved_seg_count,
+                                path_len: 1u64
+                            }
+                        },
+                        false ->
+                            |s6_loans|::LoanRegionSpec {
+                                kind: |s6_loans|::REGION_STORAGE,
+                                provider_access: 0u64,
+                                root_place: root_local as u64,
+                                path_start: 0u64,
+                                path_len: 0u64
+                            }
+                    };
+                    let active_count: u64 = workspace.loan_count;
+                    match active_count <= MAX_ACTIVE_LOANS {
+                        true -> scan_loans(0u64, active_count, local_mask, write_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict),
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local)
+                    };
+                    workspace.loan_segment_count = saved_seg_count;
+                }
+            }
         }
     }
 
     machine scan_loans(
         loan_index: u64,
         limit: u64,
+        local_mask: u64,
         write_region: |s6_loans|::LoanRegionSpec,
         root_local: u32,
         machine_idx: u32,
@@ -1174,11 +1285,17 @@ machine check_write_against_active_loans(
     {
         transition loan_index < limit && |cverdict|::is_ok(verdict) {
             true -> {
-                let existing_region: |s6_loans|::LoanRegionSpec = workspace.loan_region[loan_index];
-                let overlaps: bool = |s6_loans|::storage_regions_overlap(existing_region, write_region, @workspace.loan_segments[..]);
-                match overlaps {
-                    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
-                    false -> scan_loans(loan_index + 1u64, limit, write_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict)
+                transition (local_mask & (1u64 << loan_index)) == 0u64 {
+                    true -> scan_loans(loan_index + 1u64, limit, local_mask, write_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict),
+                    false -> {
+                        let existing_region: |s6_loans|::LoanRegionSpec = workspace.loan_region[loan_index];
+                        let overlaps: bool = |s6_loans|::storage_regions_overlap(existing_region, write_region, @workspace.loan_segments[..]);
+                        match overlaps {
+                            true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
+                            false ->
+                                scan_loans(loan_index + 1u64, limit, local_mask, write_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict)
+                        }
+                    }
                 }
             },
             false -> {}
@@ -1254,24 +1371,32 @@ machine register_and_check_borrow(
                                     let active_count: u64 = workspace.loan_count;
                                     match active_count <= MAX_ACTIVE_LOANS {
                                         true -> {
-                                            check_competing(
-                                                0u64,
-                                                active_count,
-                                                ref_access,
-                                                new_region,
-                                                root_local,
-                                                machine_idx,
-                                                block_idx,
-                                                inst_id,
-                                                workspace,
-                                                verdict
-                                            );
+                                            let local_mask: u64 = workspace.local_loan_bits[local_slot];
+                                            match local_mask != 0u64 {
+                                                true ->
+                                                    check_competing(
+                                                        0u64,
+                                                        active_count,
+                                                        local_mask,
+                                                        ref_access,
+                                                        new_region,
+                                                        root_local,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        inst_id,
+                                                        workspace,
+                                                        verdict
+                                                    ),
+                                                false -> {}
+                                            };
                                             match |cverdict|::is_ok(verdict) {
                                                 true -> {
                                                     match active_count < MAX_ACTIVE_LOANS {
                                                         true -> {
                                                             workspace.loan_access[active_count] = ref_access;
                                                             workspace.loan_region[active_count] = new_region;
+                                                            workspace.loan_root_slots[active_count] = local_slot as u16;
+                                                            workspace.local_loan_bits[local_slot] = local_mask | (1u64 << active_count);
                                                             workspace.loan_count = active_count + 1u64;
                                                             workspace.last_loan_instruction = inst_id;
                                                         },
@@ -1304,6 +1429,7 @@ machine register_and_check_borrow(
     machine check_competing(
         loan_index: u64,
         limit: u64,
+        local_mask: u64,
         new_access: u64,
         new_region: |s6_loans|::LoanRegionSpec,
         root_local: u32,
@@ -1318,16 +1444,47 @@ machine register_and_check_borrow(
     {
         transition loan_index < limit && |cverdict|::is_ok(verdict) {
             true -> {
-                let conflict: u64 = |s6_loans|::competing_borrows(
-                    workspace.loan_access[loan_index],
-                    workspace.loan_region[loan_index],
-                    new_access,
-                    new_region,
-                    @workspace.loan_segments[..]
-                );
-                match conflict != |s6_loans|::CONFLICT_NONE {
-                    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
-                    false -> check_competing(loan_index + 1u64, limit, new_access, new_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict)
+                transition (local_mask & (1u64 << loan_index)) == 0u64 {
+                    true ->
+                        check_competing(
+                            loan_index + 1u64,
+                            limit,
+                            local_mask,
+                            new_access,
+                            new_region,
+                            root_local,
+                            machine_idx,
+                            block_idx,
+                            inst_id,
+                            workspace,
+                            verdict
+                        ),
+                    false -> {
+                        let conflict: u64 = |s6_loans|::competing_borrows(
+                            workspace.loan_access[loan_index],
+                            workspace.loan_region[loan_index],
+                            new_access,
+                            new_region,
+                            @workspace.loan_segments[..]
+                        );
+                        match conflict != |s6_loans|::CONFLICT_NONE {
+                            true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
+                            false ->
+                                check_competing(
+                                    loan_index + 1u64,
+                                    limit,
+                                    local_mask,
+                                    new_access,
+                                    new_region,
+                                    root_local,
+                                    machine_idx,
+                                    block_idx,
+                                    inst_id,
+                                    workspace,
+                                    verdict
+                                )
+                        }
+                    }
                 }
             },
             false -> {}
@@ -1365,6 +1522,14 @@ machine finish_call_borrow(
                 source.op != |lpir|::OP_BORROW || source.type_id != formal || source.arg_b != |tside|::REF_ACCESS_SHARED -> {},
                 loan.path_len > workspace.loan_segment_count -> {},
                 _ -> {
+                    let root_slot: u64 = workspace.loan_root_slots[last] as u64;
+                    match root_slot < |lpir|::MAX_LOWERED_LOCALS {
+                        true -> {
+                            let bit: u64 = 1u64 << last;
+                            workspace.local_loan_bits[root_slot] = workspace.local_loan_bits[root_slot] & (bit ^ 18446744073709551615u64);
+                        },
+                        false -> {}
+                    };
                     workspace.val_def_block[call_slot - 1] = 0;
                     workspace.loan_count = last;
                     workspace.loan_segment_count = workspace.loan_segment_count - loan.path_len;
@@ -1981,6 +2146,7 @@ machine check_instruction(
     };
     // Even when an instruction proves no bits, its result has a width.
     // Copies and masks must operate on that carrier from the first use.
+    mark_val_dirty(workspace, inst_slot);
     workspace.val_kb_width[inst_slot] = effective_width;
     workspace.collection_lengths[inst_slot] = declared_length(typed, inst.type_id);
     let is_signed: bool = int_type_is_signed(typed, inst.type_id);
@@ -2135,7 +2301,11 @@ machine check_instruction(
                                                     };
                                                     states.kb_mask[local_slot] = workspace.val_kb_mask[val_slot];
                                                     states.kb_value[local_slot] = workspace.val_kb_value[val_slot];
-                                                    states.kb_width[local_slot] = workspace.val_kb_width[val_slot];
+                                                    let stored_kb_width: u32 = workspace.val_kb_width[val_slot];
+                                                    states.kb_width[local_slot] = match stored_kb_width == 0u32 {
+                                                        true -> 64u32,
+                                                        false -> stored_kb_width
+                                                    };
                                                 },
                                                 false -> {}
                                             };
@@ -2978,9 +3148,7 @@ machine check_block(
     let ibase: u64 = blk.inst_start as u64;
     let icount: u64 = blk.inst_count as u64;
     workspace.pending_fields.count = 0;
-    workspace.loan_count = 0u64;
-    workspace.loan_segment_count = 0u64;
-    workspace.last_loan_instruction = 0;
+    clear_active_loans(workspace);
 
     match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
         true -> loop_insts(program, typed, machine_idx, block_id, block_local_slot, ibase, 0u64, icount, local_start, local_count, states, workspace, verdict),
@@ -3363,8 +3531,20 @@ public machine check_lowered_program(
             mutable states: LocalStateTable;
             mutable workspace: MachineCheckWorkspace;
             workspace.unproved_count = 0;
+            workspace.dirty_val_min = |lpir|::MAX_LOWERED_INSTS;
+            workspace.dirty_val_max = 0u64;
             collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
             loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
+            match |cverdict|::is_ok(verdict) && workspace.deadlock.has_sync_ops {
+                true -> {
+                    let dl_rc: u8 = |deadlock_graph|::check_deadlock_graph(@workspace.deadlock);
+                    match dl_rc != |deadlock_graph|::DEADLOCK_OK {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE, 0u32, 0u32, 0u32, dl_rc as u32),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             |call_progress|::check(@mutable workspace.calls, machine_count, verdict);
             transition workspace.unproved_count <= workspace.unproved.length {
                 true -> finalize_canonical_verdict(@workspace, verdict),
