@@ -464,6 +464,19 @@ pub(crate) fn lower_machine_contracts(
         ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, false);
     let mut ensures_scope =
         ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
+    if state.is_some() {
+        for type_param in context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters)
+        {
+            if matches!(type_param.kind, TypeParameterKind::Value { .. }) {
+                let name = type_param.name.as_str(context.syntax).to_owned();
+                requires_scope.formal_names.push(name.clone());
+                ensures_scope.formal_names.push(name);
+            }
+        }
+    }
     ensures_scope.is_boundary_ensures =
         machine_decl.boundary || is_float_meaning_wrapper(context, machine_decl, state);
     if let Some(conf_params) = enclosing_conf_type_params {
@@ -1333,9 +1346,31 @@ fn lower_proposition(
                 }
                 let hint = infer_operand_scalar_hint(context, scope, bin.left)
                     .or_else(|| infer_operand_scalar_hint(context, scope, bin.right));
-                let (left_term, left_ty) = lower_scalar_term(context, scope, bin.left, hint)?;
-                let (right_term, _right_ty) =
+                let (mut left_term, mut left_ty) =
+                    lower_scalar_term(context, scope, bin.left, hint)?;
+                let (mut right_term, right_ty) =
                     lower_scalar_term(context, scope, bin.right, Some(left_ty))?;
+                if let (ScalarType::Integer(left_int), ScalarType::Integer(right_int)) =
+                    (left_ty, right_ty)
+                    && left_int != right_int
+                    && left_int.sign() == right_int.sign()
+                    && let (Some(left_bits), Some(right_bits)) =
+                        (left_int.width(), right_int.width())
+                {
+                    if left_bits < right_bits {
+                        if let Ok(widened) =
+                            ScalarTerm::integer_exact_cast(left_int, right_int, left_term.clone())
+                        {
+                            left_term = widened;
+                            left_ty = right_ty;
+                        }
+                    } else if right_bits < left_bits
+                        && let Ok(widened) =
+                            ScalarTerm::integer_exact_cast(right_int, left_int, right_term.clone())
+                    {
+                        right_term = widened;
+                    }
+                }
                 if let ScalarType::IeeeFloat(format) = left_ty {
                     let (kind, left, right) = match bin.operator {
                         BinaryOperator::Equal => {
@@ -2633,9 +2668,13 @@ fn const_bindings_from_type_params(
     let mut bindings = Vec::new();
     let params = context.syntax.items.type_parameters(type_params);
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
+        // `TypeParameterKind::Value` binders are lowered as real runtime formals in
+        // `declarations.rs` / `bodies.rs` / `ClauseScope::formal_names`, not compile-time literals.
+        if matches!(param.kind, TypeParameterKind::Value { .. }) {
+            continue;
+        }
         let carrier_from_param = match param.kind {
-            TypeParameterKind::Const { type_reference }
-            | TypeParameterKind::Value { type_reference } => context
+            TypeParameterKind::Const { type_reference } => context
                 .type_reference_type(type_reference)
                 .and_then(|ty| scalar_type_from_type_id(context, ty)),
             _ => None,
