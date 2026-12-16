@@ -15,6 +15,8 @@ use arguments/build_inputs.omg as capture;
 const INVOCATION_WORK: u64 = 100000;
 
 public data InterpreterWorkspace {
+    published_entry: u64;
+    published_length: u64;
     dependencies: |installed|::Session;
     identities: [|prefix|::IdentitySlot; 16384];
     metadata: |inspection|::EntryMetadataBuffer;
@@ -46,11 +48,15 @@ public machine start(
         true -> 0,
         false -> arguments.cursor.used
     };
+    workspace.published_entry = 0;
+    workspace.published_length = 0;
     |installed|::clear(@mutable workspace.dependencies);
     transition {
         written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication,
         count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
         _ -> {
+            workspace.published_entry = machine_id as u64;
+            workspace.published_length = written;
             workspace.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
             |receiver|::invoke_compiled_build(
                 @artifact[..written],
