@@ -1457,11 +1457,24 @@ machine OmegaScalarCompiler::guard_diff_rank_strict(
 // unsigned widening and policy removal can retain the source cell identity.
 machine OmegaScalarCompiler::ordered_cell_read(@mutable self, expression: i32, root: i32) -> i32 {
     transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Place -> return (self.place_roots[expression] == root) &&
-            (self.place_offsets[expression] == 0) && (self.place_fields[expression] < 0) &&
-            (self.place_indirect[expression] == 0) && (omega_unsigned_width(self.place_types[expression]) > 0)
+        OmegaCheckedValueKind::Place -> place()
         OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
         _ -> return 0
+    }
+    machine place() {
+        transition (self.place_roots[expression] == root) &&
+            (self.place_offsets[expression] == 0) && (self.place_fields[expression] < 0) &&
+            (self.place_indirect[expression] == 0) && (omega_unsigned_width(self.place_types[expression]) > 0) {
+            true -> return 1
+            _ -> alias(self.immutable_value_source(expression))
+        }
+    }
+    machine alias(origin: i32) {
+        transition (origin != expression) && (self.value_states[origin] == self.value_states[expression]) &&
+            (self.immutable_integer_place(self.value_states[origin], origin) == 1) {
+            true -> return self.ordered_cell_read(origin, root)
+            _ -> return 0
+        }
     }
     machine cast(value: i32) {
         let width: i32 = omega_unsigned_width(self.cell_types[98304 + value]);
@@ -1632,6 +1645,7 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
             OmegaCheckedValueKind::ExactAddition -> binary_b(a, b)
             OmegaCheckedValueKind::ExactWordArithmetic -> binary_b(a, b)
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary_b(a, b)
+            OmegaCheckedValueKind::WordOperation -> binary_b(a, b)
             _ -> return 0
         }
     }
@@ -1641,6 +1655,7 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
             OmegaCheckedValueKind::ExactAddition -> compare(a, b)
             OmegaCheckedValueKind::ExactWordArithmetic -> compare(a, b)
             OmegaCheckedValueKind::WidthBoundArithmetic -> compare(a, b)
+            OmegaCheckedValueKind::WordOperation -> compare(a, b)
             _ -> return 0
         }
     }
@@ -1658,6 +1673,22 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
             OmegaBinaryOperatorKind::Subtract -> op_sub(row_a, row_b)
             OmegaBinaryOperatorKind::Add -> op_add(row_a, row_b)
             OmegaBinaryOperatorKind::Multiply -> op_mul(row_a, row_b)
+            OmegaBinaryOperatorKind::Divide -> op_div(row_a, row_b)
+            OmegaBinaryOperatorKind::Modulo -> op_mod(row_a, row_b)
+            _ -> return 0
+        }
+    }
+    machine op_div(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_b.operator {
+            OmegaBinaryOperatorKind::Divide -> return (self.same_unsigned_term(row_a.left, row_b.left) == 1) &&
+                (self.same_unsigned_term(row_a.right, row_b.right) == 1)
+            _ -> return 0
+        }
+    }
+    machine op_mod(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_b.operator {
+            OmegaBinaryOperatorKind::Modulo -> return (self.same_unsigned_term(row_a.left, row_b.left) == 1) &&
+                (self.same_unsigned_term(row_a.right, row_b.right) == 1)
             _ -> return 0
         }
     }

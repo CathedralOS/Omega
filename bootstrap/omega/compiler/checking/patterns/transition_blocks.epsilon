@@ -356,7 +356,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         }
     }
     machine discard_kind(index: i32, stable: i32, expression: i32, kind: i32) {
-        transition (kind > 0) && (self.type_copy(source, kind) == 1) {
+        transition (kind > 0) && ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1)) {
             true -> check_statement_value(index, self.retain_statement_fact_at(source, state, index - base, stable, expression), expression, kind)
             _ -> unsupported()
         }

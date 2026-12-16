@@ -203,7 +203,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         }
     }
     machine discard_kind(index: i32, stable: i32, expr: i32, kind: i32) {
-        transition (kind > 0) && (self.type_copy(source, kind) == 1) {
+        transition (kind > 0) && ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1)) {
             true -> check_statement_value(index, self.retain_statement_fact(state, stable, expr), expr, kind)
             _ -> unsupported()
         }
