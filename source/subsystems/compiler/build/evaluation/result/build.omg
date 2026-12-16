@@ -1,10 +1,17 @@
 use {omega}/build/dependency.omg;
 use result_test.omg as test;
+use executed_bindings_test.omg as bindings;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_evaluation_result" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/record-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/results" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source-to-psi/representations/symbol-resolved-trees/symbol-table" })
+    );
+    _ = builder.tests.group::<|bindings|::ExecutedBindingTests::run>();
     _ = builder.tests.group::<|test|::BuildEvaluationResultTests::run>();
 }

@@ -1,0 +1,108 @@
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use executed_bindings.omg as bindings;
+
+public trait ExecutedBindingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine execute(
+    host: @mutable |tickets|::Activation,
+    binding: |tickets|::Binding
+)
+    crashes? Trap
+{
+    let owner: |tickets|::Owner = host.owner;
+    let original: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
+    match |tickets|::dispatch(host, owner, binding.prepare, original) {
+        |tickets|::Result::Ticket { value } ->
+            check(|tickets|::dispatch(host, owner, binding.bind, |tickets|::Arguments::Unsigned { ticket: value }) in |tickets|::Result::Unit),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
+    satisfies ExecutedBindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    mutable names: |symbols|::NamePool;
+    mutable result: |bindings|::Executed;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 3, record_type: 8 };
+    |tickets|::begin(@mutable host, owner, original);
+    _ = |symbols|::intern_name(@mutable names, "unused");
+    let linux: u32 = |symbols|::intern_name(@mutable names, "linux_x86_64::ProgramEntry");
+    let mac: u32 = |symbols|::intern_name(@mutable names, "macos_arm64::ProgramEntry");
+    let member: u32 = |symbols|::intern_name(@mutable names, "|app|::main");
+    let first: |tickets|::Binding = |tickets|::Binding {
+        root_index: 0,
+        request: |tickets|::Request {
+            source_id: 0,
+            start: 12,
+            end: 16,
+            slot: linux,
+            implementation: member
+        },
+        prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
+        bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
+    };
+    let second: |tickets|::Binding = |tickets|::Binding {
+        root_index: 1,
+        request: |tickets|::Request {
+            source_id: 5,
+            start: 37,
+            end: 41,
+            slot: mac,
+            implementation: member
+        },
+        prepare: |tickets|::Site { machine_id: 1, operation_id: 3, boundary_id: 3 },
+        bind: |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 4 }
+    };
+    check(|tickets|::install(@mutable host, first));
+    check(|tickets|::install(@mutable host, second));
+    execute(@mutable host, second);
+    execute(@mutable host, first);
+    execute(@mutable host, second);
+    check(!|bindings|::retain(@host, owner, @names, @mutable result));
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    mutable other: |tickets|::Owner = owner;
+    other.fingerprint[31] = 1;
+    check(!|bindings|::retain(@host, other, @names, @mutable result));
+    other = owner;
+    other.invocation = 9;
+    check(!|bindings|::retain(@host, other, @names, @mutable result));
+    check(|bindings|::retain(@host, owner, @names, @mutable result));
+    names.bytes[7] = 0;
+    names.count = 0;
+    check(result.count == 3 && result.names.count == 3);
+    check(result.rows[0].source_id == 5 && result.rows[0].start == 37 && result.rows[0].end == 41);
+    check(|symbols|::name_equals(@result.names, result.rows[0].slot, "macos_arm64::ProgramEntry"));
+    check(|symbols|::name_equals(@result.names, result.rows[1].slot, "linux_x86_64::ProgramEntry"));
+    check(|symbols|::name_equals(@result.names, result.rows[2].implementation, "|app|::main"));
+    check(result.rows[2].slot == result.rows[0].slot && result.rows[1].source_id == 0);
+    names.count = 4;
+    names.lengths[1] = 0;
+    check(!|bindings|::retain(@host, owner, @names, @mutable result));
+    check(result.count == 0 && result.names.count == 0 && result.names.byte_len == 0);
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
+    check(!|bindings|::retain(@host, owner, @names, @mutable result));
+}

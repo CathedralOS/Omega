@@ -1,0 +1,95 @@
+// configuration.rs::root_binding_requests. The Build publication is scratch
+// space for the next compilation. Own only the paths the Build executed.
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data Executed {
+    names: |symbols|::NamePool;
+    rows: [|tickets|::Request; 512];
+    count: u64;
+}
+
+public machine path(
+    names: @|symbols|::NamePool,
+    id: u32
+) -> @[u8] {
+    let index: u64 = (id as u64) -| 1;
+    transition {
+        id == 0 || id > names.count || index >= names.starts.length || index >= names.lengths.length -> "",
+        _ -> {
+            let start: u64 = names.starts[index] as u64;
+            let end: u64 = start + (names.lengths[index] as u64);
+            transition start < end && end <= (names.byte_len as u64) && end <= names.bytes.length {
+                true -> @names.bytes[start..end],
+                false -> ""
+            }
+        }
+    }
+}
+
+machine clear(
+    output: @mutable Executed
+) {
+    output.count = 0;
+    output.names.count = 0;
+    output.names.byte_len = 0;
+}
+
+public machine retain(
+    host: @|tickets|::Activation,
+    owner: |tickets|::Owner,
+    publication_names: @|symbols|::NamePool,
+    output: @mutable Executed
+) -> bool {
+    clear(output);
+    transition {
+        !|tickets|::returned_to(host, owner) || host.issued != host.committed -> false,
+        host.count > host.bindings.length || host.committed > host.executed.length || host.committed > output.rows.length -> false,
+        !collect(host, publication_names, output, 0) -> {
+            clear(output);
+            false
+        },
+        _ -> {
+            output.count = host.committed;
+            true
+        }
+    }
+}
+
+machine collect(
+    host: @|tickets|::Activation,
+    names: @|symbols|::NamePool,
+    output: @mutable Executed,
+    cursor: u64
+) -> bool
+    requires cursor <= host.committed
+    terminates by host.committed - cursor
+{
+    transition {
+        cursor == host.committed -> true,
+        cursor >= host.executed.length || cursor >= output.rows.length -> false,
+        _ -> {
+            let index: u64 = host.executed[cursor];
+            transition {
+                index >= host.count || index >= host.bindings.length || host.bindings[index].root_index != index -> false,
+                _ -> {
+                    mutable row: |tickets|::Request = host.bindings[index].request;
+                    let slot: @[u8] = path(names, row.slot);
+                    let implementation: @[u8] = path(names, row.implementation);
+                    transition slot.length == 0 || implementation.length == 0 {
+                        true -> false,
+                        false -> {
+                            row.slot = |symbols|::intern_name(@mutable output.names, slot);
+                            row.implementation = |symbols|::intern_name(@mutable output.names, implementation);
+                            output.rows[cursor] = row;
+                            transition row.slot != 0 && row.implementation != 0 {
+                                true -> collect(host, names, output, cursor + 1),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -45,6 +45,7 @@ public data Activation {
     owner: Owner;
     original: Receiver;
     active: bool;
+    returned: bool;
     bindings: [Binding; 512];
     count: u64;
     // Tickets are zero-based and are never recycled during an activation.
@@ -78,6 +79,7 @@ public machine begin(
     host.issued = 0;
     host.committed = 0;
     host.count = 0;
+    host.returned = false;
     host.active = owner.invocation != 0 && original.root != 0 && original.record_type != 0;
 }
 
@@ -147,11 +149,11 @@ machine same_fingerprint(
     }
 }
 
-machine same_owner(
+machine matches_owner(
     host: @Activation,
     owner: Owner
 ) -> bool {
-    host.active && host.owner.invocation == owner.invocation && same_fingerprint(@host.owner.fingerprint, @owner.fingerprint, 32)
+    host.owner.invocation == owner.invocation && same_fingerprint(@host.owner.fingerprint, @owner.fingerprint, 32)
 }
 
 public machine dispatch(
@@ -160,7 +162,7 @@ public machine dispatch(
     site: Site,
     arguments: Arguments
 ) -> Result {
-    transition !same_owner(host, owner) {
+    transition !host.active || !matches_owner(host, owner) {
         true -> Result::Refused,
         false -> {
             let count: u64 = host.count;
@@ -230,8 +232,9 @@ public machine finish(
     owner: Owner,
     complete: bool
 ) -> Completion {
-    let accepted: bool = complete && same_owner(host, owner) && host.issued == host.committed;
+    let accepted: bool = complete && host.active && matches_owner(host, owner) && host.issued == host.committed;
     host.active = false;
+    host.returned = accepted;
     transition accepted {
         true -> Completion::Returned { count: host.committed },
         false -> {
@@ -239,4 +242,11 @@ public machine finish(
             Completion::Refused
         }
     }
+}
+
+public machine returned_to(
+    host: @Activation,
+    owner: Owner
+) -> bool {
+    host.returned && !host.active && matches_owner(host, owner)
 }
