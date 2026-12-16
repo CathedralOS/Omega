@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Build and package imports fail the source boundary check
+- Category: Knowledge crossing a boundary.
+- Where: [Build source consumption](source/subsystems/compiler/build/inputs/source/source-consumption/build.omg#L11) and [package manager](source/subsystems/package-manager/build.omg#L9).
+- Saw: On unmodified `22478fae`, `mbx xtask check-boundary` flags the dependency and two imports each for `source_admission` in Build and `omega_source_text` in the package manager.
+- Cost: The gate fails even for unrelated Rust changes. Check custody against the declared Build input contracts and source text against the foundation classification before changing the dependencies or the rule.
+- Reported: 2026-12-16, Codex, while restoring predicate-domain arm lowering.
+
 ### The fact transport audit requires a standalone function after call inlining
 - Category: Verifying costs more than writing.
 - Where: [Selected function inventory](source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs#L405) and [resident descriptor fixture](source-rust/application/tests/fixtures/simd/positive/resident_descriptor_edges/build.omg#L7)
