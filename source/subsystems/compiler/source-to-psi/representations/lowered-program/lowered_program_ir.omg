@@ -313,6 +313,16 @@ public data ServiceClosure {
     count: u64;
 }
 
+// A normalized interval alone cannot distinguish result < 5
+// from result <= 4. Keep the original relation for publication.
+public data ScalarGuarantee [copy] {
+    case Absent;
+    case Precondition;
+    case Pending;
+    case Other;
+    case Relation(strict: bool, upper: bool, literal: u64);
+}
+
 public data LoweredProgram {
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
     service_closure_count: u64;
@@ -340,6 +350,7 @@ public data LoweredProgram {
     identities: [ParameterIdentity; MAX_PARAMETER_IDENTITIES];
     identity_count: u64;
     // Predicates outside the supported intervals and identities remain owed.
+    guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     residual_ensures: [bool; MAX_LOWERED_MACHINES];
     residual_requires: [bool; MAX_LOWERED_MACHINES];
@@ -425,6 +436,7 @@ public machine init_lowered_program(
     program.machine_count = 0u32;
     program.identity_count = 0;
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
+    program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;

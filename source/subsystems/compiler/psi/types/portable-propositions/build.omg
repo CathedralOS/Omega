@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use portable_propositions_test.omg as pptest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_types_portable_propositions" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = builder.tests.group::<|pptest|::PsiTypesPortablePropositionsTests::run>();
 }

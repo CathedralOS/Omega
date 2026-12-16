@@ -1,3 +1,4 @@
+use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
 /*
 Canonical `PSIART` v4 publisher for checked scalar/unit/direct-call semantic modules.
 
@@ -501,7 +502,28 @@ const BLOCK_SECTION_BEHAVIOR: u8 = 1u8;
 const BLOCK_SECTION_FORMATIONS: u8 = 2u8;
 const BLOCK_SECTION_BODY: u8 = 3u8;
 
+public machine record_guarantee(
+    input: @mutable CanonicalPublishInput,
+    slot: u64,
+    id: u64,
+    width: u16,
+    strict: bool,
+    upper: bool,
+    literal: u64
+)
+    requires slot < CANONICAL_MAX_MACHINES
+{
+    input.guarantees[slot] = |bounds|::UnsignedBound {
+        value_id: id,
+        width: width,
+        strict: strict,
+        literal_first: !upper,
+        literal: literal
+    };
+}
+
 public data CanonicalPublishInput {
+    guarantees: [|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES];
     interfaces: |interfaces|::ProgramInterfaces;
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
@@ -706,6 +728,7 @@ public machine reset_publish_input(
     |policies|::clear(@mutable input.interfaces.calling);
     input.interfaces.schema_count = 0;
     input.interfaces.entry_count = 0;
+    input.guarantees = zero_value::<[|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES]>();
     input.machine_count = 0u64;
     |scalar|::reset_blocks(@mutable input.blocks);
     input.param_count = 0u64;
@@ -5876,12 +5899,9 @@ machine build_identities(
                         scratch.result_type_idx[machine_index] = res_idx;
                         scratch.call_count[machine_index] = count_calls_in_machine(input, spec, 0, 0);
                         scratch.crash_count[machine_index] = count_crashes_in_machine(input, spec, 0, 0);
-                        // Checked operations and crashing calls own obligations without adding crash exits.
-                        scratch.obligation_owners[machine_index] = match scratch.crash_count[machine_index] != 0 || has_operation_obligations(
-                                input,
-                                spec,
-                                spec.block_count
-                            ) {
+                        // Result guarantees, checked operations and crashing calls own obligations without adding crash exits.
+                        scratch.obligation_owners[machine_index] = match input.guarantees[machine_index].value_id != 0 || scratch.crash_count[machine_index] != 0
+                                || has_operation_obligations(input, spec, spec.block_count) {
                             true -> 1,
                             false -> 0
                         };
@@ -7842,6 +7862,44 @@ machine validate_machine_effects_and_ranks(
         }
     }
 
+    // Recheck the witness against the actual emitted value. An interval
+    // inferred from a parameter or one branch is insufficient.
+    machine valid_literal_guarantee(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        bound: |bounds|::UnsignedBound
+    ) -> bool {
+        transition {
+            bound.value_id == 0 -> bound.width == 0 && bound.literal == 0 && !bound.literal_first && !bound.strict,
+            spec.block_count != 1 || spec.block_ext_count != 0 || spec.first_block >= input.blocks.rows.length -> false,
+            spec.result.id != bound.value_id || spec.result.scalar_type.tag != |places|::SCALAR_INTEGER || spec.result.scalar_type.signed || spec.result.scalar_type.width != bound.width ->
+                false,
+            _ -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block];
+                let slot: u64 = row.first_op;
+                transition slot < input.ops.length && slot < input.op_count && row.id == spec.entry_block && row.op_count == 1 {
+                    false -> false,
+                    true -> {
+                        let op: |scalar|::ScalarOperation = input.ops[slot];
+                        let returns_literal: bool = match row.exit {
+                            |scalar|::ScalarExit::Return { value,.. } -> value == op.result.id && value != bound.value_id && value != 0,
+                            _ -> false
+                        };
+                        transition {
+                            !returns_literal || op.kind != |scalar|::INTEGER_CONSTANT || op.constant_high != 0 || op.obligation != 0 -> false,
+                            op.result.scalar_type.tag != |places|::SCALAR_INTEGER || op.result.scalar_type.signed || op.result.scalar_type.width != bound.width ->
+                                false,
+                            bound.width == 0 || bound.width > 64 || (bound.width < 64 && (op.constant >>((bound.width as u64) & 63u64)) != 0) -> false,
+                            op.constant == bound.literal -> !bound.strict,
+                            bound.literal_first -> bound.literal < op.constant,
+                            _ -> op.constant < bound.literal
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine validate_all_machines(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
@@ -7882,7 +7940,7 @@ machine validate_machine_effects_and_ranks(
                     && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
                     && spec.synchronous_entry_count <= CANONICAL_MAX_SERVICES && spec.service_reach_count <= CANONICAL_MAX_SERVICES && spec.first_ranked_component <= input.ranked_component_count
                     && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
-                transition ranges_ok {
+                transition ranges_ok && valid_literal_guarantee(input, spec, input.guarantees[m_idx]) {
                     false -> false,
                     _ -> {
                         let struct_ok: bool = validate_machine_structural_spec(input, scratch, m_idx, spec);
@@ -8272,7 +8330,7 @@ machine publish_empty_frame(
 
 // Match declaration_contract_commitment in the Rust declaration producer.
 // The scalar profile has relevant runtime formals, optional unconditional
-// Trap/Abort crash routes, and an empty proposition and service envelope.
+// Trap/Abort crash routes, service rows and an optional result bound.
 // Commit the same interned identities used in the declaration.
 machine compute_contract_digest(
     input: @CanonicalPublishInput,
@@ -8307,9 +8365,11 @@ machine compute_contract_digest(
         }
     };
     let typed: bool = callable_ok && formals_ok && commit_identity(scratch, scratch.result_type_idx[index], @mutable enc);
-    transition typed {
+    |digest|::dde_len(@mutable enc, 0); // requires
+    let normal: |bounds|::UnsignedBound = input.guarantees[index];
+    transition typed && (normal.value_id == 0 || (normal.value_id == spec.result.id && normal.width == spec.result.scalar_type.width && !spec.result.scalar_type.signed
+            && |bounds|::hash_proposition_for_commitment(@mutable enc, normal))) {
         true -> {
-            |digest|::dde_len(@mutable enc, 0); // requires
             let has_trap: bool = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
             let has_abort: bool = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
             let crash_bucket_count: u64 = (
@@ -10889,7 +10949,7 @@ machine encode_semantic_module(
                                     true -> write_u64_list(out, c0.next_pos, @input.args[op.argument_start..op.argument_start + op.argument_count]),
                                     _ -> c0
                                 };
-                                // For Truth-only contracts substitution preserves each
+                                // For unconditional crashes substitution preserves each
                                 // route. The callee owns the exact continuation list.
                                 let callee: PublishedMachineSpec = input.machines[op.callee - 1];
                                 match callee.id == op.callee {
@@ -12165,7 +12225,7 @@ machine encode_semantic_module(
                     _ -> w8
                 };
                 match w9.ok {
-                    true -> write_contract_tail(input, @mutable scratch.semantic_bytes[..], w9.next_pos, spec),
+                    true -> write_contract_tail(input, @mutable scratch.semantic_bytes[..], w9.next_pos, spec, input.guarantees[machine_index]),
                     _ -> w9
                 }
             }
@@ -12367,7 +12427,8 @@ machine encode_semantic_module(
         input: @CanonicalPublishInput,
         out: @mutable [u8],
         offset: u64,
-        spec: PublishedMachineSpec
+        spec: PublishedMachineSpec,
+        normal: |bounds|::UnsignedBound
     ) -> |codec_bytes|::WriteResult {
         let promises: ScalarPromises = spec.promises;
         let fsr: u64 = spec.first_service_reach;
@@ -12435,7 +12496,17 @@ machine encode_semantic_module(
                 };
                 let pub_crashes: |codec_bytes|::WriteResult = |scalar|::write_crash_routes(out, content_claims, promises.crash_mask);
                 match pub_crashes.ok {
-                    true -> write_zero_u32s(out, pub_crashes.next_pos, 9),
+                    true ->
+                        match normal.value_id == 0 {
+                            true -> write_zero_u32s(out, pub_crashes.next_pos, 9),
+                            false -> {
+                                let prefix: |codec_bytes|::WriteResult = write_zero_u32s(out, pub_crashes.next_pos, 7);
+                                match prefix.ok {
+                                    true -> |evidence|::write_guarantee(out, prefix.next_pos, spec.result, normal.literal, !normal.literal_first, normal.strict),
+                                    false -> prefix
+                                }
+                            }
+                        },
                     _ -> pub_crashes
                 }
             }

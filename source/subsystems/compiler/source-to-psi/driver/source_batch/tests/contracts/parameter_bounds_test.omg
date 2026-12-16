@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {checked_program}/checked_program_verdict.omg as verdict;
@@ -379,6 +380,61 @@ public machine test_exact_arithmetic_on_copied_fields()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+}
+
+public machine test_checked_literal_result_publication()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    mutable output: |pipeline|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let exclusive: @[u8] = "machine pick() -> u64 ensures result < 69u64 { 68u64 } machine main() { let n: u64 = pick(); }";
+    let inclusive: @[u8] = "machine pick() -> u64 ensures result <= 68u64 { 68u64 } machine main() { let n: u64 = pick(); }";
+    let plain: @[u8] = "machine pick() -> u64 { 68u64 } machine main() { let n: u64 = pick(); }";
+    expect(exclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.verdict.checked_machine_count == 2 && workspace.verdict.unproved_obligations == 0);
+    check(workspace.lowered.insts[0].op == |ir|::OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 68);
+    let first: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(first.ok && first.entry_machine_id == 2 && first.written > 0 && first.written <= bytes.length);
+    check(
+        match workspace.lowered.guarantees[0] {
+            |ir|::ScalarGuarantee::Relation { strict, upper, literal } -> strict && upper && literal == 69,
+            _ -> false
+        }
+    );
+    check(workspace.lowered.guarantees[1] in |ir|::ScalarGuarantee::Absent);
+
+    // Reuse the admission but replace the witness with the first excluded value.
+    workspace.lowered.insts[0].imm_u64 = 69;
+    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!stale.ok && stale.written == 0);
+
+    // The retained comparison must describe the checked result interval.
+    workspace.lowered.insts[0].imm_u64 = 68;
+    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, literal: 70 };
+    let changed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!changed.ok && changed.written == 0);
+
+    // These bounds give Stage 06 the same interval but make distinct promises.
+    expect(inclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    let second: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(second.ok && second.written > 0 && !|closed|::digest32_eq(@first.fingerprint, @second.fingerprint));
+
+    // Do not discard the premise that made a bound provable.
+    expect(
+        "machine pick(x: u64) -> u64 requires x < 69u64 ensures result < 69u64 { x } machine main() { let n: u64 = pick(68u64); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    let conditional: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!conditional.ok && conditional.written == 0);
+
+    // Both the lowering and publication workspaces must forget the previous clause.
+    expect(plain, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.guarantees[0] in |ir|::ScalarGuarantee::Absent);
+    let last: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(last.ok && last.written > 0 && last.written < second.written);
 }
 
 public machine test_result_below_limit()

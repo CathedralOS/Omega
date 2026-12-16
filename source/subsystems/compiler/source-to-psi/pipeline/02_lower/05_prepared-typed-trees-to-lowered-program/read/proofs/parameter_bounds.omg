@@ -1,4 +1,4 @@
-// Normalize conjunctions of scalar comparisons in requires clauses.
+// Normalize scalar comparisons in requires and ensures clauses.
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
 use read/proofs/data_bounds.omg;
@@ -35,6 +35,7 @@ public machine lower(
     };
     let first: u64 = facts.start.arena_index as u64;
     let count: u64 = facts.count as u64;
+    begin_clause(owner, count, program);
     let supported: bool = match owner {
         Target::Machine { machine_index, postcondition } ->
             !postcondition || (machine_index < program.machines.length && first > 0 && first <= resolved.scalar_guarantee_owner.length && resolved.scalar_guarantee_owner[first - 1] != 0
@@ -46,6 +47,39 @@ public machine lower(
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !supported -> retain_residual(program, owner),
         _ -> visit(tables, resolved, typed, prepared, page, first - 1, count, owner, program)
+    }
+}
+
+machine begin_clause(
+    target: Target,
+    count: u64,
+    program: @mutable |ir|::LoweredProgram
+) {
+    transition target {
+        Target::Machine { machine_index, postcondition } -> {
+            transition machine_index < program.guarantees.length {
+                true -> {
+                    let prior: |ir|::ScalarGuarantee = program.guarantees[machine_index];
+                    transition {
+                        !postcondition && prior in |ir|::ScalarGuarantee::Precondition -> {},
+                        !(prior in |ir|::ScalarGuarantee::Absent) -> {
+                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                        },
+                        !postcondition -> {
+                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Precondition;
+                        },
+                        count == 1 -> {
+                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Pending;
+                        },
+                        _ -> {
+                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                        }
+                    }
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
     }
 }
 
@@ -372,6 +406,23 @@ machine walk(
     }
 }
 
+machine mark_conjunction(
+    target: Target,
+    program: @mutable |ir|::LoweredProgram
+) {
+    transition target {
+        Target::Machine { machine_index, postcondition } -> {
+            transition postcondition && machine_index < program.guarantees.length {
+                true -> {
+                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
 machine collect(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -403,6 +454,7 @@ machine collect(
                         },
                         expression.negation -> false,
                         expression.operator in |exprs|::BinaryOperator::And -> {
+                            mark_conjunction(target, program);
                             pending[a - 1] = true;
                             pending[b - 1] = true;
                             true
@@ -582,7 +634,39 @@ machine compare(
                             transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name {
                                 true -> {
                                     let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
-                                    narrow(resolved, typed, machine_row, machine_index, postcondition, variable, lower, upper, strict, endpoint, program)
+                                    let narrowed: bool = narrow(
+                                        resolved,
+                                        typed,
+                                        machine_row,
+                                        machine_index,
+                                        postcondition,
+                                        variable,
+                                        lower,
+                                        upper,
+                                        strict,
+                                        endpoint,
+                                        program
+                                    );
+                                    match narrowed && postcondition && machine_index < program.guarantees.length {
+                                        true -> {
+                                            let ty: u32 = machine_row.return_type;
+                                            let retained: |ir|::ScalarGuarantee = match {
+                                                !(program.guarantees[machine_index] in |ir|::ScalarGuarantee::Pending) || equal || |tside|::type_data_a(@typed.pool, ty) != 0 ->
+                                                    |ir|::ScalarGuarantee::Other,
+                                                constant >= tables.expressions.nodes.length || !(tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Integer) || constant >= typed.expr_types.length || typed.expr_types[constant] != ty || prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
+                                                    |ir|::ScalarGuarantee::Other,
+                                                _ ->
+                                                    |ir|::ScalarGuarantee::Relation {
+                                                        upper: upper,
+                                                        strict: strict,
+                                                        literal: prepared.expr_const[constant].u64_val
+                                                    }
+                                            };
+                                            program.guarantees[machine_index] = retained;
+                                        },
+                                        false -> {}
+                                    };
+                                    narrowed
                                 },
                                 false -> false
                             }
