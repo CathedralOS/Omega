@@ -676,9 +676,10 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         slot: i32, kind: i32, rec_slot: i32, ptype: i32, member: OmegaRelativeSpan,
         scale: i32, acc_offset: i32
     ) {
-        transition (ptype >= 400000) && (ptype < 404096) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(rec_slot)].is_mutable == 0) {
-            true -> difference_record_lookup(slot, kind, rec_slot, ptype - 400000, member, scale, acc_offset)
+        transition (((ptype >= 400000) && (ptype < 404096) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(rec_slot)].is_mutable == 0)) ||
+            ((ptype >= 500000) && (ptype < 504096))) {
+            true -> difference_record_lookup(slot, kind, rec_slot, ptype % 100000, member, scale, acc_offset)
             _ -> unsupported()
         }
     }
@@ -2135,7 +2136,12 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
             ((self.parameter_order(source, caller, before, current, 0, caller_rec, caller_off, guard, truth, 1) == 1) ||
              ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1), guard, truth) == 1)) ||
-             (self.statement_arm_stable_goal(caller, before, OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1)) == 1)) {
+             (self.statement_arm_stable_goal(caller, before, OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1)) == 1) ||
+             ((self.preserve_entry_place(caller, before, current, 0) == 1) &&
+              ((self.entry_order_path(caller, current, 0, caller_rec, caller_off, caller_field, 1) == 1) ||
+               ((self.entry_order_path(caller, current, 0, caller_rec, caller_off, caller_field, 0) == 1) &&
+                (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(current, 0, caller_rec, caller_off), guard, truth) == 1)) ||
+                 (self.statement_arm_stable_goal(caller, before, OmegaGuardGoal::CellsNotEqual(current, 0, caller_rec, caller_off)) == 1)))))) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }

@@ -2,17 +2,23 @@
 // an exact unsigned expression over formals, retained across source units.
 machine OmegaScalarCompiler::decode_term_ceiling(@mutable self, source: @[u8], state: i32,
     expression: i32, limit: OmegaExpressionSyntax, strict: i32, start: i32) -> i32 {
-    transition (strict < 2) && (self.bound_total < 16384) { true -> scan() _ -> unsupported() }
-    machine scan() {
-        self.scan_integer(source, limit, 32);
+    transition (strict < 2) && (self.bound_total < 16384) { true -> scan(32) _ -> unsupported() }
+    machine scan(width: i32) {
+        self.scan_integer(source, limit, width);
         transition (self.literal_status == 1) && (self.literal_high == 0) && (self.literal_value >= strict) {
-            true -> capture(self.literal_value - strict)
+            true -> capture(width, self.literal_value - strict)
+            _ -> retry_wide(width)
+        }
+    }
+    machine retry_wide(width: i32) {
+        transition width == 32 {
+            true -> scan(64)
             _ -> unsupported()
         }
     }
-    machine capture(maximum: i32) {
-        let term: i32 = self.capture_equation_term(source, state, expression, 32, 0);
-        transition term >= 0 { true -> save(term, maximum) _ -> unsupported() }
+    machine capture(width: i32, maximum: i32) {
+        let term: i32 = self.capture_equation_term(source, state, expression, width, 0);
+        transition term >= 0 { true -> save(term, maximum) _ -> retry_wide(width) }
     }
     machine save(term: i32, maximum: i32) {
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::TermCeiling(term);
@@ -24,14 +30,59 @@ machine OmegaScalarCompiler::decode_term_ceiling(@mutable self, source: @[u8], s
     machine unsupported() { self.record_incomplete(4, start); return 0; }
 }
 
-machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, term: i32, maximum: i32,
+machine OmegaScalarCompiler::bound_equation_term(@mutable self, state: i32, before: i32,
+    term: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32, depth: i32) -> i32 {
+    transition depth < 64 {
+        true -> inspect(self.equation_terms[term])
+        _ -> return -1
+    }
+    machine inspect(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Constant{n} -> return n
+            OmegaEquationTerm::Parameter{slot} -> arg_bound(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::Addition{a, b} -> return omega_small_unsigned_sum(
+                self.bound_equation_term(state, before, a, first, count, target, guard, truth, depth + 1),
+                self.bound_equation_term(state, before, b, first, count, target, guard, truth, depth + 1))
+            OmegaEquationTerm::Product{a, b} -> return omega_small_unsigned_product(
+                self.bound_equation_term(state, before, a, first, count, target, guard, truth, depth + 1),
+                self.bound_equation_term(state, before, b, first, count, target, guard, truth, depth + 1))
+            _ -> return -1
+        }
+    }
+    machine arg_bound(expr: i32) {
+        transition expr >= 0 {
+            true -> arg_lit(expr, self.interval_literal(expr))
+            _ -> return -1
+        }
+    }
+    machine arg_lit(expr: i32, lit: i32) {
+        transition lit >= 0 {
+            true -> return lit
+            _ -> arg_ceil(expr, self.checked_unsigned_ceiling(state, before, expr, 0),
+                self.guard_expr_small_ceiling(state, before, expr, guard, truth, 0))
+        }
+    }
+    machine arg_ceil(expr: i32, c1: i32, c2: i32) {
+        transition (c1 >= 0) && ((c2 < 0) || (c1 <= c2)) {
+            true -> return c1
+            _ -> return c2
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, before: i32, term: i32, maximum: i32,
     first: i32, count: i32, target: i32, guard: i32, truth: i32) -> i32 {
     let grounded: i32 = self.evaluate_equation_term(term, first, count, target);
-    transition (grounded >= 0) && (grounded <= maximum) { true -> return 1 _ -> path() }
+    transition (grounded >= 0) && (grounded <= maximum) { true -> return 1 _ -> bounded() }
+    machine bounded() {
+        let cap: i32 = self.bound_equation_term(state, before, term, first, count, target, guard, truth, 0);
+        transition (cap >= 0) && (cap <= maximum) { true -> return 1 _ -> path() }
+    }
     machine path() {
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
-        transition self.guard_implies(OmegaGuardGoal::TermCeiling(state, term, bindings, maximum), guard, truth) {
-            1 -> return 1
+        transition (self.guard_implies(OmegaGuardGoal::TermCeiling(state, term, bindings, maximum), guard, truth) == 1) ||
+            (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::TermCeiling(state, term, bindings, maximum)) == 1) {
+            true -> return 1
             _ -> next(0)
         }
     }
@@ -158,7 +209,15 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
     machine formal(slot: i32) {
         transition (slot >= 0) && (slot < 65536) {
             true -> bounds(slot, 0, -1, 0, -1)
-            _ -> local_place(self.place_roots[expression])
+            _ -> subword_formal(self.place_roots[expression], self.place_types[expression])
+        }
+    }
+    machine subword_formal(root: i32, kind: i32) {
+        transition (root >= 0) && (root < 65536) && (omega_unsigned_width(kind) > 0) &&
+            (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) &&
+            (self.place_indirect[expression] == 0) && (self.immutable_integer_cell(state, root, kind) == 1) {
+            true -> bounds(root, 0, -1, 0, -1)
+            _ -> local_place(root)
         }
     }
     machine local_place(root: i32) {

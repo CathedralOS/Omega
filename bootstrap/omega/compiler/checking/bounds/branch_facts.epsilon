@@ -222,6 +222,350 @@ machine OmegaScalarCompiler::expire_volatile_facts(@mutable self, state: i32) {
     }
 }
 
+// A pure predicate over scalars and @mutable Record fields remains valid at
+// statement `before` when every non-statically-immutable field read belongs to
+// a @mutable Record parameter whose exact field bytes are preserved since entry.
+machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, before: i32, expression: i32, depth: i32) -> i32 {
+    transition (expression < 0) || (depth <= 0) {
+        true -> return 0
+        _ -> check_static()
+    }
+    machine check_static() {
+        transition self.stable_predicate(state, expression) {
+            1 -> return 1
+            _ -> shape(self.parser.expressions[expression])
+        }
+    }
+    machine shape(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> operands(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> return self.predicate_preserved_at(state, before, self.parser.unary_expressions[row.payload0].operand, depth - 1)
+            OmegaExpressionKind::Cast -> return self.predicate_preserved_at(state, before, self.parser.cast_expressions[row.payload0].value, depth - 1)
+            OmegaExpressionKind::MatchPatternTest -> return self.predicate_preserved_at(state, before, row.payload0, depth - 1)
+            OmegaExpressionKind::Path -> mut_record_field()
+            OmegaExpressionKind::Projection -> mut_record_field()
+            _ -> return 0
+        }
+    }
+    machine operands(row: OmegaBinaryExpressionSyntax) {
+        return (self.predicate_preserved_at(state, before, row.left, depth - 1) == 1) &&
+            (self.predicate_preserved_at(state, before, row.right, depth - 1) == 1);
+    }
+    machine mut_record_field() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> field_check(self.place_roots[expression], self.place_offsets[expression])
+            _ -> return 0
+        }
+    }
+    machine field_check(root: i32, offset: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        return (self.place_fields[expression] >= 0) && (offset >= 0) && (self.place_extent[expression] == 8) &&
+            (root >= first) && (root - first < self.state_parameter_count(state)) &&
+            (self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096) &&
+            (self.preserve_entry_place(state, before, root, offset) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::collect_preserved_outcome(@mutable self, state: i32, before: i32, expression: i32, truth: i32) {
+    transition (expression >= 0) && (self.pure_value(expression) == 1) &&
+        (self.predicate_preserved_at(state, before, expression, 64) == 1) {
+        true -> retain(self.operand_fact_count)
+        _ -> nested()
+    }
+    machine retain(index: i32) {
+        transition index < 128 { true -> store(index) _ -> return }
+    }
+    machine store(index: i32) {
+        self.operand_facts[index].condition = expression;
+        self.operand_facts[index].truth = truth;
+        self.operand_fact_count = index + 1;
+        return;
+    }
+    machine nested() {
+        transition expression >= 0 { true -> kind() _ -> return }
+    }
+    machine kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> observation()
+            OmegaCheckedValueKind::Place -> snapshot()
+            OmegaCheckedValueKind::LogicalNot -> negated()
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> return
+        }
+    }
+    machine observation() {
+        transition self.no_nul_input(state, expression) >= 0 {
+            true -> retain(self.operand_fact_count)
+            _ -> return
+        }
+    }
+    machine snapshot() {
+        let origin: i32 = self.immutable_value_source(expression);
+        transition (origin != expression) && (self.cell_types[98304 + origin] == 1) {
+            true -> unfold(origin)
+            _ -> return
+        }
+    }
+    machine unfold(origin: i32) {
+        self.collect_stable_outcome(state, origin, truth);
+        return;
+    }
+    machine negated() { self.collect_preserved_outcome(state, before, self.value_payloads[expression], 1 - truth); return; }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conjunction(row)
+            OmegaBinaryOperatorKind::Or -> disjunction(row)
+            _ -> return
+        }
+    }
+    machine conjunction(row: OmegaBinaryExpressionSyntax) { transition truth { 1 -> children(row) _ -> return } }
+    machine disjunction(row: OmegaBinaryExpressionSyntax) { transition truth { 0 -> children(row) _ -> return } }
+    machine children(row: OmegaBinaryExpressionSyntax) {
+        self.collect_preserved_outcome(state, before, row.left, truth);
+        self.collect_preserved_outcome(state, before, row.right, truth);
+        return;
+    }
+}
+
+machine OmegaScalarCompiler::collect_preserved_range(@mutable self, state: i32, before: i32, start: i32, end: i32) {
+    transition true { true -> next(start) }
+    machine next(index: i32) {
+        transition index < end { true -> item(index, self.operand_facts[index]) _ -> return }
+    }
+    machine item(index: i32, row: OmegaBranchFact) {
+        self.collect_preserved_outcome(state, before, row.condition, row.truth);
+        transition true { true -> next(index + 1) }
+    }
+}
+
+// Re-validate active volatile facts after a statement at `before - 1`.
+// Returns 1 when all retained facts are statically immutable, or 0 if any
+// retained fact depends on a preserved @mutable Record field and must be
+// re-checked after future statements.
+machine OmegaScalarCompiler::expire_volatile_facts_at(@mutable self, state: i32, before: i32) -> i32 {
+    let prev: OmegaBranchFact = self.value_guard;
+    let prev_first: i32 = self.first_operand_fact;
+    let prev_count: i32 = self.operand_fact_count;
+    self.collect_preserved_outcome(state, before, prev.condition, prev.truth);
+    self.collect_preserved_range(state, before, prev_first, prev_count);
+    transition self.operand_fact_count > prev_count {
+        true -> retained(prev_count)
+        _ -> cleared(prev_count)
+    }
+    machine retained(index: i32) {
+        self.value_guard = self.operand_facts[index];
+        self.first_operand_fact = index + 1;
+        transition true { true -> check_all_stable(index, self.operand_fact_count) }
+    }
+    machine cleared(index: i32) {
+        self.value_guard.condition = -1;
+        self.first_operand_fact = index;
+        return 1;
+    }
+    machine check_all_stable(cursor: i32, end: i32) {
+        transition cursor < end {
+            true -> check_one(cursor, end, self.operand_facts[cursor].condition)
+            _ -> return 1
+        }
+    }
+    machine check_one(cursor: i32, end: i32, cond: i32) {
+        transition self.stable_predicate(state, cond) {
+            1 -> check_all_stable(cursor + 1, end)
+            _ -> return 0
+        }
+    }
+}
+
+// Syntactic pre-check before typechecking an expression: returns 1 only when
+// evaluating `expression` cannot pass a @mutable borrow or @mutable parameter
+// to any nested call, so caller storage cannot be mutated mid-expression.
+machine OmegaScalarCompiler::syntax_no_mut_pass(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32, is_call_arg: i32, depth: i32
+) -> i32 {
+    transition (expression < 0) || (depth <= 0) {
+        true -> return 0
+        _ -> dispatch(self.parser.expressions[expression])
+    }
+    machine dispatch(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Integer -> return 1
+            OmegaExpressionKind::Boolean -> return 1
+            OmegaExpressionKind::String -> return 1
+            OmegaExpressionKind::Path -> path_check(row)
+            OmegaExpressionKind::Borrow -> borrow_check(row)
+            OmegaExpressionKind::Projection -> return self.syntax_no_mut_pass(source, state, before, row.payload0, 0, depth - 1)
+            OmegaExpressionKind::Cast -> return self.syntax_no_mut_pass(source, state, before, self.parser.cast_expressions[row.payload0].value, 0, depth - 1)
+            OmegaExpressionKind::Unary -> return self.syntax_no_mut_pass(source, state, before, self.parser.unary_expressions[row.payload0].operand, 0, depth - 1)
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::PolicyBinary{rule} -> binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[row.payload0])
+            OmegaExpressionKind::Range -> range(self.parser.range_expressions[row.payload0])
+            OmegaExpressionKind::StructLiteral -> fields(self.parser.struct_literals[row.payload0], 0)
+            OmegaExpressionKind::Match -> match_expr(row)
+            OmegaExpressionKind::CaseMatch -> case_match_expr(row)
+            OmegaExpressionKind::MatchPatternTest -> return self.syntax_no_mut_pass(source, state, before, row.payload0, 0, depth - 1)
+            OmegaExpressionKind::Call -> call_expr(self.parser.call_expressions[row.payload0])
+            _ -> return 0
+        }
+    }
+    machine path_check(row: OmegaExpressionSyntax) {
+        transition (is_call_arg == 1) && (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> path_cell(self.parser.members[row.payload0])
+            _ -> return 1
+        }
+    }
+    machine path_cell(name: OmegaRelativeSpan) {
+        let slot: i32 = self.value_cell(source, state, before, name.start, name.end);
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+            true -> return self.parameter_types[slot] < 500000
+            _ -> path_local(slot)
+        }
+    }
+    machine path_local(slot: i32) {
+        transition (slot >= 65536) && (slot < 81920) {
+            true -> return self.cell_types[slot] < 500000
+            _ -> return 1
+        }
+    }
+    machine borrow_check(row: OmegaExpressionSyntax) {
+        transition row.payload1 {
+            0 -> return self.syntax_no_mut_pass(source, state, before, row.payload0, 0, depth - 1)
+            _ -> return 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        return (self.syntax_no_mut_pass(source, state, before, row.left, 0, depth - 1) == 1) &&
+            (self.syntax_no_mut_pass(source, state, before, row.right, 0, depth - 1) == 1);
+    }
+    machine indexed(row: OmegaIndexedExpressionSyntax) {
+        return (self.syntax_no_mut_pass(source, state, before, row.base, 0, depth - 1) == 1) &&
+            (self.syntax_no_mut_pass(source, state, before, row.index, 0, depth - 1) == 1);
+    }
+    machine range(row: OmegaRangeExpressionSyntax) {
+        return ((row.has_start == 0) || (self.syntax_no_mut_pass(source, state, before, row.start, 0, depth - 1) == 1)) &&
+            ((row.has_end == 0) || (self.syntax_no_mut_pass(source, state, before, row.end, 0, depth - 1) == 1));
+    }
+    machine fields(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> field(row, offset, self.parser.struct_literal_fields[row.first_field + offset].value)
+            _ -> return 1
+        }
+    }
+    machine field(row: OmegaStructLiteralSyntax, offset: i32, value: i32) {
+        transition self.syntax_no_mut_pass(source, state, before, value, 0, depth - 1) {
+            1 -> fields(row, offset + 1)
+            _ -> return 0
+        }
+    }
+    machine match_expr(row: OmegaExpressionSyntax) {
+        transition ((row.payload2 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload2, 0, depth - 1) == 1)) &&
+            (row.payload1 >= 0) && (self.syntax_no_mut_pass(source, state, before, row.payload1, 0, depth - 1) == 1) {
+            true -> match_arms(row.payload0)
+            _ -> return 0
+        }
+    }
+    machine match_arms(index: i32) {
+        transition index >= 0 {
+            true -> match_arm(self.parser.match_arms[index])
+            _ -> return 1
+        }
+    }
+    machine match_arm(row: OmegaValueMatchArm) {
+        transition (self.syntax_no_mut_pass(source, state, before, row.condition, 0, depth - 1) == 1) &&
+            (self.syntax_no_mut_pass(source, state, before, row.value, 0, depth - 1) == 1) {
+            true -> match_arms(row.next_arm)
+            _ -> return 0
+        }
+    }
+    machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition (self.syntax_no_mut_pass(source, state, before, row.payload2, 0, depth - 1) == 1) &&
+            ((row.payload1 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload1, 0, depth - 1) == 1)) {
+            true -> case_match_arms(row.payload0)
+            _ -> return 0
+        }
+    }
+    machine case_match_arms(index: i32) {
+        transition index >= 0 {
+            true -> case_match_arm(self.parser.match_arms[index])
+            _ -> return 1
+        }
+    }
+    machine case_match_arm(row: OmegaValueMatchArm) {
+        transition self.syntax_no_mut_pass(source, state, before, row.value, 0, depth - 1) {
+            1 -> case_match_arms(row.next_arm)
+            _ -> return 0
+        }
+    }
+    machine call_expr(call: OmegaCallExpressionSyntax) {
+        transition (call.machine_argument_count == 0) &&
+            ((call.has_receiver == 0) || (self.syntax_no_mut_pass(source, state, before, call.receiver, 1, depth - 1) == 1)) {
+            true -> call_args(call.first_argument, call.argument_count, 0)
+            _ -> return 0
+        }
+    }
+    machine call_args(first: i32, count: i32, offset: i32) {
+        transition offset < count {
+            true -> call_arg(first, count, offset, self.parser.call_arguments[first + offset])
+            _ -> return 1
+        }
+    }
+    machine call_arg(first: i32, count: i32, offset: i32, arg: i32) {
+        transition self.syntax_no_mut_pass(source, state, before, arg, 1, depth - 1) {
+            1 -> call_args(first, count, offset + 1)
+            _ -> return 0
+        }
+    }
+}
+
+// Check that evaluating the arguments of a top-level call (prior to entering
+// the callee itself) cannot mutate caller storage. Direct @mutable borrow
+// arguments are passed to the callee, not mutated during argument evaluation.
+machine OmegaScalarCompiler::syntax_call_args_no_mut(
+    @mutable self, source: @[u8], state: i32, before: i32, first: i32, count: i32
+) -> i32 {
+    transition true { true -> next(0) }
+    machine next(offset: i32) {
+        transition offset < count {
+            true -> inspect(offset, self.parser.call_arguments[first + offset])
+            _ -> return 1
+        }
+    }
+    machine inspect(offset: i32, arg: i32) {
+        let row: OmegaExpressionSyntax = self.parser.expressions[arg];
+        transition row.kind {
+            OmegaExpressionKind::Borrow -> check_inner(offset, row.payload0)
+            _ -> check_inner(offset, arg)
+        }
+    }
+    machine check_inner(offset: i32, expr: i32) {
+        transition self.syntax_no_mut_pass(source, state, before, expr, 0, 64) {
+            1 -> next(offset + 1)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::syntax_top_expr_no_mut(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32
+) -> i32 {
+    transition expression >= 0 {
+        true -> dispatch(self.parser.expressions[expression])
+        _ -> return 1
+    }
+    machine dispatch(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Call -> top_call(self.parser.call_expressions[row.payload0])
+            _ -> return self.syntax_no_mut_pass(source, state, before, expression, 0, 64)
+        }
+    }
+    machine top_call(call: OmegaCallExpressionSyntax) {
+        return (call.machine_argument_count == 0) &&
+            ((call.has_receiver == 0) || (self.syntax_no_mut_pass(source, state, before, call.receiver, 0, 64) == 1)) &&
+            (self.syntax_call_args_no_mut(source, state, before, call.first_argument, call.argument_count) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, condition: i32, truth: i32, permits_volatile: i32) {
     let prev: OmegaBranchFact = self.value_guard;
     let prev_first: i32 = self.first_operand_fact;

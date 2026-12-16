@@ -371,6 +371,7 @@ data OmegaScalarCompiler {
     operand_fact_count: i32;
     first_operand_fact: i32;
     ne_ceiling_active: i32;
+    assigned_bound_depth: i32;
     derived_order_depth: i32;
     arm_query_state: i32;
     arm_query_before: i32;
@@ -5300,6 +5301,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.operand_fact_count = 0;
     self.first_operand_fact = 0;
     self.ne_ceiling_active = 0;
+    self.assigned_bound_depth = 0;
     self.derived_order_depth = 0;
     self.arm_query_state = -1;
     self.arm_query_before = -1;
@@ -11269,7 +11271,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine preserved_entry() {
         transition self.preserve_entry_place(state_index, before, root, offset) {
             1 -> contract(0)
-            _ -> return 0
+            _ -> return self.prove_assigned_place_bound(source, state_index, before, root, offset, field, kind, minimum, maximum)
         }
     }
     machine check_local_slice_len(known: i32) {
@@ -11623,6 +11625,17 @@ machine OmegaScalarCompiler::prove_place_bound(
             (bound.field < 0) && (root == bound.root) && (field < 0) && (offset == bound.offset) &&
             (self.entry_order_ceiling(state_index, bound, maximum, strict) == 1) {
             true -> return 1
+            _ -> ordered_ceiling_ne(index, bound, strict)
+        }
+    }
+    machine ordered_ceiling_ne(index: i32, bound: OmegaEntryBound, strict: i32) {
+        transition (strict == 0) && (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
+            (bound.field < 0) && (root == bound.root) && (field < 0) && (offset == bound.offset) &&
+            (self.preserve_entry_place(state_index, before, bound.right, bound.right_offset) == 1) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(root, offset, bound.right, bound.right_offset), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(root, offset, bound.right, bound.right_offset)) == 1)) &&
+            (self.entry_order_ceiling(state_index, bound, maximum, 1) == 1) {
+            true -> return 1
             _ -> contract(index + 1)
         }
     }
@@ -11660,6 +11673,79 @@ machine OmegaScalarCompiler::prove_place_bound(
             true -> return 1
             _ -> contract(index + 1)
         }
+    }
+}
+
+// Walk backward along the strictly dominating statement prefix from `before - 1`
+// to find the most recent exact assignment to `(root, offset, field)` with no
+// intervening overlapping call effect or control-flow merge, and prove the
+// requested interval bound on its assigned value at the assignment point.
+machine OmegaScalarCompiler::prove_assigned_place_bound(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, offset: i32, field: i32, kind: i32, minimum: i32, maximum: i32
+) -> i32 {
+    let first_stmt: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+    transition (self.assigned_bound_depth < 4) && (before > 0) && (offset >= 0) &&
+        (omega_unsigned_width(kind) > 0) {
+        true -> step(first_stmt, before - 1)
+        _ -> return 0
+    }
+    machine step(base: i32, cursor: i32) {
+        transition cursor >= 0 {
+            true -> inspect(base, cursor, self.parser.statements[base + cursor])
+            _ -> return 0
+        }
+    }
+    machine inspect(base: i32, cursor: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> step(base, cursor - 1)
+            OmegaStatementKind::Call -> step(base, cursor - 1)
+            OmegaStatementKind::UnitExpression -> step(base, cursor - 1)
+            OmegaStatementKind::Discard -> step(base, cursor - 1)
+            OmegaStatementKind::MatchTest -> step(base, cursor - 1)
+            OmegaStatementKind::MatchOtherwise -> skip_sibling_arm(base, row.item_index - base)
+            OmegaStatementKind::Assembly -> check_asm(base, cursor, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> check_assign(base, cursor, self.parser.assignment_statements[row.item_index])
+            _ -> return 0
+        }
+    }
+    machine skip_sibling_arm(base: i32, test_off: i32) {
+        transition test_off >= 0 {
+            true -> step(base, test_off - 1)
+            _ -> return 0
+        }
+    }
+    machine check_asm(base: i32, cursor: i32, target: i32) {
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= offset) ||
+            (offset + 8 <= self.place_offsets[target]) {
+            true -> step(base, cursor - 1)
+            _ -> return 0
+        }
+    }
+    machine check_assign(base: i32, cursor: i32, row: OmegaAssignmentStatementSyntax) {
+        let target: i32 = row.target;
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= offset) ||
+            (offset + 8 <= self.place_offsets[target]) {
+            true -> step(base, cursor - 1)
+            _ -> exact_match(cursor, row, target)
+        }
+    }
+    machine exact_match(cursor: i32, row: OmegaAssignmentStatementSyntax, target: i32) {
+        transition (self.place_roots[target] == root) && (self.place_offsets[target] == offset) &&
+            (self.place_fields[target] == field) && (self.place_extent[target] == 8) &&
+            (self.place_types[target] == kind) &&
+            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) {
+            true -> check_rhs(cursor, row.value)
+            _ -> return 0
+        }
+    }
+    machine check_rhs(cursor: i32, rhs: i32) {
+        self.assigned_bound_depth = self.assigned_bound_depth + 1;
+        let ok: i32 = self.prove_bound(source, state_index, cursor, rhs, minimum, maximum, -1, 0);
+        self.assigned_bound_depth = self.assigned_bound_depth - 1;
+        return ok;
     }
 }
 
@@ -11827,6 +11913,16 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
             OmegaStatementKind::Call -> next(cursor + 1)
             OmegaStatementKind::UnitExpression -> next(cursor + 1)
             OmegaStatementKind::Discard -> next(cursor + 1)
+            OmegaStatementKind::Transition -> next(cursor + 1)
+            OmegaStatementKind::Expression -> next(cursor + 1)
+            OmegaStatementKind::CrashTrap -> next(cursor + 1)
+            OmegaStatementKind::ArmResult -> next(cursor + 1)
+            OmegaStatementKind::MatchTest -> next(cursor + 1)
+            OmegaStatementKind::MatchOtherwise -> next(cursor + 1)
+            OmegaStatementKind::MatchEnd -> next(cursor + 1)
+            OmegaStatementKind::JoinedResult -> next(cursor + 1)
+            OmegaStatementKind::ArmJoin -> next(cursor + 1)
+            OmegaStatementKind::CaseArmBody -> next(cursor + 1)
             OmegaStatementKind::Assembly -> target(cursor, self.parser.expressions[row.item_index].payload2)
             OmegaStatementKind::Assignment -> target(cursor, self.parser.assignment_statements[row.item_index].target)
             _ -> return 0

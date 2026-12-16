@@ -209,8 +209,16 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         transition (index < 65536) && (root < 65536) &&
             (self.preserve_entry_place(state, before, index, 0) == 1) &&
             (self.preserve_entry_place(state, before, root, offset) == 1) {
-            true -> row(need, index, 0)
+            true -> required_strength(need, index)
             _ -> return 0
+        }
+    }
+    machine required_strength(need: i32, index: i32) {
+        transition (need == 1) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(index, 0, root, offset), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::CellsNotEqual(index, 0, root, offset)) == 1)) {
+            true -> row(0, index, 0)
+            _ -> row(need, index, 0)
         }
     }
     machine row(need: i32, index: i32, cursor: i32) {
