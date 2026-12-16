@@ -422,13 +422,13 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
         registrations: u64,
         index: u64
     )
-        requires index <= calls.length
+        requires index <= calls.length && calls.length <= |publish|::CANONICAL_MAX_OPS
         terminates by calls.length - index
     {
         transition index < calls.length {
             true -> {
                 let id: u64 = index + 1;
-                let occurrence: u32 = (index / 2 + 1) as u32;
+                let occurrence: u32 = (index as u32) / 2 + 1;
                 let atom: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
                 let action: |source|::Request = match {
                     index < registrations -> |source|::Request::RegisterPath,
