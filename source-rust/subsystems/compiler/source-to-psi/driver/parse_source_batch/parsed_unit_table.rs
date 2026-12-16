@@ -10,7 +10,6 @@ use std::hash::BuildHasher;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
-use worker_budget::prelude::*;
 
 // Bound the retained syntax kept alive by large builds.
 const MAX_RETAINED_UNITS: usize = 16_384;
@@ -28,20 +27,24 @@ struct RetainedUnitEntry {
 struct RetainedUnitKey {
     hash: u64,
     byte_length: usize,
-    digest: [u8; 32],
     origin: Option<SourceOrigin>,
 }
 
 #[inline]
-fn hash_unit_key(
-    path: &std::path::Path,
-    byte_length: usize,
-    digest: &[u8; 32],
-    origin: Option<SourceOrigin>,
-) -> u64 {
-    let raw = BuildIndexHasher.hash_one((path, byte_length, digest, origin));
+fn hash_unit_key(path: &std::path::Path, byte_length: usize, origin: Option<SourceOrigin>) -> u64 {
+    let raw = BuildIndexHasher.hash_one((path, byte_length, origin));
     let mixed = raw.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     mixed ^ (mixed >> 32)
+}
+
+#[inline]
+fn same_source(left: &Arc<str>, right: &Arc<str>) -> bool {
+    Arc::ptr_eq(left, right) || left == right
+}
+
+#[inline]
+fn paths_equal(left: &std::path::Path, right: &std::path::Path) -> bool {
+    left.as_os_str() == right.as_os_str() || left == right
 }
 
 #[derive(Default)]
@@ -70,13 +73,18 @@ impl ParsedUnitTable {
         self.lookup(file).ok()
     }
 
-    // Both lookup and insertion stop at the exact key or the first empty bucket.
+    // Both lookup and insertion stop at the exact `(key, path, source)` match
+    // or the first empty bucket, so distinct contents with the same path and
+    // length coexist in the probe chain without hashing every file's bytes.
     fn find_slot(&self, file: &LoadedSource, key: &RetainedUnitKey) -> usize {
         let mask = self.buckets.len() - 1;
         let mut bucket = (key.hash as usize) & mask;
         while let Some(handle) = self.buckets[bucket] {
             let entry = &self.entries[handle.get() as usize - 1];
-            if entry.key == *key && entry.path == file.path {
+            if entry.key == *key
+                && paths_equal(&entry.path, &file.path)
+                && same_source(entry.unit.source(), &file.source)
+            {
                 break;
             }
             bucket = (bucket + 1) & mask;
@@ -85,21 +93,16 @@ impl ParsedUnitTable {
     }
 
     fn lookup(&self, file: &LoadedSource) -> Result<Arc<RetainedSourceParse>, RetainedUnitKey> {
-        let bytes = file.source.as_bytes();
-        let digest = *wire::crypto::blake3::hash(bytes).as_bytes();
+        let byte_length = file.source.len();
         let key = RetainedUnitKey {
-            hash: hash_unit_key(&file.path, bytes.len(), &digest, file.origin),
-            byte_length: bytes.len(),
-            digest,
+            hash: hash_unit_key(&file.path, byte_length, file.origin),
+            byte_length,
             origin: file.origin,
         };
         if !self.entries.is_empty()
             && let Some(handle) = self.buckets[self.find_slot(file, &key)]
         {
-            let unit = &self.entries[handle.get() as usize - 1].unit;
-            if unit.source() == &file.source {
-                return Ok(Arc::clone(unit));
-            }
+            return Ok(Arc::clone(&self.entries[handle.get() as usize - 1].unit));
         }
         Err(key)
     }
@@ -157,11 +160,7 @@ impl ParsedUnitTable {
         files: &[&LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
-        let lookups: Vec<_> = if files.len() >= 16 && worker_budget::current_workers() > 1 {
-            files.par_iter().map(|file| self.lookup(file)).collect()
-        } else {
-            files.iter().map(|file| self.lookup(file)).collect()
-        };
+        let lookups: Vec<_> = files.iter().map(|file| self.lookup(file)).collect();
         let misses = lookups.iter().filter(|lookup| lookup.is_err()).count();
         if misses == 0 {
             return Ok(lookups.into_iter().filter_map(Result::ok).collect());
@@ -243,11 +242,11 @@ mod tests {
     }
 
     #[test]
-    fn unit_table_wraps_collisions_and_checks_digest_and_source_before_reuse() {
+    fn unit_table_wraps_collisions_and_checks_source_before_reuse() {
         let mut table = ParsedUnitTable::default();
         let file = file(1);
         let Err(key) = table.lookup(&file) else {
-            panic!("empty table returned a cached parse");
+            panic!("empty table returned a retained parse");
         };
         let unit = table
             .parse(&[&file], &mut CompileTimings::default())
@@ -256,21 +255,34 @@ mod tests {
             .unwrap();
         let mut other = file.clone();
         other.source = Arc::from("data Else {}");
+        assert_eq!(file.source.len(), other.source.len());
         let replacement = table
             .parse(&[&other], &mut CompileTimings::default())
             .unwrap()
             .pop()
             .unwrap();
+        // Distinct contents with the same path, length, and origin coexist cleanly.
+        assert!(Arc::ptr_eq(&table.cached_parse(&file).unwrap(), &unit));
+        assert!(Arc::ptr_eq(
+            &table.cached_parse(&other).unwrap(),
+            &replacement
+        ));
+        let mut distinct_arc = file.clone();
+        distinct_arc.source = Arc::from("data Item {}");
+        assert!(!Arc::ptr_eq(&file.source, &distinct_arc.source));
+        assert!(Arc::ptr_eq(
+            &table.cached_parse(&distinct_arc).unwrap(),
+            &unit
+        ));
+
         table.clear();
         table.prepare_batch(2);
         assert!(table.buckets.iter().all(Option::is_none));
-        let first = RetainedUnitKey { hash: 31, ..key };
-        let mut second = first;
-        second.digest[31] ^= 1;
-        table.insert_retained(&file, first, Arc::clone(&unit));
-        table.insert_retained(&file, second, Arc::clone(&replacement));
-        assert_eq!(table.find_slot(&file, &first), 31);
-        assert_eq!(table.find_slot(&file, &second), 0);
+        let colliding = RetainedUnitKey { hash: 31, ..key };
+        table.insert_retained(&file, colliding, Arc::clone(&unit));
+        table.insert_retained(&other, colliding, Arc::clone(&replacement));
+        assert_eq!(table.find_slot(&file, &colliding), 31);
+        assert_eq!(table.find_slot(&other, &colliding), 0);
         assert_eq!(table.buckets[31], NonZeroU32::new(1));
         assert_eq!(table.buckets[0], NonZeroU32::new(2));
 
@@ -279,10 +291,11 @@ mod tests {
         table.prepare_batch(MAX_RETAINED_UNITS - 1);
         assert!(table.entries.is_empty());
         assert!(table.buckets.iter().all(Option::is_none));
-        // A key hit still requires exact source bytes. Reinsertion replaces
-        // that entry without consuming another handle.
-        table.insert_retained(&file, key, replacement);
-        assert!(table.cached_parse(&file).is_none());
+
+        // Reinserting the same source replaces that entry without consuming another handle.
+        table.insert_retained(&file, key, Arc::clone(&unit));
+        assert_eq!(table.entries.len(), 1);
+        assert!(table.cached_parse(&other).is_none());
         table.insert_retained(&file, key, Arc::clone(&unit));
         assert_eq!(table.entries.len(), 1);
         assert!(Arc::ptr_eq(&table.cached_parse(&file).unwrap(), &unit));

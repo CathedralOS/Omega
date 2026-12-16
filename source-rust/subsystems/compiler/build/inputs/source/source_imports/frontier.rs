@@ -774,11 +774,17 @@ impl SourceStorage {
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]
             })?;
-        let contracts = crate::toolchain_source_identities(
-            self.sources
-                .selected_files()
-                .filter(|file| file.package_root != core.canonical_live_root()),
-        )?;
+        let contracts = self
+            .sources
+            .toolchain_source_identities_matching(|file| {
+                file.package_root != core.canonical_live_root()
+            })
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
         Ok(Some(crate::AnonymousSourceCapture {
             build_owner: self.build_owner,
             root: self.default_package_root.clone(),

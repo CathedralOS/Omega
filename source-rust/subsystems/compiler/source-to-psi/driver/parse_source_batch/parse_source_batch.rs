@@ -77,6 +77,11 @@ impl CompilationSources {
     }
 }
 
+#[inline]
+fn same_source(left: &std::sync::Arc<str>, right: &std::sync::Arc<str>) -> bool {
+    std::sync::Arc::ptr_eq(left, right) || left == right
+}
+
 pub struct SourceInput(pub LoadedSources);
 
 impl SourceInput {
@@ -180,7 +185,7 @@ impl SourceInput {
             .map(|file| {
                 retained(file)
                     .and_then(|record| record.parsed_unit().ok())
-                    .filter(|unit| unit.source == file.source)
+                    .filter(|unit| same_source(&unit.source, &file.source))
                     .map(ReusableUnit::Borrowed)
             })
             .collect();
@@ -210,7 +215,7 @@ impl SourceInput {
                 .is_some_and(source_files::SourceOrigin::is_toolchain)
                 && unit
                     .as_ref()
-                    .is_some_and(|arc| arc.source() == &file.source)
+                    .is_some_and(|arc| same_source(arc.source(), &file.source))
         });
         if !has_deferrable {
             let parsed = self.append_reusing_arcs_eager(
@@ -231,7 +236,7 @@ impl SourceInput {
                 .is_some_and(source_files::SourceOrigin::is_toolchain)
                 && unit
                     .as_ref()
-                    .is_some_and(|arc| arc.source() == &file.source)
+                    .is_some_and(|arc| same_source(arc.source(), &file.source))
             {
                 let arc = unit.expect("checked is_some_and above");
                 ordered_summaries[index] = Some(syntax.retain_deferred(file, arc));
@@ -279,7 +284,7 @@ impl SourceInput {
         let mut slots: Vec<EagerSlot> = Vec::with_capacity(files.len());
         for (file, unit) in files.iter().zip(units) {
             let slot = match unit {
-                Some(arc) if arc.source() == &file.source => {
+                Some(arc) if same_source(arc.source(), &file.source) => {
                     match std::sync::Arc::try_unwrap(arc) {
                         Ok(owned) => match owned.into_parsed_unit() {
                             Ok(unit) => EagerSlot::Owned(Box::new(unit)),

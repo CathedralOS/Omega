@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub enum CapturedSourceNode {
@@ -13,10 +13,30 @@ pub enum CapturedSourceNode {
     Symlink { target: PathBuf },
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub struct CapturedSourceTree {
     entries: Vec<(PathBuf, CapturedSourceNode)>,
+    // Lazily validated UTF-8 views indexed alongside `entries` so repeated
+    // reads share one `Arc<str>` without re-validating or copying bytes.
+    utf8_views: Box<[OnceLock<Option<Arc<str>>>]>,
 }
+
+impl std::fmt::Debug for CapturedSourceTree {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CapturedSourceTree")
+            .field("entries", &self.entries)
+            .finish()
+    }
+}
+
+impl PartialEq for CapturedSourceTree {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
+}
+
+impl Eq for CapturedSourceTree {}
 
 impl record_storage::Record for CapturedSourceTree {
     fn write(
@@ -56,15 +76,25 @@ impl record_storage::Record for CapturedSourceTree {
         if verify_explicit_parent_directories(&entries).is_err() {
             return Err(input.error("captured parent is not an explicit directory"));
         }
-        Ok(Self { entries })
+        Ok(Self::from_sorted_entries(entries))
     }
 }
 
 impl CapturedSourceTree {
-    fn get(&self, path: &Path) -> Option<&CapturedSourceNode> {
-        let (first, first_node) = self.entries.first()?;
+    fn from_sorted_entries(entries: Vec<(PathBuf, CapturedSourceNode)>) -> Self {
+        let utf8_views = std::iter::repeat_with(OnceLock::new)
+            .take(entries.len())
+            .collect();
+        Self {
+            entries,
+            utf8_views,
+        }
+    }
+
+    fn get_index(&self, path: &Path) -> Option<usize> {
+        let (first, _) = self.entries.first()?;
         match first.as_path().cmp(path) {
-            std::cmp::Ordering::Equal => return Some(first_node),
+            std::cmp::Ordering::Equal => return Some(0),
             std::cmp::Ordering::Greater => return None,
             std::cmp::Ordering::Less => {}
         }
@@ -72,9 +102,9 @@ impl CapturedSourceTree {
         if last_index == 0 {
             return None;
         }
-        let (last, last_node) = &self.entries[last_index];
+        let (last, _) = &self.entries[last_index];
         match last.as_path().cmp(path) {
-            std::cmp::Ordering::Equal => return Some(last_node),
+            std::cmp::Ordering::Equal => return Some(last_index),
             std::cmp::Ordering::Less => return None,
             std::cmp::Ordering::Greater => {}
         }
@@ -84,23 +114,31 @@ impl CapturedSourceTree {
         self.entries[1..last_index]
             .binary_search_by(|(existing, _)| existing.as_path().cmp(path))
             .ok()
-            .map(|slot| &self.entries[slot + 1].1)
+            .map(|slot| slot + 1)
+    }
+
+    fn get(&self, path: &Path) -> Option<&CapturedSourceNode> {
+        self.get_index(path).map(|index| &self.entries[index].1)
     }
 
     /// Resolves an already-canonical relative file or directory entry directly in
     /// one binary search without allocating component queues or walking prefixes.
     /// Sound because both `new` and `Record::read` guarantee every ancestor of a
     /// stored entry is an explicit `Directory` (never a `Symlink` or `File`).
-    fn resolve_direct(&self, path: &Path) -> Option<&CapturedSourceNode> {
+    fn resolve_direct_index(&self, path: &Path) -> Option<usize> {
         if !is_clean_direct_path(path) {
             return None;
         }
-        match self.get(path) {
-            Some(node @ (CapturedSourceNode::Directory | CapturedSourceNode::File { .. })) => {
-                Some(node)
-            }
-            Some(CapturedSourceNode::Symlink { .. }) | None => None,
+        let index = self.get_index(path)?;
+        match self.entries[index].1 {
+            CapturedSourceNode::Directory | CapturedSourceNode::File { .. } => Some(index),
+            CapturedSourceNode::Symlink { .. } => None,
         }
+    }
+
+    fn resolve_direct(&self, path: &Path) -> Option<&CapturedSourceNode> {
+        self.resolve_direct_index(path)
+            .map(|index| &self.entries[index].1)
     }
 
     pub fn new(
@@ -140,9 +178,7 @@ impl CapturedSourceTree {
                 "captured parent is not an explicit directory",
             ));
         }
-        Ok(Self {
-            entries: captured_entries,
-        })
+        Ok(Self::from_sorted_entries(captured_entries))
     }
 
     pub fn entries(&self) -> impl Iterator<Item = (&Path, &CapturedSourceNode)> {
@@ -310,14 +346,27 @@ impl CapturedSourceTree {
     }
 
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
-        let bytes = self.file_bytes(path)?;
-        let text = std::str::from_utf8(bytes).map_err(|_| {
+        let index = if let Some(index) = self.resolve_direct_index(path) {
+            index
+        } else {
+            let resolved = self.canonicalize(path)?;
+            self.get_index(&resolved).ok_or_else(|| {
+                path_error(
+                    io::ErrorKind::IsADirectory,
+                    path,
+                    "captured source is a directory",
+                )
+            })?
+        };
+        let bytes = read_node_bytes(path, &self.entries[index].1)?;
+        let text =
+            self.utf8_views[index].get_or_init(|| std::str::from_utf8(bytes).ok().map(Arc::from));
+        text.as_ref().map(Arc::clone).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "stream did not contain valid UTF-8",
             )
-        })?;
-        Ok(Arc::from(text))
+        })
     }
 }
 
@@ -589,5 +638,36 @@ mod tests {
             (PathBuf::from("src/b.omg"), file("b2")),
         ]);
         assert_eq!(duplicate.unwrap_err().kind(), ErrorKind::AlreadyExists);
+
+        // Repeated reads (direct or through a symlink) share one UTF-8 Arc,
+        // while non-UTF-8 files still report InvalidData.
+        let first_alpha = tree.read_to_string(Path::new("src/a.omg")).unwrap();
+        let second_alpha = tree.read_to_string(Path::new("src/a.omg")).unwrap();
+        let symlink_alpha = tree.read_to_string(Path::new("src/./link.omg")).unwrap();
+        assert!(Arc::ptr_eq(&first_alpha, &second_alpha));
+        assert!(Arc::ptr_eq(&first_alpha, &symlink_alpha));
+
+        let binary_tree = CapturedSourceTree::new([(
+            PathBuf::from("raw.bin"),
+            CapturedSourceNode::File {
+                bytes: Arc::from(&[0xffu8, 0xfeu8][..]),
+                executable: false,
+            },
+        )])
+        .unwrap();
+        assert_eq!(
+            binary_tree
+                .read_to_string(Path::new("raw.bin"))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(
+            binary_tree
+                .read_to_string(Path::new("raw.bin"))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
     }
 }
