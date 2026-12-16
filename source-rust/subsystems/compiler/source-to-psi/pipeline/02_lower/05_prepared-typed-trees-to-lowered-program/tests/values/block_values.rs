@@ -18,7 +18,9 @@
 #[path = "../support/dispatch_arms.rs"]
 mod program;
 
-use program::{Prepared, block_binding, machine, prepare};
+use program::{
+    MAIN, Prepared, block_binding, lower_source_via_side_tables, machine, machine_by_name, prepare,
+};
 use semantic_vocabulary::IntegerValue;
 use source_compiler::representations::source_state::expression::ExpressionNode;
 use source_compiler::representations::source_state::statement::StatementNode;
@@ -59,10 +61,8 @@ fn fixture() -> Prepared {
 
 #[test]
 fn a_block_arm_returns_the_value_its_own_statement_binds() {
-    let fixture = fixture();
-    let lowered = fixture.lower();
-    let lowered = lowered.closure.as_ref().unwrap();
-    let pick = machine(&fixture, lowered, "pick");
+    let lowered = lower_source_via_side_tables(MAIN).unwrap();
+    let pick = machine_by_name(&lowered, "pick");
     assert_eq!(
         returned_constants(pick),
         [IntegerValue::Unsigned(41), IntegerValue::Unsigned(7)]
@@ -118,10 +118,8 @@ fn a_block_without_the_statement_that_binds_its_value_is_refused() {
 
 #[test]
 fn a_blocks_record_local_ends_on_its_arms_edge_out_of_the_match() {
-    let fixture = fixture();
-    let lowered = fixture.lower();
-    let lowered = lowered.closure.as_ref().unwrap();
-    let scoped = machine(&fixture, lowered, "scoped");
+    let lowered = lower_source_via_side_tables(MAIN).unwrap();
+    let scoped = machine_by_name(&lowered, "scoped");
     // One edge ends a root: the block arm's arrival at the match's join,
     // which carries the arm's value. The root is the `Counter` the block
     // built. The wildcard arm builds nothing and ends nothing.

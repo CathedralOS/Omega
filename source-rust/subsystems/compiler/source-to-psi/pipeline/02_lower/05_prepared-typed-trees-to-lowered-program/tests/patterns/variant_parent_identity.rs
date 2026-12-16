@@ -25,7 +25,7 @@
 #[path = "../support/sum_dispatch.rs"]
 mod program;
 
-use program::{Sum, dispatch, machine_position, payload_loan, prepare, sum};
+use program::{Sum, dispatch, lower_via_side_tables, machine_position_by_name, payload_loan, sum};
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use source_compiler::test_support::lowering::Elaboration;
 use terminal_psi::{StructuralPathSegment, StructuralTypeShape, Terminator};
@@ -83,15 +83,14 @@ fn both_sums(lowered: &Elaboration) -> (Sum, Sum) {
 
 #[test]
 fn a_dispatch_lists_the_cases_of_the_sum_its_subject_holds() {
-    let prepared = prepare();
-    let lowered = prepared.lower().closure.unwrap();
+    let lowered = lower_via_side_tables().unwrap();
     let (left, right) = both_sums(&lowered);
     for (name, own, foreign) in [
         ("choose", &left, &right),
         ("other", &right, &left),
         ("lend", &left, &right),
     ] {
-        let machine = &lowered.module.machines[machine_position(&prepared, &lowered, name)];
+        let machine = &lowered.module.machines[machine_position_by_name(&lowered, name)];
         let (_, subject, edges) = dispatch(machine);
         assert_eq!(subject, own.id, "{name}");
 
@@ -137,7 +136,7 @@ fn a_dispatch_lists_the_cases_of_the_sum_its_subject_holds() {
     }
 
     // `choose` returns the payload its `Left::Small` edge delivers.
-    let choose = &lowered.module.machines[machine_position(&prepared, &lowered, "choose")];
+    let choose = &lowered.module.machines[machine_position_by_name(&lowered, "choose")];
     let (_, _, edges) = dispatch(choose);
     let small = edges
         .iter()
@@ -153,7 +152,7 @@ fn a_dispatch_lists_the_cases_of_the_sum_its_subject_holds() {
     );
 
     // A match on a Boolean takes nothing from either sum.
-    let plain = &lowered.module.machines[machine_position(&prepared, &lowered, "plain")];
+    let plain = &lowered.module.machines[machine_position_by_name(&lowered, "plain")];
     assert!(plain.structural_places.is_empty());
     assert!(
         plain
@@ -171,10 +170,9 @@ fn a_dispatch_lists_the_cases_of_the_sum_its_subject_holds() {
 /// so the `Case` step alone says the payload is `Left::Small`'s.
 #[test]
 fn a_payload_loan_names_the_case_of_the_sum_it_borrows_from() {
-    let prepared = prepare();
-    let lowered = prepared.lower().closure.unwrap();
+    let lowered = lower_via_side_tables().unwrap();
     let (left, right) = both_sums(&lowered);
-    let machine = &lowered.module.machines[machine_position(&prepared, &lowered, "lend")];
+    let machine = &lowered.module.machines[machine_position_by_name(&lowered, "lend")];
     let (dispatching, subject, _) = dispatch(machine);
     assert_eq!(subject, left.id);
     let Terminator::StructuralCase { source, .. } = &dispatching.terminator else {

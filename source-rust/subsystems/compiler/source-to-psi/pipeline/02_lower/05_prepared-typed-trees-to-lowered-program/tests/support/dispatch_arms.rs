@@ -156,6 +156,78 @@ pub fn typed_source(text: &'static str) -> TypedTrees {
     typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 
+/// Lower `text` directly through the additive side-table pipeline
+/// (`Stages 02 -> 03 -> 04 -> 05`) without constructing legacy `TypedTrees`.
+pub fn lower_source_via_side_tables(
+    text: &'static str,
+) -> Result<Elaboration, terminal_check_tables::Refusal> {
+    let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
+    let mut sources = SourceMap::default();
+    let id = sources
+        .add_checked_instance(
+            "product/main.omg".into(),
+            text,
+            "product".into(),
+            Some(package),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = frontend::Lexer::new(text).tokenize().unwrap();
+    let syntax = frontend::parse_syntax_trees_with_id(id, &tokens).unwrap();
+    let mut request = resolution::ResolutionRequest::new(syntax);
+    request.sources = Some(std::sync::Arc::new(sources));
+    let resolved_program = resolution::resolve_to_side_table(request);
+    assert!(
+        resolved_program.is_ok(),
+        "side-table resolution refused: {:?}",
+        resolved_program.side_table.refusals()
+    );
+    let typed_program = typing::type_resolved_syntax_program(resolved_program);
+    assert!(
+        typed_program.is_ok(),
+        "side-table typing refused: {:?}",
+        typed_program.refusals()
+    );
+    let prepared = preparation::prepare_syntax_side_table(
+        &typed_program.ast,
+        &typed_program.dense_index,
+        &typed_program.resolved,
+        &typed_program.typed,
+    );
+    assert!(
+        prepared.is_ok(),
+        "side-table preparation refused: {:?}",
+        prepared.refusals()
+    );
+    lowering::lower_from_side_tables(lowering::SideTableLoweringInput {
+        syntax: &typed_program.ast,
+        dense_index: &typed_program.dense_index,
+        resolved: &typed_program.resolved,
+        typed: &typed_program.typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+}
+
+/// Find the lowered machine named `name` using its Terminal Psi declaration identity.
+pub fn machine_by_name<'a>(lowered: &'a Elaboration, name: &str) -> &'a TerminalMachine {
+    lowered
+        .module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .contract
+                .declaration
+                .as_ref()
+                .and_then(|decl| lowered.module.identities.text(decl.machine.identity()))
+                == Some(name)
+        })
+        .unwrap_or_else(|| panic!("lowered machine `{name}` not found"))
+}
+
 /// The block whose statements bind the local `name`, and its handle.
 pub fn block_binding(trees: &TypedTrees, name: &str) -> (ExpressionHandle, TableBlockExpression) {
     let mut found = trees
