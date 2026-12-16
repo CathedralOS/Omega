@@ -6031,9 +6031,12 @@ mod contract_tests {
             );
             let mut context =
                 super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
-            let _ =
-                super::super::declarations::lower_declarations_and_signatures(&mut context, None)
-                    .expect("declarations should lower");
+            let _ = super::super::declarations::lower_declarations_and_signatures(
+                &mut context,
+                None,
+                &[],
+            )
+            .expect("declarations should lower");
             context
                 .boundaries
                 .rows
@@ -6283,6 +6286,7 @@ mod contract_tests {
             let signatures = super::super::declarations::lower_declarations_and_signatures(
                 &mut context,
                 Some(spec_id),
+                &[],
             )
             .expect("declarations should lower");
             let (_, sig) = signatures.iter().next().expect("apply signature");

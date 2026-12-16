@@ -811,6 +811,125 @@ pub fn validate_boundary(
     Ok(())
 }
 
+/// Populates a [`terminal_psi::BoundaryMachineDeclaration`] with the exact
+/// canonical Core coordinates, contracts, and `CheckedBoundaryExecution::NumericPrimitive`
+/// metadata required by [`validate_boundary`].
+pub fn populate_canonical_boundary(
+    meaning: NumericIntrinsic,
+    boundary: &mut terminal_psi::BoundaryMachineDeclaration,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+) -> Result<(), &'static str> {
+    let expected_ensures = ensures_with_path_check(meaning, false)?;
+    let expected_requires = requires(meaning)?;
+    let declaration = declaration_path(meaning)?;
+    let expected_crashes = crash_routes_with_path_check(meaning, false)?;
+    let kind = declaration_kind_for_path(&declaration)?;
+    let policy = result_policy_unchecked(meaning);
+    let signature = meaning
+        .signature()
+        .ok_or("numeric primitive has no scalar signature")?;
+    let expected_operand = ScalarType::from_numeric_type(signature.operand)
+        .ok_or("numeric primitive has no scalar operand")?;
+    let parameter_name = carrier_name(signature.operand);
+    let expected_result = result_scalar_type(meaning)?;
+    let result_name: Cow<'static, str> = match expected_result {
+        ScalarType::Callable(_) => return Err("numeric primitive has a callable result"),
+        ScalarType::Boolean => Cow::Borrowed("bool"),
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
+            Cow::Borrowed("f32")
+        }
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => {
+            Cow::Borrowed("f64")
+        }
+        ScalarType::Integer(integer) => {
+            Cow::Owned(semantic_vocabulary::fixed_integer_type(integer)?.to_string())
+        }
+    };
+    let [owner, state, semantic, callable, parameter, result] = coordinates(
+        &declaration,
+        kind,
+        &parameter_name,
+        signature.operand_count,
+        &result_name,
+        policy,
+    )?;
+    let owner_id = identities.intern(&owner);
+    let state_id = identities.intern(&state);
+    let semantic_id = identities.intern(&semantic);
+    let callable_id = identities.intern(&callable);
+    let parameter_id = identities.intern(&parameter);
+    let result_id = identities.intern(&result);
+
+    let mut contract = [0u8; 32];
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in callable.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    for chunk in 0..4 {
+        hash ^= chunk as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        contract[chunk * 8..(chunk + 1) * 8].copy_from_slice(&hash.to_le_bytes());
+    }
+    if contract == [0; 32] {
+        contract[0] = 1;
+    }
+
+    boundary.numeric_intrinsic = Some(meaning);
+    boundary.role = terminal_psi::BoundaryDeclarationRole::Callable;
+    boundary.kind = kind;
+    boundary.completion = semantic_vocabulary::BoundaryCompletion::NormalReturn;
+    boundary.unconditional_termination = true;
+    boundary.owner = terminal_psi::NominalDeclarationIdentity::new(owner_id);
+    boundary.identity = callable_id;
+    boundary.attachment = None;
+    boundary.owning_service = None;
+    boundary.scalar_parameters = vec![expected_operand; signature.operand_count];
+    boundary.parameter_order =
+        vec![terminal_psi::BoundaryParameterKind::Scalar; signature.operand_count];
+    boundary.structural_parameters.clear();
+    boundary.result =
+        terminal_psi::BoundaryMachineResult::Scalar(semantic_vocabulary::QualifiedScalarType {
+            scalar_type: expected_result,
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::default(),
+        });
+    boundary.result_reference_regions.clear();
+    boundary.result_lifetimes = Some(Vec::new());
+    boundary.crash_routes = expected_crashes;
+    boundary.scalar_requires = expected_requires;
+    boundary.membership_requires.clear();
+    boundary.scalar_ensures = expected_ensures;
+    boundary.membership_ensures.clear();
+    boundary.requires.clear();
+    boundary.normal_qualifications.clear();
+    boundary.scalar_domain_requirements.clear();
+    boundary.reference_outputs.clear();
+    boundary.program_local_root_introductions.clear();
+    boundary.content_guarantees.clear();
+    boundary.fixed_service_reach.clear();
+    boundary.published_service_ceiling.clear();
+    boundary.published_synchronous_entries.clear();
+    boundary.declaration = Some(terminal_psi::CheckedBoundaryCallable {
+        execution: terminal_psi::CheckedBoundaryExecution::NumericPrimitive,
+        source: terminal_psi::CheckedMachineDeclaration {
+            crypto_round: None,
+            machine: terminal_psi::NominalDeclarationIdentity::new(owner_id),
+            state: terminal_psi::NominalDeclarationIdentity::new(state_id),
+            semantic_declaration: semantic_id,
+            parameter_types: vec![parameter_id; signature.operand_count],
+            callable: callable_id,
+            result_type: result_id,
+            contract,
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        },
+        service_declaration: contract,
+        method_arguments: Vec::new(),
+    });
+    Ok(())
+}
+
 /// Compares crash routes semantically (wire loading enforces canonical order),
 /// matching causes, guard shapes, and commutative predicates.
 fn crash_routes_match(
