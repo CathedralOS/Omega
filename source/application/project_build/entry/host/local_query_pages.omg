@@ -85,10 +85,11 @@ machine append(
     transition {
         path.start > inputs.length || path.len > inputs.length - path.start -> Pages::Refused,
         source.start > inputs.length || source.len > inputs.length - source.start -> Pages::Refused,
-        used > pool.length || path.len > pool.length - used || source.len > pool.length - used - path.len -> Pages::Refused,
+        used > pool.length || path.len > pool.length - used -> Pages::Refused,
         _ -> {
             let start: u64 = used + path.len;
             transition {
+                start > pool.length || source.len > pool.length - start -> Pages::Refused,
                 !|codec|::write_bytes(pool, used, @inputs[path.start..path.start + path.len]).ok -> Pages::Refused,
                 !|codec|::write_bytes(pool, start, @inputs[source.start..source.start + source.len]).ok -> Pages::Refused,
                 _ -> {
