@@ -274,11 +274,13 @@ fn forbidden_frontend(start: &str, dependency: &str) -> bool {
     {
         return true;
     }
-    // Syntax trees and full symbol-resolved trees stop after typing (stage 03);
-    // shared declaration and symbol-table subcrates never reach back into them either.
+    // Frozen syntax trees and resolved side-tables flow through lowering (stage 05)
+    // and drop at the translation cliff before checking (stage 06); downstream
+    // representation crates and shared declaration/symbol-table subcrates never
+    // reach back into them.
     let retired_tree = under(dependency, &[syntax]) || dependency == SYMBOL_RESOLVED_TREES;
     retired_tree
-        && (owner_stage.is_some_and(|owner| owner >= 4)
+        && (owner_stage.is_some_and(|owner| owner >= 6)
             || owner_repr.is_some_and(|owner| owner >= 3)
             || under(start, &[SOURCE_DECLARATIONS, SOURCE_SYMBOL_TABLE]))
 }
@@ -1111,7 +1113,11 @@ mod tests {
     #[test]
     fn retired_tree_representations_stop_at_their_owning_boundary() {
         for (owner, dependency) in [
+            (PSI_STAGES[4], FRONTEND[3]),
+            (PSI_STAGES[4], SYMBOL_RESOLVED_TREES),
             (PSI_STAGES[4], SOURCE_DECLARATIONS),
+            (PSI_STAGES[5], FRONTEND[3]),
+            (PSI_STAGES[5], SYMBOL_RESOLVED_TREES),
             (PSI_STAGES[5], SOURCE_DECLARATIONS),
             (PSI_STAGES[5], SOURCE_SYMBOL_TABLE),
             (TYPED_TREES, SOURCE_DECLARATIONS),
@@ -1128,10 +1134,8 @@ mod tests {
             (PSI_STAGES[2], FRONTEND[2]),
             (PSI_STAGES[3], FRONTEND[2]),
             (PSI_STAGES[4], FRONTEND[2]),
-            (PSI_STAGES[4], FRONTEND[3]),
-            (PSI_STAGES[4], SYMBOL_RESOLVED_TREES),
-            (PSI_STAGES[5], FRONTEND[3]),
-            (PSI_STAGES[5], SYMBOL_RESOLVED_TREES),
+            (PSI_STAGES[6], FRONTEND[3]),
+            (PSI_STAGES[6], SYMBOL_RESOLVED_TREES),
             (PSI_STAGES[7], FRONTEND[2]),
             (PSI_STAGES[7], FRONTEND[3]),
             (PSI_STAGES[7], SYMBOL_RESOLVED_TREES),
