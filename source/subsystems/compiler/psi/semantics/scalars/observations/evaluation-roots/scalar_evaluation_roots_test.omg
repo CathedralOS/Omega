@@ -190,7 +190,7 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     // Negative 2: 17-step app dependency chain ending in APP_MISSING exhausts 16-round budget -> ERR_CAPACITY_EXHAUSTED (never ERR_OK).
     mutable chain_decls: [|ser|::ScalarAppDecl; 18];
     mutable chain_deps: [|ser|::AppDependency; 17];
-    init_chain(@mutable chain_decls, @mutable chain_deps, 0u64);
+    init_chain(@mutable chain_decls[..], @mutable chain_deps[..], 0u64);
     let seed0: [u64; 1] = [0u64];
     mutable vm18: [bool; 18];
     mutable vt18: [bool; 18];
@@ -224,11 +224,11 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     assert_true(chain_res.status == |ser|::ERR_CAPACITY_EXHAUSTED);
 
     machine init_chain(
-        decls: @mutable [|ser|::ScalarAppDecl; 18],
-        deps: @mutable [|ser|::AppDependency; 17],
+        decls: @mutable [|ser|::ScalarAppDecl],
+        deps: @mutable [|ser|::AppDependency],
         i: u64
     )
-        requires i <= 17u64
+        requires i <= 17u64 && decls.length >= 18u64 && deps.length >= 17u64
         terminates by 17u64 - i
     {
         match i < 17u64 {

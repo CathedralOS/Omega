@@ -212,7 +212,7 @@ public machine test_witness_reachability_opening_and_hidden_ref()
 
     // Record with 33 non-witness structural fields (> MAX_WORK = 32) fails closed instead of dropping field 33.
     mutable many_fields: [|pr|::FieldSpec; 33];
-    fill_many_fields(@mutable many_fields, 0u64);
+    fill_many_fields(@mutable many_fields[..], 0u64);
     let big_types: [|pr|::TypeSpec; 2] = [
         types[4u64],
         |pr|::TypeSpec {
@@ -241,13 +241,13 @@ public machine test_witness_reachability_opening_and_hidden_ref()
     ));
 
     machine fill_many_fields(
-        dst: @mutable [|pr|::FieldSpec; 33],
+        dst: @mutable [|pr|::FieldSpec],
         i: u64
     )
-        requires i <= 33u64
-        terminates by 33u64 - i
+        requires i <= dst.length && dst.length <= 1000000u64
+        terminates by dst.length - i
     {
-        match i < 33u64 {
+        match i < dst.length {
             false -> {},
             true -> {
                 dst[i] = |pr|::FieldSpec {

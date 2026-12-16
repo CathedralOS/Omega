@@ -1276,12 +1276,12 @@ machine hash_visited_term(
 }
 
 machine inline_terms_contains_loop(
-    inline_terms: @[Term; 16],
+    inline_terms: @[Term],
     count: u64,
     target_term: Term,
     cursor_index: u64
 ) -> bool
-    requires count <= VISITED_TERM_INLINE_LIMIT
+    requires count <= inline_terms.length
     requires cursor_index <= count
     terminates by count - cursor_index
 {
@@ -1352,12 +1352,12 @@ machine probe_visited_term_slot_loop(
 }
 
 machine spill_inline_terms_loop(
-    inline_terms: @[Term; 16],
+    inline_terms: @[Term],
     count: u64,
     open_slots: @mutable [VisitedTermSlot],
     entry_index: u64
 ) -> bool
-    requires count <= VISITED_TERM_INLINE_LIMIT
+    requires count <= inline_terms.length
     requires open_slots.length > 0u64
     requires entry_index <= count
     terminates by count - entry_index
@@ -1401,7 +1401,7 @@ public machine visited_term_set_insert(
             match count <= VISITED_TERM_INLINE_LIMIT {
                 false -> VISITED_TERM_FULL,
                 true ->
-                    match inline_terms_contains_loop(@term_set.inline_terms, count, candidate, 0u64) {
+                    match inline_terms_contains_loop(@term_set.inline_terms[..], count, candidate, 0u64) {
                         true -> VISITED_TERM_DUPLICATE,
                         false ->
                             match count < VISITED_TERM_INLINE_LIMIT {
@@ -1415,7 +1415,7 @@ public machine visited_term_set_insert(
                                         true -> VISITED_TERM_FULL,
                                         false -> {
                                             clear_visited_term_slots_loop(open_slots, 0u64);
-                                            let spilled_ok: bool = spill_inline_terms_loop(@term_set.inline_terms, count, open_slots, 0u64);
+                                            let spilled_ok: bool = spill_inline_terms_loop(@term_set.inline_terms[..], count, open_slots, 0u64);
                                             match spilled_ok {
                                                 false -> VISITED_TERM_FULL,
                                                 true -> {

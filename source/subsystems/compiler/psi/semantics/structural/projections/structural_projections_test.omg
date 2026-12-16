@@ -703,7 +703,7 @@ machine stored_descriptor_paths_test()
     expect(|rfs|::stored_descriptor_paths(@path[..], @extents[..], 8u64, @mutable output[..23u64]) == 0u64);
     expect(output[0u64].kind == |sp|::SP_SEG_RUNTIME_INDEX);
     expect(|rfs|::stored_descriptor_paths(@path[..], @extents[..], 8u64, @mutable output[..]) == 8u64);
-    check_order(@output, 0u64);
+    check_order(@output[..], 0u64);
     expect(|rfs|::stored_descriptor_paths(@path[..0u64], @extents[..0u64], 1u64, @mutable output[..0u64]) == 1u64);
     expect(|rfs|::stored_descriptor_expansion_count(@path[..0u64], @extents[..0u64], 0u64) == 0u64);
     expect(|rfs|::stored_descriptor_expansion_count(@path[..], @extents[..1u64], 8u64) == 0u64);
@@ -721,11 +721,11 @@ machine stored_descriptor_paths_test()
     expect(|rfs|::stored_descriptor_expansion_count(@path[..], @sizes[..], 18446744073709551615u64) == 0u64);
 
     machine check_order(
-        output: @[|sp|::PathSegment; 24],
+        output: @[|sp|::PathSegment],
         ordinal: u64
     )
         crashes? Trap
-        requires ordinal <= 8u64
+        requires ordinal <= 8u64 && output.length >= 24u64
         terminates by 8u64 - ordinal
     {
         transition ordinal < 8u64 {
