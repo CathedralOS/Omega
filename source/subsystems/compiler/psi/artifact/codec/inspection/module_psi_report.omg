@@ -8388,6 +8388,11 @@ machine write_structural_op_kind(
         114u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
         151u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
         152u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
+        |op|::OP_FIXED_ARRAY_LENGTH -> {
+            write_slice(cursor, out, "FixedArrayLength { source: ");
+            write_structural_argument_debug(cursor, out, reader, bytes);
+            write_slice(cursor, out, " }");
+        },
         115u8 -> {
             write_slice(cursor, out, "ByteSequenceLength { source: ");
             write_structural_argument_debug(cursor, out, reader, bytes);

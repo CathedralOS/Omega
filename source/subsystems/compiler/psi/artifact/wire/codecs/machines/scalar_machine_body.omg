@@ -6,6 +6,8 @@ use codecs/sections/structure/structural_catalog.omg as record_types;
 use codecs/layout/native_record_places.omg as local_records;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
 use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use {control_graph}/control_graph.omg as graph;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
@@ -1023,6 +1025,37 @@ machine read_membership(
     }
 }
 
+// Array constructors establish their places in the entry block. The
+// declared extent is invariant, including after writes to elements.
+// Fold the observation only after checking its exact source and access.
+public machine read_fixed_array_length(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @|local_records|::Locals
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable source: |operands|::StructuralArgument;
+    transition {
+        op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
+        |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source) != |err|::CODEC_OK -> false,
+        source.access != |tags|::ACCESS_SHARED_BORROW || source.path.len != 0 -> false,
+        source.place == 0 || source.place > locals.count || source.place > locals.slots.length -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[source.place - 1];
+            transition !home.live || (home.element.tag == 0 && home.record_element == 0) {
+                true -> false,
+                false -> {
+                    pos.offset = reader.offset;
+                    op.kind = INTEGER_CONSTANT;
+                    op.constant = home.extent;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1038,6 +1071,7 @@ machine read_operands(
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
         locals.closed && (case_constructor(op.kind) || local_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
+        op.kind == |structural|::OP_FIXED_ARRAY_LENGTH -> read_fixed_array_length(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);

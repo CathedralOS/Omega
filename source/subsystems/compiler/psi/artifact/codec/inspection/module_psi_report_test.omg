@@ -2164,7 +2164,7 @@ machine put_machine_bodies_m1(
     put_u32(writer, target, 1u32);
     put_id(writer, target, 1u64); // qualifications=[1]
     put_zero_u32_list(writer, target, 2u64); // projected, additional
-    put_u32(writer, target, 14u32); // 2 host operations and 12 sequence operations
+    put_u32(writer, target, 15u32); // 2 host operations and 13 sequence operations
 
     // Op 9: BoundaryCall (tag 35: boundary=10, struct_args=[(4, SharedBorrow, [])], receipts=[(7, 0, [])])
     put_id(writer, target, 9u64);
@@ -2292,6 +2292,10 @@ machine put_machine_bodies_m1(
     put_id(writer, target, 3u64);
     put_u8(writer, target, |tags|::ACCESS_OWNED);
     put_u32(writer, target, 0u32);
+    put_bool(writer, target, false);
+
+    put_sequence_op_header(writer, target, 23u64, 147u8);
+    put_sequence_argument(writer, target, |tags|::ACCESS_SHARED_BORROW);
     put_bool(writer, target, false);
 
     // Block 2 terminator: ReturnUnit (tag 13: edge=2, cleanup=[RetireHome(PlaceId(4))])
@@ -2481,6 +2485,11 @@ machine verify_machine_bodies_report(
         @mutable pos,
         "operation machine=machine:1 block=block:2 id=operation:22 kind=EstablishStructuralArray { elements: [StructuralArgument { place: PlaceId(4), path: [], access: Owned }, StructuralArgument { place: PlaceId(3), path: [], access: Owned }] }\n"
     );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "operation machine=machine:1 block=block:2 id=operation:23 kind=FixedArrayLength { source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow } }\n"
+    );
     expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:2 kind=ReturnUnit edge=edge:2 cleanup_actions=[RetireHome(PlaceId(4))]\n");
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=ServiceA result=unit services=[]\n");
     expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
@@ -2493,9 +2502,9 @@ machine verify_machine_bodies_report(
     expect_segment(
         actual,
         @mutable pos,
-        "psisync-v6.1 report rows=25 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:24 slots=10:0 map=000000000000000000268d0000000000000000000000000000\n"
+        "psisync-v6.1 report rows=26 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:25 slots=10:0 map=000000000000000000268d000000000000000000000000000000\n"
     );
-    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
+    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);

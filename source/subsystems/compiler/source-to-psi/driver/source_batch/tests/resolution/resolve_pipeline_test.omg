@@ -1547,6 +1547,25 @@ public machine test_defaulted_case_application()
     require_ok(!refused.ok && refused.written == 0);
 }
 
+public machine test_direct_application_measures_a_fixed_array()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { let pair: [u64; 2] = [7, 42]; transition pair.length == 2 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(accepted.ok && accepted.written > 0 && publication.publication.input.struct_arg_count == 1);
+    let data_field: @[u8] = "data Row [copy] { length: u64; } machine main() crashes? Trap { let r: Row = Row { length: 42 }; transition r.length == 42 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(data_field, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.struct_arg_count == 0);
+    let wrong: @[u8] = "machine main() { let pair: [u64; 2] = [7, 42]; let n: u64 = pair.count; }";
+    require_ok(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_defaulted_array_application()
     satisfies ResolvePipelineTests::run
     crashes? Trap
