@@ -89,6 +89,48 @@ impl InvocationSiteSourceContext for StaticInvocationSiteContext {
     }
 }
 
+/// Side-table [`InvocationSiteSourceContext`] backed by flat, AST-free caller
+/// custody facts and [`InvocationSiteSourceSummary`] (zero `TypedTrees` or
+/// `SyntaxTrees`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableInvocationSiteContext {
+    pub expected_caller: SymbolHandle,
+    pub caller_is_single_state: bool,
+    pub return_call_matches_site: bool,
+    pub call_is_resolved: bool,
+    pub summary: InvocationSiteSourceSummary,
+}
+
+impl InvocationSiteSourceContext for SideTableInvocationSiteContext {
+    fn summarize_invocation(
+        &self,
+        caller_symbol: SymbolHandle,
+        has_emitted_invocation: bool,
+    ) -> Result<InvocationSiteSourceSummary, String> {
+        if caller_symbol != self.expected_caller {
+            return Err("source invocation lost its accepted source/code custody".into());
+        }
+        if !self.caller_is_single_state {
+            return Err("source invocation lost its unique caller entry".into());
+        }
+        if !self.return_call_matches_site {
+            return Err("source invocation receipt names another call".into());
+        }
+        if !self.call_is_resolved {
+            return Err("source invocation lost its resolved call target".into());
+        }
+        let kind_matches = matches!(
+            (&self.summary.call, has_emitted_invocation),
+            (InvocationSiteCallSummary::Emitted { .. }, true)
+                | (InvocationSiteCallSummary::Description { .. }, false)
+        );
+        if !kind_matches {
+            return Err("source invocation lost its actual emitted call association".into());
+        }
+        Ok(self.summary.clone())
+    }
+}
+
 impl InvocationSiteSourceContext for SourceInvocationSite<'_> {
     fn summarize_invocation(
         &self,
@@ -538,5 +580,68 @@ mod tests {
         };
         check_invocation_with_summary(&desc_summary, &module, true, None)
             .expect("description summary must authenticate without FrozenTypedTrees");
+    }
+
+    #[test]
+    fn side_table_invocation_site_context_validates_and_fails_closed() {
+        use super::{InvocationSiteSourceContext, SideTableInvocationSiteContext};
+
+        let caller_symbol = test_handle(5);
+        let caller_id = MachineId::new(1).unwrap();
+        let summary = InvocationSiteSourceSummary {
+            entry: caller_id,
+            call: InvocationSiteCallSummary::Emitted {
+                expected_body_callable_identity: "inv::callee#callable".into(),
+                call_kind: InvocationCallKindSummary::DirectMachine,
+            },
+        };
+
+        let valid_context = SideTableInvocationSiteContext {
+            expected_caller: caller_symbol,
+            caller_is_single_state: true,
+            return_call_matches_site: true,
+            call_is_resolved: true,
+            summary: summary.clone(),
+        };
+        assert_eq!(
+            valid_context
+                .summarize_invocation(caller_symbol, true)
+                .expect("resolved side-table invocation site must pass"),
+            summary
+        );
+
+        // Negative twin 1: unresolved call expression fails closed.
+        let unresolved_context = SideTableInvocationSiteContext {
+            call_is_resolved: false,
+            ..valid_context.clone()
+        };
+        let err = unresolved_context
+            .summarize_invocation(caller_symbol, true)
+            .unwrap_err();
+        assert!(err.contains("resolved call target"));
+
+        // Negative twin 2: mismatched caller symbol fails closed.
+        let err = valid_context
+            .summarize_invocation(test_handle(99), true)
+            .unwrap_err();
+        assert!(err.contains("custody"));
+
+        // Negative twin 3: emitted summary when no emitted invocation exists fails closed.
+        let err = valid_context
+            .summarize_invocation(caller_symbol, false)
+            .unwrap_err();
+        assert!(err.contains("emitted call association"));
+
+        // Negative twin 4: non-unique caller state or mismatched return call fails closed.
+        let bad_state = SideTableInvocationSiteContext {
+            caller_is_single_state: false,
+            ..valid_context.clone()
+        };
+        assert!(bad_state.summarize_invocation(caller_symbol, true).is_err());
+        let bad_call = SideTableInvocationSiteContext {
+            return_call_matches_site: false,
+            ..valid_context
+        };
+        assert!(bad_call.summarize_invocation(caller_symbol, true).is_err());
     }
 }

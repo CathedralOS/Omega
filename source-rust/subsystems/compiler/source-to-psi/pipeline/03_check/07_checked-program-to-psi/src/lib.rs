@@ -412,8 +412,9 @@ pub use build::companions::{
     BuildSelectionCallSummary, DeclaredBuildSelectionOccurrence, SourceFreeBuildCompanionsContext,
 };
 pub use build::receiver::{
-    BuildReceiverRecordSummary, BuildReceiverSourceContext, CheckedBuildReceiver,
-    SourceFreeBuildReceiverContext, StaticBuildReceiverContext, check_build_receiver,
+    BuildReceiverParameterFact, BuildReceiverRecordSummary, BuildReceiverSourceContext,
+    CheckedBuildReceiver, SideTableBuildReceiverContext, SourceFreeBuildReceiverContext,
+    StaticBuildReceiverContext, check_build_receiver,
 };
 pub use production::accepted::{
     AcceptedTerminalSource, AcceptedTerminalSummary, BoundaryRequirementSourceContext,
@@ -426,8 +427,9 @@ pub use production::accepted::{
 };
 pub use production::invocation_site::{
     InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceContext,
-    InvocationSiteSourceSummary, SourceFreeInvocationSiteContext, StaticInvocationSiteContext,
-    check_invocation_with_context, check_invocation_with_summary, issue_source_free_invocation,
+    InvocationSiteSourceSummary, SideTableInvocationSiteContext, SourceFreeInvocationSiteContext,
+    StaticInvocationSiteContext, check_invocation_with_context, check_invocation_with_summary,
+    issue_source_free_invocation,
 };
 pub use source::publication::{SourcePublication, check_lowered_selections};
 pub use source::selection_publication::{
@@ -457,7 +459,8 @@ pub use production::custody::{
     derive_interface_summary_from_checked_program, emit_modular_psi_from_checked_program,
 };
 pub use provider_supply::{
-    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceFreeTargetSupplyContext,
-    SourceProviderDemand, SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection,
-    TargetSupplyRequest, TargetSupplySourceContext, UnchosenSupply, choose_supply,
+    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SideTableMachineProvenance,
+    SideTableTargetSupplyContext, SourceFreeTargetSupplyContext, SourceProviderDemand,
+    SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
+    TargetSupplySourceContext, UnchosenSupply, choose_supply,
 };
