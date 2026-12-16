@@ -1,8 +1,8 @@
 use super::{
-    Error, Family, Insn, Kind, MachineAlternativeKey, MachineEncodedControlEffect,
-    MachineEncodedEffects, MachineEncodedStackEffect, MemEff, RegisterViewId, Trap,
-    ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
-    X86_64SelectedFormFootprint, check_alt, resolve_gpr, resolve_xmm,
+    Error, Family, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey,
+    MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedStackEffect, MemEff,
+    RegisterViewId, Trap, ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
+    X86_64SelectedFormFootprint, check_alt, float_minmax_num_insns, resolve_gpr, resolve_xmm,
 };
 use register_model::RegisterUnitId;
 
@@ -1617,7 +1617,7 @@ fn spec(
             } else {
                 usize::from(l != 0) + usize::from(r != 1)
             };
-            let mut insns = Vec::with_capacity(prefix_len + 10);
+            let mut insns = Vec::with_capacity(prefix_len + MINMAX_LEN);
             if l == 1 && r == 0 {
                 insns.push(Insn::VmovapsYmmReg {
                     destination_ymm: 2,
@@ -1656,102 +1656,7 @@ fn spec(
                     });
                 }
             }
-            let mk_mm = |dst, left, right| {
-                if is_max {
-                    Insn::VmaxpsYmm {
-                        destination_ymm: dst,
-                        left_ymm: left,
-                        right_ymm: right,
-                    }
-                } else {
-                    Insn::VminpsYmm {
-                        destination_ymm: dst,
-                        left_ymm: left,
-                        right_ymm: right,
-                    }
-                }
-            };
-            let mk_eq = |dst, left, right| Insn::VcmppsYmm {
-                destination_ymm: dst,
-                left_ymm: left,
-                right_ymm: right,
-                predicate: 0,
-            };
-            if !is_max {
-                insns.extend([
-                    mk_mm(2, 0, 1),
-                    mk_mm(3, 1, 0),
-                    mk_eq(0, 2, 2),
-                    mk_eq(1, 3, 3),
-                    Insn::VpandYmm {
-                        destination_ymm: 3,
-                        left_ymm: 3,
-                        right_ymm: 1,
-                    },
-                    Insn::VporYmm {
-                        destination_ymm: 1,
-                        left_ymm: 1,
-                        right_ymm: 0,
-                    },
-                    Insn::VpandnYmm {
-                        destination_ymm: 1,
-                        left_ymm: 1,
-                        right_ymm: 2,
-                    },
-                    Insn::VpandYmm {
-                        destination_ymm: 2,
-                        left_ymm: 2,
-                        right_ymm: 0,
-                    },
-                    Insn::VporYmm {
-                        destination_ymm: 2,
-                        left_ymm: 2,
-                        right_ymm: 3,
-                    },
-                    Insn::VporYmm {
-                        destination_ymm: d,
-                        left_ymm: 2,
-                        right_ymm: 1,
-                    },
-                ]);
-            } else {
-                insns.extend([
-                    mk_mm(2, 0, 1),
-                    mk_mm(3, 1, 0),
-                    mk_eq(0, 2, 2),
-                    mk_eq(1, 3, 3),
-                    Insn::VpandnYmm {
-                        destination_ymm: 0,
-                        left_ymm: 0,
-                        right_ymm: 3,
-                    },
-                    Insn::VpandYmm {
-                        destination_ymm: 3,
-                        left_ymm: 3,
-                        right_ymm: 2,
-                    },
-                    Insn::VporYmm {
-                        destination_ymm: 3,
-                        left_ymm: 3,
-                        right_ymm: 0,
-                    },
-                    Insn::VpandYmm {
-                        destination_ymm: 3,
-                        left_ymm: 3,
-                        right_ymm: 1,
-                    },
-                    Insn::VpandnYmm {
-                        destination_ymm: 2,
-                        left_ymm: 1,
-                        right_ymm: 2,
-                    },
-                    Insn::VporYmm {
-                        destination_ymm: d,
-                        left_ymm: 3,
-                        right_ymm: 2,
-                    },
-                ]);
-            }
+            insns.extend(float_minmax_num_insns(is_max, FloatLanes::F32x8, d));
             Ok(Vector256Spec {
                 instructions: insns,
                 reads: vec![lhs_id, rhs_id],

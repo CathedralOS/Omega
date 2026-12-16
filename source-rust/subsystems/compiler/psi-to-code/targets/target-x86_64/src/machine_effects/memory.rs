@@ -371,7 +371,7 @@ pub(super) fn declaration(
                     | Semantic::PackedMinF64x2
                     | Semantic::PackedMaxF64x2
             ) {
-                crate::encoder_resolved(54, Some(64))
+                crate::encoder_resolved(46, Some(56))
             } else if semantic == Semantic::PackedAlignRightBytesU8x16 {
                 crate::encoder_resolved(18, Some(24))
             } else if matches!(

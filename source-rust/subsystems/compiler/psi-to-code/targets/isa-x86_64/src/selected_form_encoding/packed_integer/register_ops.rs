@@ -1,9 +1,9 @@
 use super::super::request_validation::byte_loop_registers as loop_regs;
 use super::{
-    Error, Family, Fast, Insn, Kind, MachineAlternativeKey, MemEff, PackedSpec, RegisterViewId,
-    Trap, ValidatedPhysicalRegisterModel, carryless_fold, check_alt, fast_shuffle_reg,
-    float_minmax_num_insns, mem_spec, pure_spec, resolve_gpr, resolve_xmm, signed_word_distance,
-    table_lookup_2_u8x16_seq, table_selectors, width_changes,
+    Error, Family, Fast, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey, MemEff,
+    PackedSpec, RegisterViewId, Trap, ValidatedPhysicalRegisterModel, carryless_fold, check_alt,
+    fast_shuffle_reg, float_minmax_num_insns, mem_spec, pure_spec, resolve_gpr, resolve_xmm,
+    signed_word_distance, table_lookup_2_u8x16_seq, table_selectors, width_changes,
 };
 
 pub(super) fn spec(
@@ -1717,15 +1717,15 @@ pub(super) fn spec(
         | Kind::PackedMaxF32x4
         | Kind::PackedMinF64x2
         | Kind::PackedMaxF64x2 => {
-            let (family, is_max, is_f64) = match kind {
-                Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, false),
-                Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, false),
-                Kind::PackedMinF64x2 => (Family::PackedMinF64x2, false, true),
-                Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, true),
+            let (family, is_max, lanes) = match kind {
+                Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, FloatLanes::F32x4),
+                Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, FloatLanes::F32x4),
+                Kind::PackedMinF64x2 => (Family::PackedMinF64x2, false, FloatLanes::F64x2),
+                Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, FloatLanes::F64x2),
                 _ => unreachable!(),
             };
             let [left, right, dst] = loop_regs::<3>(physical, alternative, family, operands, 3)?;
-            let mut insns = Vec::with_capacity(13);
+            let mut insns = Vec::with_capacity(3 + MINMAX_LEN);
             insns.push(Insn::VmovdquLoad {
                 destination_xmm: 0,
                 base: left,
@@ -1736,7 +1736,7 @@ pub(super) fn spec(
                 base: right,
                 disp: 0,
             });
-            insns.extend(float_minmax_num_insns(is_max, is_f64, 0));
+            insns.extend(float_minmax_num_insns(is_max, lanes, 0));
             insns.push(Insn::VmovdquStore {
                 base: dst,
                 disp: 0,
@@ -1753,11 +1753,11 @@ pub(super) fn spec(
         | Kind::PackedMaxF32x4Reg
         | Kind::PackedMinF64x2Reg
         | Kind::PackedMaxF64x2Reg => {
-            let (family, is_max, is_f64) = match kind {
-                Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, false),
-                Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, false),
-                Kind::PackedMinF64x2Reg => (Family::PackedMinF64x2Reg, false, true),
-                Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, true),
+            let (family, is_max, lanes) = match kind {
+                Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, FloatLanes::F32x4),
+                Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, FloatLanes::F32x4),
+                Kind::PackedMinF64x2Reg => (Family::PackedMinF64x2Reg, false, FloatLanes::F64x2),
+                Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, FloatLanes::F64x2),
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -1769,9 +1769,9 @@ pub(super) fn spec(
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(pair_to_xmm01_len(l, r) + 10);
+            let mut insns = Vec::with_capacity(pair_to_xmm01_len(l, r) + MINMAX_LEN);
             push_pair_to_xmm01(&mut insns, l, r);
-            insns.extend(float_minmax_num_insns(is_max, is_f64, d));
+            insns.extend(float_minmax_num_insns(is_max, lanes, d));
             let mut spec = pure_spec(insns, operands, 2);
             spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
             Ok(spec)
@@ -2487,9 +2487,9 @@ pub(super) fn spec(
             );
             let body_len = match op {
                 R::SumF32x4 => 4,
-                R::MinF32x4 | R::MaxF32x4 => 22,
+                R::MinF32x4 | R::MaxF32x4 => 2 * (1 + MINMAX_LEN),
                 R::SumF64x2 => 2,
-                R::MinF64x2 | R::MaxF64x2 => 11,
+                R::MinF64x2 | R::MaxF64x2 => 1 + MINMAX_LEN,
             };
             let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
             if s != 0 {
@@ -2528,13 +2528,13 @@ pub(super) fn spec(
                         source_xmm: 0,
                         control: 0xB1,
                     });
-                    insns.extend(float_minmax_num_insns(is_max, false, 0));
+                    insns.extend(float_minmax_num_insns(is_max, FloatLanes::F32x4, 0));
                     insns.push(Insn::Vpshufd {
                         destination_xmm: 1,
                         source_xmm: 0,
                         control: 0x4E,
                     });
-                    insns.extend(float_minmax_num_insns(is_max, false, d));
+                    insns.extend(float_minmax_num_insns(is_max, FloatLanes::F32x4, d));
                 }
                 R::SumF64x2 => {
                     insns.push(Insn::Vpshufd {
@@ -2555,7 +2555,7 @@ pub(super) fn spec(
                         source_xmm: 0,
                         control: 0x4E,
                     });
-                    insns.extend(float_minmax_num_insns(is_max, true, d));
+                    insns.extend(float_minmax_num_insns(is_max, FloatLanes::F64x2, d));
                 }
             }
             let mut spec = pure_spec(insns, operands, 1);

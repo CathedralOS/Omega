@@ -2780,7 +2780,7 @@ pub(super) fn validate(
 }
 
 mod float_minmax;
-use float_minmax::float_minmax_num_insns;
+use float_minmax::{FloatLanes, MINMAX_LEN, float_minmax_num_insns};
 
 #[cfg(test)]
 mod tests;
