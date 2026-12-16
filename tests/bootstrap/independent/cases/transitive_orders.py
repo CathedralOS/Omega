@@ -19535,6 +19535,239 @@ machine bad(x: u64, k: u64) -> i64
     )
 
 
+def transitive_signed_range_and_signed_div_mod_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = b"""data Range [copy] {
+    has: bool;
+    min_v: i64;
+    max_v: i64;
+}
+
+machine range_max_u64(ra: Range) -> u64 {
+    transition ra.has && ra.min_v >= 0i64 && ra.max_v >= ra.min_v {
+        true -> ra.max_v as u64,
+        false -> 0u64
+    }
+}
+
+machine strict_trans_signed(a: i64, b: i64) -> u64 {
+    transition a > -2i64 && b > a {
+        true -> b as u64,
+        false -> 0u64
+    }
+}
+
+machine upper_trans_signed(a: i64, b: i64) -> i64 {
+    transition b <= 100i64 && a <= b && a >= -100i64 {
+        true -> a + 10i64,
+        false -> 0i64
+    }
+}
+
+machine entry_trans_signed(lo: i64, hi: i64) -> u64
+    requires lo >= 0i64
+{
+    transition hi >= lo {
+        true -> hi as u64,
+        false -> 0u64
+    }
+}
+
+machine coeff_divisible_by(coeff: i64, divisor: i64) -> bool {
+    transition divisor == 0i64 {
+        true -> false,
+        false -> {
+            transition divisor == -1i64 {
+                true -> true,
+                false -> (coeff % divisor) == 0i64
+            }
+        }
+    }
+}
+
+machine signed_div_rem_checks(a: i64, b: i64, c: i32, d: i32) -> i64 {
+    let q1: i64 = a / 2i64;
+    let r1: i64 = a % 2i64;
+    let q2: i64 = match b > 0i64 {
+        true -> a / b,
+        false -> 0i64
+    };
+    let q3: i64 = match b < -1i64 {
+        true -> a / b,
+        false -> 0i64
+    };
+    let r2: i64 = match b < -1i64 {
+        true -> a % b,
+        false -> 0i64
+    };
+    let neg_div: i64 = match a != (-9223372036854775807i64 - 1i64) {
+        true -> a / -1i64,
+        false -> 0i64
+    };
+    let q32: i32 = match d != 0i32 && d != -1i32 {
+        true -> c / d,
+        false -> 0i32
+    };
+    let r32: i32 = c % -3i32;
+    transition q1 == -3i64 && r1 == -1i64 && q2 == 0i64 && q3 == 3i64 &&
+        r2 == -1i64 && neg_div == 7i64 && q32 == -3i32 && r32 == -1i32 {
+        true -> 10i64,
+        false -> 0i64
+    }
+}
+
+machine main() -> u8 {
+    let r: Range = Range { has: true, min_v: 3i64, max_v: 12i64 };
+    let v1: u64 = range_max_u64(r);
+    let v2: u64 = strict_trans_signed(-1i64, 5i64);
+    let v3: i64 = upper_trans_signed(5i64, 20i64);
+    let v4: u64 = entry_trans_signed(2i64, 7i64);
+    let d1: bool = coeff_divisible_by(-12i64, 3i64);
+    let d2: bool = coeff_divisible_by(-13i64, -4i64);
+    let d3: bool = coeff_divisible_by(-9223372036854775807i64 - 1i64, -1i64);
+    let s: i64 = signed_div_rem_checks(-7i64, -2i64, -7i32, 2i32);
+    transition v1 == 12u64 && v2 == 5u64 && v3 == 15i64 && v4 == 7u64 &&
+        d1 && !d2 && d3 && s == 10i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "trans-signed-range-missing-peer-bound-refused",
+            b"""data Range [copy] { has: bool; min_v: i64; max_v: i64; }
+machine main() -> u8 { 42u8 }
+machine bad(ra: Range) -> u64 {
+    transition ra.has && ra.max_v >= ra.min_v {
+        true -> ra.max_v as u64,
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"ra.max_v as u64",
+        ),
+        neg_case(
+            "trans-signed-range-wrong-direction-refused",
+            b"""data Range [copy] { has: bool; min_v: i64; max_v: i64; }
+machine main() -> u8 { 42u8 }
+machine bad(ra: Range) -> u64 {
+    transition ra.has && ra.min_v >= 0i64 && ra.max_v <= ra.min_v {
+        true -> ra.max_v as u64,
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"ra.max_v as u64",
+        ),
+        neg_case(
+            "trans-signed-range-mutable-peer-clobbered-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(init_a: i64, b: i64) -> u64 {
+    mutable a: i64 = init_a;
+    transition a >= 0i64 {
+        true -> {
+            a = -5i64;
+            transition b >= a {
+                true -> b as u64,
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"b as u64",
+        ),
+        neg_case(
+            "signed-div-literal-zero-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i64) -> i64 {
+    x / 0i64
+}
+""",
+            1,
+            b"/ 0i64",
+        ),
+        neg_case(
+            "signed-mod-literal-zero-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i32) -> i32 {
+    x % 0i32
+}
+""",
+            1,
+            b"% 0i32",
+        ),
+        neg_case(
+            "signed-div-missing-neg-one-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i64, d: i64) -> i64 {
+    transition d == 0i64 {
+        true -> 0i64,
+        false -> x / d
+    }
+}
+""",
+            2,
+            b"/ d",
+        ),
+        neg_case(
+            "signed-mod-missing-zero-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i64, d: i64) -> i64 {
+    transition d == -1i64 {
+        true -> 0i64,
+        false -> x % d
+    }
+}
+""",
+            2,
+            b"% d",
+        ),
+        neg_case(
+            "signed-div-neg-one-unguarded-dividend-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i64) -> i64 {
+    x / -1i64
+}
+""",
+            2,
+            b"/ -1i64",
+        ),
+        neg_case(
+            "signed-i32-div-missing-neg-one-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: i32, d: i32) -> i32 {
+    transition d != 0i32 {
+        true -> x / d,
+        false -> 0i32
+    }
+}
+""",
+            2,
+            b"/ d",
+        ),
+    ]
+
+    return (
+        [
+            ("transitive-signed-range-and-signed-div-mod",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -19859,6 +20092,9 @@ if __name__ == "__main__":
     rf_pr107_pos, rf_pr107_neg = record_field_exit_i64_half_window_and_pos_shr_cases()
     programs.extend(rf_pr107_pos)
     refusals.extend(rf_pr107_neg)
+    ts_pr108_pos, ts_pr108_neg = transitive_signed_range_and_signed_div_mod_cases()
+    programs.extend(ts_pr108_pos)
+    refusals.extend(ts_pr108_neg)
     run_cases(__doc__, programs, refusals)
 
 
