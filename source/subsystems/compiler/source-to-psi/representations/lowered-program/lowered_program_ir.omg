@@ -1385,6 +1385,64 @@ public machine find_local_by_sym(
     }
 }
 
+// Return the specialization behind a loaded callable only when the defining
+// store and the named machine value are in the same block. The checker
+// separately establishes initialization, single assignment and SSA use.
+// Keep the original call operand for publication and execution.
+public machine stored_callee(
+    program: @LoweredProgram,
+    start: u64,
+    slot: u64
+) -> u32 {
+    transition {
+        slot >= program.insts.length || slot >= (program.inst_count as u64) || program.insts[slot].op != OP_INDIRECT_CALL -> MACHINE_NONE,
+        _ -> {
+            let operand: u64 = program.insts[slot].arg_a as u64;
+            transition {
+                operand == 0 || operand <= start || operand > slot || operand > program.insts.length -> MACHINE_NONE,
+                _ -> {
+                    let read: LoweredInst = program.insts[operand - 1];
+                    let local: u64 = read.arg_a as u64;
+                    transition {
+                        read.op != OP_LOAD_LOCAL || local == 0 || local > program.locals.length || local >(program.local_count as u64) -> MACHINE_NONE,
+                        program.locals[local - 1].is_param || program.locals[local - 1].is_mutable || program.locals[local - 1].type_id != read.type_id ->
+                            MACHINE_NONE,
+                        _ -> reaching_store(program, start, operand - 1, read)
+                    }
+                }
+            }
+        }
+    }
+
+    machine reaching_store(
+        program: @LoweredProgram,
+        start: u64,
+        before: u64,
+        read: LoweredInst
+    ) -> u32
+        terminates by before
+    {
+        transition {
+            before == 0 || before <= start || before > program.insts.length -> MACHINE_NONE,
+            _ -> {
+                let store: LoweredInst = program.insts[before - 1];
+                let value: u64 = store.arg_b as u64;
+                transition {
+                    store.op != OP_STORE_LOCAL || store.arg_a != read.arg_a -> reaching_store(program, start, before - 1, read),
+                    store.type_id != read.type_id || value == 0 || value <= start || value >= before || value > program.insts.length -> MACHINE_NONE,
+                    _ -> {
+                        let source: LoweredInst = program.insts[value - 1];
+                        match source.op == OP_MACHINE_VALUE && source.type_id == read.type_id {
+                            true -> source.arg_a,
+                            false -> MACHINE_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine find_machine_by_spec(
     program: @LoweredProgram,
     spec_id: u32

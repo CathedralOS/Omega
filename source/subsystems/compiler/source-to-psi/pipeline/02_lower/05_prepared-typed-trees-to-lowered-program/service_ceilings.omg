@@ -292,7 +292,7 @@ machine
         at >= program.blocks.length || at >= program.block_count as u64 -> false,
         _ -> {
             let block: |ir|::LoweredBlock = program.blocks[at];
-            transition instructions(program, typed, calls, block.inst_start as u64, block.inst_count as u64) {
+            transition instructions(program, typed, calls, block.inst_start as u64, block.inst_start as u64, block.inst_count as u64) {
                 false -> false,
                 true -> blocks (program, typed, calls, at + 1, remaining - 1)
             }
@@ -304,6 +304,7 @@ machine instructions(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     calls: @mutable Calls,
+    start: u64,
     at: u64,
     remaining: u64
 ) -> bool
@@ -314,18 +315,26 @@ machine instructions(
         at >= program.insts.length || at >= program.inst_count as u64 -> false,
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[at];
+            let stored: u32 = match inst.op == |ir|::OP_INDIRECT_CALL {
+                true -> |ir|::stored_callee(program, start, at),
+                false -> |ir|::MACHINE_NONE
+            };
             transition {
                 inst.op == |ir|::OP_BOUNDARY_CALL && !record_boundary(program, typed, inst.arg_a as u64, calls) -> false,
-                inst.op != |ir|::OP_CALL -> instructions(program, typed, calls, at + 1, remaining - 1),
+                inst.op != |ir|::OP_CALL && stored == |ir|::MACHINE_NONE -> instructions(program, typed, calls, start, at + 1, remaining - 1),
                 _ -> {
-                    let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                    let spec: u32 = match inst.op == |ir|::OP_CALL {
+                        true -> inst.arg_a,
+                        false -> stored
+                    };
+                    let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
                     let slot: u64 = calls.used;
                     transition {
                         id == 0 || slot >= calls.targets.length -> false,
                         _ -> {
                             calls.targets[slot] = id - 1;
                             calls.used = slot + 1;
-                            instructions(program, typed, calls, at + 1, remaining - 1)
+                            instructions(program, typed, calls, start, at + 1, remaining - 1)
                         }
                     }
                 }
