@@ -101,11 +101,15 @@ pub fn instantiate(
     }
 }
 
+#[inline]
 pub fn instantiate_levels(
     arena: &mut TermArena,
     term: TermHandle,
     arguments: &[Level],
 ) -> Result<TermHandle, u32> {
+    if arena.has_level_params(term) == Some(false) {
+        return Ok(term);
+    }
     remap(arena, term, 0, Remapping::Levels { arguments })
 }
 
@@ -298,12 +302,10 @@ impl Remapping<'_> {
                         return Ok(shifted);
                     }
                     let shifted = shift(arena, argument, 0, scope);
-                    if depth < 1024 {
-                        if depth >= shifted_argument.len() {
-                            shifted_argument.resize(depth + 1, None);
-                        }
-                        shifted_argument[depth] = Some(shifted);
+                    if depth >= shifted_argument.len() {
+                        shifted_argument.resize(depth + 1, None);
                     }
+                    shifted_argument[depth] = Some(shifted);
                     Ok(shifted)
                 }
                 std::cmp::Ordering::Greater => {
@@ -370,143 +372,136 @@ enum Work {
     Finish { term: TermHandle, scope: u32 },
 }
 
+const INITIAL_DAG_TABLE_SLOTS: usize = 1024;
+
 #[derive(Clone, Copy)]
-struct RemapSlot {
-    stamp: u32,
-    generation: u32,
+struct DagTableSlot {
+    term: TermHandle,
     scope: u32,
     result: TermHandle,
 }
 
-impl RemapSlot {
+impl DagTableSlot {
     const EMPTY: Self = Self {
-        stamp: 0,
-        generation: 0,
+        term: TermHandle::invalid(),
         scope: 0,
         result: TermHandle::invalid(),
     };
 }
 
-#[derive(Default)]
-struct FlatOverflowMap {
-    entries: Vec<(TermHandle, u32, TermHandle)>,
-    buckets: Vec<u32>,
+/// Flat power-of-2 open-addressed DAG remap table with O(dirty) resets
+/// and growable doubling (zero hard caps, zero `HashMap`/`BTreeMap`).
+///
+/// Sizing is proportional only to the active DAG visited in a query (starting at
+/// 1024 slots so hot remaps stay L1-resident regardless of `TermArena::len()`),
+/// and `reset()` clears only the slot indices recorded in `dirty`.
+struct DirtyDagTable {
+    slots: Vec<DagTableSlot>,
+    shift: u32,
+    dirty: Vec<u32>,
 }
 
-impl FlatOverflowMap {
-    #[inline]
-    fn hash_slot(term: TermHandle, scope: u32) -> usize {
-        let a = (term.arena_index() as u64) | ((term.generation() as u64) << 32);
-        let h = a.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-            ^ (scope as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
-        (h ^ (h >> 32)) as usize
-    }
-
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        if !self.entries.is_empty() {
-            self.entries.clear();
-            if !self.buckets.is_empty() {
-                self.buckets.fill(0);
-            }
+impl Default for DirtyDagTable {
+    fn default() -> Self {
+        Self {
+            slots: vec![DagTableSlot::EMPTY; INITIAL_DAG_TABLE_SLOTS],
+            shift: 32 - INITIAL_DAG_TABLE_SLOTS.trailing_zeros(),
+            dirty: Vec::with_capacity(64),
         }
+    }
+}
+
+impl DirtyDagTable {
+    #[inline]
+    fn hash_slot(term: TermHandle, scope: u32, shift: u32) -> usize {
+        let mixed = term
+            .arena_index()
+            .wrapping_mul(0x9e37_79b1)
+            .wrapping_add(scope.wrapping_mul(0x85eb_ca6b));
+        (mixed >> shift) as usize
+    }
+
+    #[inline]
+    fn reset(&mut self) {
+        for &slot_index in &self.dirty {
+            self.slots[slot_index as usize].term = TermHandle::invalid();
+        }
+        self.dirty.clear();
     }
 
     #[inline]
     fn get(&self, term: TermHandle, scope: u32) -> Option<TermHandle> {
-        if self.buckets.is_empty() {
-            for &(t, s, r) in &self.entries {
-                if t == term && s == scope {
-                    return Some(r);
-                }
-            }
-            return None;
-        }
-        let mask = self.buckets.len() - 1;
-        let mut slot = Self::hash_slot(term, scope) & mask;
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_slot(term, scope, self.shift);
         loop {
-            let entry = self.buckets[slot];
-            if entry == 0 {
+            let slot = self.slots[slot_index];
+            if slot.term.arena_index() == 0 {
                 return None;
             }
-            let (t, s, r) = self.entries[(entry - 1) as usize];
-            if t == term && s == scope {
-                return Some(r);
+            if slot.term == term && slot.scope == scope {
+                return Some(slot.result);
             }
-            slot = (slot + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
     #[inline]
-    fn insert(&mut self, term: TermHandle, scope: u32, result: TermHandle) {
-        if self.buckets.is_empty() {
-            for (t, s, r) in &mut self.entries {
-                if *t == term && *s == scope {
-                    *r = result;
-                    return;
-                }
-            }
-            if self.entries.len() < 8 {
-                self.entries.push((term, scope, result));
-                return;
-            }
-            self.grow_buckets(32);
+    fn put(&mut self, term: TermHandle, scope: u32, result: TermHandle) {
+        if (self.dirty.len() + 1) * 2 > self.slots.len() {
+            self.grow();
         }
-        if (self.entries.len() + 1) * 2 > self.buckets.len() {
-            let new_len = (self.buckets.len() * 2).max(32);
-            self.grow_buckets(new_len);
-        }
-        let mask = self.buckets.len() - 1;
-        let mut slot = Self::hash_slot(term, scope) & mask;
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_slot(term, scope, self.shift);
         loop {
-            let entry = self.buckets[slot];
-            if entry == 0 {
-                self.entries.push((term, scope, result));
-                debug_assert!(self.entries.len() <= u32::MAX as usize);
-                self.buckets[slot] = self.entries.len() as u32;
+            let slot = &mut self.slots[slot_index];
+            if slot.term.arena_index() == 0 {
+                *slot = DagTableSlot {
+                    term,
+                    scope,
+                    result,
+                };
+                self.dirty.push(slot_index as u32);
                 return;
             }
-            let idx = (entry - 1) as usize;
-            if self.entries[idx].0 == term && self.entries[idx].1 == scope {
-                self.entries[idx].2 = result;
+            if slot.term == term && slot.scope == scope {
+                slot.result = result;
                 return;
             }
-            slot = (slot + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
-    fn grow_buckets(&mut self, new_len: usize) {
-        self.buckets.clear();
-        self.buckets.resize(new_len, 0);
-        let mask = new_len - 1;
-        for (index, &(term, scope, _)) in self.entries.iter().enumerate() {
-            let mut slot = Self::hash_slot(term, scope) & mask;
-            while self.buckets[slot] != 0 {
-                slot = (slot + 1) & mask;
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) {
+        let new_capacity = self
+            .slots
+            .len()
+            .checked_mul(2)
+            .expect("DAG cache capacity overflow");
+        let new_shift = 32 - new_capacity.trailing_zeros();
+        let mask = new_capacity - 1;
+        let mut next_slots = vec![DagTableSlot::EMPTY; new_capacity];
+        for dirty_entry in &mut self.dirty {
+            let entry = self.slots[*dirty_entry as usize];
+            let mut slot_index = Self::hash_slot(entry.term, entry.scope, new_shift);
+            while next_slots[slot_index].term.arena_index() != 0 {
+                slot_index = (slot_index + 1) & mask;
             }
-            self.buckets[slot] = (index + 1) as u32;
+            next_slots[slot_index] = entry;
+            *dirty_entry = slot_index as u32;
         }
+        self.slots = next_slots;
+        self.shift = new_shift;
     }
 }
 
-/// Reusable per-query traversal workspace.
-///
-/// The fast path stores one `(term, scope) -> result` entry per arena slot
-/// stamped with a monotonically advancing query counter so resetting between
-/// calls is O(1) without clearing a hash table. Rare multi-scope visits to the
-/// same DAG node within one query spill to `overflow`.
+/// Reusable per-query traversal workspace with O(dirty) DAG table resets.
 #[derive(Default)]
 struct RemapScratch {
     pending: Vec<Work>,
     values: Vec<TermHandle>,
-    slots: Vec<RemapSlot>,
-    stamp: u32,
-    overflow: FlatOverflowMap,
+    dag_table: DirtyDagTable,
     shifted_argument: Vec<Option<TermHandle>>,
 }
 
@@ -515,62 +510,20 @@ impl RemapScratch {
     fn begin(&mut self) {
         self.pending.clear();
         self.values.clear();
-        if !self.overflow.is_empty() {
-            self.overflow.clear();
-        }
+        self.dag_table.reset();
         if !self.shifted_argument.is_empty() {
             self.shifted_argument.clear();
-        }
-        self.stamp = self.stamp.wrapping_add(1);
-        if self.stamp == 0 {
-            self.slots.fill(RemapSlot::EMPTY);
-            self.stamp = 1;
         }
     }
 
     #[inline]
     fn get(&self, term: TermHandle, scope: u32) -> Option<TermHandle> {
-        let index = term.arena_index() as usize;
-        if let Some(slot) = self.slots.get(index)
-            && slot.stamp == self.stamp
-        {
-            if slot.generation == term.generation() && slot.scope == scope {
-                return Some(slot.result);
-            }
-            if !self.overflow.is_empty() {
-                return self.overflow.get(term, scope);
-            }
-            return None;
-        }
-        if !self.overflow.is_empty() {
-            return self.overflow.get(term, scope);
-        }
-        None
+        self.dag_table.get(term, scope)
     }
 
     #[inline]
-    fn put(&mut self, term: TermHandle, scope: u32, result: TermHandle, dense_limit: usize) {
-        let index = term.arena_index() as usize;
-        if index < dense_limit {
-            if index >= self.slots.len() {
-                self.slots.resize(index + 1, RemapSlot::EMPTY);
-            }
-            let slot = &mut self.slots[index];
-            if slot.stamp != self.stamp {
-                *slot = RemapSlot {
-                    stamp: self.stamp,
-                    generation: term.generation(),
-                    scope,
-                    result,
-                };
-                return;
-            }
-            if slot.generation == term.generation() && slot.scope == scope {
-                slot.result = result;
-                return;
-            }
-        }
-        self.overflow.insert(term, scope, result);
+    fn put(&mut self, term: TermHandle, scope: u32, result: TermHandle) {
+        self.dag_table.put(term, scope, result);
     }
 }
 
@@ -831,23 +784,21 @@ fn spill_remap_to_scratch(
         .as_mut()
         .expect("pooled scratch stays live until drop");
     scratch.begin();
-    let dense_limit = arena.len().saturating_add(1);
     scratch.pending.extend_from_slice(pending);
     scratch.values.extend_from_slice(values);
     for &(term, scope, result) in memo {
-        scratch.put(term, scope, result, dense_limit);
+        scratch.put(term, scope, result);
     }
     if shifted_arg.iter().any(Option::is_some) {
         scratch.shifted_argument.extend_from_slice(shifted_arg);
     }
-    remap_with_scratch_loop(arena, operation, scratch, dense_limit)
+    remap_with_scratch_loop(arena, operation, scratch)
 }
 
 fn remap_with_scratch_loop(
     arena: &mut TermArena,
     operation: Remapping<'_>,
     scratch: &mut RemapScratch,
-    dense_limit: usize,
 ) -> Result<TermHandle, u32> {
     while let Some(work) = scratch.pending.pop() {
         match work {
@@ -895,7 +846,7 @@ fn remap_with_scratch_loop(
                 } else {
                     term
                 };
-                scratch.put(term, scope, result, dense_limit);
+                scratch.put(term, scope, result);
                 scratch.values.push(result);
             }
         }

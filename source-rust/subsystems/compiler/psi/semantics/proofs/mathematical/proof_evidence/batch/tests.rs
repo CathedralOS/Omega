@@ -1,4 +1,5 @@
 use super::*;
+use crate::Context;
 use crate::Level;
 use crate::{DEFAULT_CONVERSION_STEPS, Sort, verify_mathematical_proof_evidence};
 
@@ -380,4 +381,224 @@ fn public_mathematical_verification_keeps_its_callers_default_stack() {
     })
     .join()
     .expect("public mathematical verification stays on the caller's default stack");
+}
+
+#[test]
+fn mark3_batch_prefix_caching_benchmark() {
+    // Build a shared 40-declaration signature prefix where each declaration performs
+    // a beta-reduction in its type, then 40 proofs sharing that prefix with distinct tails.
+    let prefix_len = 40usize;
+    let batch_len = 40usize;
+    let mut shared_arena = TermArena::new();
+    let two = shared_arena.insert(Term::Two);
+    let zero = shared_arena.insert(Term::TwoZero);
+    let one = shared_arena.insert(Term::TwoOne);
+    let v0 = shared_arena.insert(Term::Variable(0));
+    let identity = shared_arena.insert(Term::Lambda {
+        domain: two,
+        body: v0,
+    });
+    let fn_type = shared_arena.insert(Term::Pi {
+        domain: two,
+        codomain: two,
+    });
+    let type_fn = shared_arena.insert(Term::Lambda {
+        domain: two,
+        body: fn_type,
+    });
+
+    // Seed background terms so source.len() is realistically large (10,000+ nodes).
+    let mut filler = zero;
+    for step in 0..10_000u32 {
+        let leaf = if step % 2 == 0 { zero } else { one };
+        filler = shared_arena.insert(Term::Pair {
+            first: filler,
+            second: leaf,
+        });
+    }
+    let _ = filler;
+
+    let mut base_signature = Vec::with_capacity(prefix_len);
+    for index in 0..prefix_len {
+        let arg = if index % 2 == 0 { zero } else { one };
+        let reduced_ty = shared_arena.insert(Term::Apply {
+            function: type_fn,
+            argument: arg,
+        });
+        base_signature.push(Declaration::definition(0, reduced_ty, identity));
+    }
+
+    let mut proofs = Vec::with_capacity(batch_len);
+    for proof_index in 0..batch_len {
+        let mut signature = base_signature.clone();
+        // Distinct tail declaration per proof referencing a different prefix constant.
+        let target_decl = (proof_index % prefix_len) as u32;
+        let head = shared_arena.insert(Term::Constant {
+            declaration: target_decl,
+            levels: Vec::new(),
+        });
+        let tail_body = shared_arena.insert(Term::Apply {
+            function: head,
+            argument: if proof_index % 2 == 0 { zero } else { one },
+        });
+        signature.push(Declaration::definition(0, two, tail_body));
+        let tail_const = shared_arena.insert(Term::Constant {
+            declaration: prefix_len as u32,
+            levels: Vec::new(),
+        });
+        proofs.push(MathematicalProofEvidence::with_signature(
+            signature,
+            Vec::new(),
+            tail_const,
+            two,
+        ));
+    }
+    let items: Vec<(&TermArena, &MathematicalProofEvidence)> = proofs
+        .iter()
+        .map(|evidence| (&shared_arena, evidence))
+        .collect();
+
+    let start = std::time::Instant::now();
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    verify_mathematical_proof_evidence_batch(&items, &mut budget)
+        .expect("all prefix-sharing batch proofs verify");
+    let elapsed_us = start.elapsed().as_micros();
+    let steps_used = DEFAULT_CONVERSION_STEPS - budget.remaining();
+    eprintln!(
+        "MARK3_BATCH_BENCH prefix_len={prefix_len} batch_len={batch_len} elapsed_us={elapsed_us} steps_used={steps_used}"
+    );
+}
+
+#[test]
+fn batch_shares_signature_prefix_and_attributes_suffix_errors() {
+    let mut arena = TermArena::new();
+    let two = arena.insert(Term::Two);
+    let zero = arena.insert(Term::TwoZero);
+    let one = arena.insert(Term::TwoOne);
+    let v0 = arena.insert(Term::Variable(0));
+    let identity = arena.insert(Term::Lambda {
+        domain: two,
+        body: v0,
+    });
+    let fn_type = arena.insert(Term::Pi {
+        domain: two,
+        codomain: two,
+    });
+    let type_fn = arena.insert(Term::Lambda {
+        domain: two,
+        body: fn_type,
+    });
+
+    let mut prefix = Vec::new();
+    for index in 0..20usize {
+        let reduced_ty = arena.insert(Term::Apply {
+            function: type_fn,
+            argument: if index % 2 == 0 { zero } else { one },
+        });
+        prefix.push(Declaration::definition(0, reduced_ty, identity));
+    }
+
+    let c0 = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: Vec::new(),
+    });
+    let c1 = arena.insert(Term::Constant {
+        declaration: 1,
+        levels: Vec::new(),
+    });
+    let app0 = arena.insert(Term::Apply {
+        function: c0,
+        argument: zero,
+    });
+    let app1 = arena.insert(Term::Apply {
+        function: c1,
+        argument: one,
+    });
+
+    let mut sig_a = prefix.clone();
+    sig_a.push(Declaration::definition(0, two, app0));
+    let mut sig_b = prefix.clone();
+    sig_b.push(Declaration::definition(0, two, app1));
+    let tail_const = arena.insert(Term::Constant {
+        declaration: 20,
+        levels: Vec::new(),
+    });
+
+    let proof_a = MathematicalProofEvidence::with_signature(sig_a, Vec::new(), tail_const, two);
+    let proof_b = MathematicalProofEvidence::with_signature(sig_b, Vec::new(), tail_const, two);
+    // Shorter prefix proof: shares prefix[..10] of proof_a with 0 new declaration checks.
+    let proof_short =
+        MathematicalProofEvidence::with_signature(prefix[..10].to_vec(), Vec::new(), app0, two);
+
+    let mut single_budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    verify_mathematical_proof_evidence_batch(&[(&arena, &proof_a)], &mut single_budget).unwrap();
+    let single_steps = DEFAULT_CONVERSION_STEPS - single_budget.remaining();
+
+    let mut batch_budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    verify_mathematical_proof_evidence_batch(
+        &[
+            (&arena, &proof_a),
+            (&arena, &proof_b),
+            (&arena, &proof_short),
+        ],
+        &mut batch_budget,
+    )
+    .unwrap();
+    let batch_steps = DEFAULT_CONVERSION_STEPS - batch_budget.remaining();
+    assert!(
+        batch_steps < single_steps + 10,
+        "shared 20-declaration prefix must be checked once (single={single_steps}, batch={batch_steps})"
+    );
+
+    // Invalid suffix declaration after a valid shared prefix must still fail at ordinal 1.
+    let mut sig_bad = prefix;
+    sig_bad.push(Declaration::definition(0, two, identity));
+    let proof_bad = MathematicalProofEvidence::with_signature(sig_bad, Vec::new(), tail_const, two);
+    let failure = verify_mathematical_proof_evidence_batch(
+        &[(&arena, &proof_a), (&arena, &proof_bad)],
+        &mut Budget::new(DEFAULT_CONVERSION_STEPS),
+    )
+    .unwrap_err();
+    assert_eq!(failure.ordinal, 1);
+    assert!(matches!(failure.error, CoreError::TypeMismatch { .. }));
+}
+
+#[test]
+fn batch_never_splits_inductive_block_on_prefix_reuse() {
+    let mut arena = TermArena::new();
+    let type0 = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let two = arena.insert(Term::Two);
+    let zero = arena.insert(Term::TwoZero);
+    let ind_const = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: Vec::new(),
+    });
+    // Declare a simple inductive type `UnitInd : Type 0` with one constructor `mk : UnitInd`.
+    let full_declarations =
+        crate::declare_inductive_family(&mut arena, 0, 0, 0, type0, &[ind_const]);
+    assert!(
+        full_declarations.len() >= 3,
+        "inductive block must have inductive, constructor, and recursor declarations"
+    );
+
+    let full_proof =
+        MathematicalProofEvidence::with_signature(full_declarations.clone(), Vec::new(), zero, two);
+    // Truncated signature cutting right after the inductive header (missing constructor & recursor).
+    let truncated_proof = MathematicalProofEvidence::with_signature(
+        full_declarations[..1].to_vec(),
+        Vec::new(),
+        zero,
+        two,
+    );
+
+    let failure = verify_mathematical_proof_evidence_batch(
+        &[(&arena, &full_proof), (&arena, &truncated_proof)],
+        &mut Budget::new(DEFAULT_CONVERSION_STEPS),
+    )
+    .unwrap_err();
+    assert_eq!(failure.ordinal, 1);
+    assert!(matches!(
+        failure.error,
+        CoreError::InvalidInductiveDeclaration
+    ));
 }

@@ -244,6 +244,9 @@ pub fn proof_evidence_type_signature_prefix(
     let mut required = 0;
     while let Some(handle) = pending.pop() {
         let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
+        if arena.is_all_valid_and_interned() && arena.has_constants(handle) == Some(false) {
+            continue;
+        }
         let slot = handle.arena_index() as usize;
         let word = slot / 64;
         if word >= visited.len() {
