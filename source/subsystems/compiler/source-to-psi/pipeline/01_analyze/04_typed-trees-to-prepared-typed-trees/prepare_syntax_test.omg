@@ -9,6 +9,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
@@ -1953,6 +1954,209 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, member_decl, member_sym, 0u32, @mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 3u32, @mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, zero_fn_decl, zero_fn_sym, 4u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
+
+public machine test_runtime_callables_value_generics_and_const_expr_args()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let alias_name: u32 = |rside|::intern_name(@mutable resolved.names, "GuardedStep");
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let step_name: u32 = |rside|::intern_name(@mutable resolved.names, "step");
+    let non_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "count");
+    let read_at_name: u32 = |rside|::intern_name(@mutable resolved.names, "read_at");
+    let take_const_name: u32 = |rside|::intern_name(@mutable resolved.names, "take_const");
+
+    let alias_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, alias_name, true, 0u32, 0u64, 11u64);
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 1u32, 12u64, 16u64);
+    let step_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, main_sym, step_name, false, 0u32, 17u64, 21u64);
+    let count_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, non_fn_name, false, 0u32, 22u64, 27u64);
+    let read_at_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, read_at_name, true, 2u32, 28u64, 35u64);
+    let take_const_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        take_const_name,
+        true,
+        3u32,
+        36u64,
+        46u64
+    );
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_U64);
+    let alias_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, alias_sym, 0u32, 0u32);
+    match alias_sym > 0u32 && (alias_sym as u64) <= typed.sym_types.length && step_sym > 0u32 && (step_sym as u64) <= typed.sym_types.length && count_sym > 0u32
+            && (count_sym as u64) <= typed.sym_types.length && read_at_sym > 0u32 && (read_at_sym as u64) <= resolved.type_parameters.length && take_const_sym > 0u32
+            && (take_const_sym as u64) <= resolved.type_parameters.length {
+        false -> require_ok(false),
+        true -> {
+            typed.sym_types[(alias_sym - 1u32) as u64] = fn_ty;
+            typed.sym_types[(step_sym - 1u32) as u64] = alias_ty;
+            typed.sym_types[(count_sym - 1u32) as u64] = |tside|::TYPE_U64;
+            resolved.type_parameters[(read_at_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.type_parameters[(take_const_sym - 1u32) as u64] = make_span(1u64, 1u64);
+        }
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.type_count = 2u32;
+
+    // Expr 0: step, Expr 1: step(arg) [arity 1], Expr 2: arg literal 1
+    tables.expressions.nodes[0] = make_name_node();
+    resolved.expr_syms[0] = step_sym;
+    tables.expressions.nodes[2] = make_uint_node(1u64);
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    tables.expressions.expression_handles[0] = make_handle(2u64);
+    tables.expressions.handle_count = 1u32;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+
+    // Expr 3: read_at, Expr 4: read_at::<count>() (Value generic arg = KIND_LOCAL)
+    tables.expressions.nodes[3] = make_name_node();
+    resolved.expr_syms[3] = read_at_sym;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name {
+        path: make_span(0u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.static_syms[0] = count_sym;
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(3u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+
+    // Expr 5: 3, Expr 6: 4, Expr 7: 3 + 4, TypeRef 0: ConstExpression(7)
+    // Expr 8: take_const, Expr 9: take_const::<3 + 4>()
+    tables.expressions.nodes[5] = make_uint_node(3u64);
+    tables.expressions.nodes[6] = make_uint_node(4u64);
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Add,
+            left: make_handle(5u64),
+            right: make_handle(6u64),
+            policy: |numeric|::ARITH_EXACT,
+            negation: false
+        }
+    };
+    typed.expr_types[5] = |tside|::TYPE_U64;
+    typed.expr_types[6] = |tside|::TYPE_U64;
+    typed.expr_types[7] = |tside|::TYPE_U64;
+    tables.type_references.nodes[0] = |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(7u64) };
+    tables.type_references.count = 1u64;
+    tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(0u64) };
+    tables.expressions.static_count = 2u32;
+    tables.expressions.nodes[8] = make_name_node();
+    resolved.expr_syms[8] = take_const_sym;
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(8u64),
+            machine_arguments: make_span(1u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.count = 10u64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(4u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(9u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.count = 3u32;
+    tables.statements.handle_count = 3u32;
+
+    let read_at_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+    let take_const_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+        ..
+    };
+    let main_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 3u64), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.metrics.call_sites_bound_count == 3u32);
+    require_ok(prepared.expr_const[7].kind == |pside|::CONST_UINT && prepared.expr_const[7].u64_val == 7u64);
+
+    // Negative twin 1: runtime callable called with wrong arity (0 != 1) fails closed with CALL_ARITY_MISMATCH.
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(0u64), .. }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
+
+    // Negative twin 2: calling non-callable local (`count: u64`) fails closed with UNRESOLVED_CALL_TARGET.
+    resolved.expr_syms[0] = count_sym;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // Negative twin 3: passing KIND_LOCAL to a `Const` (not `Value`) generic param fails closed.
+    resolved.expr_syms[0] = step_sym;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // Negative twin 4: unfolded ConstExpression (referencing non-const local `count`) fails closed.
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.expressions.nodes[5] = make_name_node();
+    resolved.expr_syms[5] = count_sym;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
