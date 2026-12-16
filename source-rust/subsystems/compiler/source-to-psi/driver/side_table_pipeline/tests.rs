@@ -2487,3 +2487,25 @@ public machine main() -> u64 {
         "terminating machine calling cyclic terminates? helper must fail closed"
     );
 }
+
+#[test]
+fn inferred_array_equation_call_positive_and_negative_twins() {
+    let root = repo_root();
+    let product_inputs = standalone_product_inputs();
+
+    for pos_rel in [
+        "samples/spec/language/inferred_array_equation_call/local/main.omg",
+        "samples/spec/language/inferred_array_equation_call/main.omg",
+    ] {
+        publish_sample_files_via_side_tables(&root, &[pos_rel.to_owned()], &product_inputs)
+            .unwrap_or_else(|errs| panic!("expected {pos_rel} to publish cleanly: {errs:?}"));
+    }
+
+    let neg_rel = "samples/spec/language/inferred_array_equation_call/invalid_local/main.omg";
+    let neg_res =
+        publish_sample_files_via_side_tables(&root, &[neg_rel.to_owned()], &product_inputs);
+    assert!(
+        neg_res.is_err(),
+        "expected {neg_rel} to fail closed when array equation does not hold"
+    );
+}
