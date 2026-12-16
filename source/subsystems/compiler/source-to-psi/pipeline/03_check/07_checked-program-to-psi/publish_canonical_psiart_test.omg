@@ -54,6 +54,10 @@ public trait PublishCanonicalPsiartTests {
         bufs: @mutable CanonicalPsiartTestBufs
     )
         crashes? Trap;
+    machine test_groups(
+        bufs: @mutable CanonicalPsiartTestBufs
+    )
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -4857,4 +4861,184 @@ public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operati
     program.insts[4].arg_b = 4;
     program.insts[4].type_id = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, bytes, |typed_table|::REF_ACCESS_MUTABLE, 0);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_publish_registered_group_and_release_its_settings(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::test_groups
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+    let tests: u32 = record(@mutable resolved, @mutable typed, "BuildTests");
+    let plan: u32 = record(@mutable resolved, @mutable typed, "BuildPlan");
+    let inputs: u32 = record(@mutable resolved, @mutable typed, "TestInvocationInputs");
+    let settings: u32 = record(@mutable resolved, @mutable typed, "TestGroupSettings");
+    field(@mutable resolved, @mutable typed, @mutable program, tests, "disabled", |typed_table|::TYPE_BOOL, 1);
+    field(@mutable resolved, @mutable typed, @mutable program, plan, "tests", tests, 1);
+    field(@mutable resolved, @mutable typed, @mutable program, inputs, "private_filesystem", |typed_table|::TYPE_BOOL, 1);
+    field(@mutable resolved, @mutable typed, @mutable program, settings, "disabled", |typed_table|::TYPE_BOOL, 2);
+    field(@mutable resolved, @mutable typed, @mutable program, settings, "inputs", inputs, 0);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
+    require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    resolved.selection_protocol = owner;
+    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
+    let facet: u32 = shared(@mutable typed, tests);
+    let result: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, settings, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, facet));
+    let prepare: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "prepare_tests", first, |typed_table|::TYPE_U64);
+    let second: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_test_group", second, result);
+    mutable row: |typed_table|::BuildSelection;
+    row.prepare = prepare;
+    row.commit = commit;
+    row.receiver = |typed_table|::SelectionReceiver::Tests { shared: facet };
+    row.protocol = |build_ops|::SEL_PROTO_REGISTER_TEST_GROUP;
+    row.route.kind = |resolved_table|::CALL_PRODUCT;
+    row.route.operation = |build_ops|::BUILD_OP_TEST_GROUP_REGISTRATION;
+    row.builder.generation = 1;
+    row.builder.arena_index = 1;
+    row.names.start = row.builder;
+    row.names.count = 2;
+    row.operands.source_span.source_id = 7;
+    row.operands.source_span.span.start = 2;
+    row.operands.source_span.span.end = 7;
+    row.operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|suite|::Tests::run");
+    row.operands.subject.applied = true;
+    row.operands.subject.written.start = 10;
+    row.operands.subject.written.end = 34;
+    row.operands.provider.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|suite|::setup");
+    row.operands.provider.written.start = 36;
+    row.operands.provider.written.end = 50;
+    typed.selections[0] = row;
+    typed.selections[1] = row;
+    typed.selection_count = 2;
+    let selected: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build");
+    let builder: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, selected, "builder");
+    require_ok(selected > 0 && (selected as u64) <= typed.sym_types.length && builder > 0 && (builder as u64) <= typed.sym_types.length);
+    let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, plan, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    let start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
+    typed.sym_types[(builder - 1) as u64] = borrow;
+    typed.sym_types[(selected - 1) as u64] = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, start, 1, |typed_table|::TYPE_UNIT);
+    let receiver: u32 = |lowered_ir|::append_local(@mutable program, builder, borrow, true, false);
+    let block: u32 = |lowered_ir|::append_block(@mutable program);
+    let base: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_PARAM, borrow, receiver, 0, 0);
+    let read: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, tests, base, 0, 0);
+    let loan: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BORROW, facet, read, |typed_table|::REF_ACCESS_SHARED, 0);
+    require_ok(|lowered_ir|::append_arg(@mutable program, loan));
+    let activation: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_U64, prepare, 0, 1);
+    require_ok(|lowered_ir|::append_arg(@mutable program, activation));
+    let registration: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BOUNDARY_CALL, result, commit, 1, 1);
+    require_ok(activation == 4 && registration == 5);
+    program.insts[3].selection = 1;
+    program.insts[4].selection = 1;
+    |lowered_ir|::set_block_terminator(@mutable program, block, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lowered_ir|::LoweredMachine {
+        sym_id: selected,
+        spec_id: 1,
+        param_count: 1,
+        local_count: 1,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    program.reach.counts[0] = 1;
+    program.reach.symbols[0] = owner as u64;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let size: u64 = publication.result.written;
+    require_ok(publication.result.ok && size > 0 && size <= bufs.out_bytes.length);
+    // The two checked operations share one host service. Reopening the
+    // wire should preserve their identity while local execution stays closed.
+    require_ok(|report|::reopen_publication(@bufs.out_bytes[..size], @publication.closed_module.identity, 1, 1, 1, 2) in |report|::ReopenedPublication::Checked);
+    require_ok(|closed_module|::closed_requires_host_trust(@publication.closed_module) && !publication.closed_module.prep_ok);
+    require_ok(!local_admission(@bufs.out_bytes[..size], @publication.closed_module.identity, 1, 1));
+    require_ok(bufs.workspace.boundaries.requests.entry_id == 1 && bufs.workspace.boundaries.requests.groups.count == 1);
+    require_ok(bufs.workspace.boundaries.requests.groups.rows[0].prepare.boundary_id == 1 && bufs.workspace.boundaries.requests.groups.rows[0].registration.boundary_id == 2);
+    require_ok(bufs.workspace.boundaries.requests.groups.rows[0].request.source_span.source_id == 7 && bufs.workspace.boundaries.requests.groups.rows[0].request.subject.applied);
+    require_ok(|resolved_table|::name_equals(
+        @bufs.workspace.boundaries.requests.groups.names,
+        bufs.workspace.boundaries.requests.groups.rows[0].request.subject.name,
+        "|suite|::Tests::run"
+    ));
+    require_ok(|resolved_table|::name_equals(
+        @bufs.workspace.boundaries.requests.groups.names,
+        bufs.workspace.boundaries.requests.groups.rows[0].request.provider.name,
+        "|suite|::setup"
+    ));
+    require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_RELEASE_REFERENCE);
+    require_ok(bufs.workspace.input.struct_ops[2].id_a == bufs.workspace.input.struct_op_results[0].place_id && bufs.workspace.value_places[4].id == 0);
+
+    program.insts[4].selection = 2;
+    require_ok(!|canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    ).result.ok);
+    program.insts[4].selection = 1;
+    program.fields[2].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|requests|::test_group(@resolved, @typed, @program, 1, commit));
+    program.fields[2].type_id = |typed_table|::TYPE_BOOL;
+    resolved.selection_protocol = 0;
+    require_ok(!|requests|::test_group(@resolved, @typed, @program, 1, prepare));
+
+    machine field(
+        resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable,
+        program: @mutable |lowered_ir|::LoweredProgram,
+        record_type: u32,
+        name: @[u8],
+        ty: u32,
+        count: u32
+    )
+        crashes? Trap
+    {
+        let owner: u32 = |typed_table|::type_data_a(@typed.pool, record_type);
+        let member: u32 = declare_symbol(resolved, |resolved_table|::KIND_FIELD, owner, name);
+        let index: u64 = program.field_count;
+        require_ok(owner > 0 && (owner as u64) <= program.records.length && (owner as u64) <= typed.sym_types.length);
+        require_ok(member > 0 && (member as u64) <= typed.sym_types.length && index < program.fields.length);
+        typed.sym_types[(owner - 1) as u64] = record_type;
+        typed.sym_types[(member - 1) as u64] = ty;
+        match count != 0 {
+            true -> {
+                program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: index as u32, count: count };
+            },
+            false -> {}
+        };
+        program.fields[index] = |lowered_ir|::SourceField { symbol: member, type_id: ty, .. };
+        program.field_count = index + 1;
+    }
 }

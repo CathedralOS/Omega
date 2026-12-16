@@ -11,3 +11,9 @@ Fixed arrays have a declared extent. For a view the minimum supplies a premise a
 ## Exact shifts
 
 Stage 07 checks the shift instruction's proof bit and publishes its machine-local obligation with the original count type. The [integer evidence writer](production/integer_evidence.omg) uses the ranges of the corresponding operand definitions. Both directions require a count within the shifted value's width. Left shift also requires the mathematical result to fit the result type. If the proof cannot be encoded, publication fails. Only an explicit wrapping shift can use a wrapping scalar leaf.
+
+## Registered test groups
+
+[Group bindings](production/group_bindings.omg) pair the emitted registration with the exact preparation that produced its activation. Each row keeps both call sites and the authored Product operands under the Build publication fingerprint. The host uses the zero-based row index and checks the artifact layout independently.
+
+An ignored settings reference has an immediate release. Publication leaves no usable place for a later settings operation.

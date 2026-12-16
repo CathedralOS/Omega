@@ -55,6 +55,9 @@ public machine install(
         companion.refused || companion.roots.count != 0 || companion.providers.count != 0 -> false,
         entry == 0 || companion.entry_id != entry -> false,
         !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
+        // A registration pair needs a settings loan, including when the
+        // ordinary dependency call table is empty.
+        companion.groups.count != 0 -> false,
         count > companion.calls.length || count > session.calls.length || count > session.host.sites.length -> false,
         count == 0 -> true,
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
