@@ -515,7 +515,7 @@ pub(super) fn source_selection_digest(
                 .collect();
             let item_identities: Vec<(u8, Vec<(Cow<'_, str>, u64, u64, u64)>)> =
                 if let Some(deferred) = syntax.deferred_unit(*id) {
-                    if let Some(summary) = deferred.unit.summary() {
+                    if let Some(summary) = deferred.unit.summary_or_compute() {
                         summary
                             .item_identities
                             .iter()

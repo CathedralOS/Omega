@@ -147,7 +147,7 @@ impl SourceSyntax {
         file: &source_files::LoadedSource,
         unit: Arc<RetainedSourceParse>,
     ) -> ParsedSourceSummary {
-        let mut summary = if let Some(retained_summary) = unit.summary() {
+        let mut summary = if let Some(retained_summary) = unit.summary_or_compute() {
             ParsedSourceSummary {
                 source_id: file.source_id,
                 path: file.path.clone(),
@@ -498,30 +498,13 @@ impl SourceSyntax {
             .map(|(handle, _)| self.trees.tables.expressions.source_span(handle));
         let deferred = self.deferred.iter().flat_map(|unit| {
             let source_id = unit.id;
-            let spans: Vec<SourceSpan> = if let Some(summary) = unit.unit.summary() {
-                summary
-                    .float_literal_spans
-                    .iter()
-                    .map(|span| SourceSpan::new(source_id, *span))
-                    .collect()
-            } else if let Ok(parsed) = unit.unit.parsed_unit() {
-                let syntax = &parsed.syntax;
-                syntax
-                    .tables
-                    .expressions
-                    .iter_expressions()
-                    .filter(|(_, node)| {
-                        matches!(node, syntax_trees::expression::ExpressionNode::Float(_))
-                    })
-                    .map(|(handle, _)| {
-                        let span = syntax.tables.expressions.source_span(handle);
-                        SourceSpan::new(source_id, span.span)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let spans: &[source_text::Span] = unit
+                .unit
+                .summary_or_compute()
+                .map_or(&[], |summary| summary.float_literal_spans.as_slice());
             spans
+                .iter()
+                .map(move |span| SourceSpan::new(source_id, *span))
         });
         materialized.chain(deferred)
     }
@@ -754,20 +737,24 @@ impl ParsedSourceBatch {
 #[derive(Debug)]
 pub struct RetainedSourceParse {
     source: Arc<str>,
-    summary: Option<RetainedParseSummary>,
+    summary: OnceLock<RetainedParseSummary>,
     decoded: OnceLock<syntax_trees::ParsedUnit>,
     encoded_syntax: Option<EncodedSyntaxPayload>,
 }
 
 impl Clone for RetainedSourceParse {
     fn clone(&self) -> Self {
+        let summary = OnceLock::new();
+        if let Some(retained) = self.summary.get() {
+            let _ = summary.set(retained.clone());
+        }
         let decoded = OnceLock::new();
         if let Some(unit) = self.decoded.get() {
             let _ = decoded.set(unit.clone());
         }
         Self {
             source: Arc::clone(&self.source),
-            summary: self.summary.clone(),
+            summary,
             decoded,
             encoded_syntax: self.encoded_syntax.clone(),
         }
@@ -777,9 +764,9 @@ impl Clone for RetainedSourceParse {
 impl PartialEq for RetainedSourceParse {
     fn eq(&self, other: &Self) -> bool {
         self.source == other.source
-            && self.summary == other.summary
             && self.decoded.get() == other.decoded.get()
             && self.encoded_syntax == other.encoded_syntax
+            && (self.encoded_syntax.is_none() || self.summary.get() == other.summary.get())
     }
 }
 
@@ -811,7 +798,7 @@ impl RetainedSourceParse {
         let _ = decoded.set(unit);
         Self {
             source,
-            summary: None,
+            summary: OnceLock::new(),
             decoded,
             encoded_syntax: None,
         }
@@ -819,12 +806,14 @@ impl RetainedSourceParse {
 
     pub(crate) fn from_summary_and_encoded(
         source: Arc<str>,
-        summary: RetainedParseSummary,
+        retained_summary: RetainedParseSummary,
         encoded_syntax: EncodedSyntaxPayload,
     ) -> Self {
+        let summary = OnceLock::new();
+        let _ = summary.set(retained_summary);
         Self {
             source,
-            summary: Some(summary),
+            summary,
             decoded: OnceLock::new(),
             encoded_syntax: Some(encoded_syntax),
         }
@@ -835,11 +824,20 @@ impl RetainedSourceParse {
     }
 
     pub(crate) fn summary(&self) -> Option<&RetainedParseSummary> {
-        self.summary.as_ref()
+        self.summary.get()
+    }
+
+    pub(crate) fn summary_or_compute(&self) -> Option<&RetainedParseSummary> {
+        if let Some(retained) = self.summary.get() {
+            return Some(retained);
+        }
+        let computed = self.compute_summary()?;
+        let _ = self.summary.set(computed);
+        self.summary.get()
     }
 
     pub(crate) fn compute_summary(&self) -> Option<RetainedParseSummary> {
-        if let Some(summary) = &self.summary {
+        if let Some(summary) = self.summary.get() {
             return Some(summary.clone());
         }
         let unit = self.parsed_unit().ok()?;
@@ -961,7 +959,7 @@ impl RetainedSourceParse {
 
     #[cfg(feature = "test-support")]
     pub(crate) fn root_item_count(&self) -> usize {
-        if let Some(summary) = &self.summary {
+        if let Some(summary) = self.summary.get() {
             summary.item_identities.len()
         } else if let Some(unit) = self.decoded.get() {
             unit.root_items.len()
@@ -981,13 +979,13 @@ impl RetainedSourceParse {
 
     /// Free machine names in declaration order, excluding attached and local machines.
     pub fn free_machine_declarations(&self) -> impl Iterator<Item = (&str, source_text::Span)> {
-        let retained = self.summary.iter().flat_map(|summary| {
+        let retained = self.summary_or_compute().into_iter().flat_map(|summary| {
             summary
                 .free_machines
                 .iter()
                 .map(|(name, span)| (name.as_str(), *span))
         });
-        let parsed = if self.summary.is_none() {
+        let parsed = if self.summary.get().is_none() {
             self.parsed_unit().ok()
         } else {
             None
@@ -1006,13 +1004,8 @@ impl RetainedSourceParse {
     }
 
     pub fn declares_operator_family(&self) -> bool {
-        if let Some(summary) = &self.summary {
+        if let Some(summary) = self.summary_or_compute() {
             summary.declares_operator_family
-        } else if let Ok(unit) = self.parsed_unit() {
-            let syntax = &unit.syntax;
-            unit.root_items().iter().any(|item| {
-                matches!(syntax.root_item(*item), Item::Machine(machine) if machine.spelling.is_some())
-            })
         } else {
             false
         }

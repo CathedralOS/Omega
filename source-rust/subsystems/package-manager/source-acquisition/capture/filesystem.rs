@@ -362,6 +362,31 @@ impl SourceFileSystem {
         }
     }
 
+    /// Returns the sole mounted `(mount_root, tree)` serving `directory` when
+    /// `directory` routes into a capture with no distinct nested sub-captures
+    /// beneath `directory`.
+    pub fn exclusive_captured_mount(
+        &self,
+        directory: &Path,
+    ) -> io::Result<Option<(PathBuf, Arc<CapturedSourceTree>)>> {
+        match self.route(directory)? {
+            SourcePath::Captured { root, .. } => {
+                let has_nested = self
+                    .captures
+                    .iter()
+                    .any(|(mount, _)| mount.as_path() != root && mount.starts_with(directory));
+                if has_nested {
+                    Ok(None)
+                } else {
+                    Ok(self
+                        .get_capture(root)
+                        .map(|(mount_root, tree)| (mount_root.clone(), Arc::clone(tree))))
+                }
+            }
+            SourcePath::Physical(_) => Ok(None),
+        }
+    }
+
     /// Enumerate regular source members from the already captured namespace.
     /// Logical module discovery must not reopen a live directory or turn an
     /// omitted row into an additional compiler input. Links need no extra rows:

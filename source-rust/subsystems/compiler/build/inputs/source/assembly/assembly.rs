@@ -33,6 +33,7 @@ pub struct ProjectCore {
     capture: Option<crate::CapturedLocalSource>,
     pub(crate) snapshot_identity: CoreSnapshotIdentity,
     pub(crate) build_library_capture: SharedInstalledCapture,
+    pub(crate) logical_inventories: SharedLogicalInventories,
 }
 
 pub(crate) type CoreSnapshotIdentity = Arc<std::sync::OnceLock<Result<[u8; 32], String>>>;
@@ -47,6 +48,23 @@ pub(crate) type SharedInstalledCapture = Arc<
         >,
     >,
 >;
+
+pub(crate) struct SharedLogicalInventoryUnit {
+    pub(crate) path: PathBuf,
+    pub(crate) declares_operator_family: bool,
+    pub(crate) syntax: Arc<source_compiler::RetainedSourceParse>,
+}
+
+pub(crate) struct SharedLogicalInventoryRecord {
+    pub(crate) root: PathBuf,
+    pub(crate) mount_root: PathBuf,
+    pub(crate) tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+    pub(crate) excluded_paths: Vec<PathBuf>,
+    pub(crate) units: Arc<[SharedLogicalInventoryUnit]>,
+    pub(crate) by_path: Arc<[u32]>,
+}
+
+pub(crate) type SharedLogicalInventories = Arc<std::sync::Mutex<Vec<SharedLogicalInventoryRecord>>>;
 
 impl ProjectCore {
     pub(crate) fn capture(

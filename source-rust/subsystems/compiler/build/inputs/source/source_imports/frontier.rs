@@ -40,6 +40,8 @@ pub(crate) struct SourceStorage {
     core_identity: crate::source_assembly::CoreSnapshotIdentity,
     #[record(skip)]
     build_library_capture: crate::source_assembly::SharedInstalledCapture,
+    #[record(skip)]
+    logical_inventories: crate::source_assembly::SharedLogicalInventories,
     pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
     core_root: Option<PathBuf>, // Installed core package used by both standalone and package builds.
     pub installed_roots: InstalledSourceRoots, // Installed import-only sources, disjoint from authored packages.
@@ -431,11 +433,12 @@ impl SourceStorage {
                     index
                 }
             };
-            let paths = self.package_roots.operator_family_sources(
+            let paths = self.package_roots.operator_family_sources_with_shared(
                 &root,
                 path,
                 &self.filesystem,
                 &nested_by_root[root_index].1,
+                Some(&self.logical_inventories),
                 catalogue,
             )?;
             discovered.extend(paths.into_iter().map(|found| (found, *scope)));
@@ -535,6 +538,7 @@ impl SourceStorage {
             }
         };
         storage.build_library_capture = std::sync::Arc::clone(&project_core.build_library_capture);
+        storage.logical_inventories = std::sync::Arc::clone(&project_core.logical_inventories);
         storage.admit_toolchain_capture(&core)?;
         Ok(storage)
     }

@@ -41,17 +41,7 @@ struct LogicalSourceUnit {
 }
 
 pub(crate) trait LogicalSourceDiscovery {
-    fn operator_family_sources(
-        &mut self,
-        root: &Path,
-        source: &Path,
-        filesystem: &SourceFileSystem,
-        excluded_paths: &[PathBuf],
-        catalogue: &mut CompilationSources,
-    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>>;
-}
-
-impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
+    #[cfg(test)]
     fn operator_family_sources(
         &mut self,
         root: &Path,
@@ -60,12 +50,43 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
         excluded_paths: &[PathBuf],
         catalogue: &mut CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+        self.operator_family_sources_with_shared(
+            root,
+            source,
+            filesystem,
+            excluded_paths,
+            None,
+            catalogue,
+        )
+    }
+
+    fn operator_family_sources_with_shared(
+        &mut self,
+        root: &Path,
+        source: &Path,
+        filesystem: &SourceFileSystem,
+        excluded_paths: &[PathBuf],
+        shared: Option<&crate::source_assembly::SharedLogicalInventories>,
+        catalogue: &mut CompilationSources,
+    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>>;
+}
+
+impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
+    fn operator_family_sources_with_shared(
+        &mut self,
+        root: &Path,
+        source: &Path,
+        filesystem: &SourceFileSystem,
+        excluded_paths: &[PathBuf],
+        shared: Option<&crate::source_assembly::SharedLogicalInventories>,
+        catalogue: &mut CompilationSources,
+    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
         // A Product may select one of its own Build files; include the same
         // operator homes as any other admitted Product unit.
         let selected_build = self
             .iter()
             .any(|owner| owner.root == root && owner.contains_build_file(source));
-        let inventory = owner_inventory(self, root, filesystem, excluded_paths, catalogue)?;
+        let inventory = owner_inventory(self, root, filesystem, excluded_paths, shared, catalogue)?;
         if !selected_build && !inventory.contains_path(source) {
             return Ok(Vec::new());
         }
@@ -86,6 +107,7 @@ fn owner_inventory<'a>(
     root: &Path,
     filesystem: &SourceFileSystem,
     excluded_paths: &[PathBuf],
+    shared: Option<&crate::source_assembly::SharedLogicalInventories>,
     catalogue: &mut CompilationSources,
 ) -> Result<&'a LogicalSourceInventory, Vec<Diagnostic>> {
     let owner = RegisteredPackageRoot::for_root(owners, root);
@@ -112,12 +134,79 @@ fn owner_inventory<'a>(
     if owner.logical_inventory.as_ref().is_none_or(|inventory| {
         inventory.filesystem != *filesystem || inventory.excluded_paths != combined_excluded
     }) {
-        owner.logical_inventory = Some(LogicalSourceInventory::parse(
-            root,
-            filesystem,
-            &combined_excluded,
-            catalogue,
-        )?);
+        let exclusive_mount = shared
+            .and_then(|_| filesystem.exclusive_captured_mount(root).ok())
+            .flatten();
+        if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount.as_ref()) {
+            let shared_hit = shared
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .iter()
+                .find(|entry| {
+                    entry.root == root
+                        && entry.mount_root == *mount_root
+                        && entry.tree == *tree
+                        && entry.excluded_paths == combined_excluded
+                })
+                .map(|entry| (Arc::clone(&entry.units), Arc::clone(&entry.by_path)));
+            if let Some((units, by_path)) = shared_hit {
+                owner.logical_inventory = Some(LogicalSourceInventory {
+                    filesystem: filesystem.clone(),
+                    excluded_paths: combined_excluded,
+                    units: units
+                        .iter()
+                        .map(|unit| LogicalSourceUnit {
+                            path: unit.path.clone(),
+                            declares_operator_family: unit.declares_operator_family,
+                            syntax: Some(Arc::clone(&unit.syntax)),
+                        })
+                        .collect(),
+                    by_path: by_path.to_vec(),
+                });
+                return Ok(owner
+                    .logical_inventory
+                    .as_ref()
+                    .expect("owner inventory was retained"));
+            }
+        }
+        let parsed =
+            LogicalSourceInventory::parse(root, filesystem, &combined_excluded, catalogue)?;
+        if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount) {
+            let shared_units: Arc<[crate::source_assembly::SharedLogicalInventoryUnit]> = parsed
+                .units
+                .iter()
+                .filter_map(|unit| {
+                    unit.syntax.as_ref().map(|syntax| {
+                        crate::source_assembly::SharedLogicalInventoryUnit {
+                            path: unit.path.clone(),
+                            declares_operator_family: unit.declares_operator_family,
+                            syntax: Arc::clone(syntax),
+                        }
+                    })
+                })
+                .collect();
+            if shared_units.len() == parsed.units.len() {
+                let by_path: Arc<[u32]> = Arc::from(parsed.by_path.as_slice());
+                let mut entries = shared.lock().unwrap_or_else(|error| error.into_inner());
+                let already_present = entries.iter().any(|entry| {
+                    entry.root == root
+                        && entry.mount_root == mount_root
+                        && entry.tree == tree
+                        && entry.excluded_paths == combined_excluded
+                });
+                if !already_present {
+                    entries.push(crate::source_assembly::SharedLogicalInventoryRecord {
+                        root: root.to_path_buf(),
+                        mount_root,
+                        tree,
+                        excluded_paths: combined_excluded,
+                        units: shared_units,
+                        by_path,
+                    });
+                }
+            }
+        }
+        owner.logical_inventory = Some(parsed);
     }
     Ok(owner
         .logical_inventory
@@ -357,7 +446,7 @@ mod tests {
             let mut owners = Vec::new();
             let mut catalogue = preparation.catalogue().unwrap();
             let root = capture_root();
-            owner_inventory(&mut owners, &root, filesystem, &[], &mut catalogue)
+            owner_inventory(&mut owners, &root, filesystem, &[], None, &mut catalogue)
                 .unwrap()
                 .retained(&root.join(filename))
                 .unwrap()
@@ -534,6 +623,7 @@ mod tests {
                 root,
                 filesystem,
                 excluded,
+                None,
                 &mut CompilationSources::default(),
             )
             .unwrap();
@@ -545,6 +635,65 @@ mod tests {
             1,
             "capture refresh retains its existing owner row"
         );
+    }
+
+    #[test]
+    fn shared_logical_inventories_reuse_across_distinct_sibling_filesystems() {
+        let root = capture_root();
+        let sibling_a = Path::new(env!("CARGO_MANIFEST_DIR")).join("logical-test-sibling-a");
+        let sibling_b = Path::new(env!("CARGO_MANIFEST_DIR")).join("logical-test-sibling-b");
+        let tree_entries = BTreeMap::from([(
+            PathBuf::from("unit.omg"),
+            CapturedSourceNode::File {
+                bytes: Arc::from(b"public machine answer() -> u64 { 42u64 }".as_slice()),
+                executable: false,
+            },
+        )]);
+        let shared_tree = Arc::new(CapturedSourceTree::new(tree_entries).unwrap());
+        let empty_tree = Arc::new(CapturedSourceTree::new(BTreeMap::new()).unwrap());
+
+        let mut fs_a = SourceFileSystem::default();
+        fs_a.add_capture(root.clone(), Arc::clone(&shared_tree))
+            .unwrap();
+        fs_a.add_capture(sibling_a, Arc::clone(&empty_tree))
+            .unwrap();
+
+        let mut fs_b = SourceFileSystem::default();
+        fs_b.add_capture(root.clone(), Arc::clone(&shared_tree))
+            .unwrap();
+        fs_b.add_capture(sibling_b, empty_tree).unwrap();
+
+        let shared = crate::source_assembly::SharedLogicalInventories::default();
+        let mut catalogue = CompilationSources::default();
+        let mut owners_a = Vec::new();
+        let first = owner_inventory(
+            &mut owners_a,
+            &root,
+            &fs_a,
+            &[],
+            Some(&shared),
+            &mut catalogue,
+        )
+        .unwrap()
+        .retained(&root.join("unit.omg"))
+        .unwrap()
+        .clone();
+
+        // A second package with a distinct sibling mount still shares the exact inventory entry.
+        let mut owners_b = Vec::new();
+        let second = owner_inventory(
+            &mut owners_b,
+            &root,
+            &fs_b,
+            &[],
+            Some(&shared),
+            &mut CompilationSources::default(),
+        )
+        .unwrap()
+        .retained(&root.join("unit.omg"))
+        .unwrap()
+        .clone();
+        assert!(Arc::ptr_eq(&first, &second));
     }
 
     #[test]

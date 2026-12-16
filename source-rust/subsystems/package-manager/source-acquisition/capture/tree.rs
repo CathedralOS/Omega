@@ -32,7 +32,7 @@ impl std::fmt::Debug for CapturedSourceTree {
 
 impl PartialEq for CapturedSourceTree {
     fn eq(&self, other: &Self) -> bool {
-        self.entries == other.entries
+        std::ptr::eq(self, other) || self.entries == other.entries
     }
 }
 
