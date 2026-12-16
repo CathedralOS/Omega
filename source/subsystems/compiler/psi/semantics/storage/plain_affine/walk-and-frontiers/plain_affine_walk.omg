@@ -6,6 +6,7 @@
 public const ACCESS_SHARED: u64 = 0u64;
 public const ACCESS_MUTABLE: u64 = 1u64;
 public const ACCESS_OWNED: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
 
 public const SUCC_OK: u64 = 0u64;
 public const SUCC_ERR_ARITY: u64 = 1u64;
@@ -79,16 +80,14 @@ public machine structural_access_covers(
     actual: u64,
     expected: u64
 ) -> bool {
-    transition expected == ACCESS_SHARED {
-        true -> true,
-        false -> {
-            transition expected == ACCESS_MUTABLE {
-                true -> {
-                    actual == ACCESS_MUTABLE || actual == ACCESS_OWNED
-                },
-                false -> {
-                    actual == ACCESS_OWNED
-                }
+    transition actual <= ACCESS_WRITE_ONLY && expected <= ACCESS_WRITE_ONLY {
+        false -> false,
+        true -> {
+            transition actual {
+                0u64 -> expected == ACCESS_SHARED,
+                1u64 -> expected != ACCESS_OWNED,
+                2u64 -> true,
+                _ -> expected == ACCESS_WRITE_ONLY
             }
         }
     }
@@ -105,7 +104,7 @@ public machine validate_successor_access(
     transition !arity_matches {
         true -> SUCC_ERR_ARITY,
         false -> {
-            transition !structural_access_covers(arg_access, param_access) {
+            transition !structural_access_covers(arg_access, param_access) || source_access > ACCESS_WRITE_ONLY {
                 true -> SUCC_ERR_ACCESS_COVER,
                 false -> {
                     transition param_access == ACCESS_OWNED {

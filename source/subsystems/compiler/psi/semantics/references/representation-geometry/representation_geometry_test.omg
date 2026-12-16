@@ -33,12 +33,16 @@ public machine test_view_sources_targets_and_bit_totality()
     require_true(|rg|::validate_reference_view_source(true, |rg|::ACCESS_MUTABLE_BORROW, true, true, 8u64, 8u64, |rg|::PLACE_OTHER) == |rg|::ERR_OK);
     require_true(|rg|::validate_reference_view_source(false, |rg|::ACCESS_OWNED, false, false, 0u64, 0u64, |rg|::PLACE_TRIVIAL_AFFINE) == |rg|::ERR_OK);
     require_true(|rg|::validate_reference_view_source(false, |rg|::ACCESS_OWNED, false, false, 0u64, 0u64, |rg|::PLACE_OTHER) == |rg|::ERR_NO_STORAGE_ROOT);
+    require_true(|rg|::validate_reference_view_source(true, 99u64, false, false, 0u64, 0u64, |rg|::PLACE_OTHER) == |rg|::ERR_NO_STORAGE_ROOT);
 
     // 2. Proof-gated boolean view and target validity.
     require_true(|rg|::is_proof_gated_boolean_view(true, |rg|::ACCESS_SHARED_BORROW, true, true, false, false, false, true));
     require_true(!|rg|::is_proof_gated_boolean_view(true, |rg|::ACCESS_OWNED, true, true, false, false, false, true));
     require_true(|rg|::validate_reference_view_target(true, |rg|::ACCESS_MUTABLE_BORROW, false, true, false) == |rg|::ERR_OK);
+    require_true(|rg|::validate_reference_view_target(true, |rg|::ACCESS_WRITE_ONLY_BORROW, false, true, false) == |rg|::ERR_OK);
     require_true(|rg|::validate_reference_view_target(true, |rg|::ACCESS_SHARED_BORROW, false, true, false) == |rg|::ERR_TARGET_INVALID);
+    require_true(|rg|::validate_reference_view_target(true, |rg|::ACCESS_OWNED, false, true, false) == |rg|::ERR_TARGET_INVALID);
+    require_true(|rg|::validate_reference_view_target(true, 99u64, false, true, false) == |rg|::ERR_TARGET_INVALID);
 
     // 3. Target carriers geometry.
     let tc: |rg|::TargetCarrierResult = |rg|::target_carriers(8u64, 8u64, 1u64, 1u64);

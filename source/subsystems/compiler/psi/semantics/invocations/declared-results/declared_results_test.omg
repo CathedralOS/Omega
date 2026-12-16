@@ -179,6 +179,20 @@ public machine test_lifetime_group_validation_and_regions()
         @dup_groups[..],
         @leaves_two[..]
     ) == |dr|::STATUS_ERR_DUPLICATE_LEAF);
+
+    // Unknown access tag on a lifetime input fails closed as not statically borrowed.
+    let bad_access_inputs: [|dr|::LifetimeInputRow; 1] = [|dr|::LifetimeInputRow { kind: |dr|::INPUT_REFERENT, argument_index: 0u64, access: 99u64, path: p_empty }];
+    require_true(|dr|::validate_declared_frontier(
+        @types[..],
+        @fields[..],
+        @segs[..],
+        @params[..],
+        4u64,
+        @bad_access_inputs[..],
+        @results[..],
+        @groups_ok[..],
+        @results[..]
+    ) == |dr|::STATUS_ERR_NOT_STATIC_BORROWED);
 }
 
 public machine test_family_path_tip_and_signature_grouping()
