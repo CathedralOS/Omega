@@ -2434,6 +2434,8 @@ machine publish_selected(
                                                 transition true_target == 0u64 || false_target == 0u64 || !|cleanup|::branch_discards(
                                                         @mutable workspace.input,
                                                         program,
+                                                        @workspace.local_places[..],
+                                                        @verdict.moved_into_argument[..],
                                                         first_op,
                                                         output_block_slot,
                                                         block_start,
