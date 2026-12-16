@@ -2532,6 +2532,30 @@ public machine test_nested_crash_routes_belong_to_the_declaring_machine()
     require_ok(|envelope|::parse_through_check_text(parent, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
 }
 
+public machine test_call_statement_owes_only_a_normal_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let bare: @[u8] = "machine g() { f(); } machine f() -> u64 { 1 }";
+    require_ok(|envelope|::parse_through_check_text(bare, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNUSED_RESULT);
+    let used: @[u8] = "machine g() { _ = f(); } machine f() -> u64 { 1 }";
+    require_ok(|envelope|::parse_through_check_text(used, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let terminal: @[u8] = "machine f() -> u64 { 1 } machine g() -> u64 { f() }";
+    require_ok(|envelope|::parse_through_check_text(terminal, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let fatal: @[u8] = "machine f() -> u64 crashes Trap { crash Trap; } machine g() crashes Trap { f(); }";
+    require_ok(|envelope|::parse_through_check_text(fatal, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let impossible: @[u8] = "machine f() -> u64 crashes? Trap ensures false { crash Trap; } machine g() crashes? Trap { f(); }";
+    require_ok(|envelope|::parse_through_check_text(impossible, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let invalid: @[u8] = "machine f() -> u64 ensures false { 1 }";
+    require_ok(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_POSTCONDITION);
+    let possible: @[u8] = "machine f() -> u64 crashes? Trap { 1 } machine g() crashes? Trap { f(); }";
+    require_ok(|envelope|::parse_through_check_text(possible, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNUSED_RESULT);
+}
+
 public machine test_checks_explicit_crashes_and_callers_by_cause()
     satisfies ResolvePipelineTests::run
     crashes? Trap

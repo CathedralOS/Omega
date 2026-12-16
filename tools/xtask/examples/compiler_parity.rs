@@ -170,6 +170,10 @@ fn main() {
                 "public trait Reader { machine take() -> Missing; }",
                 "`Missing` while reading the trait of `Reader`",
             ),
+            (
+                "machine read() -> u64 { 1 } machine ignore() { read(); }",
+                "use the returned value or explicitly discard it with `_ =`",
+            ),
             (&rejected_refinement("blocks"), "machine `flush` (blocking)"),
             (
                 &rejected_refinement("suspends"),

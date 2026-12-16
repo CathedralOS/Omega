@@ -68,6 +68,7 @@ const WORK_NESTED_DISPATCH: u8 = 20u8;
 // scheduled during expansion do not inherit a suspension position.
 const WORK_SUSPENSION_ROOT: u8 = 21u8;
 const WORK_TRANSITION_SUBJECT: u8 = 22u8;
+const WORK_IMPLICIT_DISCARD: u8 = 23u8;
 
 machine nested_suspend(
     kind: u8,
@@ -2612,7 +2613,13 @@ machine drain_lower_worklist(
                                                     push_work(stack, WORK_EXPR_EXPAND, value.value, 0u32, program);
                                                     expand_assign_target(tables, value.target, stack, program);
                                                 },
-                                                |flow|::StatementNode::Call { value } -> push_work(stack, WORK_SUSPENSION_ROOT, value.expression, 0u32, program),
+                                                |flow|::StatementNode::Call { value } -> {
+                                                    match !value.discards_result {
+                                                        true -> push_work(stack, WORK_IMPLICIT_DISCARD, value.expression, 0, program),
+                                                        false -> {}
+                                                    };
+                                                    push_work(stack, WORK_SUSPENSION_ROOT, value.expression, 0, program);
+                                                },
                                                 |flow|::StatementNode::Expression { expression } ->
                                                     push_work(stack, WORK_SUSPENSION_ROOT, expression, 0u32, program),
                                                 |flow|::StatementNode::Dispatch { handle } -> {
@@ -2715,6 +2722,16 @@ machine drain_lower_worklist(
                                     };
                                 },
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+                            };
+                            block_id
+                        },
+                        work.kind == WORK_IMPLICIT_DISCARD -> {
+                            let id: u64 = get_expr_val(val_map, work.handle) as u64;
+                            match id > 0 && id <= (program.inst_count as u64) && id <= program.insts.length {
+                                true -> {
+                                    program.insts[id - 1].implicit_discard = true;
+                                },
+                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
                             };
                             block_id
                         },

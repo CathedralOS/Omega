@@ -3111,6 +3111,10 @@ machine check_instruction(
 
     match |cverdict|::is_ok(verdict) {
         true -> {
+            match inst.implicit_discard && workspace.normal_path && inst.type_id != |tside|::TYPE_UNIT && inst.type_id != |tside|::TYPE_NEVER {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNUSED_RESULT, machine_idx, block_idx, inst_id, 0),
+                false -> {}
+            };
             match |lpir|::needs_exact_arithmetic_proof(inst) && !verdict.exact_arithmetic_proved[inst_slot] {
                 true -> record_unproved_arithmetic(machine_idx, block_idx, inst_id, workspace, verdict),
                 false -> {}

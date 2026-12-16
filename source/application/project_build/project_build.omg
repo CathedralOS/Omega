@@ -396,6 +396,7 @@ machine source_check_error(
                 |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "omega: CHECK_REFUSAL_INVALID_POLICY",
                 |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "omega: CHECK_REFUSAL_UNCOVERED_CRASH",
                 |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "omega: CHECK_REFUSAL_NORMAL_RETURN",
+                |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> "omega: use the returned value or explicitly discard it with `_ =`",
                 |verdict|::CHECK_REFUSAL_PRECONDITION -> "omega: CHECK_REFUSAL_PRECONDITION cannot prove requires contract",
                 |verdict|::CHECK_REFUSAL_POSTCONDITION -> "omega: CHECK_REFUSAL_POSTCONDITION cannot prove ensures contract",
                 |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "omega: CHECK_REFUSAL_UNPROVED_ARITHMETIC",
@@ -434,6 +435,15 @@ machine report_check_failure(
                         refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
                         |diagnostics|::report_requires(workspace, refusal, path, package_name, position) -> false,
                         |diagnostics|::report_exit(workspace, refusal, path, package_name, position) -> false,
+                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0 && position.length <= position.bytes.length -> {
+                            |diagnostics|::report_at(
+                                "use the returned value or explicitly discard it with `_ =`",
+                                path,
+                                package_name,
+                                @position.bytes[..position.length]
+                            );
+                            false
+                        },
                         |diagnostics|::report_operation(workspace, refusal, path, package_name, position) -> false,
                         _ -> failure(fallback)
                     },
@@ -1067,6 +1077,7 @@ machine build_input_error(
                 |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
                 |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "Build does not cover a possible crash",
                 |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "unexpected normal return in Build",
+                |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> "use the returned value or explicitly discard it with `_ =`",
                 |verdict|::CHECK_REFUSAL_PRECONDITION -> "could not prove a Build precondition",
                 |verdict|::CHECK_REFUSAL_POSTCONDITION -> "could not prove a Build postcondition",
                 |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "could not prove Build arithmetic is in range",

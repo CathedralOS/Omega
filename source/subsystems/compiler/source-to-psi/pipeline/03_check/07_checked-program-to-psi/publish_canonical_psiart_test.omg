@@ -3204,6 +3204,7 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
     program.insts[2].type_id = target;
     program.insts[3] = |lowered_ir|::LoweredInst {
         op: |lowered_ir|::OP_BOUNDARY_CALL,
+        implicit_discard: false,
         selection: 1,
         arg_a: commit,
         arg_b: 1,
@@ -3585,6 +3586,7 @@ public machine test_path_bindings_pair_only_their_own_activations(
     };
     program.insts[1] = |lowered_ir|::LoweredInst {
         op: |lowered_ir|::OP_BOUNDARY_CALL,
+        implicit_discard: false,
         selection: 1,
         arg_a: bind,
         arg_b: 1,

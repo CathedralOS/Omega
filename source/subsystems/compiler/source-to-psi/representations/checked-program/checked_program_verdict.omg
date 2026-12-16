@@ -38,6 +38,7 @@ public const CHECK_REFUSAL_DOMAIN_RESTORATION: u8 = 21;
 public const CHECK_REFUSAL_TERMINATION_CEILING: u8 = 22;
 public const CHECK_REFUSAL_MUST_SUSPEND: u8 = 23;
 public const CHECK_REFUSAL_MUST_BLOCK: u8 = 24;
+public const CHECK_REFUSAL_UNUSED_RESULT: u8 = 25;
 
 // Evidence belongs to the first refusal, independently of reused proof slots.
 // A range or minimum extent is not an exact index. A reach or entry ceiling
