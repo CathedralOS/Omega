@@ -37,6 +37,86 @@ public machine type_resolved_file(
     }
 }
 
+// Type all whole-program declarations, signatures, constants, and domain
+// predicates without typing machine bodies (used by per-machine streaming).
+public machine type_file_headers(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    |type_declarations|::init_typed_side_table(resolved, typed);
+    let item_count: u64 = roots.count;
+    transition item_count <= roots.items.length {
+        false -> {},
+        true -> {
+            let empty: [u32; 1] = [0u32];
+            type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_signatures(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_non_machine_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
+            |stage03_type|::complete_stored_fields(resolved, typed);
+        }
+    }
+
+    machine type_non_machine_bodies(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_syms: @[u32],
+        root_index: u64,
+        limit: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires root_index <= limit && limit <= roots.items.length
+        terminates by limit - root_index
+    {
+        transition root_index < limit && |tside|::is_ok(typed) {
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root_index];
+                match root_entry {
+                    |parser|::Root::Constant { declaration } -> {
+                        match declaration.type_reference.arena_index != 0 {
+                            true -> {
+                                let symbol: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                                |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, symbol, typed);
+                            },
+                            false -> {}
+                        };
+                    },
+                    |parser|::Root::Measure { declaration } ->
+                        |stage03_type|::type_measure_body(source, @roots.tables, resolved, @roots.parameters, declaration, typed),
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } ->
+                                |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
+                            _ -> {}
+                        },
+                    |parser|::Root::Domain { declaration } ->
+                        |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
+                    _ -> {}
+                };
+                type_non_machine_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, typed)
+            },
+            false -> |type_declarations|::check_array_extents(typed)
+        }
+    }
+}
+
+// Type a single machine body into the reused typed side-table scratch.
+public machine type_single_machine(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine,
+    machine_sym: u32,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    select_projection(source, roots, declaration, machine_sym, resolved, typed);
+    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
+    typed.projection.machine_symbol = 0;
+    typed.projection.embed = 0;
+}
+
 machine type_aliases(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
