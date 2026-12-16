@@ -1,4 +1,6 @@
 //! Machine-code records for native instruction encoding, layout, and placement.
+//! The hosted compiler follows the same progression in
+//! [machine code](../../../../../../../source/subsystems/compiler/psi-to-code/representations/machine-code/README.md).
 //!
 //! After register home assignment and post-allocation instruction realization
 //! (`PostAllocationMachinePlan`), machine code progresses through three distinct

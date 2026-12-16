@@ -1,15 +1,15 @@
 use boundary.omg as bnd;
-use branch_encoding.omg as be;
+use encoding/branch_encoding.omg as be;
 use calls.omg as cl;
-use encoding_records.omg as enc;
+use encoding/encoding_records.omg as enc;
 use exit_requirements.omg as er;
 use fragments.omg as frg;
-use import_code.omg as imp;
-use layout.omg as lay;
-use layout_requirements.omg as lr;
-use relaxation_policy.omg as rp;
+use encoding/import_code.omg as imp;
+use layout/layout.omg as lay;
+use layout/layout_requirements.omg as lr;
+use layout/relaxation_policy.omg as rp;
 use storage_frames.omg as sf;
-use text_section.omg as ts;
+use layout/text_section.omg as ts;
 
 public data MachineCodeTestBufs {
     template: [u8; 8];

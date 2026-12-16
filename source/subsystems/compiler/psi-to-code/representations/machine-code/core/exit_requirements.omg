@@ -1,7 +1,7 @@
 // Whole-function exit contract requirements retained alongside encoded rows.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs` 1:1.
 
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 // WholeFunctionExitContractError codes.
 public const EXIT_OK: u8 = 0u8;

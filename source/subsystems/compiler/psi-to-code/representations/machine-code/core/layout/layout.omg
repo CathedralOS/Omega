@@ -2,7 +2,7 @@
 // and optimized layout receipt verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/{layout.rs,relaxation_record.rs}` 1:1.
 
-use relaxation_policy.omg as rp;
+use layout/relaxation_policy.omg as rp;
 
 // SelectedFunctionLayoutPolicy tags.
 public const LAYOUT_POLICY_ENTRY_ZERO_NONZERO_V1: u8 = 0u8;

@@ -39,7 +39,7 @@ use {build_inputs_source_snapshot}/source_snapshot_core.omg as cb_37;
 use {build_input_trees}/staged_output_tree.omg as cb_38;
 use {compiler_build_model}/contracts.omg as cb_39;
 use {build_planning}/observations.omg as cb_40;
-use {build_package_review}/authority_review.omg as cb_41;
+use {build_package_review}/authority-review/authority_review.omg as cb_41;
 use {build_planning_package_review_provider_review}/native_bindings_and_projection.omg as cb_42;
 use {build_planning_product}/observations.omg as cb_43;
 use {build_registered_tests_observations}/bindings_inventory.omg as cb_44;

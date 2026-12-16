@@ -2,7 +2,7 @@
 // unresolved foreign import / image-address coordinates.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/text_section.rs` 1:1.
 
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 public const TEXT_POLICY_DENSE_NO_PADDING_V1: u8 = 0u8;
 

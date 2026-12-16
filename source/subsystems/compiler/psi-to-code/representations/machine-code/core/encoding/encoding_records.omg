@@ -2,7 +2,7 @@
 // and bound encoding subject contracts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/{image_addresses.rs,hosted_entry.rs,fixed_activation.rs,program_context.rs}` 1:1.
 
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 // ImageAddressFields wire tags matching `ImageAddressFields::encode_identity`.
 public const IMG_ADDR_X86_64_REL32: u8 = 1u8;

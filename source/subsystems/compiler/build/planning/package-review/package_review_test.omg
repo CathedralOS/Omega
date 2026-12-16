@@ -5,17 +5,17 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
-use authority_review.omg as ar;
-use contracts_review.omg as cr;
-use declaration_and_contract_closure.omg as dcc;
-use declaration_review.omg as dr;
-use declarations_and_callables_review.omg as dc;
-use domains_review.omg as dom;
-use numeric_review.omg as nr;
+use authority-review/authority_review.omg as ar;
+use declaration-review/contracts_review.omg as cr;
+use declaration-review/declaration_and_contract_closure.omg as dcc;
+use declaration-review/declaration_review.omg as dr;
+use declaration-review/declarations_and_callables_review.omg as dc;
+use declaration-review/domains_review.omg as dom;
+use declaration-review/numeric_review.omg as nr;
 use policy_and_preparations.omg as pp;
-use representations_review.omg as rr;
-use telescope_and_traits_review.omg as tt;
-use terminal_permissions_review.omg as tp;
+use declaration-review/representations_review.omg as rr;
+use declaration-review/telescope_and_traits_review.omg as tt;
+use authority-review/terminal_permissions_review.omg as tp;
 
 public data PackageReviewTestBufs {
     vertices: [|ar|::CallVertex; 71];

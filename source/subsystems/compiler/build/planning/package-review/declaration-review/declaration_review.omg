@@ -5,7 +5,7 @@
 // - `carried_types.rs`
 // - `services.rs`
 
-use authority_review.omg as ar;
+use authority-review/authority_review.omg as ar;
 
 // PackageReviewSemanticDependencyExposure tags (`carried_types.rs`).
 public const EXPOSURE_PRIVATE_IMPLEMENTATION: u8 = 0u8;

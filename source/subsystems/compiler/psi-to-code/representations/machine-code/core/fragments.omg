@@ -1,7 +1,7 @@
 // Unplaced function fragments, fragment fixups, control provenance, and fragment origins.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/{fragments.rs,functions.rs,origins.rs,control_flow.rs,fixups.rs}` 1:1.
 
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 // FunctionFragmentControlProvenance tags.
 public const CTRL_NONE: u8 = 0u8;

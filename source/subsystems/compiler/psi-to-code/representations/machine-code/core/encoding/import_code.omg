@@ -1,7 +1,7 @@
 // Encoded import bodies and atomic target/resolver/identity composition.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/import_code.rs` 1:1.
 
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 // ImportOperandKind tags.
 public const IMP_OP_X86_REL32: u8 = 0u8;
