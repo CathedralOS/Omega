@@ -3613,6 +3613,56 @@ machine record_pair(
     borrow
 }
 
+public machine test_match_joins_copyable_values_on_structural_edges(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    _ = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_SHARED);
+    let ty: u32 = program.fields[0].type_id;
+    let owner: u64 = |typed_table|::type_data_a(@typed.pool, ty) as u64;
+    require_ok(owner > 0 && owner <= program.zeroable_records.length && owner <= resolved.multiplicity.length);
+    resolved.multiplicity[owner - 1] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    program.zeroable_records[owner - 1] = true;
+    let left: u32 = |lowered_ir|::append_block(@mutable program);
+    let right: u32 = |lowered_ir|::append_block(@mutable program);
+    let join: u32 = |lowered_ir|::append_block(@mutable program);
+    let condition: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0, 0, 1);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_BRANCH, condition, 0, left, right);
+    |lowered_ir|::begin_block_insts(@mutable program, left);
+    let a: u32 = |lowered_ir|::append_inst(@mutable program, left, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, left, |lowered_ir|::TERM_JUMP, a, 0, join, 0);
+    |lowered_ir|::begin_block_insts(@mutable program, right);
+    let b: u32 = |lowered_ir|::append_inst(@mutable program, right, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, right, |lowered_ir|::TERM_JUMP, b, 0, join, 0);
+    |lowered_ir|::begin_block_insts(@mutable program, join);
+    let result: u32 = |lowered_ir|::append_inst(@mutable program, join, |lowered_ir|::OP_BLOCK_PARAM, ty, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, join, |lowered_ir|::TERM_RETURN, result, 0, 0, 0);
+    program.machines[0].block_count = 4;
+    program.machines[0].return_type = ty;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.arg_count == 0 && bufs.workspace.input.blocks.param_count == 0);
+    require_ok(bufs.workspace.input.struct_arg_count == 2 && bufs.workspace.input.structural_param_count == 1);
+    require_ok(bufs.workspace.input.struct_args[0].place_id != bufs.workspace.input.struct_args[1].place_id);
+    require_ok(bufs.workspace.input.block_ext_count == 3 && bufs.workspace.input.block_exts[2].struct_param_count == 1);
+    require_ok(bufs.workspace.input.block_exts[2].term_source_place == bufs.workspace.input.structural_params[0].place_id);
+    program.blocks[2].term_val_a = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.blocks[2].term_val_a = condition;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.blocks[2].term_val_a = b;
+    resolved.multiplicity[owner - 1] = |semantics|::MULTIPLICITY_AFFINE;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_scalar_index_preserves_the_enclosing_record_path(
     bufs: @mutable CanonicalPsiartTestBufs
 )
