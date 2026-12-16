@@ -1191,7 +1191,8 @@ public machine plan_target(
             );
             let selected: bool = match outcome {
                 BuildInputResult::Activation { result } ->
-                    plan_request.check_only && project.execution.dependencies.host.site_count == 0 && |subject|::select(
+                    plan_request.check_only && project.build_inputs.successor_name.len == 0 && project.execution.dependencies.call_count == 0
+                        && |subject|::select(
                         @mutable project.product,
                         project.roots,
                         result,
