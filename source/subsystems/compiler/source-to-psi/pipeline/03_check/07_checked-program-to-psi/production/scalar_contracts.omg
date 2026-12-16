@@ -6,6 +6,7 @@ use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 
 public data EmittedContract [copy] {
     ok: bool;
@@ -333,6 +334,118 @@ machine emit_bounded_ensures(
     }
 }
 
+machine interval_in_carrier_range(
+    interval: |ir|::EntryRange,
+    return_scalar_type: |scalar|::ScalarType
+) -> bool {
+    transition interval {
+        |ir|::EntryRange::Bounded { minimum, maximum } -> {
+            let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(return_scalar_type);
+            range.valid && minimum <= maximum && minimum >= range.minimum && maximum <= range.maximum
+        },
+        _ -> false
+    }
+}
+
+machine interval_has_positive_lower_bound(
+    interval: |ir|::EntryRange
+) -> bool {
+    transition interval {
+        |ir|::EntryRange::Bounded { minimum,.. } -> minimum > 0i128,
+        _ -> false
+    }
+}
+
+machine callee_has_wire_ensures(
+    input: @|codec|::CanonicalPublishInput,
+    callee_id: u64,
+    offset: u64
+) -> bool
+    requires offset <= input.machine_count
+    terminates by input.machine_count - offset
+{
+    transition offset == input.machine_count || offset >= input.machines.length {
+        true -> false,
+        false -> {
+            let spec: |codec|::PublishedMachineSpec = input.machines[offset];
+            transition spec.id == callee_id {
+                true -> spec.contract_ensure_count > 0u32,
+                false -> callee_has_wire_ensures(input, callee_id, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine op_in_codec_guarantee_fragment(
+    input: @|codec|::CanonicalPublishInput,
+    op: |scalar|::ScalarOperation,
+    positive_lower: bool
+) -> bool {
+    transition {
+        op.kind == |scalar|::INTEGER_CONSTANT || op.kind == |scalar|::WRAPPING_INTEGER_ADD || op.kind == |scalar|::SATURATING_INTEGER_ADD || op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT || op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT || op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY || op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY || op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT || op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT || op.kind == |scalar|::INTEGER_WIDEN ->
+            true,
+        op.kind == |scalar|::INTEGER_BITWISE_AND -> !op.result.scalar_type.signed,
+        op.kind == |scalar|::SCALAR_CALL -> callee_has_wire_ensures(input, op.callee, 0u64),
+        op.kind == |codec|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length -> {
+            let sop: |codec|::PublishedStructOp = input.struct_ops[op.constant];
+            transition {
+                sop.op_tag == |structural|::OP_EXACT_INTEGER_ADD || sop.op_tag == |structural|::OP_EXACT_INTEGER_SUBTRACT || sop.op_tag == |structural|::OP_EXACT_INTEGER_MULTIPLY || sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT || sop.op_tag == |structural|::OP_EXACT_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_WRAPPING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_SATURATING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_TRAPPING_INTEGER || sop.op_tag == |structural|::OP_INTEGER_EXACT_CAST ->
+                    true,
+                sop.op_tag == |structural|::OP_EXACT_INTEGER_REMAINDER || sop.op_tag == |structural|::OP_WRAPPING_INTEGER_REMAINDER || sop.op_tag == |structural|::OP_SATURATING_INTEGER_REMAINDER ->
+                    !positive_lower,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine block_ops_in_codec_guarantee_fragment(
+    input: @|codec|::CanonicalPublishInput,
+    first_op: u64,
+    op_count: u64,
+    offset: u64,
+    positive_lower: bool
+) -> bool
+    requires offset <= op_count
+    terminates by op_count - offset
+{
+    let slot: u64 = first_op +| offset;
+    transition {
+        offset == op_count -> true,
+        slot >= input.op_count || slot >= input.ops.length -> false,
+        op_in_codec_guarantee_fragment(input, input.ops[slot], positive_lower) ->
+            block_ops_in_codec_guarantee_fragment(input, first_op, op_count, offset + 1u64, positive_lower),
+        _ -> false
+    }
+}
+
+machine body_within_codec_guarantee_fragment(
+    input: @|codec|::CanonicalPublishInput,
+    first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
+    interval: |ir|::EntryRange
+) -> bool {
+    transition block_ext_count != 0u64 || block_count != 1u64 || first_block >= input.blocks.rows.length {
+        true -> false,
+        false -> {
+            let row: |scalar|::ScalarBlock = input.blocks.rows[first_block];
+            let returns_scalar: bool = match row.exit {
+                |scalar|::ScalarExit::Return { .. } -> true,
+                _ -> false
+            };
+            row.param_count == 0u64 && returns_scalar && block_ops_in_codec_guarantee_fragment(
+                input,
+                row.first_op,
+                row.op_count,
+                0u64,
+                interval_has_positive_lower_bound(interval)
+            )
+        }
+    }
+}
+
 public machine emit(
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
@@ -344,6 +457,9 @@ public machine emit(
     declared_result_id: u64,
     return_scalar_type: |scalar|::ScalarType,
     declared_mask: u8,
+    first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> EmittedContract {
     let invalid: EmittedContract = EmittedContract { .. };
@@ -376,23 +492,22 @@ public machine emit(
                     let interval: |ir|::EntryRange = program.result_ranges[machine_slot];
                     let checked_clean: bool = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64 && !program.residual_ensures[machine_slot]
                         && declared_mask == 0u8 && declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
+                    let codec_verifiable: bool = body_within_codec_guarantee_fragment(input, first_block, block_count, block_ext_count, interval);
                     transition clause {
                         |ir|::ScalarGuarantee::Pending -> invalid,
                         |ir|::ScalarGuarantee::Relation { .. } -> {
-                            transition !return_scalar_type.signed {
-                                true -> make_emitted(first_req, req_count, first_ens, 0u64, true),
-                                false -> {
-                                    transition !checked_clean {
-                                        true -> invalid,
-                                        false -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
-                                    }
-                                }
+                            transition {
+                                !checked_clean || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
+                                !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                !return_scalar_type.signed -> make_emitted(first_req, req_count, first_ens, 0u64, true),
+                                _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
                             }
                         },
                         |ir|::ScalarGuarantee::Other -> {
-                            transition !checked_clean {
-                                true -> invalid,
-                                false -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
+                            transition {
+                                !checked_clean || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
+                                !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
                             }
                         },
                         _ -> {

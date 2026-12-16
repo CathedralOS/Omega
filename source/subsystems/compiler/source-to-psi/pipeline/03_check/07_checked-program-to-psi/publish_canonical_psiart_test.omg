@@ -6652,3 +6652,59 @@ public machine test_array_slices_scalar_refs_and_ieee_floats(
     };
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_f, @typed_f, @program_f, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
+
+public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_hold(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let p_raw: u32 = |lowered_ir|::append_local(@mutable program, 100u32, |typed_table|::TYPE_U64, true, false);
+    program.machines[0].local_count = 1u32;
+    program.machines[0].param_count = 1u32;
+    match p_raw > 0u32 && (p_raw as u64) <= program.locals.length {
+        true -> {
+            program.locals[(p_raw as u64) - 1u64].entry_range = |lowered_ir|::EntryRange::Bounded { minimum: 59i128, maximum: 59i128 };
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    let b0: u32 = program.machines[0].entry_block;
+    let raw_v: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, p_raw, 0u32, 0u64);
+    let mask_v: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 15u64);
+    let xor_v: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_BIT_XOR, |typed_table|::TYPE_U64, raw_v, mask_v, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, xor_v, 0u32, 0u32, 0u32);
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Other;
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+    // Positive 1: `OP_BIT_XOR` is outside the codec interval fragment -> keeps `requires`, omits un-reprovable `ensures`, publishes cleanly.
+    let ok_xor: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_xor.ok && ok_xor.written > 0u64);
+    require_ok(bufs.workspace.input.machines[0].contract_require_count == 1u32 && bufs.workspace.input.machines[0].contract_ensure_count == 0u32);
+    // Negative twin 1: `residual_ensures` must stay refused even outside the codec fragment.
+    program.residual_ensures[0] = true;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.residual_ensures[0] = false;
+    // Negative twin 2: `ScalarGuarantee::Pending` must stay refused.
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Pending;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Other;
+    // Negative twin 3: inverted/invalid `result_ranges` must stay refused.
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 70i128, maximum: 60i128 };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
