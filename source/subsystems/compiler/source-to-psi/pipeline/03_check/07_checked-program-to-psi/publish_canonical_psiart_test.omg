@@ -150,6 +150,47 @@ machine build_constant_add_program(
 
 // The numeric conversion helpers store a shared recast in a local, then
 // return the scalar read through it. No reference crosses the return.
+public machine test_shared_integer_parameter_keeps_its_place_through_a_local(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::scalar_views
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let view: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U64,
+        |typed_table|::REF_ACCESS_SHARED,
+        0
+    );
+    let parameter: u32 = |lowered_ir|::append_local(@mutable program, 100, view, true, false);
+    let alias: u32 = |lowered_ir|::append_local(@mutable program, 101, view, false, false);
+    program.machines[0].local_count = 2;
+    program.machines[0].param_count = 1;
+    let source: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, view, parameter, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, view, alias, source, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, view, alias, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(result.ok && bufs.workspace.input.structural_param_count == 1);
+    let place: u64 = bufs.workspace.input.structural_params[0].place_id;
+    require_ok(place != 0 && bufs.workspace.value_places[3].id == place && bufs.workspace.value_places[5].id == place);
+    require_ok(bufs.workspace.value_places[5].scalar_source == 0 && bufs.workspace.value_places[5].access == |declaration|::ACCESS_SHARED_BORROW);
+}
+
 public machine test_integer_reference_reads(
     bufs: @mutable CanonicalPsiartTestBufs
 )
