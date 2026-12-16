@@ -410,4 +410,9 @@ public machine roots_test(
     });
     let ret_unavail: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_unavail, @bufs.machines[..], 3u64);
     require_true(ret_unavail.status == |rt|::RETAINED_UNAVAILABLE);
+
+    // Invalid decl_kind tag must fail closed instead of resolving.
+    let req_bad_kind: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: 99u8, declaration: portable };
+    let ret_bad_kind: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_bad_kind, @bufs.machines[..], 3u64);
+    require_true(ret_bad_kind.status == |rt|::RETAINED_UNAVAILABLE && ret_bad_kind.machine_id == 0u32);
 }

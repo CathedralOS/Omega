@@ -206,7 +206,12 @@ public machine retained_root_resolve(
         false -> {
             transition req.decl_kind == ROOT_DECL_MISSING {
                 true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
-                false -> retained_resolve_step(machines, 0u64, machines_count, req.declaration.full_identity_hash, false, 0u32)
+                false -> {
+                    transition req.decl_kind == ROOT_DECL_AVAILABLE {
+                        true -> retained_resolve_step(machines, 0u64, machines_count, req.declaration.full_identity_hash, false, 0u32),
+                        false -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 }
+                    }
+                }
             }
         }
     }

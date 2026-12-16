@@ -173,6 +173,7 @@ public data StaticReachApplicationRow [copy] {
 public data SortedU64Set16 [copy] {
     items: [u64; 16];
     len: u32;
+    overflowed: bool;
 }
 
 // Mirrors `ContractDependency<Vec<ServiceId>, Vec<MachineId>>`
@@ -221,7 +222,7 @@ public machine sorted_set_empty(
     reaches none
 {
     mutable items: [u64; 16];
-    SortedU64Set16 { items: items, len: 0u32 }
+    SortedU64Set16 { items: items, len: 0u32, overflowed: false }
 }
 
 machine sorted_set_find_loop(
@@ -253,8 +254,7 @@ machine sorted_set_shift_right_loop(
     terminates by cur - pos
 {
     match cur <= pos {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let prev: u32 = cur - 1u32;
             items[cur as u64] = items[prev as u64];
@@ -275,7 +275,10 @@ public machine sorted_set_insert(
         true -> false,
         _ ->
             match len >= 16u32 || pos >= 16u32 || pos > len {
-                true -> false,
+                true -> {
+                    s.overflowed = true;
+                    false
+                },
                 _ -> {
                     sorted_set_shift_right_loop(@mutable s.items, pos, len);
                     s.items[pos as u64] = val;
@@ -297,12 +300,18 @@ machine sorted_set_merge_loop(
     reaches none
     terminates by 16u32 - ai + 16u32 - bi
 {
+    let has_a: bool = ai < a.len && ai < 16u32;
+    let has_b: bool = bi < b.len && bi < 16u32;
     match out.len >= 16u32 {
         true -> {
+            match has_a || has_b {
+                true -> {
+                    out.overflowed = true;
+                },
+                _ -> {}
+            }
         },
         _ -> {
-            let has_a: bool = ai < a.len && ai < 16u32;
-            let has_b: bool = bi < b.len && bi < 16u32;
             match has_a && has_b {
                 true -> {
                     let av: u64 = a.items[ai as u64];
@@ -345,8 +354,7 @@ machine sorted_set_merge_loop(
                                     out.len = ol + 1u32;
                                     sorted_set_merge_loop(a, b, ai, bi + 1u32, out)
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                     }
             }
@@ -362,6 +370,7 @@ public machine sorted_set_union(
 {
     mutable out: SortedU64Set16;
     out.len = 0u32;
+    out.overflowed = a.overflowed || b.overflowed || a.len > 16u32 || b.len > 16u32;
     sorted_set_merge_loop(@a, @b, 0u32, 0u32, @mutable out);
     out
 }
@@ -383,7 +392,7 @@ public machine static_operational_term_normalize(
 ) -> StaticOperationalTerm
     reaches none
 {
-    match t.concrete {
+    match t.concrete || t.parameters.overflowed || t.parameters.len > 16u32 {
         true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
         _ -> t
     }
@@ -397,10 +406,13 @@ public machine static_operational_term_union(
 {
     match a.concrete || b.concrete {
         true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
-        _ -> StaticOperationalTerm {
-                concrete: false,
-                parameters: sorted_set_union(a.parameters, b.parameters)
+        _ -> {
+            let merged: SortedU64Set16 = sorted_set_union(a.parameters, b.parameters);
+            match merged.overflowed {
+                true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
+                _ -> StaticOperationalTerm { concrete: false, parameters: merged }
             }
+        }
     }
 }
 
@@ -496,6 +508,6 @@ public machine prepared_activation_selected_body_ok(
     reaches none
 {
     desc.boundary_id == entry.preparation && desc.has_declaration && desc.execution_kind == 1u8 && desc.arg_count == 4u32 && desc.arg0_kind == 0u8
-        && desc.arg1_kind == 0u8 && desc.arg2_kind == 1u8 && desc.arg3_kind == 2u8 && desc.arg3_storage_valid && desc.arg3_storage == entry.storage
-        && desc.arg2_machine == entry.entry_machine
+        && desc.arg1_kind == 0u8 && desc.arg2_kind == 1u8 && desc.arg3_kind == 2u8 && desc.arg3_storage_valid && (entry.storage == STORAGE_FIXED
+        || entry.storage == STORAGE_SPLIT) && desc.arg3_storage == entry.storage && desc.arg2_machine == entry.entry_machine
 }

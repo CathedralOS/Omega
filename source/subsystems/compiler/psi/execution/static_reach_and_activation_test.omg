@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -45,7 +44,57 @@ public machine test_static_reach_terms_and_absorption()
 
     let op_cond2: |sra|::StaticOperationalTerm = |sra|::StaticOperationalTerm { concrete: false, parameters: s2 };
     let op_both_cond: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(op_cond, op_cond2);
-    require_true(!op_both_cond.concrete && op_both_cond.parameters.len == 3u32);
+    require_true(!op_both_cond.concrete && op_both_cond.parameters.len == 3u32 && !op_both_cond.parameters.overflowed);
+
+    // Capacity boundary: 16 distinct elements fit without overflow; a 17th flags overflow and absorbs operational terms.
+    mutable full_a: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 1u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 2u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 3u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 4u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 5u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 6u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 7u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_a, 8u64));
+    mutable full_b: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 9u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 10u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 11u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 12u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 13u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 14u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 15u64));
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 16u64));
+
+    let exact16: |sra|::SortedU64Set16 = |sra|::sorted_set_union(full_a, full_b);
+    require_true(exact16.len == 16u32 && !exact16.overflowed);
+    let op_exact16: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(
+        |sra|::StaticOperationalTerm { concrete: false, parameters: full_a },
+        |sra|::StaticOperationalTerm { concrete: false, parameters: full_b }
+    );
+    require_true(!op_exact16.concrete && op_exact16.parameters.len == 16u32 && !op_exact16.parameters.overflowed);
+
+    // Adding a 17th distinct element to full_b makes the union overflow and absorb to concrete=true.
+    require_true(|sra|::sorted_set_insert(@mutable full_b, 17u64));
+    let over17: |sra|::SortedU64Set16 = |sra|::sorted_set_union(full_a, full_b);
+    require_true(over17.len == 16u32 && over17.overflowed);
+    let op_over17: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(
+        |sra|::StaticOperationalTerm { concrete: false, parameters: full_a },
+        |sra|::StaticOperationalTerm { concrete: false, parameters: full_b }
+    );
+    require_true(op_over17.concrete && op_over17.parameters.len == 0u32);
+
+    // Inserting a 17th distinct element directly into a 16-element set marks overflowed; duplicate does not.
+    mutable direct_exact: |sra|::SortedU64Set16 = exact16;
+    require_true(!|sra|::sorted_set_insert(@mutable direct_exact, 16u64));
+    require_true(!direct_exact.overflowed);
+    require_true(!|sra|::sorted_set_insert(@mutable direct_exact, 17u64));
+    require_true(direct_exact.overflowed);
+    let norm_over: |sra|::StaticOperationalTerm = |sra|::static_operational_term_normalize(|sra|::StaticOperationalTerm {
+        concrete: false,
+        parameters: direct_exact
+    });
+    require_true(norm_over.concrete && norm_over.parameters.len == 0u32);
 
     let p1: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 0u32, requirement: 5u64 };
     let p2: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 1u32, requirement: 2u64 };
@@ -109,6 +158,13 @@ public machine test_dynamic_origin_and_task_activation()
     desc_bad.arg3_storage = |sra|::STORAGE_SPLIT;
     desc_bad.arg2_machine = 13u64;
     require_true(!|sra|::prepared_activation_selected_body_ok(entry, desc_bad));
+
+    // Invalid storage tag rejected even when entry and descriptor match.
+    mutable entry_bad_storage: |sra|::TerminalPreparedActivationEntry = entry;
+    entry_bad_storage.storage = 99u8;
+    mutable desc_bad_storage: |sra|::BoundaryPrepareDescriptor = desc_ok;
+    desc_bad_storage.arg3_storage = 99u8;
+    require_true(!|sra|::prepared_activation_selected_body_ok(entry_bad_storage, desc_bad_storage));
 
     let rt_sel: |sra|::TerminalTaskRuntimeSelection = |sra|::TerminalTaskRuntimeSelection {
         operation: |sra|::START_OP_TRY_START,
