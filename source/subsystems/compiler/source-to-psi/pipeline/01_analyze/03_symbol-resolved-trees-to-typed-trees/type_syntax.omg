@@ -2604,7 +2604,13 @@ machine unify_match_arms(
                     false -> join_arms(tables, base, offset + 1u64, count, unified, generic_expected, expected_type, typed)
                 }
             },
-            false -> joined_type
+            // Only an anonymous integer join can take its enclosing
+            // destination. Preserve any carrier chosen by an arm.
+            false ->
+                match joined_type == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, expected_type) == |tside|::TY_KIND_INT {
+                    true -> expected_type,
+                    false -> joined_type
+                }
         }
     }
 }

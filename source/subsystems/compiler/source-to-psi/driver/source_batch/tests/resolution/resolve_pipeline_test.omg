@@ -2752,6 +2752,27 @@ public machine test_application_publishes_scalar_match_joins()
     }
 }
 
+public machine test_match_arms_land_at_the_integer_destination()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { let flag: bool = true; let v: u8 = match flag { true -> 255, false -> 0 }; transition v == 255u8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 1);
+
+    let wide: @[u8] = "machine main() { let flag: bool = true; let v: u8 = match flag { true -> 255, false -> 256 }; }";
+    require_ok(|envelope|::parse_through_check_text(wide, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    let mixed: @[u8] = "machine main() { let flag: bool = true; let v: u8 = match flag { true -> 255u8, false -> 256 }; }";
+    require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    let suffix: @[u8] = "machine main() { let flag: bool = true; let v: u8 = match flag { true -> 255u64, false -> 0 }; }";
+    require_ok(|envelope|::parse_through_check_text(suffix, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
+
 public machine test_match_publication_still_requires_exact_arithmetic_proofs()
     satisfies ResolvePipelineTests::run
     crashes? Trap
