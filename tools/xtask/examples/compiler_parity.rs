@@ -36,13 +36,89 @@ fn main() {
         )
     }
 
+    fn proof_location(diagnostic: &str) -> Option<(usize, usize)> {
+        let (_, location) = diagnostic.split_once("proof.omg:")?;
+        let (line, column) = location.lines().next()?.trim().split_once(':')?;
+        Some((line.parse().ok()?, column.parse().ok()?))
+    }
+
     fn proof_exit(diagnostic: &str) -> Option<(usize, usize, usize)> {
         let (_, rest) = diagnostic
             .split_once("cannot prove ensures contract for exit from check_bound at statement ")?;
         let statement = rest.split([':', '\n']).next()?.parse().ok()?;
-        let (_, location) = diagnostic.split_once("proof.omg:")?;
-        let (line, column) = location.lines().next()?.trim().split_once(':')?;
-        Some((statement, line.parse().ok()?, column.parse().ok()?))
+        let (line, column) = proof_location(rest)?;
+        Some((statement, line, column))
+    }
+
+    // Compare the first rejected call. Rust also explains the missing fact
+    // and can report more failures after the first one.
+    fn preconditions(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut total = 0;
+        let mut failures = 0;
+        let mut check = |source: String, expected: Option<(&str, usize, usize)>| {
+            fs::write(dir.join("proof.omg"), &source).unwrap();
+            total += 1;
+            for cli in compilers {
+                let output = run(dir, cli, &["--check", "proof.omg"]);
+                let diagnostic = message(&output);
+                let ok = match expected {
+                    None => output.status.success(),
+                    Some((names, line, column)) => {
+                        let refusal =
+                            diagnostic.split_once("cannot prove requires contract for call ");
+                        output.status.code() == Some(1)
+                            && refusal.is_some_and(|(_, rest)| {
+                                rest.split([':', '\n']).next() == Some(names)
+                                    && proof_location(rest) == Some((line, column))
+                            })
+                    }
+                };
+                if !ok {
+                    failures += 1;
+                    eprintln!(
+                        "{cli:?} expected {expected:?}, got {} {diagnostic}\n{source}",
+                        output.status
+                    );
+                }
+            }
+        };
+        for (body, site) in [
+            ("_ = guard(7);", None),
+            ("_ = guard(8);", Some(("guard from main", 3, 9))),
+            (
+                "let x: u64 = 8;\n    _ = guard(x);",
+                Some(("guard from main", 4, 9)),
+            ),
+            ("let x: u64 = guard(9);", Some(("guard from main", 3, 18))),
+            (
+                "let x: u64 = guard(guard(9));",
+                Some(("guard from main", 3, 24)),
+            ),
+        ] {
+            check(
+                format!(
+                    "machine guard(n: u64) -> u64 requires n < 8 {{ n }}\nmachine main() {{\n    {body}\n}}"
+                ),
+                site,
+            );
+        }
+        for (arguments, site) in [
+            ("a, a", None),
+            ("a, b", Some(("pair from trial", 3, 5))),
+            ("3, 3", None),
+            ("3, 2", Some(("pair from trial", 3, 5))),
+        ] {
+            check(
+                format!(
+                    "machine pair(x: u64, y: u64) requires x == y {{}}\n\
+                machine trial(a: u64, b: u64) requires a < 4 requires b < 4 {{\n    pair({arguments});\n}}\n\
+                machine main() {{ trial(2, 3); }}"
+                ),
+                site,
+            );
+        }
+        println!("{total} precondition checks per compiler, {failures} failures");
+        failures
     }
 
     fn compare_rejection(
@@ -557,6 +633,7 @@ fn main() {
         let dir = root.0.join("source");
         fs::create_dir(&dir).unwrap();
         failures += source_diagnostics(&dir, &args);
+        failures += preconditions(&dir, &args);
         let dir = root.0.join("check-entry");
         fs::create_dir(&dir).unwrap();
         failures += check_entry_diagnostics(&dir, &args);

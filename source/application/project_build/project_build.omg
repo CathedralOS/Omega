@@ -426,11 +426,12 @@ machine report_check_failure(
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
                     match {
                         refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
+                        |diagnostics|::report_requires(workspace, refusal, path, package_name, position) -> false,
                         |diagnostics|::report_exit(workspace, refusal, path, package_name, position) -> false,
                         refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS ->
-                            match refusal.subscript {
-                                |verdict|::RefusedIndex::Exact { index, length } -> report_index(index, length),
-                                |verdict|::RefusedIndex::Unknown -> failure(fallback)
+                            match refusal.evidence {
+                                |verdict|::RefusalEvidence::ExactIndex { index, length } -> report_index(index, length),
+                                _ -> failure(fallback)
                             },
                         |diagnostics|::report_arithmetic(workspace, refusal, path, package_name, position) -> false,
                         _ -> failure(fallback)

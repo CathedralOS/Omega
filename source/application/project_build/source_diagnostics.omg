@@ -331,6 +331,32 @@ public machine report_refinement(
     }
 }
 
+public machine report_requires(
+    workspace: @|frontend|::Stage06Workspace,
+    refusal: |verdict|::CheckRefusal,
+    path: @[u8],
+    package_name: @[u8],
+    location: Position
+) -> bool
+    reaches |process|::StandardError
+{
+    transition refusal.evidence {
+        |verdict|::RefusalEvidence::Requires { callee } -> {
+            let caller: @[u8] = machine_name(workspace, refusal.machine_index);
+            let target: @[u8] = machine_name(workspace, callee);
+            transition {
+                caller.length == 0 || target.length == 0 || location.length == 0 || location.length > location.bytes.length -> false,
+                _ -> {
+                    mutable message: [u8; 10240];
+                    let size: u64 = join_message(@mutable message[..], "cannot prove requires contract for call ", target, " from ", caller, "");
+                    report_named(@mutable message[..], size, "", "", path, package_name, @location.bytes[..location.length])
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
 public machine report_exit(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,

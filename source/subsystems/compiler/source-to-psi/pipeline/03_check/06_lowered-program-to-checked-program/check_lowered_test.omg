@@ -1098,7 +1098,7 @@ public machine test_length_guard_is_retained_at_the_index_read()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(verdict.refusal.inst_index == read && verdict.index_minimum_length[5] == 0);
-    require_ok(verdict.refusal.subscript in |cverdict|::RefusedIndex::Unknown);
+    require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
 
     // A suffix permits its start at the end, unlike the index above.
     // Return the guard itself to keep the projection in its defining block.
@@ -1173,9 +1173,9 @@ machine require_exact_index(
 )
     crashes? Trap
 {
-    match refusal.subscript {
-        |cverdict|::RefusedIndex::Exact { index, length } -> require_ok(index == expected && length == extent),
-        |cverdict|::RefusedIndex::Unknown -> {
+    match refusal.evidence {
+        |cverdict|::RefusalEvidence::ExactIndex { index, length } -> require_ok(index == expected && length == extent),
+        _ -> {
             crash Trap;
         }
     }
@@ -1222,7 +1222,7 @@ public machine test_reference_index_write_preserves_bounds()
     program.insts[1].imm_u64 = 0;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    require_ok(verdict.refusal.subscript in |cverdict|::RefusedIndex::Unknown);
+    require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
     program.locals[0].type_id = exclusive;
     program.insts[0].type_id = exclusive;
     program.insts[1].imm_u64 = 3;
@@ -1237,7 +1237,7 @@ public machine test_reference_index_write_preserves_bounds()
     program.insts[0].type_id = shared;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
-    require_ok(verdict.refusal.subscript in |cverdict|::RefusedIndex::Unknown);
+    require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
 }
 
 public machine test_exclusive_alias_holds_parent_loan_and_array_extent()
@@ -2246,6 +2246,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     program.requirement_reach.symbols[0] = 3;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
     program.reach.counts[0] = 1;
     program.reach.symbols[0] = 3;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
