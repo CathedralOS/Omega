@@ -1,7 +1,7 @@
 //! Fold an unsigned constant remainder whose only consumer tests it for zero.
 use super::{
-    alloc_scratch_vreg, flags_dead_after, integer_value_to_u64, is_untied_row, make_operands,
-    next_instruction_id,
+    alloc_scratch_vreg, compute_flags_live_on_entry, flags_dead_after, flags_dead_into_successors,
+    integer_value_to_u64, is_untied_row, make_operands, next_instruction_id,
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint};
@@ -113,7 +113,9 @@ pub(super) fn fold(
     keys: &SelectedConstraintKeys,
     class: RegisterClassId,
     constants: &[Option<u64>],
+    defs: &[u32],
     uses: &[u32],
+    pinned_or_tied: &[bool],
     memory: &StampSet,
     next_inst: &mut u32,
     next_reg: &mut u32,
@@ -134,6 +136,28 @@ pub(super) fn fold(
             .filter(|r| is_untied_row(r, 2)),
     ) else {
         return false;
+    };
+    if !function.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, Op::ExactRemainderU64 { .. }))
+    }) {
+        return false;
+    }
+    let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, &cmp.implicit_defs);
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let is_single_unpinned = |reg: VirtualRegisterId| {
+        let idx = reg.0 as usize;
+        defs.get(idx) == Some(&1)
+            && uses.get(idx) == Some(&1)
+            && !pinned_or_tied.get(idx).copied().unwrap_or(true)
+    };
+    let operands_unpinned = |inst: &SelectedInstruction| {
+        inst.operands
+            .iter()
+            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
     };
     let constant = |v: VirtualRegisterId| constants.get(v.0 as usize).copied().flatten();
     let mut changed = false;
@@ -173,7 +197,8 @@ pub(super) fn fold(
                 continue;
             };
             if !compares_with_zero(test, dst, constant)
-                || uses.get(dst.0 as usize) != Some(&1)
+                || !is_single_unpinned(dst)
+                || !operands_unpinned(test)
                 || memory.contains(test.id.0)
                 || test.implicit_defs != cmp.implicit_defs
                 || test.clobbers != cmp.clobbers
@@ -188,19 +213,31 @@ pub(super) fn fold(
             let inverted = if let [_, boolean, retest, output, ..] = remaining {
                 boolean.kind == Op::MaterializeBooleanEqual
                     && boolean.operands.len() == 1
-                    && uses.get(boolean.operands[0].virtual_register.0 as usize) == Some(&1)
+                    && is_single_unpinned(boolean.operands[0].virtual_register)
+                    && operands_unpinned(boolean)
                     && compares_with_zero(retest, boolean.operands[0].virtual_register, constant)
+                    && operands_unpinned(retest)
                     && output.kind == Op::MaterializeBooleanEqual
+                    && operands_unpinned(output)
                     && !memory.contains(boolean.id.0)
                     && !memory.contains(retest.id.0)
-                    && flags_dead_after(remaining, term, 3, &cmp.implicit_defs)
+                    && !origin_index.has_other(boolean.id, boolean.operands[0].virtual_register)
+                    && !origin_index.has_any(retest.id)
+                    && flags_dead_after(
+                        remaining,
+                        term,
+                        3,
+                        &cmp.implicit_defs,
+                        &flags_live_on_entry,
+                    )
             } else {
                 false
             };
             if inverted {
                 remaining[3].kind = Op::MaterializeBooleanU64LessThan;
             } else if remaining.len() == 1 {
-                if !rewrite_branch(term) {
+                if !flags_dead_into_successors(term, &flags_live_on_entry) || !rewrite_branch(term)
+                {
                     out.push(rem);
                     continue;
                 }
@@ -224,7 +261,15 @@ pub(super) fn fold(
                         continue;
                     }
                 };
-                if !flags_dead_after(remaining, term, 1, &cmp.implicit_defs) {
+                if !operands_unpinned(&remaining[1])
+                    || !flags_dead_after(
+                        remaining,
+                        term,
+                        1,
+                        &cmp.implicit_defs,
+                        &flags_live_on_entry,
+                    )
+                {
                     out.push(rem);
                     continue;
                 }
