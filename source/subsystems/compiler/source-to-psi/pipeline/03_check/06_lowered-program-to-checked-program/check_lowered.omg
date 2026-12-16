@@ -3602,19 +3602,22 @@ machine collect_contracts(
         requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
     {
         mutable rows: [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES];
-        gather(program, machine_id, @mutable rows, 0, 0, false, verdict)
+        gather(program, machine_id, @mutable rows[..], 0, 0, false, verdict)
     }
 
     machine gather(
         program: @|lpir|::LoweredProgram,
         machine_id: u32,
-        rows: @mutable [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES],
+        rows: @mutable [|s6_crash|::CrashRouteRow],
         index: u64,
         count: u64,
         guaranteed: bool,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> CrashContract
-        requires count <= index && index <= program.crash_route_count && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+        requires count <= index
+            && index <= program.crash_route_count
+            && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+            && program.crash_route_count <= rows.length
         terminates by program.crash_route_count - index
     {
         transition index < program.crash_route_count {
