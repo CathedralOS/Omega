@@ -471,15 +471,18 @@ machine op_in_codec_guarantee_fragment(
     positive_lower: bool
 ) -> bool {
     transition {
-        op.kind == |scalar|::INTEGER_CONSTANT || op.kind == |scalar|::WRAPPING_INTEGER_ADD || op.kind == |scalar|::SATURATING_INTEGER_ADD || op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT || op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT || op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY || op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY || op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT || op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT || op.kind == |scalar|::INTEGER_WIDEN ->
+        op.kind == |scalar|::INTEGER_CONSTANT || op.kind == |scalar|::WRAPPING_INTEGER_ADD || op.kind == |scalar|::SATURATING_INTEGER_ADD || op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT || op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT || op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY || op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY || op.kind == |scalar|::INTEGER_WIDEN ->
             true,
-        op.kind == |scalar|::INTEGER_BITWISE_AND -> !op.result.scalar_type.signed,
+        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT || op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT || op.kind == |scalar|::INTEGER_BITWISE_AND ->
+            !op.result.scalar_type.signed,
         op.kind == |scalar|::SCALAR_CALL -> callee_has_wire_ensures(input, op.callee, 0u64),
         op.kind == |codec|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length -> {
             let sop: |codec|::PublishedStructOp = input.struct_ops[op.constant];
             transition {
-                sop.op_tag == |structural|::OP_EXACT_INTEGER_ADD || sop.op_tag == |structural|::OP_EXACT_INTEGER_SUBTRACT || sop.op_tag == |structural|::OP_EXACT_INTEGER_MULTIPLY || sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT || sop.op_tag == |structural|::OP_EXACT_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_WRAPPING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_SATURATING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_TRAPPING_INTEGER || sop.op_tag == |structural|::OP_INTEGER_EXACT_CAST ->
+                sop.op_tag == |structural|::OP_EXACT_INTEGER_ADD || sop.op_tag == |structural|::OP_EXACT_INTEGER_SUBTRACT || sop.op_tag == |structural|::OP_EXACT_INTEGER_MULTIPLY || sop.op_tag == |structural|::OP_EXACT_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_WRAPPING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_SATURATING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_TRAPPING_INTEGER || sop.op_tag == |structural|::OP_INTEGER_EXACT_CAST ->
                     true,
+                sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT ->
+                    !op.result.scalar_type.signed,
                 sop.op_tag == |structural|::OP_EXACT_INTEGER_REMAINDER || sop.op_tag == |structural|::OP_WRAPPING_INTEGER_REMAINDER || sop.op_tag == |structural|::OP_SATURATING_INTEGER_REMAINDER ->
                     !positive_lower,
                 _ -> false
@@ -607,6 +610,7 @@ public machine emit(
                                         true -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                         false -> invalid
                                     },
+                                declared_mask != 0u8 && interval in |ir|::EntryRange::Unrestricted -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
                                 !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
