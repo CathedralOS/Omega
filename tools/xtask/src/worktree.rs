@@ -36,12 +36,15 @@
 //! topic belongs to the session that acquired it until `release` clears the topic, so
 //! `acquire`, `clean`, and `prune` never take an assigned checkout. A pool slot's own
 //! topic can resume it explicitly.
-//! Those commands run one at a time under [`PoolLock`], so two sessions can never
-//! both pick the same idle slot before either has written its topic.
+//! Those commands hold [`PoolLock`] only while scanning slot metadata and
+//! reserving a `worker-N` slot (writing its topic and taking its per-slot
+//! [`SlotLock`]). All slow Git I/O runs outside [`PoolLock`] under [`SlotLock`],
+//! so concurrent sessions never serialize on checkout/clean/prune I/O and can
+//! never double-assign a slot.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::io::{self, Write};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -76,14 +79,46 @@ fn worker_slot_index(name: &str) -> Option<usize> {
     (slot_index >= 1 && slot_suffix == slot_index.to_string()).then_some(slot_index)
 }
 
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped),
+        None => path.to_path_buf(),
+    }
+}
+
+fn same_directory_path(left: &Path, right: &Path) -> bool {
+    let left = strip_verbatim_prefix(left);
+    let right = strip_verbatim_prefix(right);
+    #[cfg(windows)]
+    {
+        let left_components: Vec<String> = left
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        let right_components: Vec<String> = right
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        if left_components == right_components {
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if left == right {
+            return true;
+        }
+    }
+    match (fs::canonicalize(&left), fs::canonicalize(&right)) {
+        (Ok(left_canon), Ok(right_canon)) => left_canon == right_canon,
+        _ => false,
+    }
+}
+
 fn primary_root(current_root: &Path) -> PathBuf {
     if let Ok(canon) = crate::repository::common_git_dir(current_root) {
-        let clean = canon
-            .to_string_lossy()
-            .strip_prefix(r"\\?\")
-            .unwrap_or(&canon.to_string_lossy())
-            .to_owned();
-        let clean_path = PathBuf::from(clean);
+        let clean_path = strip_verbatim_prefix(&canon);
         if clean_path.file_name().and_then(|n| n.to_str()) == Some(".git")
             && let Some(parent) = clean_path.parent()
         {
@@ -128,45 +163,6 @@ fn worktree_git_dir(worktree_path: &Path) -> Result<PathBuf, String> {
     Ok(directory)
 }
 
-/// A locked archive can retain its registration while its checkout is offline.
-/// Read that registration instead of running Git in the absent directory; the
-/// lock, topic and slot reservation must still protect the archive from reuse.
-fn listed_worktree_git_dir(main_root: &Path, listed: &ListedWorktree) -> Result<PathBuf, String> {
-    if !listed.locked
-        || listed.path.join(".git").try_exists().map_err(|error| {
-            format!("cannot inspect checkout {}: {error}", listed.path.display())
-        })?
-    {
-        return worktree_git_dir(&listed.path);
-    }
-    let registrations = crate::repository::common_git_dir(main_root)?.join("worktrees");
-    let entries = fs::read_dir(&registrations).map_err(|error| {
-        format!(
-            "cannot list Git registrations {}: {error}",
-            registrations.display()
-        )
-    })?;
-    let expected = listed.path.join(".git");
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("cannot read Git registration: {error}"))?;
-        let git_dir = entry.path();
-        let pointer = git_dir.join("gitdir");
-        let target = fs::read_to_string(&pointer).map_err(|error| {
-            format!(
-                "cannot read Git registration {}: {error}",
-                pointer.display()
-            )
-        })?;
-        if Path::new(target.trim_end_matches(['\r', '\n'])) == expected {
-            return Ok(git_dir);
-        }
-    }
-    Err(format!(
-        "no retained Git registration points to locked checkout {}",
-        listed.path.display()
-    ))
-}
-
 fn read_topic(git_dir: &Path) -> Result<Option<String>, String> {
     let path = git_dir.join("topic");
     let raw = match fs::read_to_string(&path) {
@@ -195,72 +191,115 @@ fn write_topic(git_dir: &Path, topic: Option<&str>) -> Result<(), String> {
     result.map_err(|error| format!("cannot update worktree topic {}: {error}", path.display()))
 }
 
-/// Serializes `acquire`, `release` and `clean` across sessions.
-///
-/// Choosing a slot and claiming it (writing its topic) must happen as one step.
-/// Without this lock, two sessions acquiring at once could both see the same
-/// slot as idle and both be handed `worker-N`. A clean or dirty check cannot
-/// catch that, because a freshly acquired slot is clean.
-struct PoolLock(PathBuf);
+/// OS-backed exclusive file lock that stays in place on disk so every process
+/// locks the same inode/handle and the kernel releases ownership immediately on
+/// drop or process exit — eliminating stale-lock breaking and double-assignment.
+struct FileLock {
+    file: File,
+}
 
-impl Drop for PoolLock {
+impl Drop for FileLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = self.file.unlock();
     }
 }
 
-const POOL_LOCK_WAIT: Duration = Duration::from_secs(120);
-// Pool operations finish in seconds once `origin/main` is fetched (fetch runs
-// before the lock is taken), so an older lock was left by a killed process.
-const POOL_LOCK_STALE: Duration = Duration::from_secs(300);
+/// Serializes slot reservation inside the worktree pool across sessions.
+///
+/// Held only while scanning `.git/worktrees/` metadata, picking an idle or new
+/// `worker-N` slot, acquiring its per-slot lock, and recording its topic. All
+/// slow Git I/O (`fetch`, `worktree add`, `checkout`, `clean`, `status`, and
+/// `prune` deletions) runs outside this lock under a per-slot lock.
+struct PoolLock(#[allow(dead_code)] FileLock);
 
-fn lock_pool(main_root: &Path) -> Result<PoolLock, String> {
-    lock_pool_at(
-        &main_root.join(".git/worktree-pool.lock"),
-        POOL_LOCK_WAIT,
-        POOL_LOCK_STALE,
-    )
+/// Serializes operations on a single `worker-N` slot outside [`PoolLock`].
+struct SlotLock(#[allow(dead_code)] FileLock);
+
+const POOL_LOCK_WAIT: Duration = Duration::from_secs(120);
+const SLOT_LOCK_WAIT: Duration = Duration::from_secs(180);
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+fn open_lock_file(path: &Path) -> Result<File, String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            format!("cannot create lock directory {}: {error}", parent.display())
+        })?;
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| format!("cannot open worktree lock {}: {error}", path.display()))
 }
 
-fn lock_pool_at(path: &Path, wait: Duration, stale: Duration) -> Result<PoolLock, String> {
+fn write_lock_pid(file: &mut File) {
+    let _ = file.set_len(0);
+    let _ = file.seek(SeekFrom::Start(0));
+    let _ = writeln!(file, "{}", std::process::id());
+    let _ = file.flush();
+}
+
+fn try_lock_file(path: &Path) -> Result<Option<FileLock>, String> {
+    let mut file = open_lock_file(path)?;
+    match file.try_lock() {
+        Ok(()) => {
+            write_lock_pid(&mut file);
+            Ok(Some(FileLock { file }))
+        }
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(format!("cannot lock {}: {error}", path.display())),
+    }
+}
+
+fn lock_file_at(path: &Path, wait: Duration, busy_message: &str) -> Result<FileLock, String> {
     let deadline = Instant::now() + wait;
+    let mut file = open_lock_file(path)?;
     loop {
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
-            Ok(mut file) => {
-                let _ = writeln!(file, "{}", std::process::id());
-                return Ok(PoolLock(path.to_path_buf()));
+        match file.try_lock() {
+            Ok(()) => {
+                write_lock_pid(&mut file);
+                return Ok(FileLock { file });
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                // ponytail: two waiters can both break the same stale lock; the
-                // window is one remove/create pair after a crashed holder.
-                let age = fs::metadata(path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok());
-                if age.is_some_and(|age| age > stale) {
-                    let _ = fs::remove_file(path);
-                    continue;
-                }
+            Err(TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
-                    return Err(format!(
-                        "another session holds the worktree pool lock {}; retry, or delete it if no `xtask worktree` command is running",
-                        path.display()
-                    ));
+                    return Err(format!("{busy_message} {}", path.display()));
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(LOCK_POLL_INTERVAL);
             }
-            Err(error) => {
-                return Err(format!(
-                    "cannot create worktree pool lock {}: {error}",
-                    path.display()
-                ));
+            Err(TryLockError::Error(error)) => {
+                return Err(format!("cannot lock {}: {error}", path.display()));
             }
         }
     }
+}
+
+fn lock_pool_in(common_git_dir: &Path) -> Result<PoolLock, String> {
+    lock_pool_at(&common_git_dir.join("worktree-pool.lock"), POOL_LOCK_WAIT)
+}
+
+fn lock_pool_at(path: &Path, wait: Duration) -> Result<PoolLock, String> {
+    lock_file_at(path, wait, "another session holds the worktree pool lock").map(PoolLock)
+}
+
+fn slot_lock_path(common_git_dir: &Path, slot_index: usize) -> PathBuf {
+    common_git_dir
+        .join("worktree-slot-locks")
+        .join(format!("worker-{slot_index}.lock"))
+}
+
+fn try_lock_slot(common_git_dir: &Path, slot_index: usize) -> Result<Option<SlotLock>, String> {
+    try_lock_file(&slot_lock_path(common_git_dir, slot_index)).map(|lock| lock.map(SlotLock))
+}
+
+fn lock_slot(common_git_dir: &Path, slot_index: usize) -> Result<SlotLock, String> {
+    lock_file_at(
+        &slot_lock_path(common_git_dir, slot_index),
+        SLOT_LOCK_WAIT,
+        "another session holds the worktree slot lock",
+    )
+    .map(SlotLock)
 }
 
 fn report_error(message: String) -> u8 {
@@ -716,77 +755,74 @@ fn acquire_base(main_root: &Path, slot_path: &Path, head: &str, cloud_session: b
     commit.to_owned()
 }
 
-/// One record of `git worktree list --porcelain`.
-#[derive(Debug, PartialEq)]
-struct ListedWorktree {
-    path: PathBuf,
-    head: String,
-    locked: bool,
-    /// Git reports the checkout directory as missing, so `git worktree prune`
-    /// would drop this registration.
-    prunable: bool,
-}
-
-/// Split porcelain output into its records. Each record starts at a `worktree`
-/// line; `locked` and `prunable` may carry a reason after the keyword.
-fn parse_worktree_list(text: &str) -> Vec<ListedWorktree> {
-    let mut records: Vec<ListedWorktree> = Vec::new();
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("worktree ") {
-            records.push(ListedWorktree {
-                path: PathBuf::from(rest.trim()),
-                head: String::new(),
-                locked: false,
-                prunable: false,
-            });
-        } else if let Some(current) = records.last_mut() {
-            if let Some(rest) = line.strip_prefix("HEAD ") {
-                current.head = rest.trim().to_owned();
-            } else if line.starts_with("locked") {
-                current.locked = true;
-            } else if line.starts_with("prunable") {
-                current.prunable = true;
+fn read_worktree_head(common_git_dir: &Path, git_dir: &Path, checkout_path: &Path) -> String {
+    let Ok(raw) = fs::read_to_string(git_dir.join("HEAD")) else {
+        return String::new();
+    };
+    let trimmed = raw.trim();
+    if let Some(reference) = trimmed.strip_prefix("ref: ") {
+        let loose_ref = common_git_dir.join(reference);
+        if let Ok(oid) = fs::read_to_string(&loose_ref) {
+            let oid = oid.trim();
+            if !oid.is_empty() {
+                return oid.to_owned();
             }
         }
+        return rev_parse(checkout_path, "HEAD").unwrap_or_default();
     }
-    records
+    trimmed.to_owned()
 }
 
-fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
-    let open_prs = open_pr_commits(main_root);
-    let main_oid = rev_parse(main_root, "origin/main").unwrap_or_default();
-    let out = Command::new("git")
-        .args(["worktree", "list", "--porcelain"])
-        .current_dir(main_root)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("cannot list worktrees: {error}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "cannot list worktrees: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut result = Vec::new();
+/// Scan `.git/worktrees/` directly without spawning Git subprocesses so
+/// [`PoolLock`] critical sections stay in the ~1 ms range even with dozens of
+/// registered worktrees.
+fn scan_pool_slots(
+    main_root: &Path,
+    common_git_dir: &Path,
+    open_prs: &BTreeSet<String>,
+    main_oid: &str,
+) -> Result<Vec<WorktreeInfo>, String> {
+    let registrations = common_git_dir.join("worktrees");
+    let entries = match fs::read_dir(&registrations) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(format!(
+                "cannot list Git worktree registrations {}: {error}",
+                registrations.display()
+            ));
+        }
+    };
     let pool = main_root.join(".agents/worktree");
-    for listed in parse_worktree_list(&text) {
-        if listed.path.parent() != Some(pool.as_path()) {
+    let mut result = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("cannot read Git registration: {error}"))?;
+        let git_dir = entry.path();
+        if !git_dir.is_dir() {
             continue;
         }
-        // A session's scratch directory can vanish with the session, leaving Git a
-        // registration whose checkout is gone. It holds no work and has no Git
-        // directory to read a topic from, so it is not a pool member; failing here
-        // would stop every session from acquiring a slot until someone pruned it.
-        if listed.prunable {
-            eprintln!(
-                "worktree: ignoring `{}`: its directory is gone (`cargo xtask worktree clean` prunes it)",
-                listed.path.display()
-            );
+        let pointer = git_dir.join("gitdir");
+        let target = match fs::read_to_string(&pointer) {
+            Ok(target) => target,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "cannot read Git registration {}: {error}",
+                    pointer.display()
+                ));
+            }
+        };
+        let gitfile_path = PathBuf::from(target.trim_end_matches(['\r', '\n']));
+        let Some(checkout_path) = gitfile_path.parent() else {
+            continue;
+        };
+        let Some(checkout_parent) = checkout_path.parent() else {
+            continue;
+        };
+        if !same_directory_path(checkout_parent, &pool) {
             continue;
         }
-        let name = listed
-            .path
+        let name = checkout_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("")
@@ -794,20 +830,39 @@ fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
         let Some(slot_index) = worker_slot_index(&name) else {
             continue;
         };
-        // Git keeps this directory's name when the checkout is moved.
-        let git_dir = listed_worktree_git_dir(main_root, &listed)?;
+        let locked = git_dir.join("locked").exists();
+        let normalized_path = pool.join(&name);
+        // A session's scratch directory can vanish with the session, leaving Git a
+        // registration whose checkout is gone. Unlocked missing checkouts are
+        // prunable and skipped; locked archives retain their registration and
+        // topic even while offline.
+        if !locked
+            && !normalized_path.join(".git").try_exists().map_err(|error| {
+                format!(
+                    "cannot inspect checkout {}: {error}",
+                    normalized_path.display()
+                )
+            })?
+        {
+            eprintln!(
+                "worktree: ignoring `{}`: its directory is gone (`cargo xtask worktree clean` prunes it)",
+                normalized_path.display()
+            );
+            continue;
+        }
         let topic = read_topic(&git_dir)?;
-        let at_main = !listed.head.is_empty() && listed.head == main_oid;
-        let open_pr = open_prs.contains(&listed.head);
-        let has_warm_target = listed.path.join("target/debug").is_dir();
+        let head = read_worktree_head(common_git_dir, &git_dir, &normalized_path);
+        let at_main = !head.is_empty() && head == main_oid;
+        let open_pr = open_prs.contains(&head);
+        let has_warm_target = normalized_path.join("target/debug").is_dir();
         result.push(WorktreeInfo {
-            path: listed.path,
+            path: normalized_path,
             git_dir,
             name,
             slot_index,
             topic,
-            head: listed.head,
-            locked: listed.locked,
+            head,
+            locked,
             at_main,
             open_pr,
             has_warm_target,
@@ -815,6 +870,13 @@ fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
     }
     result.sort_by_key(|slot| slot.slot_index);
     Ok(result)
+}
+
+fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
+    let common_git_dir = crate::repository::common_git_dir(main_root)?;
+    let open_prs = open_pr_commits(main_root);
+    let main_oid = rev_parse(main_root, "origin/main").unwrap_or_default();
+    scan_pool_slots(main_root, &common_git_dir, &open_prs, &main_oid)
 }
 
 fn is_valid_topic_name(name: &str) -> bool {
@@ -958,24 +1020,239 @@ fn remove_directories_parallel(main_root: &Path, to_delete_dirs: &[(String, Path
         .status();
 }
 
-fn next_free_slot_index(items: &[WorktreeInfo], wt_base: &Path) -> usize {
-    let registered_slot_indexes: BTreeSet<usize> = items.iter().map(|w| w.slot_index).collect();
-    let mut candidate_slot_index = 1usize;
-    while registered_slot_indexes.contains(&candidate_slot_index)
-        || wt_base
-            .join(format!("worker-{candidate_slot_index}"))
-            .exists()
+struct AcquireOptions<'a> {
+    topic: Option<&'a str>,
+    cloud_session: bool,
+    fetch_origin: bool,
+    check_open_prs: bool,
+}
+
+enum SlotReservation {
+    ResumeExisting {
+        slot: WorktreeInfo,
+        slot_lock: SlotLock,
+    },
+    WaitForExistingTopic {
+        slot_index: usize,
+    },
+    ReuseIdle {
+        slot: WorktreeInfo,
+        slot_lock: SlotLock,
+    },
+    CreateNew {
+        slot_name: String,
+        slot_path: PathBuf,
+        slot_lock: SlotLock,
+    },
+}
+
+/// Reserve a pool slot while holding [`PoolLock`].
+///
+/// Only fast metadata reads, non-blocking per-slot `try_lock`, and writing
+/// the slot's `topic` happen here — no `git` or `gh` subprocesses run under
+/// [`PoolLock`].
+fn reserve_slot_under_pool_lock(
+    main_root: &Path,
+    common_git_dir: &Path,
+    wt_base: &Path,
+    open_prs: &BTreeSet<String>,
+    main_oid: &str,
+    topic: Option<&str>,
+    skipped_slots: &BTreeSet<usize>,
+) -> Result<SlotReservation, String> {
+    let items = scan_pool_slots(main_root, common_git_dir, open_prs, main_oid)?;
+
+    // 1. If a worker-N slot already carries this topic, resume it in place.
+    if let Some(topic_name) = topic
+        && let Some(existing) = items
+            .iter()
+            .find(|slot| slot.topic.as_deref() == Some(topic_name))
     {
+        return match try_lock_slot(common_git_dir, existing.slot_index)? {
+            Some(slot_lock) => Ok(SlotReservation::ResumeExisting {
+                slot: existing.clone(),
+                slot_lock,
+            }),
+            None => Ok(SlotReservation::WaitForExistingTopic {
+                slot_index: existing.slot_index,
+            }),
+        };
+    }
+
+    // 2. Reuse a released `worker-N` slot in place (preserving its fixed path
+    // and warm `target/`). Take its per-slot lock and write its topic before
+    // releasing `PoolLock` so no second caller can pick the same slot.
+    let mut idle_slots: Vec<&WorktreeInfo> = items
+        .iter()
+        .filter(|slot| {
+            slot.is_unassigned()
+                && !slot.open_pr
+                && !slot.locked
+                && !skipped_slots.contains(&slot.slot_index)
+        })
+        .collect();
+    idle_slots.sort_by_key(|slot| (!slot.has_warm_target, slot.slot_index));
+
+    for slot in idle_slots {
+        let Some(slot_lock) = try_lock_slot(common_git_dir, slot.slot_index)? else {
+            continue;
+        };
+        if topic.is_some() {
+            write_topic(&slot.git_dir, topic)?;
+        }
+        return Ok(SlotReservation::ReuseIdle {
+            slot: slot.clone(),
+            slot_lock,
+        });
+    }
+
+    // 3. Allocate the lowest free `worker-N` slot whose per-slot lock is free.
+    let registered_slot_indexes: BTreeSet<usize> =
+        items.iter().map(|slot| slot.slot_index).collect();
+    let mut candidate_slot_index = 1usize;
+    loop {
+        if !registered_slot_indexes.contains(&candidate_slot_index)
+            && !skipped_slots.contains(&candidate_slot_index)
+            && !wt_base
+                .join(format!("worker-{candidate_slot_index}"))
+                .exists()
+            && let Some(slot_lock) = try_lock_slot(common_git_dir, candidate_slot_index)?
+        {
+            let slot_name = format!("worker-{candidate_slot_index}");
+            let slot_path = wt_base.join(&slot_name);
+            return Ok(SlotReservation::CreateNew {
+                slot_name,
+                slot_path,
+                slot_lock,
+            });
+        }
         candidate_slot_index += 1;
     }
-    candidate_slot_index
+}
+
+fn acquire_slot(main_root: &Path, options: AcquireOptions<'_>) -> Result<PathBuf, String> {
+    let wt_base = main_root.join(".agents/worktree");
+    let _ = fs::create_dir_all(&wt_base);
+    if options.fetch_origin {
+        let _ = crate::repository::with_git_fetch(main_root, |command| {
+            command.args(["origin", "main"]).status()
+        });
+    }
+
+    let common_git_dir = crate::repository::common_git_dir(main_root)?;
+    let _ = fs::create_dir_all(common_git_dir.join("worktrees"));
+    let _ = fs::create_dir_all(common_git_dir.join("worktree-slot-locks"));
+    let open_prs = if options.check_open_prs {
+        open_pr_commits(main_root)
+    } else {
+        BTreeSet::new()
+    };
+    let main_oid = rev_parse(main_root, "origin/main").unwrap_or_default();
+
+    let mut skipped_slots = BTreeSet::new();
+    loop {
+        let reservation = {
+            let _pool = lock_pool_in(&common_git_dir)?;
+            reserve_slot_under_pool_lock(
+                main_root,
+                &common_git_dir,
+                &wt_base,
+                &open_prs,
+                &main_oid,
+                options.topic,
+                &skipped_slots,
+            )?
+        };
+
+        match reservation {
+            SlotReservation::WaitForExistingTopic { slot_index } => {
+                // Wait for the in-flight operation on this slot to finish, then
+                // re-scan under `PoolLock` in case the slot was just released.
+                let _slot_lock = lock_slot(&common_git_dir, slot_index)?;
+            }
+            SlotReservation::ResumeExisting {
+                slot,
+                slot_lock: _slot_lock,
+            } => {
+                if let Some(reason) = refusal_for(main_root, &slot) {
+                    return Err(format!(
+                        "`{}` carries topic `{}` but {reason}; push or discard that work first",
+                        slot.path.display(),
+                        options.topic.unwrap_or("-")
+                    ));
+                }
+                let base = acquire_base(main_root, &slot.path, &slot.head, options.cloud_session);
+                if !reset_slot_to(&slot.path, &base) {
+                    return Err(format!("cannot reset worktree `{}`", slot.path.display()));
+                }
+                crate::work_interval::begin(&slot.path)?;
+                return Ok(slot.path);
+            }
+            SlotReservation::ReuseIdle {
+                slot,
+                slot_lock: _slot_lock,
+            } => {
+                if refusal_for(main_root, &slot).is_some() {
+                    if options.topic.is_some() {
+                        let _ = write_topic(&slot.git_dir, None);
+                    }
+                    skipped_slots.insert(slot.slot_index);
+                    continue;
+                }
+                let base = acquire_base(main_root, &slot.path, &slot.head, options.cloud_session);
+                if !reset_slot_to(&slot.path, &base) {
+                    if options.topic.is_some() {
+                        let _ = write_topic(&slot.git_dir, None);
+                    }
+                    skipped_slots.insert(slot.slot_index);
+                    continue;
+                }
+                crate::work_interval::begin(&slot.path)?;
+                eprintln!(
+                    "worktree acquire: assigned `{}` (topic: {})",
+                    slot.name,
+                    options.topic.unwrap_or("-")
+                );
+                return Ok(slot.path);
+            }
+            SlotReservation::CreateNew {
+                slot_name,
+                slot_path,
+                slot_lock: _slot_lock,
+            } => {
+                let status = Command::new("git")
+                    .args([
+                        "worktree",
+                        "add",
+                        "--detach",
+                        &slot_path.to_string_lossy(),
+                        "origin/main",
+                    ])
+                    .current_dir(main_root)
+                    .stdin(Stdio::null())
+                    .status()
+                    .map_err(|error| format!("cannot run `git worktree add`: {error}"))?;
+                if !status.success() {
+                    return Err(format!("`git worktree add` failed for `{slot_name}`"));
+                }
+                let git_dir = worktree_git_dir(&slot_path)?;
+                write_topic(&git_dir, options.topic)?;
+                crate::work_interval::begin(&slot_path)?;
+                eprintln!(
+                    "worktree acquire: created `{}` (topic: {})",
+                    slot_name,
+                    options.topic.unwrap_or("-")
+                );
+                return Ok(slot_path);
+            }
+        }
+    }
 }
 
 pub fn run(args: &[String]) -> Result<(), u8> {
     let sub = args.first().map(String::as_str).unwrap_or("status");
     let current = repo_root()?;
     let main_root = primary_root(&current);
-    let wt_base = main_root.join(".agents/worktree");
     let current_name = current
         .file_name()
         .and_then(|n| n.to_str())
@@ -1025,13 +1302,18 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             })
         }
         "begin" => {
-            if args.len() != 1 || worker_slot_index(&current_name).is_none() {
+            let Some(slot_index) = (args.len() == 1)
+                .then(|| worker_slot_index(&current_name))
+                .flatten()
+            else {
                 eprintln!(
                     "worktree begin: run without arguments in your assigned worker-N checkout"
                 );
                 return Err(2);
-            }
-            let _pool = lock_pool(&main_root).map_err(report_error)?;
+            };
+            let common_git_dir =
+                crate::repository::common_git_dir(&main_root).map_err(report_error)?;
+            let _slot_lock = lock_slot(&common_git_dir, slot_index).map_err(report_error)?;
             let git_dir = worktree_git_dir(&current).map_err(report_error)?;
             let detached = Command::new("git")
                 .args(["symbolic-ref", "--quiet", "HEAD"])
@@ -1058,113 +1340,48 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         }
         "acquire" => {
             let topic = args.get(1).map(String::as_str);
-            if let Some(t) = topic
-                && !is_valid_topic_name(t)
+            if let Some(topic_name) = topic
+                && !is_valid_topic_name(topic_name)
             {
                 eprintln!(
-                    "worktree acquire: invalid topic `{t}`; use lowercase letters, digits, and hyphens (e.g. `cli-arguments`)"
+                    "worktree acquire: invalid topic `{topic_name}`; use lowercase letters, digits, and hyphens (e.g. `cli-arguments`)"
                 );
                 return Err(2);
             }
-            let _ = fs::create_dir_all(&wt_base);
-            let _ = crate::repository::with_git_fetch(&main_root, |command| {
-                command.args(["origin", "main"]).status()
-            });
-
-            let _pool = lock_pool(&main_root).map_err(report_error)?;
-            let items = list_worktrees(&main_root).map_err(report_error)?;
             let cloud_session = cloud_session(
                 std::env::var("CLAUDE_CODE_REMOTE").ok().as_deref(),
                 std::env::var("CODEX_ENVIRONMENT_ID").ok().as_deref(),
             );
-            let base = |slot: &WorktreeInfo| {
-                acquire_base(&main_root, &slot.path, &slot.head, cloud_session)
-            };
-
-            // 1. If a worker-N slot already carries this topic and is clean, reuse it in place.
-            if let Some(t) = topic
-                && let Some(existing) = items.iter().find(|w| w.topic.as_deref() == Some(t))
-            {
-                if let Some(reason) = refusal_for(&main_root, existing) {
-                    eprintln!(
-                        "worktree acquire: `{}` carries topic `{}` but {reason}; push or discard that work first",
-                        existing.path.display(),
-                        topic.unwrap_or("-")
-                    );
-                    return Err(1);
-                }
-                if !reset_slot_to(&existing.path, &base(existing)) {
-                    return Err(1);
-                }
-                crate::work_interval::begin(&existing.path).map_err(report_error)?;
-                println!("{}", existing.path.display());
-                return Ok(());
-            }
-
-            // 2. Reuse a released `worker-N` slot in place (preserving its fixed path and warm
-            // `target/`). A slot with a topic is still claimed by another session.
-            let mut idle_slots: Vec<&WorktreeInfo> = items
-                .iter()
-                .filter(|w| w.is_unassigned() && !w.open_pr)
-                .collect();
-            idle_slots.sort_by_key(|w| (!w.has_warm_target, w.slot_index));
-
-            for slot in idle_slots {
-                if refusal_for(&main_root, slot).is_some() {
-                    continue;
-                }
-                if reset_slot_to(&slot.path, &base(slot)) {
-                    write_topic(&slot.git_dir, topic).map_err(report_error)?;
-                    crate::work_interval::begin(&slot.path).map_err(report_error)?;
-                    eprintln!(
-                        "worktree acquire: assigned `{}` (topic: {})",
-                        slot.name,
-                        topic.unwrap_or("-")
-                    );
-                    println!("{}", slot.path.display());
-                    return Ok(());
-                }
-            }
-
-            // 3. Allocate the next free `worker-N` slot.
-            let next_idx = next_free_slot_index(&items, &wt_base);
-            let slot_name = format!("worker-{next_idx}");
-            let slot_path = wt_base.join(&slot_name);
-
-            let status = Command::new("git")
-                .args([
-                    "worktree",
-                    "add",
-                    "--detach",
-                    &slot_path.to_string_lossy(),
-                    "origin/main",
-                ])
-                .current_dir(&main_root)
-                .stdin(Stdio::null())
-                .status()
-                .map_err(|_| 1u8)?;
-            if !status.success() {
-                return Err(1);
-            }
-            let git_dir = worktree_git_dir(&slot_path).map_err(report_error)?;
-            write_topic(&git_dir, topic).map_err(report_error)?;
-            crate::work_interval::begin(&slot_path).map_err(report_error)?;
-            eprintln!(
-                "worktree acquire: created `{}` (topic: {})",
-                slot_name,
-                topic.unwrap_or("-")
-            );
+            let slot_path = acquire_slot(
+                &main_root,
+                AcquireOptions {
+                    topic,
+                    cloud_session,
+                    fetch_origin: true,
+                    check_open_prs: true,
+                },
+            )
+            .map_err(report_error)?;
             println!("{}", slot_path.display());
             Ok(())
         }
         "release" => {
             let target_name = args.get(1).cloned().unwrap_or_else(|| current_name.clone());
+            let Some(slot_index) = worker_slot_index(&target_name) else {
+                eprintln!("worktree release: unknown worktree `{target_name}`");
+                return Err(1);
+            };
             let _ = crate::repository::with_git_fetch(&main_root, |command| {
                 command.args(["origin", "main"]).status()
             });
-            // Network access stays outside the pool lock. The locked check below
-            // rereads the slot and still refuses any dirty, locked or unsaved work.
-            let before = list_worktrees(&main_root).map_err(report_error)?;
+            let common_git_dir =
+                crate::repository::common_git_dir(&main_root).map_err(report_error)?;
+            let empty_prs = BTreeSet::new();
+            // Network access stays outside any lock. The per-slot locked check
+            // below rereads the slot and still refuses any dirty, locked or
+            // unsaved work.
+            let before = scan_pool_slots(&main_root, &common_git_dir, &empty_prs, "")
+                .map_err(report_error)?;
             if let Some(wt) = before.iter().find(|w| w.name == target_name)
                 && !wt.locked
                 && !is_dirty(&wt.path)
@@ -1172,8 +1389,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             {
                 fetch_published_head(&main_root, &wt.head).map_err(report_error)?;
             }
-            let _pool = lock_pool(&main_root).map_err(report_error)?;
-            let items = list_worktrees(&main_root).map_err(report_error)?;
+            let _slot_lock = lock_slot(&common_git_dir, slot_index).map_err(report_error)?;
+            let items = scan_pool_slots(&main_root, &common_git_dir, &empty_prs, "")
+                .map_err(report_error)?;
             let Some(wt) = items.iter().find(|w| w.name == target_name) else {
                 eprintln!("worktree release: unknown worktree `{target_name}`");
                 return Err(1);
@@ -1188,8 +1406,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             if !reset_slot_to_main(&wt.path) {
                 return Err(1);
             }
-            write_topic(&wt.git_dir, None).map_err(report_error)?;
             crate::work_interval::clear(&wt.path).map_err(report_error)?;
+            write_topic(&wt.git_dir, None).map_err(report_error)?;
             println!("released `{}` back to idle pool at origin/main", wt.name);
             Ok(())
         }
@@ -1221,7 +1439,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             if !current_name.is_empty() {
                 keep.insert(current_name.clone());
             }
-            let _pool = lock_pool(&main_root).map_err(report_error)?;
+            let common_git_dir =
+                crate::repository::common_git_dir(&main_root).map_err(report_error)?;
+            let open_prs = open_pr_commits(&main_root);
+            let main_oid = rev_parse(&main_root, "origin/main").unwrap_or_default();
 
             // Git only prunes a registration whose checkout directory is missing and
             // that is not locked, so this can never discard work.
@@ -1233,7 +1454,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     .status();
             }
 
-            let items = list_worktrees(&main_root).map_err(report_error)?;
+            let items = scan_pool_slots(&main_root, &common_git_dir, &open_prs, &main_oid)
+                .map_err(report_error)?;
             let mut reset_slots = 0usize;
             for slot in &items {
                 if keep.contains(&slot.name) || slot.open_pr {
@@ -1246,12 +1468,30 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     );
                     continue;
                 }
-                if slot.at_main || refusal_for(&main_root, slot).is_some() {
+                if slot.at_main {
                     continue;
                 }
                 if dry_run {
+                    if refusal_for(&main_root, slot).is_some() {
+                        continue;
+                    }
                     println!("would reset pool slot `{}` to origin/main", slot.name);
                 } else {
+                    let Some(_slot_lock) =
+                        try_lock_slot(&common_git_dir, slot.slot_index).map_err(report_error)?
+                    else {
+                        continue;
+                    };
+                    if read_topic(&slot.git_dir).map_err(report_error)?.is_some() {
+                        println!(
+                            "kept worktree `{}` because its topic is assigned",
+                            slot.name
+                        );
+                        continue;
+                    }
+                    if refusal_for(&main_root, slot).is_some() {
+                        continue;
+                    }
                     if !reset_slot_to_main(&slot.path) {
                         return Err(1);
                     }
@@ -1275,11 +1515,39 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             if !current_name.is_empty() {
                 parsed.keep.insert(current_name.clone());
             }
-            let _pool = lock_pool(&main_root).map_err(report_error)?;
-            let items = list_worktrees(&main_root).map_err(report_error)?;
+            let common_git_dir =
+                crate::repository::common_git_dir(&main_root).map_err(report_error)?;
+            let open_prs = open_pr_commits(&main_root);
+            let main_oid = rev_parse(&main_root, "origin/main").unwrap_or_default();
+            let items = scan_pool_slots(&main_root, &common_git_dir, &open_prs, &main_oid)
+                .map_err(report_error)?;
+            let mut held_slot_locks: BTreeMap<usize, SlotLock> = BTreeMap::new();
             let selection = select_prune_targets(&items, &parsed.keep, parsed.keep_warm, |wt| {
-                refusal_for(&main_root, wt)
+                if !parsed.dry_run {
+                    let slot_lock = match try_lock_slot(&common_git_dir, wt.slot_index) {
+                        Ok(Some(lock)) => lock,
+                        Ok(None) => return Some("it is currently in use"),
+                        Err(_) => return Some("its slot lock cannot be acquired"),
+                    };
+                    match read_topic(&wt.git_dir) {
+                        Ok(Some(_)) => return Some("its topic is assigned"),
+                        Ok(None) => {}
+                        Err(_) => return Some("its topic cannot be read"),
+                    }
+                    if let Some(reason) = refusal_for(&main_root, wt) {
+                        return Some(reason);
+                    }
+                    held_slot_locks.insert(wt.slot_index, slot_lock);
+                    None
+                } else {
+                    refusal_for(&main_root, wt)
+                }
             });
+
+            // Release per-slot locks for slots that we decided to keep warm.
+            for wt in &selection.keep_warm {
+                held_slot_locks.remove(&wt.slot_index);
+            }
 
             for (wt, reason) in &selection.protected {
                 println!("kept pool slot `{}` because {reason}", wt.name);
@@ -1310,6 +1578,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             if !parsed.dry_run {
                 remove_directories_parallel(&main_root, &to_delete_dirs);
             }
+            drop(held_slot_locks);
 
             println!(
                 "worktree prune: {} idle pool slot(s) {}, {} kept warm, {} protected",
@@ -1334,14 +1603,16 @@ pub fn run(args: &[String]) -> Result<(), u8> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ListedWorktree, acquire_base, cloud_session, fetch_published_head, has_unsaved_commits,
-        list_worktrees, lock_pool_at, parse_worktree_list, published_build_commit, read_topic,
-        reset_refusal, worktree_git_dir, write_topic,
+        AcquireOptions, SlotReservation, acquire_base, acquire_slot, cloud_session,
+        fetch_published_head, has_unsaved_commits, list_worktrees, lock_pool_at, lock_pool_in,
+        published_build_commit, read_topic, reserve_slot_under_pool_lock, reset_refusal,
+        scan_pool_slots, try_lock_slot, worktree_git_dir, write_topic,
     };
+    use std::collections::BTreeSet;
     use std::fs;
     use std::path::Path;
     use std::process::{Command, Stdio};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn recycled_worker_restores_tracked_inputs_without_removing_its_build() {
@@ -1837,10 +2108,11 @@ mod tests {
         assert_eq!(published_build_commit("commit=abc123\n"), None);
     }
 
-    // Only one pool command holds the lock at a time; the next one gets it once
-    // the holder finishes, and a lock left by a killed process is broken.
+    // Only one pool command holds the OS file lock at a time; a live holder can
+    // never have its lock stolen by a timeout, and dropping the handle releases
+    // it immediately for the next caller.
     #[test]
-    fn pool_lock_admits_one_holder_and_breaks_stale_locks() {
+    fn pool_lock_admits_one_holder_and_never_steals_live_lock() {
         let path = std::env::temp_dir().join(format!(
             "omega-worktree-pool-lock-{}-{}",
             std::process::id(),
@@ -1849,54 +2121,461 @@ mod tests {
                 .unwrap()
                 .as_nanos(),
         ));
-        let hour = Duration::from_secs(3600);
-        let held = lock_pool_at(&path, Duration::ZERO, hour).unwrap();
-        let error = lock_pool_at(&path, Duration::from_millis(250), hour)
+        let held = lock_pool_at(&path, Duration::ZERO).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let error = lock_pool_at(&path, Duration::from_millis(100))
             .err()
-            .expect("a second holder is refused");
+            .expect("a second holder is refused while the first lock is alive");
         assert!(error.contains("another session holds"));
         drop(held);
-        assert!(!path.exists());
-        let held = lock_pool_at(&path, Duration::ZERO, hour).unwrap();
-        std::mem::forget(held); // A killed holder never removes its lock.
-        std::thread::sleep(Duration::from_millis(50));
-        let broken = lock_pool_at(&path, Duration::ZERO, Duration::from_millis(10)).unwrap();
-        drop(broken);
-        assert!(!path.exists());
+        let reacquired = lock_pool_at(&path, Duration::ZERO).unwrap();
+        drop(reacquired);
+        let _ = fs::remove_file(&path);
     }
 
-    // A registration whose checkout directory is gone is reported as prunable, so
-    // listing can skip it instead of failing on its missing Git directory.
+    // A registration whose checkout directory is gone and unlocked is skipped
+    // during scanning instead of failing on its missing directory.
     #[test]
-    fn listing_marks_a_registration_whose_directory_is_gone() {
-        let text = concat!(
-            "worktree C:/repo\n",
-            "HEAD aaa\n",
-            "branch refs/heads/main\n",
-            "\n",
-            "worktree C:/repo/.agents/worktree/worker-1\n",
-            "HEAD bbb\n",
-            "detached\n",
-            "locked in use\n",
-            "\n",
-            "worktree C:/Temp/session/scratchpad/wt-self\n",
-            "HEAD ccc\n",
-            "detached\n",
-            "prunable gitdir file points to non-existent location\n",
+    fn scan_skips_unlocked_registration_whose_directory_is_gone() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        fn git(root: &Path, arguments: &[&str]) {
+            let output = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Worktree test",
+                    "-c",
+                    "user.email=worktree@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/nonexistent",
+                ])
+                .args(arguments)
+                .current_dir(root)
+                .stdin(Stdio::null())
+                .output()
+                .expect("run temporary repository command");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "omega-worktree-prunable-{}-{unique}",
+            std::process::id(),
+        )));
+        let repository = scratch.0.join("repository");
+        fs::create_dir_all(&repository).unwrap();
+        git(&repository, &["init", "-b", "main"]);
+        let repository = super::primary_root(&repository);
+        git(&repository, &["commit", "--allow-empty", "-m", "initial"]);
+        let pool = repository.join(".agents/worktree");
+        fs::create_dir_all(&pool).unwrap();
+        let alive = pool.join("worker-1");
+        let vanished = pool.join("worker-2");
+        git(
+            &repository,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                alive.to_str().unwrap(),
+                "HEAD",
+            ],
         );
-        let listed = |path: &str, head: &str, locked, prunable| ListedWorktree {
-            path: path.into(),
-            head: head.to_owned(),
-            locked,
-            prunable,
+        git(
+            &repository,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                vanished.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        fs::remove_dir_all(&vanished).unwrap();
+        let common_git_dir = crate::repository::common_git_dir(&repository).unwrap();
+        let slots = scan_pool_slots(&repository, &common_git_dir, &BTreeSet::new(), "").unwrap();
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].name, "worker-1");
+    }
+
+    #[test]
+    fn concurrent_acquires_never_double_assign_idle_or_new_slots() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        fn git(root: &Path, arguments: &[&str]) {
+            let output = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Worktree test",
+                    "-c",
+                    "user.email=worktree@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/nonexistent",
+                ])
+                .args(arguments)
+                .current_dir(root)
+                .stdin(Stdio::null())
+                .output()
+                .expect("run temporary repository command");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "omega-worktree-concurrent-{}-{unique}",
+            std::process::id(),
+        )));
+        let repository = scratch.0.join("repository");
+        fs::create_dir_all(&repository).unwrap();
+        git(&repository, &["init", "-b", "main"]);
+        let repository = super::primary_root(&repository);
+        fs::write(repository.join("README.md"), "pool test\n").unwrap();
+        git(&repository, &["add", "."]);
+        git(&repository, &["commit", "-m", "initial"]);
+        git(
+            &repository,
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        let pool = repository.join(".agents/worktree");
+        fs::create_dir_all(&pool).unwrap();
+        // Pre-seed two idle slots so concurrent acquires exercise both idle
+        // reuse and new-slot creation simultaneously.
+        for slot_index in 1..=2 {
+            let slot_path = pool.join(format!("worker-{slot_index}"));
+            git(
+                &repository,
+                &[
+                    "worktree",
+                    "add",
+                    "--detach",
+                    slot_path.to_str().unwrap(),
+                    "origin/main",
+                ],
+            );
+        }
+
+        let worker_count = 6usize;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(worker_count));
+        let results: Vec<(String, std::path::PathBuf)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (1..=worker_count)
+                .map(|worker_number| {
+                    let repo_ref = &repository;
+                    let barrier_ref = std::sync::Arc::clone(&barrier);
+                    scope.spawn(move || {
+                        let topic = format!("tools-concurrent-{worker_number}");
+                        barrier_ref.wait();
+                        let path = acquire_slot(
+                            repo_ref,
+                            AcquireOptions {
+                                topic: Some(&topic),
+                                cloud_session: false,
+                                fetch_origin: false,
+                                check_open_prs: false,
+                            },
+                        )
+                        .unwrap_or_else(|error| panic!("acquire for {topic} failed: {error}"));
+                        (topic, path)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("worker thread panicked"))
+                .collect()
+        });
+
+        let mut assigned_paths = BTreeSet::new();
+        for (topic, path) in &results {
+            assert!(
+                assigned_paths.insert(path.clone()),
+                "duplicate slot assignment for {}: {:?}",
+                path.display(),
+                results
+            );
+            let git_dir = worktree_git_dir(path).unwrap();
+            assert_eq!(
+                read_topic(&git_dir).unwrap().as_deref(),
+                Some(topic.as_str())
+            );
+        }
+        assert_eq!(assigned_paths.len(), worker_count);
+    }
+
+    #[test]
+    fn fast_slot_reservation_skips_busy_slots_without_blocking_pool_lock() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        fn git(root: &Path, arguments: &[&str]) {
+            let output = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Worktree test",
+                    "-c",
+                    "user.email=worktree@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/nonexistent",
+                ])
+                .args(arguments)
+                .current_dir(root)
+                .stdin(Stdio::null())
+                .output()
+                .expect("run temporary repository command");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "omega-worktree-fast-reserve-{}-{unique}",
+            std::process::id(),
+        )));
+        let repository = scratch.0.join("repository");
+        fs::create_dir_all(&repository).unwrap();
+        git(&repository, &["init", "-b", "main"]);
+        let repository = super::primary_root(&repository);
+        fs::write(repository.join("README.md"), "fast reserve\n").unwrap();
+        git(&repository, &["add", "."]);
+        git(&repository, &["commit", "-m", "initial"]);
+        git(
+            &repository,
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        let pool = repository.join(".agents/worktree");
+        fs::create_dir_all(&pool).unwrap();
+        for slot_index in 1..=2 {
+            let slot_path = pool.join(format!("worker-{slot_index}"));
+            git(
+                &repository,
+                &[
+                    "worktree",
+                    "add",
+                    "--detach",
+                    slot_path.to_str().unwrap(),
+                    "origin/main",
+                ],
+            );
+        }
+
+        let common_git_dir = crate::repository::common_git_dir(&repository).unwrap();
+        let empty_prs = BTreeSet::new();
+        let empty_skipped = BTreeSet::new();
+
+        // Hold SlotLock(1) to simulate slow checkout/release I/O on worker-1
+        // without holding PoolLock.
+        let busy_slot_1 = try_lock_slot(&common_git_dir, 1)
+            .unwrap()
+            .expect("worker-1 slot lock should be free");
+
+        // Reserving a slot under PoolLock must complete rapidly and skip busy
+        // worker-1 in favor of idle worker-2.
+        let started = Instant::now();
+        let reservation = {
+            let _pool = lock_pool_in(&common_git_dir).unwrap();
+            reserve_slot_under_pool_lock(
+                &repository,
+                &common_git_dir,
+                &pool,
+                &empty_prs,
+                "",
+                Some("tools-second-caller"),
+                &empty_skipped,
+            )
+            .unwrap()
         };
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "PoolLock reservation took unexpectedly long: {elapsed:?}"
+        );
+        let (reserved_slot, _slot_lock_2) = match reservation {
+            SlotReservation::ReuseIdle { slot, slot_lock } => (slot, slot_lock),
+            _ => panic!("expected ReuseIdle for worker-2"),
+        };
+        assert_eq!(reserved_slot.name, "worker-2");
         assert_eq!(
-            parse_worktree_list(text),
-            [
-                listed("C:/repo", "aaa", false, false),
-                listed("C:/repo/.agents/worktree/worker-1", "bbb", true, false),
-                listed("C:/Temp/session/scratchpad/wt-self", "ccc", false, true),
-            ]
+            read_topic(&reserved_slot.git_dir).unwrap().as_deref(),
+            Some("tools-second-caller")
+        );
+
+        // With worker-1 busy and worker-2 now reserved (topic written + SlotLock
+        // held), a third reservation allocates worker-3 without waiting.
+        let third = {
+            let _pool = lock_pool_in(&common_git_dir).unwrap();
+            reserve_slot_under_pool_lock(
+                &repository,
+                &common_git_dir,
+                &pool,
+                &empty_prs,
+                "",
+                Some("tools-third-caller"),
+                &empty_skipped,
+            )
+            .unwrap()
+        };
+        let _slot_lock_3 = match third {
+            SlotReservation::CreateNew {
+                slot_name,
+                slot_lock,
+                ..
+            } => {
+                assert_eq!(slot_name, "worker-3");
+                slot_lock
+            }
+            _ => panic!("expected CreateNew for worker-3"),
+        };
+
+        // While worker-3 is being created outside PoolLock (SlotLock(3) held,
+        // directory not yet created), a fourth reservation must allocate
+        // worker-4 rather than double-assigning worker-3.
+        let fourth = {
+            let _pool = lock_pool_in(&common_git_dir).unwrap();
+            reserve_slot_under_pool_lock(
+                &repository,
+                &common_git_dir,
+                &pool,
+                &empty_prs,
+                "",
+                Some("tools-fourth-caller"),
+                &empty_skipped,
+            )
+            .unwrap()
+        };
+        match fourth {
+            SlotReservation::CreateNew { slot_name, .. } => {
+                assert_eq!(slot_name, "worker-4");
+            }
+            _ => panic!("expected CreateNew for worker-4"),
+        }
+
+        drop(busy_slot_1);
+    }
+
+    #[test]
+    fn dirty_idle_slot_is_rolled_back_and_skipped_for_next_clean_slot() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        fn git(root: &Path, arguments: &[&str]) {
+            let output = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Worktree test",
+                    "-c",
+                    "user.email=worktree@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/nonexistent",
+                ])
+                .args(arguments)
+                .current_dir(root)
+                .stdin(Stdio::null())
+                .output()
+                .expect("run temporary repository command");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "omega-worktree-dirty-rollback-{}-{unique}",
+            std::process::id(),
+        )));
+        let repository = scratch.0.join("repository");
+        fs::create_dir_all(&repository).unwrap();
+        git(&repository, &["init", "-b", "main"]);
+        let repository = super::primary_root(&repository);
+        fs::write(repository.join("README.md"), "dirty test\n").unwrap();
+        git(&repository, &["add", "."]);
+        git(&repository, &["commit", "-m", "initial"]);
+        git(
+            &repository,
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        let pool = repository.join(".agents/worktree");
+        fs::create_dir_all(&pool).unwrap();
+        let worker_1 = pool.join("worker-1");
+        let worker_2 = pool.join("worker-2");
+        for slot_path in [&worker_1, &worker_2] {
+            git(
+                &repository,
+                &[
+                    "worktree",
+                    "add",
+                    "--detach",
+                    slot_path.to_str().unwrap(),
+                    "origin/main",
+                ],
+            );
+        }
+        // Dirty worker-1 without a topic; acquire must skip it, roll back its
+        // tentative topic, preserve its untracked file, and assign worker-2.
+        fs::write(worker_1.join("untracked.txt"), "keep me\n").unwrap();
+
+        let acquired = acquire_slot(
+            &repository,
+            AcquireOptions {
+                topic: Some("tools-clean-task"),
+                cloud_session: false,
+                fetch_origin: false,
+                check_open_prs: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(acquired, worker_2);
+        let git_dir_1 = worktree_git_dir(&worker_1).unwrap();
+        let git_dir_2 = worktree_git_dir(&worker_2).unwrap();
+        assert_eq!(read_topic(&git_dir_1).unwrap(), None);
+        assert_eq!(
+            fs::read_to_string(worker_1.join("untracked.txt")).unwrap(),
+            "keep me\n"
+        );
+        assert_eq!(
+            read_topic(&git_dir_2).unwrap().as_deref(),
+            Some("tools-clean-task")
         );
     }
 
