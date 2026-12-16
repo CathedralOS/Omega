@@ -4012,14 +4012,14 @@ reaches WorkSink {
     // The checked cast in the second argument creates a block edge after
     // the first argument is borrowed. The boundary sees the arriving place.
     let capture = |source: &str| {
-        format!("use {{omega}}/language/core/memory/unsafe.omg as trust;\n{source}")
+        format!("use {{omega}}/language/core/memory/unsafe.omg;\n{source}")
             .replace(
                 "run(first: @u8) -> bool reaches none;",
-                "run(first: @u8, count: i32) -> bool reaches |trust|::ForeignCodeExecution;",
+                "run(first: @u8, count: i32) -> bool reaches |unsafe|::ForeignCodeExecution;",
             )
             .replace(
                 "reaches WorkSink {",
-                "reaches WorkSink + |trust|::ForeignCodeExecution {",
+                "reaches WorkSink + |unsafe|::ForeignCodeExecution {",
             )
             .replace(
                 "bytes.length > 0",
@@ -4075,6 +4075,31 @@ reaches WorkSink {
         .expect("a literal element can be captured across the checked cast");
     judge_activation_with_layouts(&capture(restricted), &["launch"])
         .expect_err("a captured byte must preserve its array owner's read policy");
+
+    // An effectful provider can receive the whole view without acquiring
+    // access to its owner's other fields. Account for the actual bytes.
+    let whole_view = |source: &str| {
+        source
+            .replace(
+                "public boundary trait WorkSink",
+                "public boundary trait Storage {}\npublic boundary trait WorkSink",
+            )
+            .replace(
+                "run(first: @u8) -> bool reaches none;",
+                "run(state: @mutable WorkState, data: @[u8]) -> bool reaches Storage;",
+            )
+            .replace("reaches WorkSink {", "reaches WorkSink + Storage {")
+            .replace(
+                "WorkSink::run(@bytes[0])",
+                "{ mutable state: WorkState = WorkState { name: [0, 0, 0, 0] }; WorkSink::run(@mutable state, bytes) }",
+            )
+    };
+    judge_activation_with_layouts(&whole_view(source), &["launch"])
+        .expect("a provider can read an ungoverned byte slice from a run");
+    judge_activation_with_layouts(&whole_view(&unrestricted), &["launch"])
+        .expect("a provider can read a literal slice");
+    judge_activation_with_layouts(&whole_view(restricted), &["launch"])
+        .expect_err("a byte slice must preserve the owner's reader restriction");
 }
 
 #[test]
