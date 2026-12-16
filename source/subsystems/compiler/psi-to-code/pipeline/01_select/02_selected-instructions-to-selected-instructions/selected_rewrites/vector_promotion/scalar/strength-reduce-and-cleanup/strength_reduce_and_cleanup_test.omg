@@ -211,6 +211,9 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     // 2. CompareI64Zero + ConditionalBranch -> cbz / cbnz fusion checks
     require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
         is_compare_zero: true,
+        flags_dead_into_successors: true,
+        has_pinned_or_tied_operand: false,
+        has_origin_dep: false,
         has_obligations: false,
         has_edges: false,
         has_op_continuation: false,
@@ -223,6 +226,9 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     }) == 1u8);
     require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
         is_compare_zero: true,
+        flags_dead_into_successors: true,
+        has_pinned_or_tied_operand: false,
+        has_origin_dep: false,
         has_obligations: false,
         has_edges: false,
         has_op_continuation: false,
@@ -235,6 +241,9 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     }) == 2u8);
     require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
         is_compare_zero: true,
+        flags_dead_into_successors: true,
+        has_pinned_or_tied_operand: false,
+        has_origin_dep: false,
         has_obligations: false,
         has_edges: false,
         has_op_continuation: true,
@@ -247,6 +256,9 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     }) == 0u8);
     require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
         is_compare_zero: true,
+        flags_dead_into_successors: true,
+        has_pinned_or_tied_operand: false,
+        has_origin_dep: false,
         has_obligations: false,
         has_edges: false,
         has_op_continuation: false,
@@ -255,6 +267,52 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         blocked_by_settlement: true,
         reg_matches_class: true,
         term_kind: 1u8,
+        term_has_operands: false
+    }) == 0u8);
+    // Negative twins for #19175 / #19192 guards: live successor flags, pinned/tied operand, origin dep.
+    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+        is_compare_zero: true,
+        flags_dead_into_successors: false,
+        has_pinned_or_tied_operand: false,
+        has_origin_dep: false,
+        has_obligations: false,
+        has_edges: false,
+        has_op_continuation: false,
+        has_work: false,
+        is_mem_access: false,
+        blocked_by_settlement: false,
+        reg_matches_class: true,
+        term_kind: 1u8,
+        term_has_operands: false
+    }) == 0u8);
+    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+        is_compare_zero: true,
+        flags_dead_into_successors: true,
+        has_pinned_or_tied_operand: true,
+        has_origin_dep: false,
+        has_obligations: false,
+        has_edges: false,
+        has_op_continuation: false,
+        has_work: false,
+        is_mem_access: false,
+        blocked_by_settlement: false,
+        reg_matches_class: true,
+        term_kind: 1u8,
+        term_has_operands: false
+    }) == 0u8);
+    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+        is_compare_zero: true,
+        flags_dead_into_successors: true,
+        has_pinned_or_tied_operand: false,
+        has_origin_dep: true,
+        has_obligations: false,
+        has_edges: false,
+        has_op_continuation: false,
+        has_work: false,
+        is_mem_access: false,
+        blocked_by_settlement: false,
+        reg_matches_class: true,
+        term_kind: 2u8,
         term_has_operands: false
     }) == 0u8);
 
@@ -310,6 +368,97 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     ];
     let neg_stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(true, @mutable neg_insts[..], @mutable producers[..], 2u32);
     require_true(neg_stats.fused_count == 0u32 && neg_insts[1u64].kind == 8u8 && neg_insts[3u64].kind == 8u8);
+
+    // 4. AArch64 2x WidenU8x8 + PackedMulAddI16x8 -> umlal (kind 22) and Sshr16 + NarrowU8x8 -> sqshrun.8b (kind 32).
+    mutable extra_insts: [|cp|::PackedInstRow; 5] = [
+        |cp|::PackedInstRow {
+            kind: 5u8,
+            op0: 1u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 10u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 5u8,
+            op0: 2u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 11u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 4u8,
+            op0: 10u32,
+            op1: 11u32,
+            op2: 3u32,
+            dst: 12u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 7u8,
+            op0: 4u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 13u32,
+            shift_count: 5u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 13u8,
+            op0: 13u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 14u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        }
+    ];
+    let extra_stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(true, @mutable extra_insts[..], @mutable producers[..], 3u32);
+    require_true(extra_stats.fused_count == 2u32 && extra_stats.provenance_transfers == 3u32);
+    require_true(extra_insts[2u64].kind == 22u8 && extra_insts[2u64].op0 == 1u32 && extra_insts[2u64].op1 == 2u32 && extra_insts[2u64].op2 == 3u32);
+    require_true(extra_insts[4u64].kind == 32u8 && extra_insts[4u64].op0 == 4u32 && extra_insts[4u64].shift_count == 5u8);
+
+    // Negative twin: x86-64 must not fuse AArch64-only sqshrun.8b.
+    mutable x86_insts: [|cp|::PackedInstRow; 2] = [
+        |cp|::PackedInstRow {
+            kind: 7u8,
+            op0: 4u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 13u32,
+            shift_count: 5u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 13u8,
+            op0: 13u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 14u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        }
+    ];
+    let x86_stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(false, @mutable x86_insts[..], @mutable producers[..], 4u32);
+    require_true(x86_stats.fused_count == 0u32 && x86_insts[1u64].kind == 13u8);
 }
 
 machine bitop(
