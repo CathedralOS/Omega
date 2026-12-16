@@ -218,7 +218,7 @@ public machine shift_ptr_origin(
     delta_bytes: u32
 ) -> PtrOrigin {
     let limit: u32 = 4294967295u32 - delta_bytes;
-    match origin.kind != PTR_ORIGIN_NONE && origin.offset <= limit {
+    match origin.kind >= PTR_ORIGIN_LOCAL && origin.kind <= PTR_ORIGIN_INCOMING_DEREF && origin.offset <= limit {
         true -> PtrOrigin {
                 kind: origin.kind,
                 id: origin.id,
@@ -916,12 +916,12 @@ public machine resolve_ptr_deref_8(
                         DEFAULT_RESOLVE_DEPTH
                     ),
                 false -> {
-                    match (origin.kind == PTR_ORIGIN_INCOMING || origin.kind == PTR_ORIGIN_INCOMING_DEREF) && origin.offset == 0u32 {
+                    match origin.kind == PTR_ORIGIN_INCOMING && origin.offset == 0u32 {
                         true ->
                             resolve_qword_source(
                                 function_index,
                                 QwordSource {
-                                    kind: QWORD_SOURCE_INCOMING_DEREF_8,
+                                    kind: QWORD_SOURCE_INCOMING_DIRECT_8,
                                     primary_id: origin.id,
                                     offset: 0u32,
                                     const_value: 0u64
@@ -935,7 +935,28 @@ public machine resolve_ptr_deref_8(
                                 incoming_deref_8,
                                 DEFAULT_RESOLVE_DEPTH
                             ),
-                        false -> const_top()
+                        false ->
+                            match origin.kind == PTR_ORIGIN_INCOMING_DEREF && origin.offset == 0u32 {
+                                true ->
+                                    resolve_qword_source(
+                                        function_index,
+                                        QwordSource {
+                                            kind: QWORD_SOURCE_INCOMING_DEREF_8,
+                                            primary_id: origin.id,
+                                            offset: 0u32,
+                                            const_value: 0u64
+                                        },
+                                        externally_callable,
+                                        local_safe_masks,
+                                        local_qwords,
+                                        param_direct,
+                                        param_deref_8,
+                                        incoming_direct_8,
+                                        incoming_deref_8,
+                                        DEFAULT_RESOLVE_DEPTH
+                                    ),
+                                false -> const_top()
+                            }
                     }
                 }
             }

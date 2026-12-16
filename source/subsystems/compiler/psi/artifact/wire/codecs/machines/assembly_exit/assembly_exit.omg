@@ -110,6 +110,12 @@ public machine validate_hardware_entry_tag(
 
 // --- Scalar return exit ---
 
+machine is_concrete_register_target(
+    target: u8
+) -> bool {
+    target == TARGET_X86_64 || target == TARGET_AARCH64
+}
+
 public machine validate_scalar_return(
     term_kind: u8,
     cleanup_count: u64,
@@ -123,7 +129,7 @@ public machine validate_scalar_return(
             match cleanup_count == 0u64 {
                 false -> ERR_SCALAR_RETURN_CLEANUP,
                 true ->
-                    match machine_target == reg_target {
+                    match is_concrete_register_target(reg_target) && machine_target == reg_target {
                         false -> ERR_REGISTER_TARGET,
                         true ->
                             match value_live_32bit_non_addr {
@@ -157,7 +163,7 @@ machine check_adjacent_bindings(
                     match (seen_mask & bit) != 0u64 {
                         true -> ERR_ADJACENT_DUPLICATE_REG,
                         false ->
-                            match machine_target == b.reg_target {
+                            match is_concrete_register_target(b.reg_target) && machine_target == b.reg_target {
                                 false -> ERR_REGISTER_TARGET,
                                 true ->
                                     match b.value_live_32bit_non_addr {
@@ -317,41 +323,49 @@ public machine validate_hardware_entry(
                 true ->
                     match result_is_unit {
                         false -> ERR_HW_UNIT_RESULT,
-                        true -> {
-                            let blk_code: u32 = check_blocks_hw_consistency(blocks, entry, 0u64);
-                            match blk_code == OK {
-                                false -> blk_code,
-                                true ->
-                                    match entry == HW_IDT_NO_ERROR || entry == HW_IDT_ERROR_CODE {
+                        true ->
+                            match validate_hardware_entry_tag(entry) == OK {
+                                false -> ERR_INVALID_TAG,
+                                true -> {
+                                    let blk_code: u32 = check_blocks_hw_consistency(blocks, entry, 0u64);
+                                    match blk_code == OK {
+                                        false -> blk_code,
                                         true ->
-                                            match scalar_param_count == 0u64 {
-                                                false -> ERR_HW_IDT_SCALAR_PARAMS,
+                                            match entry == HW_IDT_NO_ERROR || entry == HW_IDT_ERROR_CODE {
                                                 true ->
-                                                    match struct_params.length > 2u64 {
-                                                        true -> ERR_HW_IDT_PARAM_SHAPE,
-                                                        false -> {
-                                                            let expected_words: u64 = match entry == HW_IDT_NO_ERROR {
-                                                                true -> 5u64,
-                                                                false -> 6u64
-                                                            };
-                                                            check_idt_params(struct_params, expected_words, entry, 0u64, false, false)
+                                                    match scalar_param_count == 0u64 {
+                                                        false -> ERR_HW_IDT_SCALAR_PARAMS,
+                                                        true ->
+                                                            match struct_params.length > 2u64 {
+                                                                true -> ERR_HW_IDT_PARAM_SHAPE,
+                                                                false -> {
+                                                                    let expected_words: u64 = match entry == HW_IDT_NO_ERROR {
+                                                                        true -> 5u64,
+                                                                        false -> 6u64
+                                                                    };
+                                                                    check_idt_params(struct_params, expected_words, entry, 0u64, false, false)
+                                                                }
+                                                            }
+                                                    },
+                                                false ->
+                                                    match entry == HW_SYSCALL {
+                                                        false -> ERR_INVALID_TAG,
+                                                        true -> {
+                                                            let scalar_ok: bool = scalar_param_count == 0u64 || (scalar_param_count == 3u64 && all_scalar_params_u64);
+                                                            match scalar_ok {
+                                                                false -> ERR_HW_SYSCALL_SCALAR_PARAMS,
+                                                                true ->
+                                                                    match struct_params.length <= 1u64 && all_linear_opaque(struct_params, 0u64) {
+                                                                        false -> ERR_HW_SYSCALL_STRUCT_PARAMS,
+                                                                        true -> OK
+                                                                    }
+                                                            }
                                                         }
                                                     }
-                                            },
-                                        false -> {
-                                            let scalar_ok: bool = scalar_param_count == 0u64 || (scalar_param_count == 3u64 && all_scalar_params_u64);
-                                            match scalar_ok {
-                                                false -> ERR_HW_SYSCALL_SCALAR_PARAMS,
-                                                true ->
-                                                    match struct_params.length <= 1u64 && all_linear_opaque(struct_params, 0u64) {
-                                                        false -> ERR_HW_SYSCALL_STRUCT_PARAMS,
-                                                        true -> OK
-                                                    }
                                             }
-                                        }
                                     }
+                                }
                             }
-                        }
                     }
             }
     }
