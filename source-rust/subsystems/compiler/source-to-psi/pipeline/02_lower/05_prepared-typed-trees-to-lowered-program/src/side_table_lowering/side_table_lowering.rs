@@ -29,8 +29,8 @@ use typed_trees::side_table::TypedSideTable;
 
 use crate::{Unserved, refuse};
 
-pub use self::bodies::SideTableCallSite;
 use self::bodies::lower_machine_bodies;
+pub use self::bodies::{SideTableCallSite, SideTableScratchStats};
 use self::context::SideTableContext;
 use self::declarations::lower_declarations_and_signatures;
 
@@ -61,6 +61,16 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
 pub fn lower_from_side_tables_with_calls(
     input: SideTableLoweringInput<'_>,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
+    let (elaboration, calls, _) = lower_from_side_tables_with_metrics(input)?;
+    Ok((elaboration, calls))
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]), returning extracted call-site metadata and
+/// Stage 05 reset-and-reuse scratch buffer watermarks.
+pub fn lower_from_side_tables_with_metrics(
+    input: SideTableLoweringInput<'_>,
+) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
     let entry_fallback = MachineId::new(1).expect("entry machine id");
 
     // Fail closed if any upstream stage recorded a refusal.
@@ -116,7 +126,8 @@ pub fn lower_from_side_tables_with_calls(
     };
 
     let mut collected_calls = Vec::new();
-    let bodies = lower_machine_bodies(&mut context, &mut signatures, &mut collected_calls)?;
+    let (bodies, scratch_stats) =
+        lower_machine_bodies(&mut context, &mut signatures, &mut collected_calls)?;
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let mut elaboration = crate::elaboration::lower_side_table_program(
@@ -219,7 +230,7 @@ pub fn lower_from_side_tables_with_calls(
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
 
-    Ok((elaboration, collected_calls))
+    Ok((elaboration, collected_calls, scratch_stats))
 }
 
 /// Computes a deterministic non-zero 32-byte contract commitment for a side-table-lowered

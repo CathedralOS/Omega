@@ -69,6 +69,7 @@ pub(crate) mod resolve_and_type;
 pub(crate) mod rewrite_analysis;
 pub mod side_table_pipeline;
 pub(crate) mod stage_sources;
+pub mod streaming_pipeline;
 
 use crate::{
     CompileTimings, PublishedPsi, PublishedTargetProgram, RuntimePermissionDeclarations,
