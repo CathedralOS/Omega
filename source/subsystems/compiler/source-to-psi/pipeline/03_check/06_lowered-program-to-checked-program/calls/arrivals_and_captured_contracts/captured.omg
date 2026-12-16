@@ -133,12 +133,12 @@ machine mint_captured_ids_loop(
     captured_count: u64,
     last_id: u64,
     idx: u64,
-    out: @mutable [u64; 4]
+    out: @mutable [u64]
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= out.length
+    terminates by out.length - idx
 {
-    match (idx < captured_count) && (idx < 4u64) {
+    match (idx < captured_count) && (idx < out.length) {
         false -> 0u64,
         true ->
             match last_id < 1000000u64 {
@@ -146,10 +146,7 @@ machine mint_captured_ids_loop(
                 true -> {
                     let next_id: u64 = last_id + 1u64;
                     out[idx] = next_id;
-                    match idx < 3u64 {
-                        true -> mint_captured_ids_loop(captured_count, next_id, idx + 1u64, out),
-                        false -> 0u64
-                    }
+                    mint_captured_ids_loop(captured_count, next_id, idx + 1u64, out)
                 }
             }
     }
@@ -224,7 +221,7 @@ public machine checking_header(
                                             },
                                         true -> {
                                             mutable minted: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-                                            let mint_st: u64 = mint_captured_ids_loop(spec.captured_count, spec.max_existing_id, 0u64, @mutable minted);
+                                            let mint_st: u64 = mint_captured_ids_loop(spec.captured_count, spec.max_existing_id, 0u64, @mutable minted[..]);
                                             match mint_st != 0u64 {
                                                 true ->
                                                     CheckingHeaderResult {
