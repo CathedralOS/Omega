@@ -447,26 +447,43 @@ impl StackEscapeInfo {
                 match architecture {
                     Architecture::X86_64 => {
                         let d = decode_x86_64(&row.bytes);
-                        if !d.is_barrier
+                        let decoded_sp_escape = !d.is_barrier
                             && matches!(d.mem, MemAccess::None)
-                            && (d.reads & (1u128 << X86_RSP)) != 0
-                        {
+                            && (d.reads & (1u128 << X86_RSP)) != 0;
+                        let barrier_sp_escape =
+                            d.is_barrier && x86_64_barrier_escapes_rsp(&row.bytes);
+                        if decoded_sp_escape || barrier_sp_escape {
                             any_escape = true;
                             unknown_escape = true;
                             break;
                         }
                     }
                     Architecture::Aarch64 => {
-                        if let Some(word) = read_u32_le(&row.bytes) {
+                        let (chunks, remainder) = row.bytes.as_chunks::<4>();
+                        if !remainder.is_empty() {
+                            any_escape = true;
+                            unknown_escape = true;
+                            break;
+                        }
+                        for &chunk in chunks {
+                            let word = u32::from_le_bytes(chunk);
                             let d = decode_aarch64(word);
-                            if !d.is_barrier
+                            let decoded_sp_escape = !d.is_barrier
                                 && matches!(d.mem, MemAccess::None)
-                                && (d.reads & REG_SP) != 0
-                            {
+                                && (d.reads & REG_SP) != 0;
+                            // `add`/`adds`/`sub`/`subs` (extended register) with `Rn = SP (31)`
+                            // and a GPR destination (`Rd != 31`) escapes an SP-derived address.
+                            let extended_sp_escape = (word & 0x1fe0_0000) == 0x0b20_0000
+                                && ((word >> 5) & 0x1f) == 31
+                                && (word & 0x1f) != 31;
+                            if decoded_sp_escape || extended_sp_escape {
                                 any_escape = true;
                                 unknown_escape = true;
                                 break;
                             }
+                        }
+                        if unknown_escape {
+                            break;
                         }
                     }
                     Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {}
@@ -898,6 +915,19 @@ fn match_x86_64_reg_only_write(bytes: &[u8]) -> Option<u8> {
             Some((*modrm & 7) | ((*rex & 1) << 3))
         }
         _ => None,
+    }
+}
+
+/// Detect single-instruction x86-64 forms that `decode_x86_64` treats as barriers
+/// (`cmovcc r, rsp` and `push rsp`) yet copy `%rsp` into another register or memory.
+fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
+    match bytes {
+        [0x54] => true, // `push %rsp`
+        [0x0f, 0x40..=0x4f, modrm] if (*modrm >> 6) == 3 => (*modrm & 7) == X86_RSP,
+        [rex, 0x0f, 0x40..=0x4f, modrm] if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 => {
+            ((*modrm & 7) | ((*rex & 1) << 3)) == X86_RSP
+        }
+        _ => false,
     }
 }
 
