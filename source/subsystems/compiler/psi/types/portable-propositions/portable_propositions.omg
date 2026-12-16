@@ -385,7 +385,12 @@ machine encode_segment(
                 false -> {
                     transition seg.kind == SEG_CASE {
                         true -> encode_case_id(mix_byte(h, 2u8), cases, cases_len, identities, id_len, strict, seg.value),
-                        false -> DigestResult { ok: true, digest: mix_byte(h, 3u8) }
+                        false -> {
+                            transition seg.kind == SEG_REFERENT {
+                                true -> DigestResult { ok: true, digest: mix_byte(h, 3u8) },
+                                false -> DigestResult { ok: false, digest: 0u64 }
+                            }
+                        }
                     }
                 }
             }
@@ -488,26 +493,31 @@ machine encode_scalar_term(
                         digest: mix_u64(mix_u64(mix_byte(h, 34u8), term.scalar_type_detail), term.root_or_value)
                     },
                 false -> {
-                    let h1: u64 = mix_u64(mix_byte(h, 6u8), term.root_or_value);
-                    let path_res: DigestResult = encode_path(
-                        h1,
-                        fields,
-                        fields_len,
-                        cases,
-                        cases_len,
-                        identities,
-                        id_len,
-                        strict,
-                        segments,
-                        term.path_start,
-                        term.path_len
-                    );
-                    transition path_res.ok {
-                        false -> path_res,
-                        true -> DigestResult {
-                                ok: true,
-                                digest: mix_u64(path_res.digest, term.scalar_type_detail)
+                    transition term.kind == TERM_INTEGER_FIELD {
+                        false -> DigestResult { ok: false, digest: 0u64 },
+                        true -> {
+                            let h1: u64 = mix_u64(mix_byte(h, 6u8), term.root_or_value);
+                            let path_res: DigestResult = encode_path(
+                                h1,
+                                fields,
+                                fields_len,
+                                cases,
+                                cases_len,
+                                identities,
+                                id_len,
+                                strict,
+                                segments,
+                                term.path_start,
+                                term.path_len
+                            );
+                            transition path_res.ok {
+                                false -> path_res,
+                                true -> DigestResult {
+                                        ok: true,
+                                        digest: mix_u64(path_res.digest, term.scalar_type_detail)
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -589,7 +599,7 @@ public machine portable_proposition_digest(
                                             }
                                         },
                                         false -> {
-                                            transition prop.primary < terms.length && prop.secondary < terms.length {
+                                            transition prop.kind == PROP_LESS_THAN && prop.primary < terms.length && prop.secondary < terms.length {
                                                 false -> DigestResult { ok: false, digest: 0u64 },
                                                 true -> {
                                                     let l_res: DigestResult = encode_scalar_term(
