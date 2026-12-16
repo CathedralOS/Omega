@@ -2612,3 +2612,37 @@ fn x86_decode_fails_closed_on_16bit_prefix_and_tracks_partial_movb_and_zero_shif
         );
     }
 }
+
+#[test]
+fn aarch64_decode_tracks_rd_reads_on_bsl_bit_bif_saba_and_rejects_prfm() {
+    use super::aarch64_decode::simd_reg;
+
+    // Positive controls: `orr v0.16b, v1.16b, v2.16b` and `eor v0.16b, v1.16b, v2.16b` overwrite v0 without reading it.
+    for pure_bitwise in [0x4ea2_1c20u32, 0x6e22_1c20u32] {
+        let d = decode_aarch64(pure_bitwise);
+        assert!(!d.is_barrier);
+        assert_eq!(d.reads, simd_reg(1) | simd_reg(2));
+        assert_eq!(d.writes, simd_reg(0));
+    }
+
+    // Negative twins: `bsl`, `bit`, `bif`, `saba`, and `uaba` all read their destination `v0` as an input.
+    for rd_reading in [
+        0x6e62_1c20u32, // bsl v0.16b, v1.16b, v2.16b
+        0x6ea2_1c20u32, // bit v0.16b, v1.16b, v2.16b
+        0x6ee2_1c20u32, // bif v0.16b, v1.16b, v2.16b
+        0x4e22_7c20u32, // saba v0.16b, v1.16b, v2.16b
+        0x6e22_7c20u32, // uaba v0.16b, v1.16b, v2.16b
+    ] {
+        let d = decode_aarch64(rd_reading);
+        assert!(!d.is_barrier);
+        assert_eq!(
+            d.reads,
+            simd_reg(0) | simd_reg(1) | simd_reg(2),
+            "NEON instruction {rd_reading:#010x} must include destination v0 in reads"
+        );
+        assert_eq!(d.writes, simd_reg(0));
+    }
+
+    // `prfm pldl1keep, [x1, x2]` must fail closed as a barrier instead of decoding as a GPR load.
+    assert!(decode_aarch64(0xf8a2_6820).is_barrier);
+}

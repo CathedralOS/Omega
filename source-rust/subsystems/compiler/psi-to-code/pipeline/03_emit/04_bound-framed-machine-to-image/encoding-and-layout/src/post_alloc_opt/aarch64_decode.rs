@@ -716,6 +716,10 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         let rm = (word >> 16) & 0x1f;
         let is_simd = (word & 0x0400_0000) != 0;
         let opc = (word >> 22) & 3;
+        if !is_simd && (word >> 30) == 3 && opc == 2 {
+            // `prfm` (prefetch memory) encodes a prefetch operation in `rt`, not a GPR load.
+            return DecodedInsn::BARRIER;
+        }
         let is_load = if is_simd {
             opc == 1 || opc == 3
         } else {
@@ -822,7 +826,7 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Data-processing 3-source (`madd`/`msub`/`mul`/`smaddl`/`umaddl`/`smulh`/`umulh`).
-    if (word & 0x1f00_0000) == 0x1b00_0000 {
+    if (word & 0x3f00_0000) == 0x1b00_0000 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let ra = (word >> 10) & 0x1f;
@@ -835,7 +839,7 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Conditional select (`csel`/`csinc`/`csinv`/`csneg`/`cset`).
-    if (word & 0x1fe0_0000) == 0x1a80_0000 {
+    if (word & 0x3fe0_0000) == 0x1a80_0000 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
@@ -874,13 +878,17 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         return DecodedInsn::pure(reads, REG_FLAGS, 2);
     }
 
-    // ASIMD / NEON 3-same (`add`/`sub`/`mul`/`mla`/`fadd`/`fmul`/`fmla`).
+    // ASIMD / NEON 3-same (`add`/`sub`/`mul`/`mla`/`bsl`/`bit`/`bif`/`saba`/`uaba`/`fadd`/`fmul`/`fmla`).
     if (word & 0x9f20_0400) == 0x0e20_0400 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
+        let u_bit = (word & 0x2000_0000) != 0;
+        let size = (word >> 22) & 3;
         let opcode = (word >> 11) & 0x1f;
-        let is_accum = matches!(opcode, 0x12 | 0x19); // mla/mls, fmla/fmls
+        // `saba`/`uaba` (0x0f), `mla`/`mls` (0x12), `fmla`/`fmls` (0x19), and `bsl`/`bit`/`bif` (U=1, size!=0, 0x03) read Rd.
+        let is_accum =
+            matches!(opcode, 0x0f | 0x12 | 0x19) || (opcode == 0x03 && u_bit && size != 0);
         let is_mul = matches!(opcode, 0x12 | 0x13 | 0x19 | 0x1b);
         let reads = simd_reg(rn) | simd_reg(rm) | if is_accum { simd_reg(rd) } else { 0 };
         let latency = if is_mul { 3 } else { 2 };
