@@ -677,6 +677,62 @@ fn irreducible_two_entry_loop_uses_dispatch_fallback_and_runs_in_wasmtime() {
 }
 
 #[test]
+fn checked_integer_bounds_follow_the_declared_width() {
+    use TrappingIntegerPrimitive::{Add, Multiply, Remainder, Subtract};
+    let mut module = WasmModule {
+        types: vec![FuncType {
+            params: vec![ValType::I64, ValType::I64],
+            results: vec![ValType::I64],
+        }],
+        ..Default::default()
+    };
+    let cases = [
+        ("add", Add, 64, i64::MAX, 0, 1, i64::MAX),
+        ("sub", Subtract, 64, i64::MIN, 0, 1, i64::MIN),
+        ("mul", Multiply, 64, i64::MIN, 1, -1, i64::MIN),
+        ("zero", Multiply, 64, i64::MIN, 0, 2, 0),
+        ("narrow", Multiply, 48, 1 << 40, 4, 1 << 30, 1 << 42),
+        ("rem", Remainder, 40, -(1 << 39), 2, -1, 0),
+    ];
+    for (name, op, bits, ..) in cases {
+        let mut body = Vec::new();
+        let ty = IntegerType::new(IntegerSign::Signed, bits).unwrap();
+        emit_trapping_integer_op(op, ty, false, 0, Some(1), &mut body).unwrap();
+        module.exports.push(Export {
+            name: name.into(),
+            kind: ExportKind::Func,
+            index: module.functions.len() as u32,
+        });
+        module.functions.push(DefinedFunction {
+            type_idx: 0,
+            name: Some(name.into()),
+            locals: vec![],
+            body,
+        });
+    }
+    let bytes = module.encode();
+    let dir = TempDirGuard::new("checked_integer_bounds");
+    wasmtime_compile(dir.path(), &bytes, false);
+    if wasmtime_available() {
+        for (name, _, _, lhs, good, bad, expected) in cases {
+            let invoke = |rhs: i64| {
+                wasmtime_invoke(
+                    dir.path(),
+                    &bytes,
+                    name,
+                    &[&lhs.to_string(), &rhs.to_string()],
+                )
+            };
+            let (ok, output, err) = invoke(good);
+            assert!(ok, "{name} {err}");
+            assert_eq!(output.trim(), expected.to_string(), "{name}");
+            let (ok, _, err) = invoke(bad);
+            assert!(!ok && err.contains("unreachable"), "{name} {err}");
+        }
+    }
+}
+
+#[test]
 fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmtime() {
     // Tests:
     // 1) Checked i32.add positive vs overflow trap (`unreachable` via emit_trapping_integer_op)
@@ -690,11 +746,22 @@ fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmti
         false,
         0,
         Some(1),
-        2,
-        3,
-        4,
         &mut add_body,
+    )
+    .unwrap();
+    let mut too_wide = Vec::new();
+    assert!(
+        emit_trapping_integer_op(
+            TrappingIntegerPrimitive::Add,
+            IntegerType::new(IntegerSign::Unsigned, 65).unwrap(),
+            false,
+            0,
+            Some(1),
+            &mut too_wide,
+        )
+        .is_err()
     );
+    assert!(too_wide.is_empty());
 
     // Checked i64 -> i32 exact conversion
     let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
@@ -841,7 +908,7 @@ fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmti
             DefinedFunction {
                 type_idx: 0,
                 name: Some("checked_add".into()),
-                locals: vec![ValType::I64, ValType::I64, ValType::I64],
+                locals: vec![],
                 body: add_body,
             },
             DefinedFunction {
