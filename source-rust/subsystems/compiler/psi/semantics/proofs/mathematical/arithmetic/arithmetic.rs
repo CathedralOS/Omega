@@ -482,20 +482,12 @@ impl IntegerTheory {
         self.bitwise_ops
     }
 
-    pub fn bitwise_laws(&self) -> Option<IntegerBitwiseLaws> {
-        self.bitwise
-    }
-
     pub fn pow2_laws(&self) -> Option<IntegerPow2Laws> {
         self.pow2
     }
 
     pub fn clamp_laws(&self) -> Option<IntegerClampLaws> {
         self.clamp
-    }
-
-    pub fn compare_laws(&self) -> Option<IntegerCompareLaws> {
-        self.compare
     }
 
     pub fn ensure_core(
@@ -833,10 +825,6 @@ impl IntegerTheory {
         Some((bin, ops))
     }
 
-    pub fn ieee_order_laws(&self) -> Option<IeeeOrderLaws> {
-        self.ieee_order
-    }
-
     pub fn ensure_ieee_order_laws(
         &mut self,
         arena: &mut TermArena,
@@ -850,10 +838,6 @@ impl IntegerTheory {
         let laws = ieee::emit_ieee_order_laws(arena, declarations, bin, bl, ops)?;
         self.ieee_order = Some(laws);
         Some((bin, bl, laws))
-    }
-
-    pub fn ieee_basic_ops(&self) -> Option<IeeeBasicOps> {
-        self.ieee_basic
     }
 
     pub fn ensure_ieee_basic_ops(

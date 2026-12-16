@@ -68,6 +68,7 @@ impl AuthorizedTerminalArtifact {
         &self.producer_identity
     }
 
+    #[cfg(test)]
     pub fn authorized_by(&self, producer: &HostProducerTrust) -> bool {
         Arc::ptr_eq(&self.producer_identity, &producer.identity)
     }

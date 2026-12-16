@@ -1,7 +1,7 @@
 //! Canonical records for the views a machine receives as arguments.
 use crate::CodecError;
-use crate::fields::{Access, Digest, Field, Flag, Id, Index, List, U32, U64, wire_record};
-use crate::wire::{Writer, decode_canonical};
+use crate::fields::{Access, Digest, Field, Flag, Id, Index, U32, U64, wire_record};
+use crate::wire::Writer;
 use terminal_psi::TerminalAccessViewInput;
 
 wire_record! {
@@ -31,12 +31,4 @@ pub fn encode_access_view_input_catalog(
     let mut writer = Writer::default();
     writer.counted("access view inputs", inputs, Input::write)?;
     Ok(writer.finish())
-}
-
-pub fn decode_access_view_input_catalog(
-    bytes: &[u8],
-) -> Result<Vec<TerminalAccessViewInput>, CodecError> {
-    decode_canonical(bytes, List::<Input>::read, |inputs| {
-        encode_access_view_input_catalog(inputs)
-    })
 }

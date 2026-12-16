@@ -17,7 +17,6 @@ pub(crate) mod scalar_leaf_semantics;
 pub(crate) mod scalar_observations;
 #[path = "scalar_ordering/scalar_ordering.rs"]
 pub mod scalar_ordering;
-pub(crate) mod unchanged_scalar;
 
 #[cfg(test)]
 mod symbolic_integer_widths;

@@ -25,7 +25,6 @@ mod signature;
 mod substitution;
 #[path = "term/term.rs"]
 mod term;
-mod theorems;
 #[path = "typing/typing.rs"]
 mod typing;
 
@@ -72,9 +71,7 @@ pub use signature::{
     judgment_assumption_closure,
 };
 pub use substitution::{
-    instantiate, instantiate_levels, relocate_constants, shift, substitute,
-    universe_parameter_arity,
+    instantiate, instantiate_levels, shift, substitute, universe_parameter_arity,
 };
 pub use term::{Level, Sort, Term, TermArena, TermHandle, sorts_equal};
-pub use theorems::identity_substitution;
 pub use typing::{Context, CoreError, check_type, infer_sort, infer_type};

@@ -1995,7 +1995,6 @@ mod tests {
             d.rules
                 .contains(&AcceptedProofRule::IntegerMultipleRemainder)
         );
-        assert!(!AcceptedProofRule::IntegerMultipleRemainder.is_provisional());
         assert_eq!(
             proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
             3,

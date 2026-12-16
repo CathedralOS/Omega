@@ -28,6 +28,7 @@ pub fn module_sums(
 }
 
 /// For a producer that has no sum declarations to give.
+#[cfg(test)]
 pub fn no_sums(_: StructuralTypeId) -> Result<proof_admission::DataSubjectShape, &'static str> {
     Err("logical contract's sum subject has no declaration here")
 }

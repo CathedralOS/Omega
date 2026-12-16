@@ -2906,7 +2906,6 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         3,
         "right IntegerMultiplyOrder must use only the 3 integer variables as assumptions"
     );
-    assert!(!AcceptedProofRule::IntegerMultiplyOrder.is_provisional());
 
     let mul_left_goal = mle(
         IntegerMathTerm::Multiply(Box::new(mc.clone()), Box::new(ma.clone())),
@@ -2973,7 +2972,6 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         1,
         "open IntegerPowerOfTwoOrder must use only the exponent variable as an assumption"
     );
-    assert!(!AcceptedProofRule::IntegerPowerOfTwoOrder.is_provisional());
 
     let closed_exp_prem = mle(mlit(2), mlit(5));
     let closed_pow_goal = mle(pow2(mlit(2)), pow2(mlit(5)));

@@ -79,11 +79,13 @@ impl ConformanceByteSink for Vec<u8> {
     }
 }
 
+#[cfg(test)]
 struct StreamingCommitments {
     report: Fnv1a,
     commitment: DomainDigestEncoder,
 }
 
+#[cfg(test)]
 impl ConformanceByteSink for StreamingCommitments {
     #[inline]
     fn push_byte(&mut self, byte: u8) {
@@ -255,6 +257,7 @@ impl ConformanceIdentityDescription<'_> {
         }
     }
 
+    #[cfg(test)]
     pub fn fingerprint_and_commitment(&self) -> (u64, [u8; 32]) {
         let mut sink = StreamingCommitments {
             report: Fnv1a::new(),

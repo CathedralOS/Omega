@@ -123,8 +123,7 @@ pub use observation_profile::{
 };
 pub use sections::artifact_manifest::{
     ArtifactManifestError, SectionFingerprint, TerminalArtifactIdentity, TerminalArtifactManifest,
-    build_artifact_manifest, validate_artifact_manifest,
-    validate_artifact_manifest_with_publication,
+    build_artifact_manifest, validate_artifact_manifest_with_publication,
 };
 pub use sections::debug_map::{
     DebugFileId, DebugMapError, DebugSite, DebugSourceDigest, DebugSourceFile, DebugSourceOrigin,
@@ -148,24 +147,17 @@ pub use sections::semantic_module::mathematical_proof_evidence_wire::{
 pub use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity};
 
 pub use sections::semantic_module::{
-    decode_canonical_proposition, decode_crash_route_buckets, decode_module,
-    encode_crash_route_buckets, encode_module, encode_structural_domain_declaration,
-    encode_structural_type_declaration, module_decode_count, semantic_fingerprint,
-    terminal_psi_identity,
+    decode_crash_route_buckets, decode_module, encode_crash_route_buckets, encode_module,
+    encode_structural_domain_declaration, encode_structural_type_declaration, module_decode_count,
+    semantic_fingerprint, terminal_psi_identity,
 };
 
 pub use sections::semantic_module::module_wire::access_lifecycle_wire::{
     decode_access_lifecycle_catalog, encode_access_lifecycle_catalog,
 };
-pub use sections::semantic_module::module_wire::access_view_plan_wire::{
-    decode_access_view_catalog, encode_access_view_catalog,
-};
-pub use sections::semantic_module::module_wire::access_view_wire::{
-    decode_access_view_input_catalog, encode_access_view_input_catalog,
-};
-pub use sections::semantic_module::module_wire::callable_values_wire::{
-    decode_callable_catalog, encode_callable_catalog,
-};
+pub use sections::semantic_module::module_wire::access_view_plan_wire::encode_access_view_catalog;
+pub use sections::semantic_module::module_wire::access_view_wire::encode_access_view_input_catalog;
+pub use sections::semantic_module::module_wire::callable_values_wire::encode_callable_catalog;
 pub use sections::semantic_module::module_wire::quotient_wire::{
     decode_quotient_catalog, encode_quotient_catalog,
 };

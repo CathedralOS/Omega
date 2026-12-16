@@ -11,5 +11,5 @@ pub mod reach;
 pub mod results;
 pub mod signatures;
 
-pub use catalogs::{decode_callable_catalog, encode_callable_catalog};
+pub use catalogs::encode_callable_catalog;
 pub use psi_declaration_encoding::{CodecError, fields, wire};

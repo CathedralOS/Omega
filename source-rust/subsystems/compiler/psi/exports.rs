@@ -126,11 +126,10 @@ pub use crate::types::{
     ZeroSentinelSumInfo, field_by_identity, find_structural_case, find_structural_type, live_field,
     live_field_by_id, live_field_by_identity, live_field_entry, structural_case_by_identity,
     structural_case_initializer_path, structural_case_position, structural_children,
-    structural_initializer_declarations, structural_initializer_path, structural_type_by_identity,
-    structural_type_contains_concrete_reference_by, structural_type_contains_reference,
-    structural_type_contains_reference_by, structural_type_has_borrowed_storage_by,
-    sum_uses_zero_sentinel, sum_uses_zero_sentinel_by, sum_zero_sentinel_info,
-    sum_zero_sentinel_info_by, sum_zero_sentinel_total_integer, sum_zero_sentinel_total_integer_by,
+    structural_initializer_declarations, structural_initializer_path,
+    structural_type_contains_concrete_reference_by, structural_type_contains_reference_by,
+    structural_type_has_borrowed_storage_by, sum_uses_zero_sentinel_by, sum_zero_sentinel_info,
+    sum_zero_sentinel_info_by, sum_zero_sentinel_total_integer_by,
     uninitialized_constructor_member, unique_structural_declaration,
 };
 pub use crate::types::{
@@ -142,10 +141,9 @@ pub use crate::effect_contracts::{
     PortableWriteFrameMapping, PortableWriteFrameTarget, WriteFrameBinderMapping,
     WriteFrameDependency, WriteFrameTarget, commit_published_write_frame,
     evaluate_write_frame_dependency, hash_portable_write_frame_dependency,
-    is_normalized_write_frame_dependency, is_normalized_write_frame_paths,
-    join_write_frame_dependency, normalize_write_frame_dependency, normalize_write_frame_paths,
-    substitute_write_frame_dependency, template_contract_commitment, validate_published_dependency,
-    validate_published_set_dependency, validate_published_write_frame_dependency,
+    is_normalized_write_frame_paths, join_write_frame_dependency, normalize_write_frame_dependency,
+    normalize_write_frame_paths, substitute_write_frame_dependency, template_contract_commitment,
+    validate_published_dependency, validate_published_write_frame_dependency,
 };
 pub use application_identity::const_value::FiniteScalarValue;
 pub use language_core::BindingRelevance;

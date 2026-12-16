@@ -578,17 +578,6 @@ fn validate_shape_for_bodies_from(
     validate_shape_from_facts(rows, &facts, &[], &[], &[])
 }
 
-/// `validate_shape_for_bodies` over the bodies whose memberships the scalar
-/// check of this module already proved
-/// (`scalar_qualifications::validate_for_bodies_keeping_memberships`).
-/// Proving them is a function of the module and bodies alone, so these are
-/// the facts the structural check would prove again.
-pub fn validate_shape_with_memberships(
-    memberships: &crate::membership_facts::BodyMemberships<'_>,
-) -> Judged<()> {
-    validate_generic_shape_with_memberships(memberships, &[], &[], &[])
-}
-
 /// In a generic body, bind an abstract callback to its originating parameter
 /// before judging which of the caller's storage it could reach.
 pub fn validate_generic_shape_with_memberships(
@@ -716,6 +705,7 @@ fn validate_change_owners(module: &TerminalModule) -> Judged<()> {
 /// Judge primitive byte casts from their actual arguments, reusing the
 /// checker's prepared descriptor and storage history. False is reported as
 /// unestablished; artifact ingress requires every result to be true.
+#[cfg(test)]
 pub fn byte_qualification_change_judgments_in(
     module: &TerminalModule,
     machine: &TerminalMachine,

@@ -27,13 +27,13 @@ pub(crate) use psi_callable_encoding::reach as reach_application_wire;
 pub(crate) mod entry_tests;
 
 pub(crate) use crate::codec_error::CodecError;
-pub(crate) use canonical_order::{canonical_proposition_order_key, validate_canonical_order};
+pub(crate) use canonical_order::validate_canonical_order;
 pub(crate) use module_foundation_validation::validate_structural_foundation;
 pub(crate) use module_wire::decode_module_body;
 
 pub(crate) use proposition_wire::{decode_proposition, encode_proposition};
 pub(crate) use terminal_psi::{SemanticFingerprint, TerminalModule, TerminalPsiIdentity};
-pub(crate) use wire::{Reader, Writer, decode_canonical};
+pub(crate) use wire::{Reader, Writer};
 
 pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 
@@ -244,12 +244,6 @@ fn validate_received_execution_contracts(module: &TerminalModule) -> Result<(), 
 pub use psi_declaration_encoding::crash_routes::{
     decode_crash_route_buckets, encode_crash_route_buckets,
 };
-
-pub fn decode_canonical_proposition(
-    bytes: &[u8],
-) -> Result<semantic_vocabulary::Proposition, CodecError> {
-    decode_canonical(bytes, decode_proposition, canonical_proposition_order_key)
-}
 
 pub fn semantic_fingerprint(module: &TerminalModule) -> Result<SemanticFingerprint, CodecError> {
     Ok(encoded_fingerprint(

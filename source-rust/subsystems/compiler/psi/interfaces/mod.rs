@@ -40,7 +40,6 @@ pub use boundary_machines::{
     CheckedBoundaryCallable, CheckedBoundaryExecution, ContentConservationGuarantee,
     LifetimeMember, ProgramLocalRootIntroductionSchema, ScalarDomainRequirement,
     StructuralDomainRequirement, find_boundary_machine,
-    program_local_root_introduction_compatibility_report_identity,
 };
 pub use conformances::{
     ClosedConformanceApplication, ClosedConformanceApplicationCommitment,

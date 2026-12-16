@@ -5,10 +5,9 @@ use crate::{
 };
 use semantic_vocabulary::{
     BoundaryMachineId, ContentAlgebra, ContentConservation, ContentProjectionExpression,
-    ContentProjectionIdentity, ContentProjectionScalar, Proposition, ScalarType, ServiceId,
-    StructuralDomainId, StructuralTypeId, ValueId,
+    ContentProjectionIdentity, Proposition, ScalarType, ServiceId, StructuralDomainId,
+    StructuralTypeId, ValueId,
 };
-use wire::fnv1a::Fnv1a;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StructuralDomainRequirement {
@@ -899,92 +898,4 @@ pub fn find_boundary_machine(
         return Some(declaration);
     }
     crate::find_by_identity(declarations, id, |declaration| declaration.id)
-}
-
-pub fn program_local_root_introduction_compatibility_report_identity(
-    requirement_identity: &str,
-    qualification_identity: &str,
-    carrier_identity: &str,
-    schema: &ProgramLocalRootIntroductionSchema,
-) -> u64 {
-    fn scalar<'a>(
-        hash: &mut Fnv1a,
-        pending: &mut Vec<&'a ContentProjectionScalar>,
-        value: &'a ContentProjectionScalar,
-    ) {
-        let mut current = value;
-        loop {
-            match current {
-                ContentProjectionScalar::SubjectField(path)
-                | ContentProjectionScalar::RuntimeScalarEmbedding(path) => {
-                    hash.byte(
-                        if matches!(current, ContentProjectionScalar::SubjectField(_)) {
-                            1
-                        } else {
-                            2
-                        },
-                    );
-                    hash.usize(path.len());
-                    for segment in path {
-                        hash.string_framed(segment);
-                    }
-                }
-                ContentProjectionScalar::Natural(value) => {
-                    hash.byte(3);
-                    hash.string_framed(value);
-                }
-                ContentProjectionScalar::Successor(inner) => {
-                    hash.byte(4);
-                    current = inner.as_ref();
-                    continue;
-                }
-                ContentProjectionScalar::Add(left, right)
-                | ContentProjectionScalar::Subtract(left, right)
-                | ContentProjectionScalar::Multiply(left, right) => {
-                    hash.byte(match current {
-                        ContentProjectionScalar::Add(_, _) => 5,
-                        ContentProjectionScalar::Subtract(_, _) => 6,
-                        ContentProjectionScalar::Multiply(_, _) => 7,
-                        _ => unreachable!(),
-                    });
-                    pending.push(right.as_ref());
-                    current = left.as_ref();
-                    continue;
-                }
-            }
-            match pending.pop() {
-                Some(next) => current = next,
-                None => return,
-            }
-        }
-    }
-    let mut hash = Fnv1a::new();
-    let mut pending = Vec::new();
-    hash.bytes(b"psi.program-local-root-introduction.v1");
-    hash.string_framed(requirement_identity);
-    hash.string_framed(qualification_identity);
-    hash.string_framed(carrier_identity);
-    hash.u32(schema.argument_index);
-    hash.u32(schema.source_parameter_position);
-    hash.u64(schema.projection.projection_report_fingerprint);
-    hash.byte(match schema.algebra.kind {
-        semantic_vocabulary::ContentAlgebraKind::IntervalSet => 1,
-        semantic_vocabulary::ContentAlgebraKind::CountedQuantity => 2,
-    });
-    hash.string_framed(&schema.algebra.parameter);
-    match &schema.capacity {
-        ContentProjectionExpression::IntervalSet(members) => {
-            hash.byte(1);
-            hash.usize(members.len());
-            for (start, end) in members {
-                scalar(&mut hash, &mut pending, start);
-                scalar(&mut hash, &mut pending, end);
-            }
-        }
-        ContentProjectionExpression::CountedQuantity(magnitude) => {
-            hash.byte(2);
-            scalar(&mut hash, &mut pending, magnitude);
-        }
-    }
-    hash.finish_or(1)
 }

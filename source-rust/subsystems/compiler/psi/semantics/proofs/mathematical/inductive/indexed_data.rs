@@ -958,6 +958,7 @@ impl IndexedInstance<'_> {
     /// The theorem `\i. \t. proof` for an invariant that does not depend on
     /// the index, where `proof` is a closed proof of it. A closed
     /// specialization needs no induction step.
+    #[cfg(test)]
     pub fn constant_invariant_theorem(
         &self,
         arena: &mut TermArena,

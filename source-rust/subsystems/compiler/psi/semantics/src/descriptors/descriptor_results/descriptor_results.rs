@@ -77,7 +77,6 @@ pub use payload_predicates::{
 pub use payload_versions::{
     ProducedPayloadVersion, projected_stored_sources_in, require_unchanged_entry_storage,
     require_unchanged_observed_storage, unchanged_payload_producer,
-    unchanged_stored_scalar_sources,
 };
 pub(crate) use payload_versions::{
     require_completed_scalar_capture, require_unchanged_between_inputs,

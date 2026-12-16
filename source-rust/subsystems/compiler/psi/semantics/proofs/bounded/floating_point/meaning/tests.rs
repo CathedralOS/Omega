@@ -352,7 +352,6 @@ fn roundtrip_proof_evidence_cites_only_the_live_equation_and_refuses_forged_chil
             .rules
             .contains(&AcceptedProofRule::FloatMeaningNormalization)
     );
-    assert!(!AcceptedProofRule::FloatMeaningNormalization.is_provisional());
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
@@ -886,7 +885,6 @@ fn multiply_then_add_matches_separate_multiply_and_add_but_not_fused_multiply_ad
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
         // Only the 5 source float value declarations appear as assumptions — zero rule axioms.
         assert_eq!(receipt.assumption_closure, 5);
-        assert!(!AcceptedProofRule::FloatMeaningNormalization.is_provisional());
         assert!(
             accept_proof_evidence(
                 &ctx,

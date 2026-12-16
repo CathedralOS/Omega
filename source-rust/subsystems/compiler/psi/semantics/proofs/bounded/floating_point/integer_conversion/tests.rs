@@ -77,7 +77,6 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
             .rules
             .contains(&AcceptedProofRule::FloatIntegerConversion)
     );
-    assert!(!AcceptedProofRule::FloatIntegerConversion.is_provisional());
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
@@ -531,7 +530,6 @@ fn integer_float_exact_checks_complete_carriers_and_literal_proof_evidence() {
                         .rules
                         .contains(&AcceptedProofRule::IntegerFloatExact)
                 );
-                assert!(!AcceptedProofRule::IntegerFloatExact.is_provisional());
                 // The core derives the exactness witness from the source carrier
                 // bounds without a trusted rule_instance assumption.
                 let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;

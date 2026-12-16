@@ -141,17 +141,3 @@ pub struct FloatMeaningEqualityProposition {
     pub left: ProofValueId,
     pub right: ProofValueId,
 }
-
-pub fn float_meaning_equality_proposition_id(index: u32) -> semantic_vocabulary::PropositionId {
-    let mut encoder = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.terminal_psi.float_meaning_equality_proposition.v1",
-    );
-    encoder.raw(&index.to_le_bytes());
-    let digest = encoder.finish();
-    let raw = u64::from_le_bytes(
-        digest[..8]
-            .try_into()
-            .expect("sha256 digests cover at least eight bytes"),
-    ) | 1;
-    semantic_vocabulary::PropositionId::new(raw).expect("a digest bit-or 1 is nonzero")
-}

@@ -26,7 +26,7 @@ pub use composition::{
 };
 pub use lock_order::{
     LockOrderEdge, LockOrderSummary, LockResource, LockSubject, check_concurrent_lock_order,
-    check_installed_interrupts, check_interrupt_preemption, check_lock_order, lock_order_summary,
+    check_installed_interrupts, check_interrupt_preemption, lock_order_summary,
     lock_order_summary_masked,
 };
 pub use private_cells::{NormalEffects, PausedCall, ProgressStart, private_wait_failure};

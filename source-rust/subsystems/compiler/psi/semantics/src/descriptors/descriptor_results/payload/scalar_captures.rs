@@ -44,6 +44,7 @@ pub struct TerminalScalarCaptures {
 }
 
 impl TerminalScalarCaptures {
+    #[cfg(test)]
     pub fn writes_at(
         &self,
         position: DescriptorPosition,
@@ -54,6 +55,7 @@ impl TerminalScalarCaptures {
             .map(|index| &self.writes[index].1)
     }
 
+    #[cfg(test)]
     pub fn arrivals_at(
         &self,
         position: DescriptorPosition,

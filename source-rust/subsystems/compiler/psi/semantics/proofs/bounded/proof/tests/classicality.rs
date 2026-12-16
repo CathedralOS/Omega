@@ -86,13 +86,3 @@ fn exactly_the_bound_rules_and_axiom_citation_carry_axiom_rosters() {
         );
     }
 }
-
-#[test]
-fn no_accepted_rule_remains_provisional() {
-    for rule in ALL {
-        assert!(
-            !rule.is_provisional(),
-            "{rule:?} must be derived in the mathematical core rather than provisional"
-        );
-    }
-}

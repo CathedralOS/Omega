@@ -123,23 +123,6 @@ pub fn manifest_for_semantic(
     })
 }
 
-pub fn validate_artifact_manifest(
-    semantic_module: &TerminalModule,
-    optimization: &PsiOptimizationExecutionRecord,
-    installation_record: Option<&[u8]>,
-    debug_maps: Option<&[u8]>,
-    manifest: TerminalArtifactManifest,
-) -> Result<(), ArtifactManifestError> {
-    validate_artifact_manifest_with_publication(
-        semantic_module,
-        optimization,
-        installation_record,
-        debug_maps,
-        None,
-        manifest,
-    )
-}
-
 pub fn validate_artifact_manifest_with_publication(
     semantic_module: &TerminalModule,
     optimization: &PsiOptimizationExecutionRecord,

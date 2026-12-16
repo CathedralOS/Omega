@@ -92,7 +92,8 @@ pub fn structural_type_position(
     crate::position_by_identity(types, id, |declaration| declaration.id)
 }
 
-pub fn structural_type_contains_reference(
+#[cfg(test)]
+pub(super) fn structural_type_contains_reference(
     types: &[StructuralTypeDeclaration],
     root: StructuralTypeId,
 ) -> bool {
@@ -410,15 +411,6 @@ pub fn structural_case_by_identity(
     identity: TerminalIdentityIndex,
 ) -> Option<&StructuralCaseDeclaration> {
     cases.iter().find(|case| case.identity == identity)
-}
-
-pub fn structural_type_by_identity(
-    types: &[StructuralTypeDeclaration],
-    identity: TerminalIdentityIndex,
-) -> Option<&StructuralTypeDeclaration> {
-    types
-        .iter()
-        .find(|declaration| declaration.identity == identity)
 }
 
 pub fn live_field_by_id(

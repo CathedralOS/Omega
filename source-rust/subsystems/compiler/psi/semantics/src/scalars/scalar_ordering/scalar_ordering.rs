@@ -3,7 +3,6 @@ use semantic_vocabulary::{
 };
 
 pub(crate) mod contracts;
-pub use contracts::instantiate_contract_ordering;
 use std::collections::VecDeque;
 
 pub type Position = (BlockId, u32);

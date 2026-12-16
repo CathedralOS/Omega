@@ -49,30 +49,6 @@ use terminal_psi::{
     Terminator,
 };
 
-/// Check `entry` and any concurrently prepared activations (`OwnedActivation::Prepare`)
-/// for lock-order violations.
-///
-/// - When `check_entry_self_loops` is true, any self-reacquisition (`A < A`) in `entry`
-///   reports `Deadlock` (used when path-exact `private_cells` bailed out on large branching).
-/// - Any multi-lock acquisition cycle (`A < B < ... < A`) across concurrent prepared
-///   activations reports `LockOrderCycle`, and any self-loop in a worker reports `Deadlock`.
-pub fn check_lock_order(
-    module: &TerminalModule,
-    entry: MachineId,
-    boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
-    check_entry_self_loops: bool,
-) -> Option<PrivateWaitFailure> {
-    check_execution_order(
-        module,
-        entry,
-        &boundary,
-        check_entry_self_loops,
-        check_entry_self_loops,
-        false,
-        false,
-    )
-}
-
 pub(super) fn check_execution_order(
     module: &TerminalModule,
     entry: MachineId,

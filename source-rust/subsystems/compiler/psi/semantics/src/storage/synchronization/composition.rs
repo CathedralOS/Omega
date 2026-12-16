@@ -78,6 +78,7 @@ pub struct ProtocolComposition {
 impl ProtocolComposition {
     /// Replace one participant's protocol (e.g. provider replacement or upgrade)
     /// and re-check the closed composition.
+    #[cfg(test)]
     pub fn with_replacement(mut self, index: usize, replacement: ParticipantProtocol) -> Self {
         if let Some(slot) = self.participants.get_mut(index) {
             *slot = replacement;

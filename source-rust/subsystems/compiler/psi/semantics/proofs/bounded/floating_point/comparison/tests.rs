@@ -253,7 +253,6 @@ fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
             .rules
             .contains(&AcceptedProofRule::IeeeFloatOrderChain)
     );
-    assert!(!AcceptedProofRule::IeeeFloatOrderChain.is_provisional());
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)

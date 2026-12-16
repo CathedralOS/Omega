@@ -54,8 +54,8 @@ pub use proofs::{inhabitation, theorems};
 pub use references::reference_ends;
 pub use scalar_target_ranges::{
     TargetScalarRange, array_extent_literal_conditions, array_extent_literal_conditions_in,
-    layout_call_conditions, layout_call_conditions_in, layout_return_conditions,
-    layout_return_conditions_in, target_scalar_ranges, target_scalar_ranges_in,
+    layout_call_conditions, layout_call_conditions_in, layout_return_conditions_in,
+    target_scalar_ranges, target_scalar_ranges_in,
 };
 pub use scalars::atomic_update::atomic_read_modify_write;
 pub(crate) use scalars::{bytes, scalar_target_ranges};
@@ -104,8 +104,7 @@ pub use storage::run_custody::{
     ByteRunInitializeContract, ByteRunRetireContract, EmptyRunReleaseContract, RunDescriptorFields,
     RunMergeContract, RunSliceContract, RunSplitContract, ZeroedRunInitializeContract,
     byte_run_initialize_contract, byte_run_retire_contract, empty_run_release_contract,
-    run_merge_contract, run_slice_contract, run_split_contract, validate_zero_initializable_type,
-    zeroed_run_initialize_contract,
+    run_merge_contract, run_slice_contract, run_split_contract, zeroed_run_initialize_contract,
 };
 pub use storage::storage_dependencies::{
     inline_storage_extent_dependencies, storage_operand_dependencies,
@@ -146,8 +145,7 @@ pub use references::reference_origins::{
     BorrowedResultLeaf, BorrowedResultLeafKind, ReferenceCallContract, ReferenceCallOrigin,
     ReferenceCallResult, ReferenceCallSource, ReferenceOriginBinding, ReferenceResultMemberships,
     bind_reference_call_results, bind_reference_origin, borrowed_result_leaves,
-    reference_origin_type, reference_result_contents, reference_result_refines_regions,
-    validate_descriptor_result_regions,
+    reference_origin_type, reference_result_contents, validate_descriptor_result_regions,
 };
 pub(crate) use references::reference_origins::{ReferenceInventory, reference_inventory_indexed};
 pub use references::reference_storage_geometry::{
@@ -363,7 +361,5 @@ pub use descriptors::primitive_store_memberships::{
     primitive_store_byte_predicates, primitive_store_preserves_scalar_memberships,
     primitive_store_restriction,
 };
-
-pub use scalars::unchanged_scalar::{UnchangedScalarOrigin, unchanged_scalar_identity};
 
 pub(crate) use structural::structural_declarations::{structural_declaration, structural_shape};
