@@ -2878,7 +2878,26 @@ machine OmegaScalarCompiler::check_value(
     machine unsigned_div_mod(row: OmegaBinaryExpressionSyntax) {
         transition omega_unsigned_width(expected) > 0 {
             true -> div_mod_operands(row)
+            _ -> signed_div_mod(row)
+        }
+    }
+    machine signed_div_mod(row: OmegaBinaryExpressionSyntax) {
+        transition (expected == 65) || (expected == 33) {
+            true -> signed_div_mod_operands(row)
             _ -> constant()
+        }
+    }
+    machine signed_div_mod_operands(row: OmegaBinaryExpressionSyntax) {
+        transition (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
+            (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
+            true -> signed_div_mod_zero(row, self.immutable_value_source(row.right))
+            _ -> return 0
+        }
+    }
+    machine signed_div_mod_zero(row: OmegaBinaryExpressionSyntax, divisor: i32) {
+        transition (self.signed_i32_literal_ok(divisor) == 1) && (self.signed_i32_literal_value(divisor) == 0) {
+            true -> rejected(row.operator_start)
+            _ -> signed_bounds(row)
         }
     }
     machine div_mod_operands(row: OmegaBinaryExpressionSyntax) {
@@ -4494,6 +4513,8 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
             OmegaBinaryOperatorKind::Add -> return self.tape.emit_rr(3, 0, 2)
             OmegaBinaryOperatorKind::Subtract -> return self.tape.emit_rr(4, 0, 2)
             OmegaBinaryOperatorKind::Multiply -> return self.tape.emit_rr(5, 0, 2)
+            OmegaBinaryOperatorKind::Divide -> return self.tape.emit_rr(6, 0, 2)
+            OmegaBinaryOperatorKind::Modulo -> return self.tape.emit_rr(7, 0, 2)
             _ -> return self.tape.fail_internal(expression)
         }
     }
