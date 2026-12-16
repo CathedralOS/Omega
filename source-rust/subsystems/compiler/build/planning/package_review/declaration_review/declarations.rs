@@ -29,6 +29,55 @@ pub(in crate::planning::package_review) fn unavailable(
     ]
 }
 
+/// Source-free package ownership predicate matching `source_subjects::contains`
+/// for Product/Build review without touching `TypedTrees`.
+#[allow(dead_code)]
+pub(in crate::planning::package_review) fn owns_in_scope_from_file(
+    file: &source_admission::SourceFile,
+    source_is_selected: bool,
+    package: PackageKeyIdentity,
+    scope: source_provenance::DependencyScope,
+) -> bool {
+    source_is_selected
+        && !file.origin.is_toolchain()
+        && file.dependency_scope == scope
+        && file.package_identity == Some(package)
+}
+
+/// Source-free nominal identity builder matching `compiler::reviewed_nominal_identity`
+/// over `(SourceFile, declaration_path, toolchain_sources)` without `TypedTrees`.
+#[allow(dead_code)]
+pub(in crate::planning::package_review) fn nominal_identity_from_parts(
+    file: &source_admission::SourceFile,
+    declaration_path: &str,
+    toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
+    use review_evidence::record::{
+        PackageReviewNominalOwner, PackageReviewToolchainSourceIdentity,
+    };
+
+    if declaration_path.is_empty() {
+        return Err(unavailable("a declaration without a stable path"));
+    }
+    let owner = if let Some(package) = file.package_identity {
+        PackageReviewNominalOwner::Package(package)
+    } else if file.origin.is_toolchain() {
+        let position = lookup_sorted_toolchain_source(toolchain_sources, file.source_id.0)
+            .ok_or_else(|| unavailable("a toolchain declaration without its exact source"))?;
+        PackageReviewNominalOwner::ToolchainSource(PackageReviewToolchainSourceIdentity {
+            digest: toolchain_sources[position].1,
+        })
+    } else {
+        return Err(unavailable(
+            "a declaration without package or toolchain custody",
+        ));
+    };
+    Ok(PackageReviewNominalIdentity {
+        owner,
+        path: declaration_path.to_owned(),
+    })
+}
+
 /// Both accepted source owners prepare their exact toolchain roster once.
 /// Nominal projection keeps that owner with the declaration; a later source
 /// context may not substitute its source numbers or diagnostic spelling.
@@ -609,5 +658,145 @@ fn lookup_sorted_toolchain_source(
                     .map(|offset| 1 + offset)
             })
             .flatten(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use review_evidence::record::{
+        PackagePolicyCallableRole, PackageReviewCallableSupply, PackageReviewNominalOwner,
+        PackageReviewToolchainSourceIdentity,
+    };
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_provenance::DependencyScope;
+    use std::path::PathBuf;
+
+    fn file(
+        path: &str,
+        owner: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        scope: DependencyScope,
+    ) -> source_admission::SourceFile {
+        let mut sources = source_compiler::representations::source_inputs::SourceMap::default();
+        sources
+            .add_checked_instance(
+                PathBuf::from(path),
+                "machine m() {}".to_owned(),
+                PathBuf::from("pkg"),
+                owner,
+                origin,
+                SourceResolutionStratum::Base,
+                scope,
+            )
+            .clone()
+    }
+
+    #[test]
+    fn source_free_package_review_ownership_and_nominal_identities_enforce_custody() {
+        let pkg = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let other = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+        let product_file = file(
+            "pkg/main.omg",
+            Some(pkg),
+            SourceOrigin::User,
+            DependencyScope::Product,
+        );
+        let build_file = file(
+            "pkg/build.omg",
+            Some(pkg),
+            SourceOrigin::User,
+            DependencyScope::Build,
+        );
+        let toolchain_file = file(
+            "core/lib.omg",
+            None,
+            SourceOrigin::Toolchain,
+            DependencyScope::Product,
+        );
+        let unowned_user = file(
+            "pkg/anon.omg",
+            None,
+            SourceOrigin::User,
+            DependencyScope::Product,
+        );
+
+        assert!(owns_in_scope_from_file(
+            &product_file,
+            true,
+            pkg,
+            DependencyScope::Product
+        ));
+        assert!(!owns_in_scope_from_file(
+            &product_file,
+            false,
+            pkg,
+            DependencyScope::Product
+        ));
+        assert!(!owns_in_scope_from_file(
+            &product_file,
+            true,
+            other,
+            DependencyScope::Product
+        ));
+        assert!(!owns_in_scope_from_file(
+            &build_file,
+            true,
+            pkg,
+            DependencyScope::Product
+        ));
+        assert!(!owns_in_scope_from_file(
+            &toolchain_file,
+            true,
+            pkg,
+            DependencyScope::Product
+        ));
+
+        let pkg_nominal = nominal_identity_from_parts(&product_file, "Foo::bar", &[]).unwrap();
+        assert_eq!(pkg_nominal.owner, PackageReviewNominalOwner::Package(pkg));
+        assert_eq!(pkg_nominal.path, "Foo::bar");
+
+        let digest = [9u8; 32];
+        let tc_nominal = nominal_identity_from_parts(
+            &toolchain_file,
+            "Core::Item",
+            &[(toolchain_file.source_id, digest)],
+        )
+        .unwrap();
+        assert_eq!(
+            tc_nominal.owner,
+            PackageReviewNominalOwner::ToolchainSource(PackageReviewToolchainSourceIdentity {
+                digest
+            })
+        );
+
+        // Missing toolchain digest, unowned user file, and empty path fail closed.
+        assert!(nominal_identity_from_parts(&toolchain_file, "Core::Item", &[]).is_err());
+        assert!(nominal_identity_from_parts(&unowned_user, "Anon", &[]).is_err());
+        assert!(nominal_identity_from_parts(&product_file, "", &[]).is_err());
+
+        // Source-free callable role classification.
+        assert_eq!(
+            super::super::callables::callable_role_from_supply(
+                source_declarations::MachineSupplyMode::AdmissionClaim,
+                true,
+            )
+            .unwrap(),
+            (
+                PackagePolicyCallableRole::Boundary,
+                PackageReviewCallableSupply::AdmissionClaim,
+            )
+        );
+        assert_eq!(
+            super::super::callables::callable_role_from_supply(
+                source_declarations::MachineSupplyMode::AdmissionClaim,
+                false,
+            )
+            .unwrap(),
+            (
+                PackagePolicyCallableRole::PrivateAssumption,
+                PackageReviewCallableSupply::AdmissionClaim,
+            )
+        );
     }
 }
