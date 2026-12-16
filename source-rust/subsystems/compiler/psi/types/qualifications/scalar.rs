@@ -126,7 +126,7 @@ impl ScalarFloatRange {
     }
 
     pub fn contains(&self, value: IeeeFloatValue) -> bool {
-        if value.format() != self.format() {
+        if self.minimum.format() != self.maximum.format() || value.format() != self.format() {
             return false;
         }
         let candidate = Self::decode(value);
@@ -164,5 +164,40 @@ impl ScalarIntegerRange {
                 .integer_type
                 .compare(value, self.maximum)
                 .is_some_and(|ordering| !ordering.is_gt())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_range_contains_rejects_mismatched_endpoint_formats() {
+        let machine = MachineId::new(1).expect("nonzero machine id");
+        let parameter = ValueId::new(1).expect("nonzero value id");
+        let f32_neg1 = IeeeFloatValue::Binary32((-1.0_f32).to_bits());
+        let f32_zero = IeeeFloatValue::Binary32(0.0_f32.to_bits());
+        let f32_pos1 = IeeeFloatValue::Binary32(1.0_f32.to_bits());
+        let f64_pos1 = IeeeFloatValue::Binary64(1.0_f64.to_bits());
+
+        let valid = ScalarFloatRange {
+            machine,
+            parameter,
+            minimum: f32_neg1,
+            maximum: f32_pos1,
+            maximum_inclusive: true,
+        };
+        assert!(valid.ordered());
+        assert!(valid.contains(f32_zero));
+
+        let mismatched = ScalarFloatRange {
+            machine,
+            parameter,
+            minimum: f32_neg1,
+            maximum: f64_pos1,
+            maximum_inclusive: true,
+        };
+        assert!(!mismatched.ordered());
+        assert!(!mismatched.contains(f32_zero));
     }
 }

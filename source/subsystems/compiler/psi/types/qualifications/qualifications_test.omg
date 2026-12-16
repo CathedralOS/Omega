@@ -225,11 +225,51 @@ machine scalar_ranges_test()
         max_unsigned: 10u64
     };
 
-    require_true(|sc|::float_range_ordered(fr_excl) && !|sc|::float_range_ordered(fr_bad) && |sc|::float_range_contains(fr_excl, f_neg1) && |sc|::float_range_contains(
-        fr_excl,
-        f_neg0
-    ) && |sc|::float_range_contains(fr_excl, f_pos0) && !|sc|::float_range_contains(fr_excl, f_pos1) && |sc|::float_range_contains(fr_incl, f_pos1)
-        && !|sc|::float_range_contains(fr_incl, f_nan) && !|sc|::float_range_contains(fr_incl, f64_pos0) && |sc|::int_range_ordered(ir_signed)
-        && !|sc|::int_range_ordered(ir_addr) && |sc|::int_range_contains_signed(ir_signed, -10i64) && |sc|::int_range_contains_signed(ir_signed, 10i64)
-        && !|sc|::int_range_contains_signed(ir_signed, 11i64));
+    let f64_pos1: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal {
+        format: |sc|::FLOAT_FMT_BINARY64,
+        bits: 4607182418800017408u64
+    };
+    let f_bad_fmt: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: 99u8, bits: 0u64 };
+    let fr_mixed: |sc|::ScalarFloatRange = |sc|::ScalarFloatRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        minimum: f_neg1,
+        maximum: f64_pos1,
+        maximum_inclusive: true
+    };
+    let fr_bad_fmt: |sc|::ScalarFloatRange = |sc|::ScalarFloatRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        minimum: f_bad_fmt,
+        maximum: f_bad_fmt,
+        maximum_inclusive: true
+    };
+    let ir_unsigned: |sc|::ScalarIntegerRange = |sc|::ScalarIntegerRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        int_kind: |sc|::INT_KIND_UNSIGNED,
+        min_signed: 0i64,
+        max_signed: 0i64,
+        min_unsigned: 2u64,
+        max_unsigned: 10u64
+    };
+    let ir_bad_kind: |sc|::ScalarIntegerRange = |sc|::ScalarIntegerRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        int_kind: 99u8,
+        min_signed: 0i64,
+        max_signed: 10i64,
+        min_unsigned: 0u64,
+        max_unsigned: 10u64
+    };
+
+    require_true(|sc|::float_range_ordered(fr_excl) && !|sc|::float_range_ordered(fr_bad) && !|sc|::float_range_ordered(fr_mixed) && !|sc|::float_range_ordered(fr_bad_fmt)
+        && |sc|::float_range_contains(fr_excl, f_neg1) && |sc|::float_range_contains(fr_excl, f_neg0) && |sc|::float_range_contains(fr_excl, f_pos0)
+        && !|sc|::float_range_contains(fr_excl, f_pos1) && |sc|::float_range_contains(fr_incl, f_pos1) && !|sc|::float_range_contains(fr_incl, f_nan)
+        && !|sc|::float_range_contains(fr_incl, f64_pos0) && !|sc|::float_range_contains(fr_mixed, f_pos0) && !|sc|::float_range_contains(fr_bad_fmt, f_bad_fmt)
+        && |sc|::int_range_ordered(ir_signed) && |sc|::int_range_ordered(ir_unsigned) && !|sc|::int_range_ordered(ir_addr) && !|sc|::int_range_ordered(ir_bad_kind)
+        && |sc|::int_range_contains_signed(ir_signed, -10i64) && |sc|::int_range_contains_signed(ir_signed, 10i64) && !|sc|::int_range_contains_signed(
+        ir_signed,
+        11i64
+    ) && |sc|::int_range_contains_unsigned(ir_unsigned, 5u64) && !|sc|::int_range_contains_unsigned(ir_bad_kind, 5u64));
 }
