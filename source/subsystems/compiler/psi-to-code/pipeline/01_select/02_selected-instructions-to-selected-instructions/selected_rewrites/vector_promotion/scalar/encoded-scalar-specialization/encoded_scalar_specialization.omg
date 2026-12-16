@@ -99,6 +99,53 @@ public data OutgoingArgTransfer [copy] {
     ptr_origin: PtrOrigin;
 }
 
+public const PARAM_NODE_ENTRY_VIEW: u8 = 0u8;
+public const PARAM_NODE_INCOMING_DIRECT: u8 = 1u8;
+public const PARAM_NODE_INCOMING_DEREF: u8 = 2u8;
+
+public data ParamPtrNode [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data ParamMutatedMasks [copy] {
+    entry_view: u64;
+    incoming_direct: u64;
+    incoming_deref: u64;
+}
+
+public data ForwardedParamEdge [copy] {
+    caller_function: u32;
+    caller_node: ParamPtrNode;
+    callee_function: u32;
+    callee_node: ParamPtrNode;
+}
+
+public data LocalParamPassEdge [copy] {
+    function_index: u32;
+    slot_id: u32;
+    callee_function: u32;
+    callee_node: ParamPtrNode;
+}
+
+public data DirectCallSite [copy] {
+    site_id: u64;
+    callee_function: u32;
+}
+
+public data OutgoingPtrPass [copy] {
+    site_id: u64;
+    argument_index: u32;
+    origin: PtrOrigin;
+}
+
+public data PtrEscapeState [copy] {
+    escaped_local_mask: u64;
+    param_mutated: ParamMutatedMasks;
+    local_pass_count: u64;
+    param_forward_count: u64;
+}
+
 machine saturating_add_u32(
     left: u32,
     right: u32
@@ -757,12 +804,612 @@ machine join_param_lattice_entry(
     }
 }
 
-// 1:1 port of `resolve_qword` in `encoded_scalar_specialization.rs`.
+public machine empty_param_mutated_masks(
+) -> ParamMutatedMasks {
+    ParamMutatedMasks {
+        entry_view: 0u64,
+        incoming_direct: 0u64,
+        incoming_deref: 0u64
+    }
+}
+
+public machine poisoned_param_mutated_masks(
+) -> ParamMutatedMasks {
+    ParamMutatedMasks {
+        entry_view: 18446744073709551615u64,
+        incoming_direct: 18446744073709551615u64,
+        incoming_deref: 18446744073709551615u64
+    }
+}
+
+// Mirrors `encoded_scalar_specialization.rs::store_overlaps_offset_range`.
+public machine store_overlaps_offset_range(
+    origin_offset: u32,
+    byte_offset: u32,
+    byte_size: u64,
+    range_start: u64,
+    range_end: u64
+) -> bool {
+    match byte_size == 0u64 {
+        true -> true,
+        false -> {
+            let total_off: u64 = (origin_offset as u64) + (byte_offset as u64);
+            match byte_size <= 18446744073709551615u64 - total_off {
+                false -> true,
+                true -> {
+                    let end: u64 = total_off + byte_size;
+                    total_off < range_end && end > range_start
+                }
+            }
+        }
+    }
+}
+
+public machine store_overlaps_entry_view_offset_8(
+    origin_offset: u32,
+    byte_offset: u32,
+    byte_size: u64
+) -> bool {
+    store_overlaps_offset_range(origin_offset, byte_offset, byte_size, 8u64, 16u64)
+}
+
+public machine store_overlaps_offset_0(
+    origin_offset: u32,
+    byte_offset: u32,
+    byte_size: u64
+) -> bool {
+    store_overlaps_offset_range(origin_offset, byte_offset, byte_size, 0u64, 8u64)
+}
+
+public machine is_param_node_mutated(
+    param_mutated_masks: @[ParamMutatedMasks],
+    function_index: u32,
+    node: ParamPtrNode
+) -> bool {
+    let fn_u64: u64 = function_index as u64;
+    let bit: u64 = bit_u64_view(node.id);
+    match fn_u64 < param_mutated_masks.length && bit != 0u64 {
+        false -> true,
+        true -> {
+            let m: ParamMutatedMasks = param_mutated_masks[fn_u64];
+            match node.kind {
+                0u8 -> (m.entry_view & bit) != 0u64,
+                1u8 -> (m.incoming_direct & bit) != 0u64,
+                2u8 -> (m.incoming_deref & bit) != 0u64,
+                _ -> true
+            }
+        }
+    }
+}
+
+public machine mark_param_node_mutated(
+    masks: ParamMutatedMasks,
+    node: ParamPtrNode
+) -> ParamMutatedMasks {
+    let bit: u64 = bit_u64_view(node.id);
+    match bit == 0u64 {
+        true -> poisoned_param_mutated_masks(),
+        false ->
+            match node.kind {
+                0u8 -> ParamMutatedMasks {
+                        entry_view: masks.entry_view | bit,
+                        incoming_direct: masks.incoming_direct,
+                        incoming_deref: masks.incoming_deref
+                    },
+                1u8 -> ParamMutatedMasks {
+                        entry_view: masks.entry_view,
+                        incoming_direct: masks.incoming_direct | bit,
+                        incoming_deref: masks.incoming_deref
+                    },
+                2u8 -> ParamMutatedMasks {
+                        entry_view: masks.entry_view,
+                        incoming_direct: masks.incoming_direct,
+                        incoming_deref: masks.incoming_deref | bit
+                    },
+                _ -> poisoned_param_mutated_masks()
+            }
+    }
+}
+
+// Mirrors `encoded_scalar_specialization.rs::mark_ptr_escaped` (lines 236-260).
+public machine mark_ptr_escaped(
+    origin: PtrOrigin,
+    state: PtrEscapeState
+) -> PtrEscapeState {
+    match origin.kind {
+        1u8 -> {
+            let bit: u64 = bit_u64_view(origin.id);
+            let next_esc: u64 = match bit == 0u64 {
+                true -> 18446744073709551615u64,
+                false -> state.escaped_local_mask | bit
+            };
+            PtrEscapeState {
+                escaped_local_mask: next_esc,
+                param_mutated: state.param_mutated,
+                local_pass_count: state.local_pass_count,
+                param_forward_count: state.param_forward_count
+            }
+        },
+        2u8 ->
+            PtrEscapeState {
+                escaped_local_mask: state.escaped_local_mask,
+                param_mutated: mark_param_node_mutated(state.param_mutated, ParamPtrNode { kind: PARAM_NODE_ENTRY_VIEW, id: origin.id }),
+                local_pass_count: state.local_pass_count,
+                param_forward_count: state.param_forward_count
+            },
+        3u8 -> {
+            let m1: ParamMutatedMasks = mark_param_node_mutated(state.param_mutated, ParamPtrNode { kind: PARAM_NODE_INCOMING_DIRECT, id: origin.id });
+            let m2: ParamMutatedMasks = mark_param_node_mutated(m1, ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: origin.id });
+            PtrEscapeState {
+                escaped_local_mask: state.escaped_local_mask,
+                param_mutated: m2,
+                local_pass_count: state.local_pass_count,
+                param_forward_count: state.param_forward_count
+            }
+        },
+        4u8 ->
+            PtrEscapeState {
+                escaped_local_mask: state.escaped_local_mask,
+                param_mutated: mark_param_node_mutated(state.param_mutated, ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: origin.id }),
+                local_pass_count: state.local_pass_count,
+                param_forward_count: state.param_forward_count
+            },
+        _ -> state
+    }
+}
+
+// Mirrors `analyze_function` incoming frame-slot write mutation tracking (lines 819-830, 1020-1030).
+public machine record_incoming_frame_store_mutation(
+    parameter_index: u32,
+    byte_offset: u32,
+    byte_size: u64,
+    masks: ParamMutatedMasks
+) -> ParamMutatedMasks {
+    let m1: ParamMutatedMasks = match store_overlaps_entry_view_offset_8(0u32, byte_offset, byte_size) {
+        true -> mark_param_node_mutated(masks, ParamPtrNode { kind: PARAM_NODE_INCOMING_DIRECT, id: parameter_index }),
+        false -> masks
+    };
+    match store_overlaps_offset_0(0u32, byte_offset, byte_size) {
+        true -> mark_param_node_mutated(m1, ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: parameter_index }),
+        false -> m1
+    }
+}
+
+// Mirrors `analyze_function` Store/pointer_access mutation tracking across EntryView, Incoming, and IncomingDeref.
+public machine record_ptr_store_mutation(
+    origin: PtrOrigin,
+    byte_offset: u32,
+    byte_size: u64,
+    masks: ParamMutatedMasks
+) -> ParamMutatedMasks {
+    match origin.kind {
+        2u8 ->
+            match store_overlaps_entry_view_offset_8(origin.offset, byte_offset, byte_size) {
+                true -> mark_param_node_mutated(masks, ParamPtrNode { kind: PARAM_NODE_ENTRY_VIEW, id: origin.id }),
+                false -> masks
+            },
+        3u8 -> {
+            let m1: ParamMutatedMasks = match store_overlaps_entry_view_offset_8(origin.offset, byte_offset, byte_size) {
+                true -> mark_param_node_mutated(masks, ParamPtrNode { kind: PARAM_NODE_INCOMING_DIRECT, id: origin.id }),
+                false -> masks
+            };
+            match store_overlaps_offset_0(origin.offset, byte_offset, byte_size) {
+                true -> mark_param_node_mutated(m1, ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: origin.id }),
+                false -> m1
+            }
+        },
+        4u8 ->
+            match store_overlaps_entry_view_offset_8(origin.offset, byte_offset, byte_size) {
+                true -> mark_param_node_mutated(masks, ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: origin.id }),
+                false -> masks
+            },
+        _ -> masks
+    }
+}
+
+// Mirrors `encoded_scalar_specialization.rs::record_direct_pass` (lines 676-738).
+// Fails closed by marking the local escaped or parameter mutated whenever offset != 0 or output buffers are full.
+public machine record_direct_pass(
+    caller_function: u32,
+    origin: PtrOrigin,
+    callee_function: u32,
+    callee_node: ParamPtrNode,
+    state: PtrEscapeState,
+    local_passes_out: @mutable [LocalParamPassEdge],
+    param_forwards_out: @mutable [ForwardedParamEdge]
+) -> PtrEscapeState {
+    match origin.kind {
+        1u8 ->
+            match origin.offset == 0u32 && state.local_pass_count < local_passes_out.length {
+                true -> {
+                    local_passes_out[state.local_pass_count] = LocalParamPassEdge {
+                        function_index: caller_function,
+                        slot_id: origin.id,
+                        callee_function: callee_function,
+                        callee_node: callee_node
+                    };
+                    PtrEscapeState {
+                        escaped_local_mask: state.escaped_local_mask,
+                        param_mutated: state.param_mutated,
+                        local_pass_count: state.local_pass_count + 1u64,
+                        param_forward_count: state.param_forward_count
+                    }
+                },
+                false -> mark_ptr_escaped(origin, state)
+            },
+        2u8 ->
+            match origin.offset == 0u32 && state.param_forward_count < param_forwards_out.length {
+                true -> {
+                    param_forwards_out[state.param_forward_count] = ForwardedParamEdge {
+                        caller_function: caller_function,
+                        caller_node: ParamPtrNode { kind: PARAM_NODE_ENTRY_VIEW, id: origin.id },
+                        callee_function: callee_function,
+                        callee_node: callee_node
+                    };
+                    PtrEscapeState {
+                        escaped_local_mask: state.escaped_local_mask,
+                        param_mutated: state.param_mutated,
+                        local_pass_count: state.local_pass_count,
+                        param_forward_count: state.param_forward_count + 1u64
+                    }
+                },
+                false -> mark_ptr_escaped(origin, state)
+            },
+        3u8 -> {
+            // Passing `&incoming[p]` always permits the callee to overwrite offset 0 (IncomingDeref).
+            let m_deref: ParamMutatedMasks = mark_param_node_mutated(state.param_mutated, ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: origin.id });
+            match origin.offset == 0u32 && state.param_forward_count < param_forwards_out.length {
+                true -> {
+                    param_forwards_out[state.param_forward_count] = ForwardedParamEdge {
+                        caller_function: caller_function,
+                        caller_node: ParamPtrNode { kind: PARAM_NODE_INCOMING_DIRECT, id: origin.id },
+                        callee_function: callee_function,
+                        callee_node: callee_node
+                    };
+                    PtrEscapeState {
+                        escaped_local_mask: state.escaped_local_mask,
+                        param_mutated: m_deref,
+                        local_pass_count: state.local_pass_count,
+                        param_forward_count: state.param_forward_count + 1u64
+                    }
+                },
+                false ->
+                    PtrEscapeState {
+                        escaped_local_mask: state.escaped_local_mask,
+                        param_mutated: mark_param_node_mutated(m_deref, ParamPtrNode { kind: PARAM_NODE_INCOMING_DIRECT, id: origin.id }),
+                        local_pass_count: state.local_pass_count,
+                        param_forward_count: state.param_forward_count
+                    }
+            }
+        },
+        4u8 ->
+            match origin.offset == 0u32 && state.param_forward_count < param_forwards_out.length {
+                true -> {
+                    param_forwards_out[state.param_forward_count] = ForwardedParamEdge {
+                        caller_function: caller_function,
+                        caller_node: ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: origin.id },
+                        callee_function: callee_function,
+                        callee_node: callee_node
+                    };
+                    PtrEscapeState {
+                        escaped_local_mask: state.escaped_local_mask,
+                        param_mutated: state.param_mutated,
+                        local_pass_count: state.local_pass_count,
+                        param_forward_count: state.param_forward_count + 1u64
+                    }
+                },
+                false -> mark_ptr_escaped(origin, state)
+            },
+        _ -> state
+    }
+}
+
+machine site_in_unknown_list(
+    unknown_sites: @[u64],
+    site_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= unknown_sites.length
+    terminates by unknown_sites.length - idx
+{
+    transition idx < unknown_sites.length {
+        false -> false,
+        true ->
+            match unknown_sites[idx] == site_id {
+                true -> true,
+                false -> site_in_unknown_list(unknown_sites, site_id, idx + 1u64)
+            }
+    }
+}
+
+data SiteCalleeMatch [copy] {
+    found: bool;
+    ambiguous: bool;
+    callee_function: u32;
+}
+
+machine match_unique_direct_call_site(
+    direct_call_sites: @[DirectCallSite],
+    site_id: u64,
+    idx: u64,
+    acc: SiteCalleeMatch
+) -> SiteCalleeMatch
+    requires idx <= direct_call_sites.length
+    terminates by direct_call_sites.length - idx
+{
+    transition idx < direct_call_sites.length {
+        false -> acc,
+        true -> {
+            let entry: DirectCallSite = direct_call_sites[idx];
+            let next: SiteCalleeMatch = match entry.site_id == site_id {
+                false -> acc,
+                true ->
+                    match acc.found {
+                        true -> SiteCalleeMatch {
+                                found: true,
+                                ambiguous: true,
+                                callee_function: acc.callee_function
+                            },
+                        false -> SiteCalleeMatch {
+                                found: true,
+                                ambiguous: false,
+                                callee_function: entry.callee_function
+                            }
+                    }
+            };
+            match next.ambiguous {
+                true -> next,
+                false -> match_unique_direct_call_site(direct_call_sites, site_id, idx + 1u64, next)
+            }
+        }
+    }
+}
+
+machine resolve_outgoing_ptr_passes_loop(
+    caller_function: u32,
+    outgoing_passes: @[OutgoingPtrPass],
+    direct_call_sites: @[DirectCallSite],
+    unknown_call_sites: @[u64],
+    idx: u64,
+    state: PtrEscapeState,
+    local_passes_out: @mutable [LocalParamPassEdge],
+    param_forwards_out: @mutable [ForwardedParamEdge]
+) -> PtrEscapeState
+    requires idx <= outgoing_passes.length
+    terminates by outgoing_passes.length - idx
+{
+    transition idx < outgoing_passes.length {
+        false -> state,
+        true -> {
+            let pass: OutgoingPtrPass = outgoing_passes[idx];
+            let next_state: PtrEscapeState = match site_in_unknown_list(unknown_call_sites, pass.site_id, 0u64) {
+                true -> mark_ptr_escaped(pass.origin, state),
+                false -> {
+                    let matched: SiteCalleeMatch = match_unique_direct_call_site(
+                        direct_call_sites,
+                        pass.site_id,
+                        0u64,
+                        SiteCalleeMatch { found: false, ambiguous: false, callee_function: 0u32 }
+                    );
+                    match matched.found && !matched.ambiguous {
+                        true ->
+                            record_direct_pass(
+                                caller_function,
+                                pass.origin,
+                                matched.callee_function,
+                                ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: pass.argument_index },
+                                state,
+                                local_passes_out,
+                                param_forwards_out
+                            ),
+                        false -> mark_ptr_escaped(pass.origin, state)
+                    }
+                }
+            };
+            resolve_outgoing_ptr_passes_loop(
+                caller_function,
+                outgoing_passes,
+                direct_call_sites,
+                unknown_call_sites,
+                idx + 1u64,
+                next_state,
+                local_passes_out,
+                param_forwards_out
+            )
+        }
+    }
+}
+
+// Mirrors `analyze_function` outgoing_ptr_passes resolution (lines 1136-1170).
+public machine resolve_outgoing_ptr_passes(
+    caller_function: u32,
+    outgoing_passes: @[OutgoingPtrPass],
+    direct_call_sites: @[DirectCallSite],
+    unknown_call_sites: @[u64],
+    initial_state: PtrEscapeState,
+    local_passes_out: @mutable [LocalParamPassEdge],
+    param_forwards_out: @mutable [ForwardedParamEdge]
+) -> PtrEscapeState {
+    resolve_outgoing_ptr_passes_loop(
+        caller_function,
+        outgoing_passes,
+        direct_call_sites,
+        unknown_call_sites,
+        0u64,
+        initial_state,
+        local_passes_out,
+        param_forwards_out
+    )
+}
+
+machine poison_param_mutated_masks_slice(
+    masks: @mutable [ParamMutatedMasks],
+    idx: u64
+)
+    requires idx <= masks.length
+    terminates by masks.length - idx
+{
+    transition idx < masks.length {
+        false -> {},
+        true -> {
+            masks[idx] = poisoned_param_mutated_masks();
+            poison_param_mutated_masks_slice(masks, idx + 1u64)
+        }
+    }
+}
+
+machine has_any_mutated_param(
+    masks: @[ParamMutatedMasks],
+    idx: u64
+) -> bool
+    requires idx <= masks.length
+    terminates by masks.length - idx
+{
+    transition idx < masks.length {
+        false -> false,
+        true -> {
+            let m: ParamMutatedMasks = masks[idx];
+            match (m.entry_view | m.incoming_direct | m.incoming_deref) != 0u64 {
+                true -> true,
+                false -> has_any_mutated_param(masks, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine propagate_param_mutated_round(
+    edges: @[ForwardedParamEdge],
+    masks: @mutable [ParamMutatedMasks],
+    edge_idx: u64,
+    changed: bool
+) -> ViewPropagateStep
+    requires edge_idx <= edges.length
+    terminates by edges.length - edge_idx
+{
+    transition edge_idx < edges.length {
+        false -> ViewPropagateStep { changed: changed, corrupt: false },
+        true -> {
+            let edge: ForwardedParamEdge = edges[edge_idx];
+            let caller_u64: u64 = edge.caller_function as u64;
+            let callee_u64: u64 = edge.callee_function as u64;
+            let caller_bit: u64 = bit_u64_view(edge.caller_node.id);
+            let callee_bit: u64 = bit_u64_view(edge.callee_node.id);
+            let kinds_ok: bool = edge.caller_node.kind <= PARAM_NODE_INCOMING_DEREF && edge.callee_node.kind <= PARAM_NODE_INCOMING_DEREF;
+            match caller_u64 < masks.length && callee_u64 < masks.length && caller_bit != 0u64 && callee_bit != 0u64 && kinds_ok {
+                false -> ViewPropagateStep { changed: changed, corrupt: true },
+                true -> {
+                    let callee_mut: bool = is_param_node_mutated(masks, edge.callee_function, edge.callee_node);
+                    let caller_mut: bool = is_param_node_mutated(masks, edge.caller_function, edge.caller_node);
+                    let next_changed: bool = match callee_mut && !caller_mut {
+                        true -> {
+                            masks[caller_u64] = mark_param_node_mutated(masks[caller_u64], edge.caller_node);
+                            true
+                        },
+                        false -> changed
+                    };
+                    propagate_param_mutated_round(edges, masks, edge_idx + 1u64, next_changed)
+                }
+            }
+        }
+    }
+}
+
+machine propagate_param_mutated_loop(
+    edges: @[ForwardedParamEdge],
+    masks: @mutable [ParamMutatedMasks],
+    remaining_rounds: u64
+) -> bool
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        false -> false,
+        true -> {
+            let step: ViewPropagateStep = propagate_param_mutated_round(edges, masks, 0u64, false);
+            match step.corrupt {
+                true -> false,
+                false ->
+                    match step.changed {
+                        false -> true,
+                        true -> propagate_param_mutated_loop(edges, masks, remaining_rounds - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Step 2 unified `ParamPtrNode` mutation propagation across EntryView, IncomingDirect, and IncomingDeref.
+public machine propagate_param_mutated_at_8(
+    edges: @[ForwardedParamEdge],
+    param_mutated_masks: @mutable [ParamMutatedMasks]
+) {
+    match edges.length > 0u64 && has_any_mutated_param(param_mutated_masks, 0u64) {
+        false -> {},
+        true -> {
+            let max_rounds: u64 = match edges.length < 18446744073709551615u64 {
+                true -> edges.length + 1u64,
+                false -> edges.length
+            };
+            let ok: bool = propagate_param_mutated_loop(edges, param_mutated_masks, max_rounds);
+            match ok {
+                true -> {},
+                false -> poison_param_mutated_masks_slice(param_mutated_masks, 0u64)
+            };
+        }
+    }
+}
+
+machine slot_mutated_by_any_param_callee(
+    pass_edges: @[LocalParamPassEdge],
+    param_mutated_masks: @[ParamMutatedMasks],
+    function_index: u32,
+    slot_id: u32,
+    edge_idx: u64
+) -> bool
+    requires edge_idx <= pass_edges.length
+    terminates by pass_edges.length - edge_idx
+{
+    transition edge_idx < pass_edges.length {
+        false -> false,
+        true -> {
+            let edge: LocalParamPassEdge = pass_edges[edge_idx];
+            let mutated: bool = edge.function_index == function_index && edge.slot_id == slot_id && is_param_node_mutated(
+                param_mutated_masks,
+                edge.callee_function,
+                edge.callee_node
+            );
+            match mutated {
+                true -> true,
+                false -> slot_mutated_by_any_param_callee(pass_edges, param_mutated_masks, function_index, slot_id, edge_idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors Step 2 local-slot safety check with unified ParamPtrNode mutation sets.
+public machine is_local_slot_safe_with_params(
+    function_index: u32,
+    slot_id: u32,
+    escaped_slot_mask: u64,
+    pass_edges: @[LocalParamPassEdge],
+    param_mutated_masks: @[ParamMutatedMasks]
+) -> bool {
+    let slot_bit: u64 = bit_u64_view(slot_id);
+    slot_bit != 0u64 && (escaped_slot_mask & slot_bit) == 0u64 && !slot_mutated_by_any_param_callee(
+        pass_edges,
+        param_mutated_masks,
+        function_index,
+        slot_id,
+        0u64
+    )
+}
+
+// 1:1 port of `resolve_qword` in `encoded_scalar_specialization.rs` (with #18775 mutated-param poisoning).
 public machine resolve_qword_source(
     function_index: u32,
     source: QwordSource,
     externally_callable: @[bool],
     local_safe_masks: @[u64],
+    param_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
     param_direct: @[ParamLatticeEntry],
     param_deref_8: @[ParamLatticeEntry],
@@ -789,21 +1436,33 @@ public machine resolve_qword_source(
                 false -> {
                     match source.kind == QWORD_SOURCE_ENTRY_DEREF_8 {
                         true ->
-                            match is_external {
+                            match is_external || is_param_node_mutated(
+                                    param_mutated_masks,
+                                    function_index,
+                                    ParamPtrNode { kind: PARAM_NODE_ENTRY_VIEW, id: source.primary_id }
+                                ) {
                                 true -> const_top(),
                                 false -> lookup_param_lattice(param_deref_8, function_index, source.primary_id, 0u64)
                             },
                         false -> {
                             match source.kind == QWORD_SOURCE_INCOMING_DIRECT_8 {
                                 true ->
-                                    match is_external {
+                                    match is_external || is_param_node_mutated(
+                                            param_mutated_masks,
+                                            function_index,
+                                            ParamPtrNode { kind: PARAM_NODE_INCOMING_DIRECT, id: source.primary_id }
+                                        ) {
                                         true -> const_top(),
                                         false -> lookup_param_lattice(incoming_direct_8, function_index, source.primary_id, 0u64)
                                     },
                                 false -> {
                                     match source.kind == QWORD_SOURCE_INCOMING_DEREF_8 {
                                         true ->
-                                            match is_external {
+                                            match is_external || is_param_node_mutated(
+                                                    param_mutated_masks,
+                                                    function_index,
+                                                    ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: source.primary_id }
+                                                ) {
                                                 true -> const_top(),
                                                 false -> lookup_param_lattice(incoming_deref_8, function_index, source.primary_id, 0u64)
                                             },
@@ -833,6 +1492,7 @@ public machine resolve_qword_source(
                                                                                 entry.lattice.source,
                                                                                 externally_callable,
                                                                                 local_safe_masks,
+                                                                                param_mutated_masks,
                                                                                 local_qwords,
                                                                                 param_direct,
                                                                                 param_deref_8,
@@ -865,6 +1525,7 @@ public machine resolve_ptr_deref_8(
     origin: PtrOrigin,
     externally_callable: @[bool],
     local_safe_masks: @[u64],
+    param_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
     param_direct: @[ParamLatticeEntry],
     param_deref_8: @[ParamLatticeEntry],
@@ -885,6 +1546,7 @@ public machine resolve_ptr_deref_8(
                         },
                         externally_callable,
                         local_safe_masks,
+                        param_mutated_masks,
                         local_qwords,
                         param_direct,
                         param_deref_8,
@@ -908,6 +1570,7 @@ public machine resolve_ptr_deref_8(
                         },
                         externally_callable,
                         local_safe_masks,
+                        param_mutated_masks,
                         local_qwords,
                         param_direct,
                         param_deref_8,
@@ -928,6 +1591,7 @@ public machine resolve_ptr_deref_8(
                                 },
                                 externally_callable,
                                 local_safe_masks,
+                                param_mutated_masks,
                                 local_qwords,
                                 param_direct,
                                 param_deref_8,
@@ -948,6 +1612,7 @@ public machine resolve_ptr_deref_8(
                                         },
                                         externally_callable,
                                         local_safe_masks,
+                                        param_mutated_masks,
                                         local_qwords,
                                         param_direct,
                                         param_deref_8,
@@ -968,6 +1633,7 @@ machine apply_reg_arg_transfers_round(
     reg_transfers: @[DirectCallArgTransfer],
     externally_callable: @[bool],
     local_safe_masks: @[u64],
+    param_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
     param_direct: @mutable [ParamLatticeEntry],
     param_deref_8: @mutable [ParamLatticeEntry],
@@ -994,6 +1660,7 @@ machine apply_reg_arg_transfers_round(
                         reg_transfers,
                         externally_callable,
                         local_safe_masks,
+                        param_mutated_masks,
                         local_qwords,
                         param_direct,
                         param_deref_8,
@@ -1010,6 +1677,7 @@ machine apply_reg_arg_transfers_round(
                                 transfer.direct_source,
                                 externally_callable,
                                 local_safe_masks,
+                                param_mutated_masks,
                                 local_qwords,
                                 param_direct,
                                 param_deref_8,
@@ -1027,6 +1695,7 @@ machine apply_reg_arg_transfers_round(
                                 transfer.ptr_origin,
                                 externally_callable,
                                 local_safe_masks,
+                                param_mutated_masks,
                                 local_qwords,
                                 param_direct,
                                 param_deref_8,
@@ -1043,6 +1712,7 @@ machine apply_reg_arg_transfers_round(
                                 reg_transfers,
                                 externally_callable,
                                 local_safe_masks,
+                                param_mutated_masks,
                                 local_qwords,
                                 param_direct,
                                 param_deref_8,
@@ -1062,6 +1732,7 @@ machine apply_outgoing_arg_transfers_round(
     outgoing_transfers: @[OutgoingArgTransfer],
     externally_callable: @[bool],
     local_safe_masks: @[u64],
+    param_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
     param_direct: @[ParamLatticeEntry],
     param_deref_8: @[ParamLatticeEntry],
@@ -1094,6 +1765,7 @@ machine apply_outgoing_arg_transfers_round(
                                         transfer.ptr_origin,
                                         externally_callable,
                                         local_safe_masks,
+                                        param_mutated_masks,
                                         local_qwords,
                                         param_direct,
                                         param_deref_8,
@@ -1112,6 +1784,7 @@ machine apply_outgoing_arg_transfers_round(
                                         transfer.qword_source,
                                         externally_callable,
                                         local_safe_masks,
+                                        param_mutated_masks,
                                         local_qwords,
                                         param_direct,
                                         param_deref_8,
@@ -1133,6 +1806,7 @@ machine apply_outgoing_arg_transfers_round(
                         outgoing_transfers,
                         externally_callable,
                         local_safe_masks,
+                        param_mutated_masks,
                         local_qwords,
                         param_direct,
                         param_deref_8,
@@ -1163,6 +1837,7 @@ machine run_interprocedural_codec_fixpoint_loop(
     outgoing_transfers: @[OutgoingArgTransfer],
     externally_callable: @[bool],
     local_safe_masks: @[u64],
+    param_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
     param_direct: @mutable [ParamLatticeEntry],
     param_deref_8: @mutable [ParamLatticeEntry],
@@ -1183,6 +1858,7 @@ machine run_interprocedural_codec_fixpoint_loop(
                 reg_transfers,
                 externally_callable,
                 local_safe_masks,
+                param_mutated_masks,
                 local_qwords,
                 param_direct,
                 param_deref_8,
@@ -1195,6 +1871,7 @@ machine run_interprocedural_codec_fixpoint_loop(
                 outgoing_transfers,
                 externally_callable,
                 local_safe_masks,
+                param_mutated_masks,
                 local_qwords,
                 param_direct,
                 param_deref_8,
@@ -1217,6 +1894,7 @@ machine run_interprocedural_codec_fixpoint_loop(
                                 outgoing_transfers,
                                 externally_callable,
                                 local_safe_masks,
+                                param_mutated_masks,
                                 local_qwords,
                                 param_direct,
                                 param_deref_8,
@@ -1237,6 +1915,7 @@ public machine run_interprocedural_codec_fixpoint(
     outgoing_transfers: @[OutgoingArgTransfer],
     externally_callable: @[bool],
     local_safe_masks: @[u64],
+    param_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
     param_direct: @mutable [ParamLatticeEntry],
     param_deref_8: @mutable [ParamLatticeEntry],
@@ -1248,6 +1927,7 @@ public machine run_interprocedural_codec_fixpoint(
         outgoing_transfers,
         externally_callable,
         local_safe_masks,
+        param_mutated_masks,
         local_qwords,
         param_direct,
         param_deref_8,
