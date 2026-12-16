@@ -49,6 +49,7 @@ data Fixture {
     owner: |tickets|::Owner;
     original: |tickets|::Receiver;
     prepare: |tickets|::Site;
+    owner_path: |storage|::PathKey;
     path: |storage|::PathKey;
 }
 
@@ -221,6 +222,7 @@ machine stage(
     let outer: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE, 47);
     let child: |storage|::PathKey = |storage|::path_append(outer, |storage|::SEG_KIND_FIELD, 2);
     check(|storage|::case_set(vm, 5, child, 51));
+    f.owner_path = child;
     f.path = |storage|::path_append(child, |storage|::SEG_KIND_CASE, 51);
 }
 
@@ -346,7 +348,12 @@ public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
     stage(@mutable f, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 3,.. });
     declaration(@mutable f, "PeByOrdinal", "library", "ordinal", false, true);
     write(@mutable buffers.vm, f.path, 4, "dll", 0);
-    let path: |storage|::PathKey = |storage|::path_append(f.path, |storage|::SEG_KIND_FIELD, 5);
+    let wrong: |storage|::PathKey = |storage|::path_append(f.path, |storage|::SEG_KIND_FIELD, 5);
+    mutable decoy: |values|::ScalarVal = |values|::u64_val(17);
+    decoy.width_bits = 16;
+    check(|storage|::cell_set(@mutable buffers.vm, 5, wrong, decoy));
+    check(!commit(@mutable f, @buffers.vm));
+    let path: |storage|::PathKey = |storage|::path_append(f.owner_path, |storage|::SEG_KIND_FIELD, 5);
     mutable ordinal: |values|::ScalarVal = |values|::u64_val(1);
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
     check(!commit(@mutable f, @buffers.vm));

@@ -161,8 +161,7 @@ machine store(
 )
     crashes? Trap
 {
-    let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE, 47);
-    check(|storage|::cell_set(vm, 5, |storage|::path_append(path, |storage|::SEG_KIND_FIELD, 2), value));
+    check(|storage|::cell_set(vm, 5, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2), value));
 }
 
 public machine test_native_syscall_matches_the_active_case_and_retains_zero_once(
@@ -176,6 +175,9 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
     f.rows[0].syscall_number = 33;
+    // A field under the structural payload path cannot supply a number.
+    let payload: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE, 47);
+    check(|storage|::cell_set(@mutable buffers.vm, 5, |storage|::path_append(payload, |storage|::SEG_KIND_FIELD, 2), |values|::u64_val(73)));
     check(!commit(@mutable f, @buffers.vm));
     store(@mutable buffers.vm, |values|::bool_val(false));
     check(!commit(@mutable f, @buffers.vm));
