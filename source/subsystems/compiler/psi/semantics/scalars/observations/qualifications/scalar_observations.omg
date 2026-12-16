@@ -212,7 +212,7 @@ public machine scalar_read_endpoint_loop(
                                     let row: ObservationTypeRow = types[pos];
                                     transition (step.kind == PROJ_EXTENT) {
                                         true -> {
-                                            transition (!is_last || row.access == ACCESS_WRITE_ONLY || (row.shape != SHAPE_ELEMENT_VIEW && row.shape != SHAPE_BYTE_SEQUENCE)) {
+                                            transition (!is_last || row.access > ACCESS_MUTABLE || (row.shape != SHAPE_ELEMENT_VIEW && row.shape != SHAPE_BYTE_SEQUENCE)) {
                                                 true -> ReadEndpointResult {
                                                         ok: false,
                                                         scalar_kind: 0u8,
@@ -292,7 +292,7 @@ public machine scalar_read_endpoint_loop(
                                                                         false -> {
                                                                             transition (row.shape == SHAPE_ELEMENT_VIEW) {
                                                                                 true -> {
-                                                                                    transition (row.access == ACCESS_WRITE_ONLY) {
+                                                                                    transition (row.access > ACCESS_MUTABLE) {
                                                                                         true ->
                                                                                             ReadEndpointResult {
                                                                                                 ok: false,
@@ -317,7 +317,7 @@ public machine scalar_read_endpoint_loop(
                                                                                 false -> {
                                                                                     transition (row.shape == SHAPE_BYTE_SEQUENCE) {
                                                                                         true -> {
-                                                                                            transition (row.access == ACCESS_WRITE_ONLY || (is_fixed
+                                                                                            transition (row.access > ACCESS_MUTABLE || (is_fixed
                                                                                                     && row.has_literal_cap && step.id_or_index >= row.literal_cap)) {
                                                                                                 true ->
                                                                                                     ReadEndpointResult {

@@ -285,4 +285,9 @@ machine test_scalar_observations()
     assert_true(!r4.ok);
     let r5: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 4u64, @step_ext[..], 1u64);
     assert_true(r5.ok && r5.scalar_bits == 64u8);
+
+    // Unknown access tag (99u8) on ByteSequence fails closed on both extent and indexing.
+    let bad_access_types: [|so|::ObservationTypeRow; 1] = [|so|::ObservationTypeRow { id: 6u64, shape: |so|::SHAPE_BYTE_SEQUENCE, access: 99u8, child_type: 0u64, has_literal_cap: true, literal_cap: 8u64, scalar_kind: 0u8, scalar_bits: 0u8 }];
+    assert_true(!|so|::scalar_read_endpoint(@bad_access_types[..], 1u64, 6u64, @step_ext[..], 1u64).ok);
+    assert_true(!|so|::scalar_read_endpoint(@bad_access_types[..], 1u64, 6u64, @step_byte[..], 1u64).ok);
 }
