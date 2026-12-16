@@ -418,7 +418,7 @@ machine report_check_failure(
                         false -> failure(fallback)
                     },
                 |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
-                    match |diagnostics|::report_refinement(@workspace.resolved, refusal, path, position) {
+                    match |diagnostics|::report_refinement(@workspace.resolved, refusal, path, package_name, position) {
                         true -> false,
                         false -> failure(fallback)
                     },

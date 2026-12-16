@@ -295,6 +295,7 @@ public machine report_refinement(
     table: @|symbols|::ResolvedSyntaxSideTable,
     refusal: |types|::TypeRefusal,
     path: @[u8],
+    package_name: @[u8],
     position: Position
 ) -> bool
     reaches |process|::StandardError
@@ -315,7 +316,7 @@ public machine report_refinement(
                 false -> "` (suspension)"
             };
             let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
-            report_named(@mutable message[..], count, name, suffix, path, @position.bytes[..position.length])
+            report_named(@mutable message[..], count, name, suffix, path, package_name, @position.bytes[..position.length])
         }
     }
 }
