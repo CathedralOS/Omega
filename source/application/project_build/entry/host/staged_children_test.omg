@@ -1,3 +1,5 @@
+use host/planned_children.omg as planned;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use host/staged_children.omg as children;
 use host/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
@@ -157,5 +159,70 @@ public machine test_no_child_result_survives_a_failed_return(
     require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 1, "lib", @mutable buffers.work) in |children|::Result::NeedsDependencies);
     require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "li", @mutable buffers.work) in |children|::Result::Capacity);
     require_ok(|children|::retain(0, buffers.host.issued[0].marker, |receiver|::Invocation::ZeroProofLimit, 0, "lib", @mutable buffers.work) in |children|::Result::InvalidReturn);
+    require_ok(buffers.work.pending == 0);
+}
+
+public machine test_settled_aliases_survive_child_storage_reuse(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    collect(buffers, "system");
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1;
+    manifest.product_count = 1;
+    manifest.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
+    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
+    require_ok(parent.ok);
+    manifest.product_name = parent.span;
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
+    require_ok(manifest.dependency_count == 2 && !buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
+    require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "XXXXXXXXXXX"));
+    require_ok(|codec|::patch_bytes(@mutable buffers.work.names[..], 0, "XXXXXXXXX"));
+    mutable plan: |planner|::ValidatedBuildPlan;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable plan);
+    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 2);
+    expect(@plan, plan.resolved_dependencies[0].normalized_locator, "lib");
+    expect(@plan, plan.resolved_dependencies[0].alias, "tools");
+    expect(@plan, plan.resolved_dependencies[1].normalized_locator, "sys");
+    expect(@plan, plan.resolved_dependencies[1].alias, "system");
+
+    machine expect(
+        plan: @|planner|::ValidatedBuildPlan,
+        span: |planner|::ManifestTextSpan,
+        text: @[u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: span.offset, length: span.length }, text));
+    }
+}
+
+public machine test_invalid_late_child_cannot_leave_a_partial_plan(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    collect(buffers, "system");
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |planner|::manifest_init(@mutable manifest);
+    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
+    require_ok(parent.ok);
+    buffers.host.dependencies[1].locator.offset = 10;
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
+    require_ok(buffers.work.pending == 0);
+
+    buffers.host.dependencies[1].locator.offset = 8;
+    collect(buffers, "system");
+    |planner|::manifest_init(@mutable manifest);
+    manifest.text_len = |planner|::MAX_MANIFEST_TEXT_BYTES - 11;
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Capacity);
+    require_ok(manifest.has_capacity_overflow && manifest.dependency_count == 0 && manifest.text_len == |planner|::MAX_MANIFEST_TEXT_BYTES - 11);
     require_ok(buffers.work.pending == 0);
 }
