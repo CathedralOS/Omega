@@ -17413,6 +17413,310 @@ machine bad(pool: @[u8], s: u64, n: u64) -> u8 {
     )
 
 
+def field_scalar_entry_local_subrange_index_and_result_slice_eq_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""data OutputCounts [copy] {
+    written_count: u64;
+    required_count: u64;
+    count_overflow: bool;
+}
+
+machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts
+    requires counts.written_count <= capacity
+    ensures result.written_count <= capacity
+{
+    let written: u64 = match counts.written_count < capacity {
+        true -> counts.written_count + 1u64,
+        false -> counts.written_count
+    };
+    match counts.required_count == 18446744073709551615u64 {
+        true -> OutputCounts {
+            written_count: written,
+            required_count: counts.required_count,
+            count_overflow: true
+        },
+        false -> OutputCounts {
+            written_count: written,
+            required_count: counts.required_count + 1u64,
+            count_overflow: counts.count_overflow
+        }
+    }
+}
+
+machine read_written(counts: @OutputCounts, capacity: u64) -> u64
+    requires counts.written_count <= capacity
+    ensures result <= capacity
+{
+    counts.written_count
+}
+
+machine check_local_subrange(arr: @[u8], end: u64, rest: u64) -> u64
+    requires end <= arr.length
+{
+    let kinds: @[u8] = @arr[0u64..end];
+    match rest < end && kinds[rest] == 7u8 {
+        true -> 10u64,
+        false -> 0u64
+    }
+}
+
+machine init_pending(pending: @mutable [u32], index: u64) -> u64
+    requires index <= pending.length
+    terminates by pending.length - index
+    ensures result == pending.length
+{
+    match index == pending.length {
+        true -> index,
+        false -> {
+            pending[index] = 1u32;
+            init_pending(pending, index + 1u64)
+        }
+    }
+}
+
+machine check_eq_len(n: u64, arr: @mutable [u32]) -> u64
+    requires n <= arr.length
+{
+    n
+}
+
+machine init_pending_wrap(pending: @mutable [u32]) -> u64
+    ensures result == pending.length
+{
+    init_pending(pending, 0u64)
+}
+
+machine run_pending_checks(pending: @mutable [u32]) -> u64
+    ensures result == pending.length
+{
+    let n_pend: u64 = init_pending_wrap(pending);
+    let _: u64 = check_eq_len(n_pend, pending);
+    n_pend
+}
+
+machine echo_limit(x: u64, limit: u64) -> u64
+    requires x <= limit
+    ensures result == limit
+{
+    match x == limit {
+        true -> x,
+        false -> limit
+    }
+}
+
+machine echo_limit_wrap(x: u64, limit: u64) -> u64
+    requires x <= limit
+    ensures result == limit
+{
+    echo_limit(x, limit)
+}
+
+machine check_le_cap(v: u64, cap: u64) -> u64
+    requires v <= cap
+{
+    v
+}
+
+machine run_buf_checks(buf_slice: @[u8]) -> u64
+    requires 3u64 <= buf_slice.length
+{
+    let c0: OutputCounts = OutputCounts {
+        written_count: 0u64,
+        required_count: 0u64,
+        count_overflow: false
+    };
+    let cb1: OutputCounts = include_row(c0, buf_slice.length);
+    let cb2: OutputCounts = include_row(cb1, buf_slice.length);
+    let sub_hit: u64 = check_local_subrange(buf_slice, 3u64, 1u64);
+    let sub_miss: u64 = check_local_subrange(buf_slice, 3u64, 2u64);
+    match cb2.written_count <= 10u64 && sub_hit <= 10u64 && sub_miss <= 10u64 {
+        true -> cb2.written_count + sub_hit + sub_miss,
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    let c0: OutputCounts = OutputCounts {
+        written_count: 0u64,
+        required_count: 0u64,
+        count_overflow: false
+    };
+    let c1: OutputCounts = include_row(c0, 2u64);
+    let c2: OutputCounts = include_row(c1, 2u64);
+    let c3: OutputCounts = include_row(c2, 2u64);
+    let c4: OutputCounts = include_row(c3, 18446744073709551615u64);
+    let w_ref: u64 = read_written(@c2, 2u64);
+    let buf: [u8; 4] = [3u8, 7u8, 9u8, 11u8];
+    let buf_sum: u64 = run_buf_checks(@buf[0u64..4u64]);
+    mutable pending: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    let n_checked: u64 = run_pending_checks(@mutable pending[0u64..5u64]);
+    let n_lim: u64 = check_le_cap(echo_limit_wrap(3u64, 15u64), 15u64);
+    match c1.written_count == 1u64 && c2.written_count == 2u64 && c3.written_count == 2u64
+        && c4.written_count == 3u64 && w_ref == 2u64 && buf_sum == 12u64
+        && n_checked == 5u64 && n_lim == 15u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "field-scalar-entry-unproved-call-refused",
+            b"""machine main() -> u8 { 42u8 }
+data OutputCounts [copy] { written_count: u64; }
+machine inner(counts: OutputCounts, cap: u64) -> u64
+    requires counts.written_count <= cap
+{ counts.written_count }
+machine bad(counts: OutputCounts, cap: u64) -> u64 {
+    inner(counts, cap)
+}
+""",
+            2,
+            b"inner(counts, cap)",
+        ),
+        neg_case(
+            "field-scalar-entry-strict-from-incl-refused",
+            b"""machine main() -> u8 { 42u8 }
+data OutputCounts [copy] { written_count: u64; }
+machine inner(counts: OutputCounts, cap: u64) -> u64
+    requires counts.written_count < cap
+{ counts.written_count }
+machine bad(counts: OutputCounts, cap: u64) -> u64
+    requires counts.written_count <= cap
+{
+    inner(counts, cap)
+}
+""",
+            2,
+            b"inner(counts, cap)",
+        ),
+        neg_case(
+            "field-scalar-entry-mutable-param-refused",
+            b"""machine main() -> u8 { 42u8 }
+data OutputCounts [copy] { written_count: u64; }
+machine bad(counts: @mutable OutputCounts, cap: u64) -> u64
+    requires counts.written_count <= cap
+{ counts.written_count }
+""",
+            2,
+            b"requires counts.written_count <= cap",
+        ),
+        neg_case(
+            "local-subrange-index-non-strict-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(arr: @[u8], end: u64, rest: u64) -> u8
+    requires end <= arr.length
+{
+    let kinds: @[u8] = @arr[0u64..end];
+    match rest <= end && kinds[rest] == 7u8 {
+        true -> 1u8,
+        false -> 0u8
+    }
+}
+""",
+            2,
+            b"kinds[rest]",
+        ),
+        neg_case(
+            "local-subrange-index-nonzero-start-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(arr: @[u8], end: u64, rest: u64) -> u8
+    requires 1u64 <= end && end <= arr.length
+{
+    let kinds: @[u8] = @arr[1u64..end];
+    match rest < end && kinds[rest] == 7u8 {
+        true -> 1u8,
+        false -> 0u8
+    }
+}
+""",
+            2,
+            b"kinds[rest]",
+        ),
+        neg_case(
+            "local-subrange-index-mutated-end-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(arr: @[u8], rest: u64) -> u8
+    requires 4u64 <= arr.length
+{
+    mutable end: u64 = 2u64;
+    match end <= arr.length {
+        true -> {
+            let kinds: @[u8] = @arr[0u64..end];
+            end = 4u64;
+            match rest < end && kinds[rest] == 7u8 {
+                true -> 1u8,
+                false -> 0u8
+            }
+        },
+        false -> 0u8
+    }
+}
+""",
+            2,
+            b"kinds[rest]",
+        ),
+        neg_case(
+            "result-slice-eq-wrong-arm-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(arr: @[u32], flag: bool) -> u64
+    ensures result == arr.length
+{
+    match flag {
+        true -> arr.length,
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"ensures result == arr.length",
+        ),
+        neg_case(
+            "result-slice-eq-only-le-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(arr: @[u32], n: u64) -> u64
+    requires n <= arr.length
+    ensures result == arr.length
+{
+    n
+}
+""",
+            2,
+            b"ensures result == arr.length",
+        ),
+        neg_case(
+            "result-param-eq-wrong-param-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(a: u64, b: u64) -> u64
+    requires a <= b
+    ensures result == b
+{
+    a
+}
+""",
+            2,
+            b"ensures result == b",
+        ),
+    ]
+
+    return (
+        [
+            ("field-scalar-entry-local-subrange-index-and-result-slice-eq",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -17716,6 +18020,9 @@ if __name__ == "__main__":
     sg_pr100_pos, sg_pr100_neg = shifted_guard_succ_slice_index_and_shared_record_extent_cases()
     programs.extend(sg_pr100_pos)
     refusals.extend(sg_pr100_neg)
+    fs_pr101_pos, fs_pr101_neg = field_scalar_entry_local_subrange_index_and_result_slice_eq_cases()
+    programs.extend(fs_pr101_pos)
+    refusals.extend(fs_pr101_neg)
     run_cases(__doc__, programs, refusals)
 
 
