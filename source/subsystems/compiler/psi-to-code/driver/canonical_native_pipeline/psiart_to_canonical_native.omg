@@ -19,6 +19,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use dense_values.omg;
+use value_types.omg;
 use zeroed_record_fields.omg as record_fields;
 use canonical_native_pipeline.omg as driver;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
@@ -112,153 +113,6 @@ machine map_scalar_type(
         scalar_type.tag == |scalar_body|::unit_result_type().tag -> |abstract_ir|::SCALAR_TYPE_UNIT,
         scalar_type.tag == |scalar_body|::boolean_type().tag -> |abstract_ir|::SCALAR_TYPE_BOOL,
         _ -> |abstract_ir|::integer_type(scalar_type.width, scalar_type.signed)
-    }
-}
-
-data RawScalarTypeLookup [copy] {
-    found: bool;
-    scalar_type: |scalar_body|::ScalarType;
-}
-
-machine lookup_machine_value_raw_scalar_type(
-    blocks_table: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
-    params: @[|scalar_body|::ScalarValue],
-    param_base: u64,
-    param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation],
-    op_base: u64,
-    op_count: u64,
-    value_id: u64
-) -> RawScalarTypeLookup
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && param_base <= params.length
-        && param_count <= params.length - param_base
-        && op_base <= ops.length
-        && op_count <= ops.length - op_base
-{
-    let from_param: RawScalarTypeLookup = scan_params(params, param_base, 0u64, param_count, value_id);
-    match from_param.found {
-        true -> from_param,
-        false -> {
-            let from_op: RawScalarTypeLookup = scan_ops(ops, op_base, 0u64, op_count, value_id);
-            match from_op.found {
-                true -> from_op,
-                false -> scan_block_params_across_blocks(blocks_table, first_block, 0u64, block_count, value_id)
-            }
-        }
-    }
-
-    machine scan_params(
-        param_table: @[|scalar_body|::ScalarValue],
-        base: u64,
-        offset: u64,
-        count: u64,
-        wanted_id: u64
-    ) -> RawScalarTypeLookup
-        requires offset <= count && base <= param_table.length && count <= param_table.length - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> RawScalarTypeLookup {
-                    found: false,
-                    scalar_type: |scalar_body|::unsigned_type(64u16)
-                },
-            true ->
-                match param_table[base + offset].id == wanted_id {
-                    true -> RawScalarTypeLookup {
-                            found: true,
-                            scalar_type: param_table[base + offset].scalar_type
-                        },
-                    false -> scan_params(param_table, base, offset + 1u64, count, wanted_id)
-                }
-        }
-    }
-
-    machine scan_ops(
-        op_table: @[|scalar_body|::ScalarOperation],
-        base: u64,
-        offset: u64,
-        count: u64,
-        wanted_id: u64
-    ) -> RawScalarTypeLookup
-        requires offset <= count && base <= op_table.length && count <= op_table.length - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> RawScalarTypeLookup {
-                    found: false,
-                    scalar_type: |scalar_body|::unsigned_type(64u16)
-                },
-            true ->
-                match op_table[base + offset].result.id == wanted_id {
-                    true -> RawScalarTypeLookup {
-                            found: true,
-                            scalar_type: op_table[base + offset].result.scalar_type
-                        },
-                    false -> scan_ops(op_table, base, offset + 1u64, count, wanted_id)
-                }
-        }
-    }
-
-    machine scan_one_block_params(
-        blocks: @|scalar_body|::ScalarBlocks,
-        base: u64,
-        offset: u64,
-        count: u64,
-        wanted_id: u64
-    ) -> RawScalarTypeLookup
-        requires offset <= count && base <= |scalar_body|::MAX_BLOCK_PARAMS && count <= |scalar_body|::MAX_BLOCK_PARAMS - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> RawScalarTypeLookup {
-                    found: false,
-                    scalar_type: |scalar_body|::unsigned_type(64u16)
-                },
-            true ->
-                match blocks.params[base + offset].id == wanted_id {
-                    true -> RawScalarTypeLookup {
-                            found: true,
-                            scalar_type: blocks.params[base + offset].scalar_type
-                        },
-                    false -> scan_one_block_params(blocks, base, offset + 1u64, count, wanted_id)
-                }
-        }
-    }
-
-    machine scan_block_params_across_blocks(
-        blocks: @|scalar_body|::ScalarBlocks,
-        start_block: u64,
-        block_offset: u64,
-        total_blocks: u64,
-        wanted_id: u64
-    ) -> RawScalarTypeLookup
-        requires block_offset <= total_blocks && start_block <= |scalar_body|::MAX_BLOCKS && total_blocks <= |scalar_body|::MAX_BLOCKS - start_block
-        terminates by total_blocks - block_offset
-    {
-        transition block_offset < total_blocks {
-            false -> RawScalarTypeLookup {
-                    found: false,
-                    scalar_type: |scalar_body|::unsigned_type(64u16)
-                },
-            true -> {
-                let row: |scalar_body|::ScalarBlock = blocks.rows[start_block + block_offset];
-                let found: RawScalarTypeLookup = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
-                    true -> scan_one_block_params(blocks, row.first_param, 0u64, row.param_count, wanted_id),
-                    false -> RawScalarTypeLookup {
-                            found: false,
-                            scalar_type: |scalar_body|::unsigned_type(64u16)
-                        }
-                };
-                match found.found {
-                    true -> found,
-                    false -> scan_block_params_across_blocks(blocks, start_block, block_offset + 1u64, total_blocks, wanted_id)
-                }
-            }
-        }
     }
 }
 
@@ -368,52 +222,16 @@ machine lower_shift_scalar_op(
 }
 
 machine lower_compare_scalar_op(
-    blocks_table: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
-    params: @[|scalar_body|::ScalarValue],
-    machine_param_base: u64,
-    machine_param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation],
-    machine_op_base: u64,
-    machine_op_count: u64,
+    types: @|value_types|::ValueTypeTable,
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && machine_param_base <= params.length
-        && machine_param_count <= params.length - machine_param_base
-        && machine_op_base <= ops.length
-        && machine_op_count <= ops.length - machine_op_base
-        && dest_cursor <= OP_CAPACITY
+    requires dest_cursor <= OP_CAPACITY
 {
-    let left: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
-        blocks_table,
-        first_block,
-        block_count,
-        params,
-        machine_param_base,
-        machine_param_count,
-        ops,
-        machine_op_base,
-        machine_op_count,
-        op.left
-    );
-    let right: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
-        blocks_table,
-        first_block,
-        block_count,
-        params,
-        machine_param_base,
-        machine_param_count,
-        ops,
-        machine_op_base,
-        machine_op_count,
-        op.right
-    );
-    transition dest_cursor < OP_CAPACITY && left.found && right.found {
+    let left: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
+    let right: |scalar_body|::ScalarType = |value_types|::get(types, op.right);
+    transition dest_cursor < OP_CAPACITY && left.tag != 0 && right.tag != 0 {
         false -> failed_scalar_op(dest_cursor),
         true -> {
             let predicate: u64 = match op.kind {
@@ -428,8 +246,8 @@ machine lower_compare_scalar_op(
                 result_scalar_type: map_scalar_type(op.result.scalar_type),
                 comparison: |abstract_ir|::ScalarComparison {
                     predicate: predicate,
-                    left_type: map_scalar_type(left.scalar_type),
-                    right_type: map_scalar_type(right.scalar_type)
+                    left_type: map_scalar_type(left),
+                    right_type: map_scalar_type(right)
                 },
                 left_value_id: op.left,
                 right_value_id: op.right,
@@ -459,15 +277,7 @@ machine copy_call_arguments(
 }
 
 machine lower_one_scalar_op(
-    blocks_table: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
-    params: @[|scalar_body|::ScalarValue],
-    machine_param_base: u64,
-    machine_param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation],
-    machine_op_base: u64,
-    machine_op_count: u64,
+    types: @|value_types|::ValueTypeTable,
     arguments: @[u64],
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
@@ -475,13 +285,7 @@ machine lower_one_scalar_op(
     in_acyclic_entry: bool,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && machine_param_base <= params.length
-        && machine_param_count <= params.length - machine_param_base
-        && machine_op_base <= ops.length
-        && machine_op_count <= ops.length - machine_op_base
-        && dest_cursor <= OP_CAPACITY
+    requires dest_cursor <= OP_CAPACITY
 {
     let op_kind: u8 = op.kind;
     let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
@@ -528,21 +332,9 @@ machine lower_one_scalar_op(
                 }
             },
         op_kind == |scalar_body|::INTEGER_WIDEN || op_kind == |structural|::OP_INTEGER_EXACT_CAST -> {
-            let src_lookup: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
-                blocks_table,
-                first_block,
-                block_count,
-                params,
-                machine_param_base,
-                machine_param_count,
-                ops,
-                machine_op_base,
-                machine_op_count,
-                op.left
-            );
-            let src_ty: |scalar_body|::ScalarType = src_lookup.scalar_type;
+            let src_ty: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
             let dst_ty: |scalar_body|::ScalarType = op.result.scalar_type;
-            match dest_cursor < OP_CAPACITY && src_lookup.found && is_supported_fixed_int(src_ty) && is_supported_fixed_int(dst_ty) {
+            match dest_cursor < OP_CAPACITY && is_supported_fixed_int(src_ty) && is_supported_fixed_int(dst_ty) {
                 false -> failed_scalar_op(dest_cursor),
                 true -> {
                     let kind: u8 = match op_kind == |scalar_body|::INTEGER_WIDEN {
@@ -589,43 +381,17 @@ machine lower_one_scalar_op(
         // operand. Only Convert uses its left input as that operand.
         |scalar_body|::is_trapping_integer(@op) || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
             let convert: bool = |scalar_body|::is_trapping_conversion(@op);
-            let left_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
-                blocks_table,
-                first_block,
-                block_count,
-                params,
-                machine_param_base,
-                machine_param_count,
-                ops,
-                machine_op_base,
-                machine_op_count,
-                op.left
-            );
-            let operand: RawScalarTypeLookup = match convert {
+            let left_raw: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
+            let operand: |scalar_body|::ScalarType = match convert {
                 true -> left_raw,
-                false ->
-                    lookup_machine_value_raw_scalar_type(
-                        blocks_table,
-                        first_block,
-                        block_count,
-                        params,
-                        machine_param_base,
-                        machine_param_count,
-                        ops,
-                        machine_op_base,
-                        machine_op_count,
-                        op.right
-                    )
+                false -> |value_types|::get(types, op.right)
             };
-            match op.constant <= 255 && dest_cursor < OP_CAPACITY && left_raw.found && operand.found && is_supported_fixed_int(left_raw.scalar_type)
-                    && is_supported_fixed_int(operand.scalar_type) && is_supported_fixed_int(op.result.scalar_type) && (convert || |scalar_body|::same_type(
-                    left_raw.scalar_type,
-                    op.result.scalar_type
-                )) {
+            match op.constant <= 255 && dest_cursor < OP_CAPACITY && is_supported_fixed_int(left_raw) && is_supported_fixed_int(operand) && is_supported_fixed_int(op.result.scalar_type)
+                    && (convert || |scalar_body|::same_type(left_raw, op.result.scalar_type)) {
                 false -> failed_scalar_op(dest_cursor),
                 true ->
                     match !|scalar_body|::is_trapping_integer(@op) {
-                        true -> lower_shift_scalar_op(op, operand.scalar_type, dest_cursor, out_input),
+                        true -> lower_shift_scalar_op(op, operand, dest_cursor, out_input),
                         false -> {
                             out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
@@ -637,7 +403,7 @@ machine lower_one_scalar_op(
                                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                                 trapping: |abstract_ir|::TrappingInteger {
                                     primitive: op.constant as u8,
-                                    operand_type: map_scalar_type(operand.scalar_type)
+                                    operand_type: map_scalar_type(operand)
                                 },
                                 ..
                             };
@@ -647,20 +413,7 @@ machine lower_one_scalar_op(
             }
         },
         op_kind == |scalar_body|::INTEGER_EQUAL || op_kind == |scalar_body|::BOOLEAN_EQUAL || op_kind == |scalar_body|::INTEGER_LESS_THAN || op_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
-            lower_compare_scalar_op(
-                blocks_table,
-                first_block,
-                block_count,
-                params,
-                machine_param_base,
-                machine_param_count,
-                ops,
-                machine_op_base,
-                machine_op_count,
-                op,
-                dest_cursor,
-                out_input
-            ),
+            lower_compare_scalar_op(types, op, dest_cursor, out_input),
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
             let arg_start: u64 = op.argument_start;
             let arg_count: u64 = op.argument_count;
@@ -726,16 +479,9 @@ machine bind_checked_integer(
 }
 
 machine translate_scalar_ops(
-    blocks_table: @|scalar_body|::ScalarBlocks,
+    types: @|value_types|::ValueTypeTable,
     machine_id: u64,
-    first_block: u64,
-    block_count: u64,
-    params: @[|scalar_body|::ScalarValue],
-    machine_param_base: u64,
-    machine_param_count: u64,
     ops: @[|scalar_body|::ScalarOperation],
-    machine_op_base: u64,
-    machine_op_count: u64,
     arguments: @[u64],
     op_start: u64,
     dest_cursor: u64,
@@ -745,40 +491,14 @@ machine translate_scalar_ops(
     in_acyclic_entry: bool,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && machine_param_base <= params.length
-        && machine_param_count <= params.length - machine_param_base
-        && machine_op_base <= ops.length
-        && machine_op_count <= ops.length - machine_op_base
-        && offset <= count
-        && count <= ops.length
-        && op_start <= ops.length
-        && count <= ops.length - op_start
-        && dest_cursor <= OP_CAPACITY
+    requires offset <= count && count <= ops.length && op_start <= ops.length && count <= ops.length - op_start && dest_cursor <= OP_CAPACITY
     terminates by count - offset
 {
     transition offset < count {
         false -> ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor },
         true -> {
             let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
-            let step: ScalarOpEmitOutcome = lower_one_scalar_op(
-                blocks_table,
-                first_block,
-                block_count,
-                params,
-                machine_param_base,
-                machine_param_count,
-                ops,
-                machine_op_base,
-                machine_op_count,
-                arguments,
-                op,
-                dest_cursor,
-                locals,
-                in_acyclic_entry,
-                out_input
-            );
+            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, arguments, op, dest_cursor, locals, in_acyclic_entry, out_input);
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (op.obligation == 0 || bind_checked_integer(
                     machine_id,
                     op,
@@ -787,26 +507,7 @@ machine translate_scalar_ops(
                 )) {
                 false -> failed_scalar_op(dest_cursor),
                 true ->
-                    translate_scalar_ops(
-                        blocks_table,
-                        machine_id,
-                        first_block,
-                        block_count,
-                        params,
-                        machine_param_base,
-                        machine_param_count,
-                        ops,
-                        machine_op_base,
-                        machine_op_count,
-                        arguments,
-                        op_start,
-                        step.next_dest,
-                        offset + 1u64,
-                        count,
-                        locals,
-                        in_acyclic_entry,
-                        out_input
-                    )
+                    translate_scalar_ops(types, machine_id, ops, arguments, op_start, step.next_dest, offset + 1u64, count, locals, in_acyclic_entry, out_input)
             }
         }
     }
@@ -956,15 +657,11 @@ machine lower_block_exit(
 }
 
 machine translate_blocks(
+    types: @|value_types|::ValueTypeTable,
     blocks_table: @|scalar_body|::ScalarBlocks,
     machine_id: u64,
-    params: @[|scalar_body|::ScalarValue],
-    machine_param_base: u64,
-    machine_param_count: u64,
     ops: @[|scalar_body|::ScalarOperation],
     arguments: @[u64],
-    machine_op_base: u64,
-    machine_op_count: u64,
     first_block: u64,
     dest_block_cursor: u64,
     block_offset: u64,
@@ -974,11 +671,7 @@ machine translate_blocks(
     locals: @mutable |record_fields|::LocalFields,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
-    requires machine_param_base <= params.length
-        && machine_param_count <= params.length - machine_param_base
-        && machine_op_base <= ops.length
-        && machine_op_count <= ops.length - machine_op_base
-        && block_offset <= block_count
+    requires block_offset <= block_count
         && dest_block_cursor <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
@@ -997,7 +690,7 @@ machine translate_blocks(
             let blk: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
             let local_op_start: u64 = blk.first_op;
             let op_count: u64 = blk.op_count;
-            transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || local_op_start > ops.length - machine_op_base || op_count > ops.length - (machine_op_base + local_op_start)
+            transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || local_op_start > ops.length || op_count > ops.length - local_op_start
                     || op_count > OP_CAPACITY - op_cursor {
                 true ->
                     BlockTranslationStatus {
@@ -1008,18 +701,11 @@ machine translate_blocks(
                         total_ops: op_cursor
                     },
                 false -> {
-                    let op_start: u64 = machine_op_base + local_op_start;
+                    let op_start: u64 = local_op_start;
                     let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
-                        blocks_table,
+                        types,
                         machine_id,
-                        first_block,
-                        block_count,
-                        params,
-                        machine_param_base,
-                        machine_param_count,
                         ops,
-                        machine_op_base,
-                        machine_op_count,
                         arguments,
                         op_start,
                         op_cursor,
@@ -1065,15 +751,11 @@ machine translate_blocks(
                                     block.operations_len = emitted_body_ops;
                                     out_input.blocks[dest_block_cursor] = block;
                                     translate_blocks(
+                                        types,
                                         blocks_table,
                                         machine_id,
-                                        params,
-                                        machine_param_base,
-                                        machine_param_count,
                                         ops,
                                         arguments,
-                                        machine_op_base,
-                                        machine_op_count,
                                         first_block,
                                         dest_block_cursor + 1,
                                         block_offset + 1u64,
@@ -1185,7 +867,14 @@ machine translate_machines(
                         @mutable ops[machine_op_base..machine_op_base + machine_op_count],
                         @mutable arguments[first_argument..argument_end]
                     );
-                    transition !compacted {
+                    mutable types: |value_types|::ValueTypeTable;
+                    transition !compacted || !|value_types|::index(
+                            @mutable types,
+                            @params[machine_param_base..machine_param_base + param_count],
+                            @summary.blocks.rows[first_block..first_block + block_count],
+                            @summary.blocks.params[..],
+                            @ops[machine_op_base..machine_op_base + machine_op_count]
+                        ) {
                         true ->
                             BlockTranslationStatus {
                                 ok: false,
@@ -1200,15 +889,11 @@ machine translate_machines(
                             mutable locals: |record_fields|::LocalFields;
                             locals.layout = machine_summary.body.layout;
                             let translated: BlockTranslationStatus = translate_blocks(
+                                @types,
                                 @summary.blocks,
                                 machine_summary.id,
-                                params,
-                                machine_param_base,
-                                param_count,
-                                ops,
+                                @ops[machine_op_base..machine_op_base + machine_op_count],
                                 arguments,
-                                machine_op_base,
-                                machine_op_count,
                                 first_block,
                                 block_cursor,
                                 0u64,
