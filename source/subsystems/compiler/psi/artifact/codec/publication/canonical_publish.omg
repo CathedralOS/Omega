@@ -7706,6 +7706,41 @@ machine validate_machine_effects_and_ranks(
         }
     }
 
+    // IntegerCarrierBound proves the inclusive endpoints without a premise.
+    // Resolve the returned formal in this signature, independently of the
+    // recorded interval. A narrower bound needs a different witness.
+    machine valid_formal_guarantee(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        bound: |bounds|::UnsignedBound
+    ) -> bool {
+        let result: |scalar|::ScalarType = spec.result.scalar_type;
+        transition {
+            bound.value_id == 0 || bound.strict || bound.width == 0 || bound.width > 64 -> false,
+            spec.block_count != 1 || spec.block_ext_count != 0 || spec.first_block >= input.blocks.rows.length -> false,
+            spec.structural_param_count != 0 || bound.value_id != spec.param_count +| 1 || spec.result.id != bound.value_id -> false,
+            result.tag != |places|::SCALAR_INTEGER || result.signed || result.width != bound.width -> false,
+            _ -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block];
+                let id: u64 = match row.exit {
+                    |scalar|::ScalarExit::Return { value,.. } -> value,
+                    _ -> 0
+                };
+                transition {
+                    row.id != spec.entry_block || row.op_count != 0 || row.param_count != 0 || id == 0 || id > spec.param_count -> false,
+                    _ -> {
+                        let formal: |scalar|::ScalarType = element_type(input, id, spec.first_param, spec.param_count, 0, 0);
+                        let endpoint: u64 = match bound.literal_first {
+                            true -> 0,
+                            false -> 18446744073709551615u64 >>((64u64 -| (bound.width as u64)) & 63u64)
+                        };
+                        formal.tag == |places|::SCALAR_INTEGER && !formal.signed && formal.width == bound.width && bound.literal == endpoint
+                    }
+                }
+            }
+        }
+    }
+
     machine preceding_type(
         input: @CanonicalPublishInput,
         value: u64,
@@ -8391,7 +8426,11 @@ machine validate_machine_effects_and_ranks(
                     && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
                     && spec.synchronous_entry_count <= CANONICAL_MAX_SERVICES && spec.service_reach_count <= CANONICAL_MAX_SERVICES && spec.first_ranked_component <= input.ranked_component_count
                     && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
-                transition ranges_ok && valid_literal_guarantee(input, spec, input.guarantees[m_idx]) {
+                transition ranges_ok && (valid_literal_guarantee(input, spec, input.guarantees[m_idx]) || valid_formal_guarantee(
+                        input,
+                        spec,
+                        input.guarantees[m_idx]
+                    )) {
                     false -> false,
                     _ -> {
                         let struct_ok: bool = validate_machine_structural_spec(input, scratch, m_idx, spec);
