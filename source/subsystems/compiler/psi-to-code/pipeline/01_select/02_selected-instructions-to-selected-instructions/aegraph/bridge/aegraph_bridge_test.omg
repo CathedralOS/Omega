@@ -2723,6 +2723,100 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
 
+    // Missing zero destination.
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..2u64],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+
+    // Extra demand without a root.
+    let extra: [u32; 4] = [7u32, 8u32, 10u32, 6u32];
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @extra[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+
+    // Swapped scalar destinations.
+    let swapped: [u32; 3] = [8u32, 7u32, 10u32];
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @swapped[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+
+    // Count each operand read separately, and require each live definition in the retained rows.
+    mutable missing_ret: [|pir|::MixedInstRow; 4] = x86_ret;
+    missing_ret[1u64].destination = 12u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @missing_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+    mutable understated: [|pir|::MixedInstRow; 4] = x86_orig;
+    understated[0u64].uses = 0u32;
+    require_true(|pir|::verify_packed_isolated(
+        @understated[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+    mutable twice: [|pir|::MixedInstRow; 4] = x86_orig;
+    twice[1u64] = mk_mix_row(4u32, |pir|::MIX_OP_MUL, 2u8, 6u32, 6u32, 0u16, 7u32, 1u32, 0u64, 7u32, true, 96u32);
+    require_true(|pir|::verify_packed_isolated(
+        @twice[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+    twice[0u64].uses = 2u32;
+    require_true(|pir|::verify_packed_isolated(
+        @twice[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+
     // Unused alternative ShlImm(_, 2) priced at 4B instead of 7B rejects (`WRONG_ACTION_PRICE`).
     mutable x86_bad_alt: [|pir|::MixedGraphForm; 7] = x86_forms;
     x86_bad_alt[1u64].encoded_bytes = 4u32;
@@ -2802,6 +2896,46 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         2u16,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
+
+    // Truncated copy evidence on both sides.
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @arm_ret[..],
+        @arm_demands[..2u64],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..2u64],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+
+    // Duplicate copy destination.
+    let duplicated: [u32; 3] = [34u32, 35u32, 35u32];
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @arm_ret[..],
+        @duplicated[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+
+    // Missing destination for a copy.
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @arm_ret[..],
+        @arm_demands[..2u64],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
 
     // Duplicate vector root `[0, 1, 1]` rejects (`PACKED_ROOT_MISMATCH`).
     let arm_dup_roots: [u32; 3] = [0u32, 1u32, 1u32];

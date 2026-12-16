@@ -78,6 +78,7 @@ const BRIDGE_TESTS: &[&str] = &[
     "test_foreign_result_chain_and_known_bits_bounds_fail_closed",
     "test_indexed_masked_arithmetic",
     "test_known_bits_and_entry_ranges",
+    "test_known_bits_contradictory_masks_fail_closed",
     "test_live_implicit_units_and_region_partitioning",
     "test_packed_isolated_replay_banks_pricing_and_disjointness",
     "test_packed_regions_and_literal_transfers_replay",
@@ -221,6 +222,7 @@ mod tests {
         }
         for name in [
             "test_foreign_result_chain_and_known_bits_bounds_fail_closed",
+            "test_known_bits_contradictory_masks_fail_closed",
             "test_shifted_alu_results",
             "test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64",
             "test_aarch64_shifted_alu_image_words",
