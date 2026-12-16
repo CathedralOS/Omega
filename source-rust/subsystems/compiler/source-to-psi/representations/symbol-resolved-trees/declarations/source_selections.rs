@@ -121,6 +121,10 @@ pub struct AuthoredDeclarationSelectionSuffixRebase {
 }
 
 impl AuthoredDeclarationSelectionSuffixRebase {
+    pub fn is_identity(self) -> bool {
+        self.source_frontier == self.destination_frontier
+    }
+
     pub fn retain_base(
         self,
         occurrence: AuthoredDeclarationSelectionOccurrenceId,
@@ -871,34 +875,36 @@ impl AuthoredDeclarationSelections {
             return Err(AuthoredDeclarationSelectionSuffixRebaseError::OccurrenceCapacityExceeded);
         }
 
-        for (source, destination) in self
-            .rows
-            .view()
-            .slice(0..source_frontier)
-            .iter()
-            .zip(destination_base.rows.view().slice(0..source_frontier))
-        {
-            if source.occurrence_id != destination.occurrence_id
-                || source.source_span != destination.source_span
-                || source.exposure != destination.exposure
-                || source.kind != destination.kind
-                || source.compiler_partition != destination.compiler_partition
-                || source.top_level_static_argument_position
-                    != destination.top_level_static_argument_position
-            {
-                return Err(AuthoredDeclarationSelectionSuffixRebaseError::PrefixIdentityMismatch);
-            }
-            let target_is_compatible = source.target == destination.target
-                || matches!(
-                    (source.target, destination.target),
-                    (
-                        AuthoredDeclarationSelectionTarget::LateBound(_),
-                        AuthoredDeclarationSelectionTarget::Resolved(_)
-                            | AuthoredDeclarationSelectionTarget::Intrinsic(_)
-                    )
-                );
-            if !target_is_compatible {
-                return Err(AuthoredDeclarationSelectionSuffixRebaseError::PrefixTargetMismatch);
+        let source_prefix = self.rows.view().slice(0..source_frontier);
+        let destination_prefix = destination_base.rows.view().slice(0..source_frontier);
+        if !source_prefix.eq_shared(destination_prefix) {
+            for (source, destination) in source_prefix.iter().zip(destination_prefix.iter()) {
+                if source.occurrence_id != destination.occurrence_id
+                    || source.source_span != destination.source_span
+                    || source.exposure != destination.exposure
+                    || source.kind != destination.kind
+                    || source.compiler_partition != destination.compiler_partition
+                    || source.top_level_static_argument_position
+                        != destination.top_level_static_argument_position
+                {
+                    return Err(
+                        AuthoredDeclarationSelectionSuffixRebaseError::PrefixIdentityMismatch,
+                    );
+                }
+                let target_is_compatible = source.target == destination.target
+                    || matches!(
+                        (source.target, destination.target),
+                        (
+                            AuthoredDeclarationSelectionTarget::LateBound(_),
+                            AuthoredDeclarationSelectionTarget::Resolved(_)
+                                | AuthoredDeclarationSelectionTarget::Intrinsic(_)
+                        )
+                    );
+                if !target_is_compatible {
+                    return Err(
+                        AuthoredDeclarationSelectionSuffixRebaseError::PrefixTargetMismatch,
+                    );
+                }
             }
         }
 

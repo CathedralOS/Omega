@@ -464,17 +464,20 @@ impl StatementTable {
             if call.machine_arguments.is_empty() {
                 continue;
             }
-            let arguments = expressions.prepare_static_argument_remap(
-                &call.machine_arguments,
-                |occurrence| {
-                    if index < frontier {
+            if index < frontier {
+                expressions
+                    .validate_static_argument_remap(&call.machine_arguments, |occurrence| {
                         rebase.retain_base(occurrence)
-                    } else {
+                    })?;
+            } else if expressions
+                .validate_static_argument_remap(&call.machine_arguments, |occurrence| {
+                    rebase.rebase_appended(occurrence)
+                })?
+            {
+                let arguments = expressions
+                    .prepare_static_argument_remap(&call.machine_arguments, |occurrence| {
                         rebase.rebase_appended(occurrence)
-                    }
-                },
-            )?;
-            if index >= frontier {
+                    })?;
                 prepared.push((handle, arguments));
             }
         }
@@ -557,6 +560,9 @@ impl StatementTable {
         transition_target_frontier: usize,
         rebase: crate::source_selections::AuthoredDeclarationSelectionSuffixRebase,
     ) {
+        if rebase.is_identity() {
+            return;
+        }
         if statement_frontier < self.nodes.statements.len() {
             let statement_handles: Vec<_> = self
                 .nodes
