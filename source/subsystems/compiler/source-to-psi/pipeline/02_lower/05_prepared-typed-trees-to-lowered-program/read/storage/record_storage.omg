@@ -122,7 +122,8 @@ machine zero_satisfies_bounds(
                 owner,
                 program.cases[slot].symbol,
                 start,
-                end
+                end,
+                false
             )
         },
         _ -> false
@@ -133,18 +134,22 @@ machine zero_satisfies_bounds(
         owner: u32,
         active: u32,
         index: u64,
-        end: u64
+        end: u64,
+        found_active: bool
     ) -> bool
         requires index <= end && end <= program.field_bounds.length
         terminates by end - index
     {
         transition index < end {
-            false -> true,
+            false -> found_active,
             true -> {
                 let bound: |ir|::FieldBound = program.field_bounds[index];
-                transition active != 0 && bound.owner == owner && bound.depth == 0 && bound.sufficient_case == active {
-                    true -> guarded(program, owner, active, index + 1, end),
-                    false -> false
+                transition {
+                    active == 0 || bound.owner != owner -> false,
+                    bound.depth == 0 && bound.sufficient_case == active -> guarded(program, owner, active, index + 1, end, true),
+                    bound.depth > 0 && bound.sufficient_case != 0 && bound.sufficient_case != active ->
+                        guarded(program, owner, active, index + 1, end, found_active),
+                    _ -> false
                 }
             }
         }
