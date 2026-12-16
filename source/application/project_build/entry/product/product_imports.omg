@@ -29,7 +29,7 @@ public machine select_local(
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports
 ) -> Selection {
-    reset(output);
+    |authored|::reset(output);
     transition {
         roots.count == 0 || roots.count > roots.rows.length -> Selection::Refused,
         !valid_imports(source, source_id, generation, items, members) -> Selection::Refused,
@@ -66,7 +66,7 @@ public machine select_query(
     names: @|symbols|::NamePool,
     output: @mutable |authored|::EntryImports
 ) -> Selection {
-    reset(output);
+    |authored|::reset(output);
     let call: |syntax|::SyntaxSourceSpan = operand.source_span;
     transition {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
@@ -167,16 +167,6 @@ public machine query_alias<'pool>(
             }
         }
     }
-}
-
-machine reset(
-    output: @mutable |authored|::EntryImports
-) {
-    output.count = 0;
-    output.local_count = 0;
-    output.entry_length = 0;
-    output.used = 0;
-    output.capture_only = false;
 }
 
 machine valid_imports(

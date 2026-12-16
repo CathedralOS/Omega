@@ -16,7 +16,7 @@ public machine begin(
     imports: @mutable |authored|::EntryImports
 ) -> bool {
     transition {
-        imports.count != 0 || imports.local_count != 0 || imports.used != 0 || imports.entry_length != 0 -> false,
+        imports.count != 0 || imports.local_count != 0 || imports.package_count != 0 || imports.used != 0 || imports.entry_length != 0 -> false,
         path.length == 0 || path.length > imports.paths.length || !|routes|::is_normal_relative_omg(path) -> false,
         _ -> {
             |authored|::copy_path(@mutable imports.paths[..], path, 0);

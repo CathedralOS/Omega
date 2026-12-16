@@ -28,11 +28,7 @@ public machine request(
     inputs: @|sources|::Workspace,
     output: @mutable |authored|::EntryImports
 ) -> Request {
-    output.count = 0;
-    output.local_count = 0;
-    output.entry_length = 0;
-    output.used = 0;
-    output.capture_only = false;
+    |authored|::reset(output);
     let n: u64 = execution.dependencies.call_count;
     transition {
         n == 0 || n > execution.dependencies.calls.length -> Request::Refused,

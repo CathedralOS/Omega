@@ -54,6 +54,7 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     let source: @[u8] = "use old.omg; use src/main.omg as app; bind";
     mutable roots: |executed|::Executed;
     mutable output: |authored|::EntryImports;
+    output.package_count = 1;
     mutable members: [|ids|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
     mutable items: [|imports|::UseItem; 2];
     items[0] = |imports|::UseItem {
@@ -79,6 +80,7 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     };
     roots.count = 1;
     check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
+    check(output.package_count == 0);
     check(output.count == 1 && output.local_count == 1 && output.edges[0].ordinal == 1);
     check(output.used == 12 && |bytes|::bytes_equal(@output.paths[..12], "src/main.omg"));
     roots.count = 2;
@@ -134,6 +136,7 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     mutable names: |symbols|::NamePool;
     mutable output: |authored|::EntryImports;
     output.entry_length = 3;
+    output.package_count = 1;
     mutable members: [|ids|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
     mutable items: [|imports|::UseItem; 2];
     items[0] = |imports|::UseItem {
@@ -153,6 +156,7 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     operand.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run::this");
     operand.subject.written = |rel|::SyntaxSpan { start: 59, end: 80 };
     let selected: |product|::Selection = |product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output);
+    check(output.package_count == 0);
     check(
         match selected {
             |product|::Selection::Local { ordinal } -> ordinal == 1,
