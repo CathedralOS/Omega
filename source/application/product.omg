@@ -71,10 +71,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })
     );
-    let psi_to_native: DependencyRegistration = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi-to-code" })
-    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/source_to_native" }));
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
     let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));

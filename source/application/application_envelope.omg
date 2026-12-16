@@ -13,7 +13,6 @@ use {cli_inspection}/diagnostics.omg;
 use {cli_options}/compile.omg as options;
 use {cli_execution}/run.omg as run_policy;
 use {cli_execution}/policy.omg as execution;
-use {compiler_psi_to_code}/psi_to_code_envelope.omg as native;
 
 public const APP_SUB_ENVELOPE_OK: u64 = 0u64;
 
@@ -64,11 +63,10 @@ public machine validate_application_envelope(
             _ = touch_u64(|options|::MAX_INSTALLATION_ASSUMPTION_BYTES);
             _ = touch_i32(|run_policy|::RUN_OK_EXIT);
             _ = touch_u64(|execution|::DEFAULT_PSI_WORK_ALLOWANCE);
-            _ = touch_u64(|native|::PTN_SUB_ENVELOPE_OK);
             _ = touch_u64(|packages|::PM_SUB_ENVELOPE_OK);
             _ = touch_u8(|bundled_store|::PURPOSE_PRODUCT);
             // Metrics and diagnostics share cli_inspection. Run policy and limits share cli_execution.
-            ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_OK, checked_subpackages: 14u64 }
+            ApplicationEnvelopeResult { status: APP_SUB_ENVELOPE_OK, checked_subpackages: 13u64 }
         }
     }
 }
