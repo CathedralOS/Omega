@@ -231,6 +231,7 @@ pub use psi_target_layouts::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalRuntimeSupplies {
+    pub(crate) require_all_exit_sites: bool,
     pub(crate) native_code_layouts:
         Option<std::sync::Arc<crate::TerminalNativeCodeLayoutEnvironment>>,
     pub(crate) provider_selections: Option<psi_provider_selections::AdmittedProviderSelections>,
@@ -279,6 +280,7 @@ impl From<&psi_provider_selections::AdmittedProviderSelections> for TerminalRunt
             x86_flags: None,
             memory_ordering: None,
             processor_state: None,
+            require_all_exit_sites: false,
             code_identity: selected.execution_identity().clone(),
             entry: None,
             supplies: selected
@@ -296,6 +298,13 @@ impl From<&psi_provider_selections::AdmittedProviderSelections> for TerminalRunt
 }
 
 impl TerminalRuntimeSupplies {
+    /// Request the external exit requirements of the entire installed module,
+    /// including dormant sites. This supplies no permission to exit. Each
+    /// instance still needs its own delegation for each public requirement.
+    pub fn require_all_exit_sites(&mut self) {
+        self.require_all_exit_sites = true;
+    }
+
     pub fn native_code_layouts(&self) -> Option<&crate::TerminalNativeCodeLayoutEnvironment> {
         self.native_code_layouts.as_deref()
     }
@@ -313,7 +322,8 @@ impl TerminalRuntimeSupplies {
             .or(code.module().entry)
             .ok_or("compiler evaluation has no selected callable")?;
         admission.require_invocation(code, admission.target(), entry)?;
-        if self.code_identity != code.custody_identity()
+        if self.require_all_exit_sites
+            || self.code_identity != code.custody_identity()
             || self.provider_selections.as_ref() != Some(admission.providers())
             || self.target_machines.as_ref().is_some_and(|targets| {
                 targets.terminal_psi() != code.identity()
