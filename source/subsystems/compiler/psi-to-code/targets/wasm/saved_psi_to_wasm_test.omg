@@ -958,6 +958,90 @@ public machine test_wrapping_integer_carriers(
     }
 }
 
+public machine test_dispatch_uses_the_admitted_block_and_local_ranges(
+    buffers: @mutable SavedPsiWasmTestBuffers
+)
+    satisfies SavedPsiToWasmTests::run
+    crashes? Trap
+{
+    // Seventeen blocks with four values each fit the module's pools.
+    // The last transfer must resolve block 17 and return local 67.
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
+    fill(@mutable buffers.publish_input, word, 0);
+    buffers.publish_input.op_count = 68;
+    buffers.publish_input.blocks.count = 17;
+    buffers.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: sample_package_key(51),
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 17,
+        entry_block: 1,
+        result: |scalar_body|::ScalarValue { id: 68, scalar_type: word },
+        ..
+    };
+    buffers.publish_input.machine_count = 1;
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.artifact_bytes[..]
+    );
+    require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
+    let compiled: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
+        @buffers.artifact_bytes[..published.written],
+        |closed_module|::default_load_limits(),
+        |wasm_compiler|::CoreEntry::Freestanding,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.wasm_output[..]
+    );
+    require_true(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.source_op_count == 68 && compiled.function_count == 2);
+
+    machine fill(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        word: |scalar_body|::ScalarType,
+        index: u64
+    )
+        requires index <= 68
+        terminates by 68 - index
+    {
+        transition index < 68 {
+            false -> {},
+            true -> {
+                input.ops[index] = |scalar_body|::ScalarOperation {
+                    id: index + 1,
+                    result: |scalar_body|::ScalarValue { id: index + 1, scalar_type: word },
+                    kind: |scalar_body|::INTEGER_CONSTANT,
+                    constant: index,
+                    ..
+                };
+                let block: u64 = index / 4;
+                match index % 4 == 0 && block < 17 {
+                    true -> {
+                        input.blocks.rows[block] = |scalar_body|::ScalarBlock {
+                            id: block + 1,
+                            first_op: index,
+                            op_count: 4,
+                            exit: match block == 16 {
+                                true -> |scalar_body|::ScalarExit::Return { edge: 17, value: 68 },
+                                false -> |scalar_body|::ScalarExit::Jump {
+                                        successor: |scalar_body|::ScalarSuccessor { edge: block + 1, target: block + 2, .. }
+                                    }
+                            },
+                            ..
+                        };
+                    },
+                    false -> {}
+                };
+                fill(input, word, index + 1)
+            }
+        }
+    }
+}
+
 public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     buffers: @mutable SavedPsiWasmTestBuffers
 )
