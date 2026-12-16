@@ -2,10 +2,12 @@
 
 use values/bindings.omg as bnd;
 use proofs/knowledge.omg as kn;
+use lowered_program_ir.omg as lpir;
 
 public data TablesTestBufs {
     mk: |kn|::MachineKnowledge;
     places: |bnd|::PlaceTable;
+    program: |lpir|::LoweredProgram;
 }
 
 public trait TablesTests {
@@ -118,4 +120,43 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
     require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_BLOCK_PARAMETER, 7u64, true, false, true, 7u64));
     require_true(!|bnd|::entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_BLOCK_PARAMETER, 7u64, true, false, true, 8u64));
     require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_FIELD, |bnd|::OWNER_LOCAL, 0u64, false, false, false, 0u64));
+}
+
+public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap
+{
+    // 1. ZII program activates O(1) indexing on first append_machine.
+    let m0: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 10u32, spec_id: 77u32,.. });
+    require_true(m0 == 1u32 && bufs.program.machine_spec_epoch == 1u16 && bufs.program.machine_spec_indexed_count == 1u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 77u32) == 1u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 0u32) == |lpir|::MACHINE_NONE);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 88u32) == |lpir|::MACHINE_NONE);
+
+    // 2. init_lowered_program bumps epoch in O(1); stale epoch entries read empty.
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    require_true(bufs.program.machine_spec_epoch == 2u16 && bufs.program.machine_spec_indexed_count == 0u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 77u32) == |lpir|::MACHINE_NONE);
+
+    // 3. Append distinct specs, a zero spec, and a duplicate spec (first wins, matching linear scan).
+    let a: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 12u32,.. });
+    let b: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 0u32,.. });
+    let c: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 3u32, spec_id: 25u32,.. });
+    let d: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 4u32, spec_id: 12u32,.. });
+    require_true(a == 1u32 && b == 2u32 && c == 3u32 && d == 4u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 25u32) == 3u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 99u32) == |lpir|::MACHINE_NONE);
+
+    // 4. Direct mutation triggers transparent linear fallback; rebuild restores O(1) freshness.
+    bufs.program.machines[4u64] = |lpir|::LoweredMachine { sym_id: 5u32, spec_id: 105u32, .. };
+    bufs.program.machine_count = 5u32;
+    require_true(bufs.program.machine_spec_indexed_count != bufs.program.machine_count);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
+    |lpir|::rebuild_machine_spec_index(@mutable bufs.program);
+    require_true(bufs.program.machine_spec_indexed_count == 5u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
 }
