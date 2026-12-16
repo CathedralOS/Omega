@@ -18,6 +18,7 @@ use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use {psi_artifact_wire}/codecs/storage/establish_reference.omg as eref;
 use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as sdomain;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
@@ -831,6 +832,103 @@ public machine test_public_contracts(
             offset < 32 && start + offset < encoded.length && encoded[start + offset] == expected[offset] -> same(encoded, start, expected, offset + 1),
             _ -> false
         }
+    }
+}
+
+public trait ScalarViewTests {
+    machine run(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_signed_local_borrowed_as_unsigned(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies ScalarViewTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let signed: |scalar|::ScalarType = |scalar|::signed_type(64);
+    let unsigned: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let original: u64 = |canon|::scalar_storage_type(@mutable bufs.input, signed, false, 0);
+    let target: u64 = |canon|::scalar_storage_type(@mutable bufs.input, unsigned, false, 0);
+    require_ok(original == 1 && target == 2);
+    let label: @[u8] = "ref(named(name(u64)))";
+    let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, label);
+    bufs.input.structural_types[2] = |canon|::PublishedStructuralTypeSpec {
+        id: 3,
+        name_start: name,
+        name_len: label.length,
+        shape_tag: |stype|::TAG_REFERENCE,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        has_target_access: true,
+        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+        target_type: target,
+        ..
+    };
+    bufs.input.structural_type_count = 3;
+    bufs.input.ops[0] = |scalar|::integer_constant(1, |scalar|::ScalarValue { id: 1, scalar_type: signed }, 7, 0);
+    bufs.input.op_count = 1;
+    require_ok(|canon|::push_primitive_local(@mutable bufs.input, 2, original, 1) == 1);
+    bufs.input.ops[2] = |scalar|::integer_constant(3, |scalar|::ScalarValue { id: 2, scalar_type: unsigned }, 0, 0);
+    bufs.input.op_count = 3;
+    require_ok(|canon|::establish_scalar_view(@mutable bufs.input, 4, 3, 1, original, 2) == 2);
+    require_ok(|canon|::release_reference(@mutable bufs.input, 5, 2));
+    bufs.input.machines[0].structural_place_count = 2;
+    bufs.input.blocks.rows[0].op_count = 5;
+    let emitted: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(emitted.ok && emitted.written <= bufs.artifact.length);
+    check_reference(@bufs.artifact[..emitted.written], @mutable bufs.scratch);
+    bufs.input.ops[2].constant = 1;
+    refuse(bufs);
+    bufs.input.ops[2].constant = 0;
+    bufs.input.struct_ops[1].id_b = target;
+    refuse(bufs);
+    bufs.input.struct_ops[1].id_b = original;
+    bufs.input.struct_args[0].access = |decl_tags|::ACCESS_MUTABLE_BORROW;
+    refuse(bufs);
+    bufs.input.struct_args[0].access = |decl_tags|::ACCESS_SHARED_BORROW;
+    bufs.input.structural_types[1].primitive_scalar.width_bits = 32;
+    refuse(bufs);
+
+    machine refuse(
+        work: @mutable PublishTestBufs
+    )
+        crashes? Trap
+    {
+        require_ok(!|canon|::publish_canonical_psiart_v4(@work.input, @mutable work.scratch, @mutable work.artifact[..]).ok);
+    }
+
+    machine check_reference(
+        artifact: @[u8],
+        scratch: @mutable |canon|::CanonicalPublishScratch
+    )
+        crashes? Trap
+    {
+        let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+        let start: u64 = decoded.slices.semantic_start;
+        let size: u64 = decoded.slices.semantic_len;
+        require_ok(decoded.status == |env|::ENV_OK && start <= artifact.length && size <= artifact.length - start);
+        let semantic: @[u8] = @artifact[start..start + size];
+        mutable tables: |catalog|::ModuleCatalogTables;
+        let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(semantic, @mutable scratch.identity_slots[..], @mutable tables);
+        require_ok(module.status == 0 && module.next == size && tables.machines[0].body.operation_count == 5);
+        // Compare the published operation to the independent wire codec.
+        mutable view: |eref|::EstablishReference;
+        view.source.place = 1;
+        view.source.access = |decl_tags|::ACCESS_SHARED_BORROW;
+        view.has_storage = true;
+        view.storage_view.byte_offset = 2;
+        view.storage_view.has_scalar = true;
+        view.storage_view.stored_scalar = |scalar|::scalar_type_to_wire(|scalar|::signed_type(64));
+        mutable bytes: [u8; 96];
+        mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { role: |decl_wire|::ROLE_CLOSED_PUBLICATION, .. };
+        require_ok(|eref|::encode_establish_reference(@mutable writer, @mutable bytes[..], @view) == 0);
+        require_ok(writer.offset > 0 && writer.offset <= bytes.length);
+        require_ok(contains_slice(semantic, @bytes[..writer.offset]));
     }
 }
 
