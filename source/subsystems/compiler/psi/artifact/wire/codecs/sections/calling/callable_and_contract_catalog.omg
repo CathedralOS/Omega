@@ -1724,109 +1724,86 @@ machine decode_correlated_branch_witness(
     }
 }
 
-machine finish_proof_row_with_premises(
+machine decode_proof_rule_arity(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack,
-    premise_count: u64
-) -> u8 {
-    let conclusion_status: u8 = decode_proposition_stream(reader, bytes);
-    transition {
-        conclusion_status != |codec|::CODEC_OK -> conclusion_status,
-        premise_count == 0u64 -> |codec|::CODEC_OK,
-        premise_count == 1u64 -> |term_table|::term_table_take_one(stack, reader, bytes).status,
-        premise_count == 2u64 -> |term_table|::term_table_take_two(stack, reader, bytes).status,
-        _ -> |term_table|::term_table_take_n(stack, reader, bytes, premise_count)
-    }
-}
-
-machine decode_proof_node_row(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack
-) -> u8 {
+    bytes: @[u8]
+) -> |wire|::ReadU64Result {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
-        true -> tag_result.status,
+        true -> |wire|::ReadU64Result { status: tag_result.status, value: 0 },
         false -> {
             let rule_tag: u8 = tag_result.value;
             transition {
                 rule_tag == 0u8 || rule_tag == 8u8 -> {
                     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
                     transition {
-                        count_result.status != |codec|::CODEC_OK -> count_result.status,
-                        count_result.value == MAX_U64 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                        _ -> finish_proof_row_with_premises(reader, bytes, stack, count_result.value + 1u64)
+                        count_result.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: count_result.status, value: 0 },
+                        count_result.value == MAX_U64 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
+                        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: count_result.value + 1u64 }
                     }
                 },
                 rule_tag == 1u8 || rule_tag == 9u8 || rule_tag == 12u8 || rule_tag == 13u8 || rule_tag == 14u8 || rule_tag == 28u8 ->
-                    finish_proof_row_with_premises(reader, bytes, stack, 1u64),
+                    |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 },
                 rule_tag == 2u8 -> {
                     let judgment_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     transition {
-                        judgment_result.status != |codec|::CODEC_OK -> judgment_result.status,
-                        judgment_result.value > 5u8 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                        _ -> finish_proof_row_with_premises(reader, bytes, stack, 0u64)
+                        judgment_result.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: judgment_result.status, value: 0 },
+                        judgment_result.value > 5u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
+                        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
                     }
                 },
                 rule_tag == 3u8 || rule_tag == 4u8 -> {
                     let index_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
                     match index_result.status != |codec|::CODEC_OK {
-                        true -> index_result.status,
-                        false -> finish_proof_row_with_premises(reader, bytes, stack, 0u64)
+                        true -> |wire|::ReadU64Result { status: index_result.status, value: 0 },
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
                     }
                 },
-                rule_tag == 5u8 || rule_tag == 29u8 || rule_tag == 30u8 -> {
-                    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
-                    match count_result.status != |codec|::CODEC_OK {
-                        true -> count_result.status,
-                        false -> finish_proof_row_with_premises(reader, bytes, stack, count_result.value)
-                    }
-                },
+                rule_tag == 5u8 || rule_tag == 29u8 || rule_tag == 30u8 -> |wire|::read_bounded_count(reader, bytes, 4u64),
                 rule_tag == 6u8 || rule_tag == 7u8 -> {
                     let index_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
                     match index_result.status != |codec|::CODEC_OK {
-                        true -> index_result.status,
-                        false -> finish_proof_row_with_premises(reader, bytes, stack, 1u64)
+                        true -> |wire|::ReadU64Result { status: index_result.status, value: 0 },
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
                     }
                 },
                 rule_tag == 10u8 || rule_tag == 11u8 || rule_tag == 16u8 || rule_tag == 17u8 || rule_tag == 18u8 || rule_tag == 20u8 || rule_tag == 21u8 || rule_tag == 34u8 ->
-                    finish_proof_row_with_premises(reader, bytes, stack, 2u64),
+                    |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 2u64 },
                 rule_tag == 15u8 -> {
                     let addend_status: u8 = decode_integer_math_term(reader, bytes);
                     match addend_status != |codec|::CODEC_OK {
-                        true -> addend_status,
-                        false -> finish_proof_row_with_premises(reader, bytes, stack, 1u64)
+                        true -> |wire|::ReadU64Result { status: addend_status, value: 0 },
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
                     }
                 },
-                rule_tag == 19u8 -> finish_proof_row_with_premises(reader, bytes, stack, 3u64),
+                rule_tag == 19u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 3u64 },
                 rule_tag == 22u8 || rule_tag == 24u8 || rule_tag == 25u8 -> {
                     let index_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
                     match index_result.status != |codec|::CODEC_OK {
-                        true -> index_result.status,
-                        false -> finish_proof_row_with_premises(reader, bytes, stack, 2u64)
+                        true -> |wire|::ReadU64Result { status: index_result.status, value: 0 },
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 2u64 }
                     }
                 },
                 rule_tag == 23u8 -> {
                     let root_status: u8 = decode_scalar_term(reader, bytes);
                     match root_status != |codec|::CODEC_OK {
-                        true -> root_status,
+                        true -> |wire|::ReadU64Result { status: root_status, value: 0 },
                         false -> {
                             let target_status: u8 = decode_scalar_term(reader, bytes);
                             match target_status != |codec|::CODEC_OK {
-                                true -> target_status,
+                                true -> |wire|::ReadU64Result { status: target_status, value: 0 },
                                 false -> {
                                     let definition_axiom_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
                                     match definition_axiom_count.status != |codec|::CODEC_OK {
-                                        true -> definition_axiom_count.status,
+                                        true -> |wire|::ReadU64Result { status: definition_axiom_count.status, value: 0 },
                                         false -> {
                                             let definition_axioms_status: u8 = skip_u64_entries(reader, bytes, definition_axiom_count.value);
                                             match definition_axioms_status != |codec|::CODEC_OK {
-                                                true -> definition_axioms_status,
+                                                true -> |wire|::ReadU64Result { status: definition_axioms_status, value: 0 },
                                                 false -> {
                                                     let literal_axiom_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
                                                     match literal_axiom_count.status != |codec|::CODEC_OK {
-                                                        true -> literal_axiom_count.status,
+                                                        true -> |wire|::ReadU64Result { status: literal_axiom_count.status, value: 0 },
                                                         false -> {
                                                             let literal_axioms_status: u8 = decode_optional_proof_index_entries(
                                                                 reader,
@@ -1834,8 +1811,8 @@ machine decode_proof_node_row(
                                                                 literal_axiom_count.value
                                                             );
                                                             match literal_axioms_status != |codec|::CODEC_OK {
-                                                                true -> literal_axioms_status,
-                                                                false -> finish_proof_row_with_premises(reader, bytes, stack, 1u64)
+                                                                true -> |wire|::ReadU64Result { status: literal_axioms_status, value: 0 },
+                                                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
                                                             }
                                                         }
                                                     }
@@ -1851,20 +1828,20 @@ machine decode_proof_node_row(
                 rule_tag == 26u8 -> {
                     let root_status: u8 = decode_scalar_term(reader, bytes);
                     match root_status != |codec|::CODEC_OK {
-                        true -> root_status,
+                        true -> |wire|::ReadU64Result { status: root_status, value: 0 },
                         false -> {
                             let target_status: u8 = decode_scalar_term(reader, bytes);
                             match target_status != |codec|::CODEC_OK {
-                                true -> target_status,
+                                true -> |wire|::ReadU64Result { status: target_status, value: 0 },
                                 false -> {
                                     let definition_axiom_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
                                     match definition_axiom_count.status != |codec|::CODEC_OK {
-                                        true -> definition_axiom_count.status,
+                                        true -> |wire|::ReadU64Result { status: definition_axiom_count.status, value: 0 },
                                         false -> {
                                             let definition_axioms_status: u8 = skip_u64_entries(reader, bytes, definition_axiom_count.value);
                                             match definition_axioms_status != |codec|::CODEC_OK {
-                                                true -> definition_axioms_status,
-                                                false -> finish_proof_row_with_premises(reader, bytes, stack, 1u64)
+                                                true -> |wire|::ReadU64Result { status: definition_axioms_status, value: 0 },
+                                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
                                             }
                                         }
                                     }
@@ -1876,20 +1853,20 @@ machine decode_proof_node_row(
                 rule_tag == 27u8 -> {
                     let dividend_status: u8 = decode_correlated_branch_witness(reader, bytes);
                     match dividend_status != |codec|::CODEC_OK {
-                        true -> dividend_status,
+                        true -> |wire|::ReadU64Result { status: dividend_status, value: 0 },
                         false -> {
                             let divisor_status: u8 = decode_correlated_branch_witness(reader, bytes);
                             match divisor_status != |codec|::CODEC_OK {
-                                true -> divisor_status,
+                                true -> |wire|::ReadU64Result { status: divisor_status, value: 0 },
                                 false -> {
                                     let header_status: u8 = skip_fixed_bytes(reader, bytes, 24u64);
                                     match header_status != |codec|::CODEC_OK {
-                                        true -> header_status,
+                                        true -> |wire|::ReadU64Result { status: header_status, value: 0 },
                                         false -> {
                                             let witness_conclusion_status: u8 = decode_proposition_stream(reader, bytes);
                                             match witness_conclusion_status != |codec|::CODEC_OK {
-                                                true -> witness_conclusion_status,
-                                                false -> finish_proof_row_with_premises(reader, bytes, stack, 0u64)
+                                                true -> |wire|::ReadU64Result { status: witness_conclusion_status, value: 0 },
+                                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
                                             }
                                         }
                                     }
@@ -1901,17 +1878,31 @@ machine decode_proof_node_row(
                 rule_tag == 31u8 -> {
                     let computed_flag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     transition {
-                        computed_flag.status != |codec|::CODEC_OK -> computed_flag.status,
-                        computed_flag.value == 0u8 -> finish_proof_row_with_premises(reader, bytes, stack, 1u64),
-                        computed_flag.value == 1u8 -> finish_proof_row_with_premises(reader, bytes, stack, 2u64),
-                        _ -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING
+                        computed_flag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: computed_flag.status, value: 0 },
+                        computed_flag.value == 0u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 },
+                        computed_flag.value == 1u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 2u64 },
+                        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 }
                     }
                 },
-                rule_tag == 32u8 || rule_tag == 33u8 -> finish_proof_row_with_premises(reader, bytes, stack, 0u64),
-                _ -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING
+                rule_tag == 32u8 || rule_tag == 33u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 },
+                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 }
             }
         }
     }
+}
+
+// Canonical proof tables are postorder. Only the final row concludes the
+// evidence. Its proposition ends before any handles for its premises.
+public data ProofEnvelope [copy] {
+    status: u8;
+    conclusion_start: u64;
+    conclusion_end: u64;
+}
+
+machine invalid_envelope(
+    status: u8
+) -> ProofEnvelope {
+    ProofEnvelope { status: status, conclusion_start: 0, conclusion_end: 0 }
 }
 
 machine decode_proof_node_rows(
@@ -1919,20 +1910,35 @@ machine decode_proof_node_rows(
     bytes: @[u8],
     stack: @mutable |term_table|::TermTableStack,
     remaining_rows: u32
-) -> u8
+) -> ProofEnvelope
     terminates by remaining_rows
 {
-    match remaining_rows == 0u32 {
-        true -> |term_table|::term_table_finish_single_root(stack),
+    transition remaining_rows == 0u32 {
+        true -> invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
         false -> {
-            let row_status: u8 = decode_proof_node_row(reader, bytes, stack);
-            match row_status != |codec|::CODEC_OK {
-                true -> row_status,
-                false -> {
-                    let push_status: u8 = |term_table|::term_table_push_row(stack);
-                    match push_status != |codec|::CODEC_OK {
-                        true -> push_status,
-                        false -> decode_proof_node_rows(reader, bytes, stack, remaining_rows - 1u32)
+            let rule: |wire|::ReadU64Result = decode_proof_rule_arity(reader, bytes);
+            let start: u64 = reader.offset;
+            let conclusion: u8 = match rule.status == |codec|::CODEC_OK {
+                true -> decode_proposition_stream(reader, bytes),
+                false -> rule.status
+            };
+            let end: u64 = reader.offset;
+            let premises: u8 = match conclusion == |codec|::CODEC_OK {
+                true -> |term_table|::term_table_take_n(stack, reader, bytes, rule.value),
+                false -> conclusion
+            };
+            let pushed: u8 = match premises == |codec|::CODEC_OK {
+                true -> |term_table|::term_table_push_row(stack),
+                false -> premises
+            };
+            transition {
+                pushed != |codec|::CODEC_OK -> invalid_envelope(pushed),
+                remaining_rows > 1u32 -> decode_proof_node_rows(reader, bytes, stack, remaining_rows - 1u32),
+                _ -> {
+                    let status: u8 = |term_table|::term_table_finish_single_root(stack);
+                    match status == |codec|::CODEC_OK {
+                        true -> ProofEnvelope { status: status, conclusion_start: start, conclusion_end: end },
+                        false -> invalid_envelope(status)
                     }
                 }
             }
@@ -1943,19 +1949,19 @@ machine decode_proof_node_rows(
 public machine decode_proof_evidence_envelope(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> u8 {
+) -> ProofEnvelope {
     let identity_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match identity_result.status != |codec|::CODEC_OK {
-        true -> identity_result.status,
+        true -> invalid_envelope(identity_result.status),
         false -> {
             let marker_result: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
             transition {
-                marker_result.status != |codec|::CODEC_OK -> marker_result.status,
-                marker_result.value != PROOF_SYSTEM_MARKER_CURRENT -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                marker_result.status != |codec|::CODEC_OK -> invalid_envelope(marker_result.status),
+                marker_result.value != PROOF_SYSTEM_MARKER_CURRENT -> invalid_envelope(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
                 _ -> {
                     let begin_result: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1u64);
                     match begin_result.status != |codec|::CODEC_OK {
-                        true -> begin_result.status,
+                        true -> invalid_envelope(begin_result.status),
                         false -> {
                             mutable stack: |term_table|::TermTableStack = begin_result.stack;
                             decode_proof_node_rows(reader, bytes, @mutable stack, begin_result.stack.row_count)
@@ -4993,9 +4999,9 @@ machine decode_refinement_evidence_loop(
     match remaining_evidence == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let envelope_status: u8 = decode_proof_evidence_envelope(reader, bytes);
-            match envelope_status != |codec|::CODEC_OK {
-                true -> envelope_status,
+            let envelope: ProofEnvelope = decode_proof_evidence_envelope(reader, bytes);
+            match envelope.status != |codec|::CODEC_OK {
+                true -> envelope.status,
                 false -> decode_refinement_evidence_loop(reader, bytes, remaining_evidence - 1u64)
             }
         }
