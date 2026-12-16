@@ -3,11 +3,12 @@
 // Shared across Stage 05 (writer) and Stage 06/07 (immutable readers) via the
 // `lowered_program_names` representation package so numbered pipeline stages
 // never import each other (`check-boundary`).
-
-public const MAX_LOWERED_MACHINES: u64 = 128u64;
+// Match the Stage 04 specialization table. The bundled numeric conversion
+// library alone has 175 machines, before the importing entry is lowered.
+public const MAX_LOWERED_MACHINES: u64 = 256u64;
 // Open-addressed 2x bucket table keeps load factor <= 50% for O(1) spec lookup.
-const MACHINE_SPEC_BUCKETS: u64 = 256u64;
-const MACHINE_SPEC_MASK: u64 = 255u64;
+const MACHINE_SPEC_BUCKETS: u64 = MAX_LOWERED_MACHINES * 2u64;
+const MACHINE_SPEC_MASK: u64 = MACHINE_SPEC_BUCKETS - 1u64;
 public const MAX_LOWERED_LOCALS: u64 = 512u64;
 public const MAX_LOWERED_BLOCKS: u64 = 512u64;
 // One instruction stream and one argument pool cover the entire program.

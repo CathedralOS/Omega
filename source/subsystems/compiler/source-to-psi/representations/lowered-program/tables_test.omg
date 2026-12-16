@@ -122,6 +122,59 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
     require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_FIELD, |bnd|::OWNER_LOCAL, 0u64, false, false, false, 0u64));
 }
 
+public machine test_full_prepared_machine_table(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    fill(@mutable bufs.program, 0);
+    require_true(bufs.program.machine_count == 256 && bufs.program.machine_spec_indexed_count == 256);
+    let extra: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 257, spec_id: 257,.. });
+    require_true(extra == |lpir|::MACHINE_NONE && bufs.program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY);
+    require_true(bufs.program.refusal.related_symbol == 257 && bufs.program.machine_count == 256);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, 257) == |lpir|::MACHINE_NONE);
+    check(@bufs.program, 0);
+
+    machine fill(
+        program: @mutable |lpir|::LoweredProgram,
+        count: u32
+    )
+        requires count <= 256
+        terminates by 256 - count
+        crashes? Trap
+    {
+        transition count == 256 {
+            true -> {},
+            false -> {
+                let next: u32 = count + 1;
+                let id: u32 = |lpir|::append_machine(program, |lpir|::LoweredMachine { sym_id: next, spec_id: next,.. });
+                require_true(id == next);
+                fill(program, next)
+            }
+        }
+    }
+
+    machine check(
+        program: @|lpir|::LoweredProgram,
+        count: u32
+    )
+        requires count <= 256
+        terminates by 256 - count
+        crashes? Trap
+    {
+        transition count == 256 {
+            true -> {},
+            false -> {
+                let next: u32 = count + 1;
+                require_true(|lpir|::find_machine_by_spec(program, next) == next);
+                check(program, next)
+            }
+        }
+    }
+}
+
 public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
     bufs: @mutable TablesTestBufs
 )
