@@ -6,6 +6,7 @@ use {function_identity}/function_identity.omg as fi;
 use {target_vocabulary}/publication.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
@@ -702,6 +703,80 @@ public machine test_program_offsets_are_independent_of_machine_value_ids(
     let over: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, 128);
     require_ok(!over.admitted && over.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(over.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE && over.refusal_site == 2 && over.image_byte_length == 0);
+}
+
+public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    seed_published_sum(bufs);
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(published.ok && published.written > 0 && published.written <= bufs.psiart_bytes.length);
+    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM32_FREESTANDING, |target_profile_mod|::FMT_WASM_MODULE);
+    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_LINUX_X64, |target_profile_mod|::FMT_ELF);
+}
+
+machine check_selected_program(
+    bufs: @mutable CanonicalNativeTestBufs,
+    length: u64,
+    target: u8,
+    format: u8
+)
+    crashes? Trap
+    requires length <= 16384
+{
+    mutable scratch: |scalar_inspection|::InspectionWorkspace;
+    mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
+    mutable parameters: [|scalar_body|::ScalarValue; 1];
+    mutable operations: [|scalar_body|::ScalarOperation; 3];
+    mutable arguments: [u64; 1];
+    let status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
+        @bufs.psiart_bytes[..length],
+        |closed_module|::default_load_limits(),
+        |target_profile_mod|::profile_target_name(target),
+        @mutable parameters[..],
+        @mutable operations[..],
+        @mutable arguments[..],
+        true,
+        @mutable ids[..],
+        @mutable scratch
+    );
+    require_ok(status in |scalar_inspection|::InspectionStatus::Program);
+    // The artifact buffer can be reused before target lowering begins.
+    let header: u8 = bufs.psiart_bytes[0];
+    bufs.psiart_bytes[0] = 0;
+    let expected: [u8; 32] = scratch.summary.identity.program_fingerprint;
+    bufs.image_output[0] = 91;
+    let short: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_program(
+        target,
+        @mutable scratch.summary,
+        @mutable parameters[..],
+        @mutable operations[..2],
+        @mutable arguments[..],
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!short.admitted && short.image_byte_length == 0 && bufs.image_output[0] == 91);
+    let emitted: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_program(
+        target,
+        @mutable scratch.summary,
+        @mutable parameters[..],
+        @mutable operations[..],
+        @mutable arguments[..],
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    bufs.psiart_bytes[0] = header;
+    require_ok(emitted.admitted && emitted.object_format == format && emitted.image_byte_length != 0 && |closed_module|::digest32_eq(
+        @expected,
+        @emitted.program_fingerprint
+    ));
 }
 
 public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipeline(
