@@ -295,6 +295,17 @@ fn lowers_monomorphic_scalar_arithmetic_with_safety_obligation() {
     let elaboration = lowered_addition();
 
     assert_eq!(elaboration.module.machines.len(), 1);
+    let machine = &elaboration.module.machines[0];
+    assert_eq!(machine.contract.declared_suspension, Some(false));
+    assert_eq!(machine.contract.declared_blocking, Some(false));
+    let signature = machine.declaration.as_ref().unwrap();
+    let names = &elaboration.module.identities;
+    let expected = application_identity::type_identity::compiler_type_identity("u64");
+    assert_eq!(signature.parameter_types.len(), 2);
+    for &ty in &signature.parameter_types {
+        assert_eq!(names.text(ty), Some(expected.as_str()));
+    }
+    assert_eq!(names.text(signature.result_type), Some(expected.as_str()));
     let machine_tables = elaboration
         .tables
         .machines
@@ -875,6 +886,32 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     .expect("specialized generic call + sum membership + folded const should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 2);
+
+    // The portable proof roster keys each concrete callable independently,
+    // even when two instances share both the declaration and state spelling.
+    let id_u32_spec = prepared
+        .register_specialization(id_sym.raw(), 1, false, &[TypeId::U32.raw()], 0, total_exprs)
+        .unwrap();
+    assert!(prepared.set_specialized_type(id_u32_spec, id_expr_slot, TypeId::U32.raw()));
+    let all = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("both concrete instances should lower");
+    let callables: Vec<_> = all
+        .module
+        .machines
+        .iter()
+        .map(|machine| machine.declaration.as_ref().unwrap().callable)
+        .collect();
+    assert_eq!(callables.len(), 3);
+    for (i, callable) in callables.iter().enumerate() {
+        assert!(!callables[..i].contains(callable));
+    }
 }
 
 #[test]
