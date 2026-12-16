@@ -1,0 +1,259 @@
+use product/query_answers.omg as answers;
+use {build_evaluation_host_product_queries}/description_contents.omg as contents;
+use {build_inputs}/package_construction.omg as bytes;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public trait QueryAnswerTests {
+    machine run(
+        product: @mutable |symbols|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Offsets are relative to the selected file. The local identifier table
+// stores the path, independent of the Product symbol table.
+data Files {
+    build: |custody|::SourceFile;
+    page: |custody|::SourceFile;
+    names: |symbols|::NamePool;
+    rows: [|answers|::Declaration; 7];
+}
+
+machine span(
+    start: u64,
+    length: u64
+) -> |records|::ByteSpan {
+    |records|::ByteSpan { start: start, len: length }
+}
+
+machine add(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    rows: @mutable [|answers|::Declaration],
+    index: u64,
+    kind: u8,
+    parent: u32,
+    start: u64,
+    name: @[u8]
+) -> u32
+    crashes? Trap
+{
+    let id: u32 = |symbols|::intern_name(@mutable product.names, name);
+    let end: u64 = start +| name.length;
+    let symbol: u32 = |symbols|::insert_symbol_raw(product, kind, parent, id, true, 0, start, end);
+    check(symbol != 0 && index < rows.length);
+    rows[index].symbol = symbol;
+    rows[index].name.source_id = 4;
+    rows[index].name.span.start = start;
+    rows[index].name.span.end = end;
+    symbol
+}
+
+machine prepare(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    files: @mutable Files
+)
+    crashes? Trap
+{
+    files.build.has_package_identity = true;
+    files.build.package_identity.digest[0] = 1;
+    files.build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files.build.origin = |custody|::SOURCE_ORIGIN_USER;
+    files.build.source_id.index = 3;
+    files.build.source = |custody|::TextSpan { start: 11, len: 169 };
+    files.page = files.build;
+    files.page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    files.page.source_id.index = 4;
+    files.page.source = |custody|::TextSpan { start: 180, len: 141 };
+    files.page.path = |custody|::TextSpan { start: 0, len: 11 };
+    files.page.package_root = |custody|::TextSpan { start: 0, len: 2 };
+    let owner: u32 = add(product, @mutable files.rows[..], 0, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 22, "Ops");
+    check(owner != 0 && (owner as u64) <= product.symbol_is_boundary_trait.length);
+    product.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let method: u32 = add(product, @mutable files.rows[..], 1, |symbols|::KIND_STATE, owner, 36, "run");
+    _ = add(product, @mutable files.rows[..], 2, |symbols|::KIND_PARAMETER, method, 40, "this");
+    files.rows[1].identity = span(0, 3);
+    files.rows[1].application = span(4, 4);
+    files.rows[2].identity = span(9, 6);
+    files.rows[2].qualified_type = span(16, 3);
+    let record: u32 = add(product, @mutable files.rows[..], 3, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 79, "Data");
+    _ = add(product, @mutable files.rows[..], 4, |symbols|::KIND_FIELD, record, 95, "item");
+    files.rows[3].identity = span(20, 6);
+    files.rows[3].application = span(27, 8);
+    files.rows[4].identity = span(36, 5);
+    files.rows[4].qualified_type = span(16, 3);
+    files.rows[4].position = 1;
+    let sum: u32 = add(product, @mutable files.rows[..], 5, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 120, "Choice");
+    _ = add(product, @mutable files.rows[..], 6, |symbols|::KIND_VARIANT, sum, 134, "Some");
+    files.rows[5].identity = span(42, 3);
+    files.rows[5].application = span(46, 3);
+    files.rows[6].identity = span(50, 7);
+}
+
+machine query(
+    files: @mutable Files,
+    operation: u8,
+    start: u64,
+    written: u64,
+    path: @[u8]
+) -> |queries|::Query {
+    mutable selected: |queries|::Query;
+    selected.operation = operation;
+    selected.occurrence = 1;
+    selected.result_type = 77;
+    selected.selecting_machine.source_id = 3;
+    selected.selecting_machine.span.start = 8;
+    selected.selecting_machine.span.end = 13;
+    selected.operand.source_span.source_id = 3;
+    selected.operand.source_span.span.start = start;
+    selected.operand.source_span.span.end = written -| 1;
+    selected.operand.subject.written.start = written;
+    selected.operand.subject.written.end = written +| path.length;
+    selected.operand.subject.name = |symbols|::intern_name(@mutable files.names, path);
+    selected
+}
+
+machine answer(
+    selected: @|queries|::Query,
+    files: @Files,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    payload: @mutable [u8]
+) -> |answers|::Answer {
+    let pool: @[u8] = "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); _ = |reflect|::field(|h|::Data::item); _ = |reflect|::case_of(|h|::Choice::Some); }public boundary trait Ops { machine run(this: u64) reaches none; } public data Data { id: u32; item: u64; } public data Choice { case Some; }";
+    let identities: @[u8] = "sig|slot|formal|u64|record|instance|field|sum|app|variant";
+    |answers|::describe(selected, @files.names, @files.build, "h", @files.page, product, @files.rows[..], identities, pool, payload)
+}
+
+machine equal(
+    payload: @[u8],
+    part: |records|::ByteSpan,
+    expected: @[u8]
+) -> bool {
+    part.start <= payload.length && part.len <= payload.length - part.start && |bytes|::bytes_equal(@payload[part.start..part.start + part.len], expected)
+}
+
+public machine test_parameter_answer_uses_the_selected_signature_and_live_formal(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryAnswerTests::run
+    crashes? Trap
+{
+    mutable files: Files;
+    mutable payload: [u8; 512];
+    prepare(product, @mutable files);
+    let selected: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 54, 64, "|h|::Ops::run::this");
+    match answer(@selected, @files, product, @mutable payload[..]) {
+        |answers|::Answer::Described { record, written } -> {
+            check(written > 0 && written <= payload.length);
+            match record {
+                |contents|::Description::Parameter { record as parameter } -> {
+                    check(parameter.source_revision.len > 32 && parameter.source_revision.start == 0 && parameter.declaration_position == 0);
+                    check(equal(@payload[..written], parameter.requirement_identity, "sig") && equal(
+                        @payload[..written],
+                        parameter.requirement_application,
+                        "slot"
+                    ));
+                    check(equal(@payload[..written], parameter.parameter_identity, "formal") && equal(@payload[..written], parameter.qualified_type, "u64"));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    files.rows[2].is_erased = true;
+    check(answer(@selected, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    files.rows[2].is_erased = false;
+    files.rows[1].application.len = 0;
+    check(answer(@selected, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+}
+
+public machine test_field_and_case_answers_preserve_their_own_member(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryAnswerTests::run
+    crashes? Trap
+{
+    mutable files: Files;
+    mutable payload: [u8; 512];
+    prepare(product, @mutable files);
+    let field: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
+    match answer(@field, @files, product, @mutable payload[..]) {
+        |answers|::Answer::Described { record, written } ->
+            match record {
+                |contents|::Description::Field { record as item } -> {
+                    check(written > 0 && written <= payload.length && item.declaration_position == 1 && item.case_identity.len == 0);
+                    check(equal(@payload[..written], item.member_identity, "field") && equal(@payload[..written], item.owner_application, "instance"));
+                    check(equal(@payload[..written], item.name, "item") && equal(@payload[..written], item.qualified_type, "u64") && item.source_revision.len > 32);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let variant: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_CASE_DESCRIPTION, 140, 148, "|h|::Choice::Some");
+    match answer(@variant, @files, product, @mutable payload[..]) {
+        |answers|::Answer::Described { record, written } ->
+            match record {
+                |contents|::Description::Case { record as item } -> {
+                    check(written > 0 && written <= payload.length && !item.has_stable_number);
+                    check(equal(@payload[..written], item.owner_identity, "sum") && equal(@payload[..written], item.member_identity, "variant"));
+                    check(equal(@payload[..written], item.name, "Some") && equal(@payload[..written], item.owner_application, "app"));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_stale_or_ambiguous_source_cannot_supply_a_member(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryAnswerTests::run
+    crashes? Trap
+{
+    mutable files: Files;
+    mutable payload: [u8; 512];
+    prepare(product, @mutable files);
+    mutable field: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
+    check(answer(@field, @files, product, @mutable payload[..8]) in |answers|::Answer::Refused);
+    field.operation = |ops|::BUILD_OP_CASE_DESCRIPTION;
+    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    field.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
+    files.page.package_identity.digest[0] = 2;
+    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    files.page.package_identity.digest[0] = 1;
+    files.rows[4].name.source_id = 3;
+    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    files.rows[4].name.source_id = 4;
+    files.rows[5] = files.rows[4];
+    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+}

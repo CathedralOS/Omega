@@ -355,7 +355,7 @@ public machine describe(
         kind == 0 || query.occurrence == 0 || query.result_type == 0 || query.operand.subject.applied || query.operand.provider.name != 0 -> Answer::Refused,
         build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || member.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Answer::Refused,
         build.origin != |custody|::SOURCE_ORIGIN_USER || member.origin != |custody|::SOURCE_ORIGIN_USER -> Answer::Refused,
-        !build.has_package_identity || !member.has_package_identity || !|provenance|::package_key_eq(build.package_identity, member.package_identity) ->
+        !build.has_package_identity || !member.has_package_identity || !|provenance|::package_key_is_valid(build.package_identity) || !|provenance|::package_key_eq(build.package_identity, member.package_identity) ->
             Answer::Refused,
         target.source_id != build.source_id.index || author.source_id != target.source_id || author.span.start >= author.span.end || author.span.end > target.span.start ->
             Answer::Refused,
