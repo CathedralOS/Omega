@@ -3698,3 +3698,313 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+public machine test_embedded_call_result_and_dead_branch_join_pruning()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    // Part A: OP_CALL propagates checked actual range through result_embeddings.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Machine 0: pass(m: u64) -> u64 ensures result == m { m }
+    let p_m: u32 = |lpir|::append_local(@mutable program, 10u32, |tside|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let ld_m: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, p_m, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, ld_m, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    program.result_embeddings[0] = p_m;
+
+    // Machine 1: caller(x: u64 in 40..63) -> u64 ensures result in 40..63 { pass(x) }
+    let p_x: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_U64, true, false);
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
+    let b1: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b1);
+    let ld_x: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, p_x, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, ld_x));
+    let call_pass: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, |tside|::TYPE_U64, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, call_pass, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+    program.result_ranges[1] = |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin A: widening caller input to 39..63 refuses postcondition.
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 39i128, maximum: 63i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Part B: Dead branch arm is pruned at normal CFG join when condition is proved constant.
+    |lpir|::init_lowered_program(@mutable program);
+    // Machine 0: choose() -> bool ensures result == true { true }
+    let cb0: u32 = |lpir|::append_block(@mutable program);
+    let c_true: u32 = |lpir|::append_inst(@mutable program, cb0, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, cb0, |lpir|::TERM_RETURN, c_true, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_BOOL,
+        entry_block: cb0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 0u32
+    };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 };
+
+    // Machine 1: read_origin(v: i64 requires v == 17) -> i64 { v }
+    let p_v: u32 = |lpir|::append_local(@mutable program, 20u32, |tside|::TYPE_I64, true, false);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 17i128, maximum: 17i128 };
+    let rb0: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, rb0);
+    let ld_v: u32 = |lpir|::append_inst(@mutable program, rb0, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I64, p_v, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, rb0, |lpir|::TERM_RETURN, ld_v, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: rb0,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+
+    // Machine 2: main() -> i64 { joined = if choose() { 17 } else { 5 }; read_origin(joined) }
+    let l_joined: u32 = |lpir|::append_local(@mutable program, 21u32, |tside|::TYPE_I64, false, true);
+    let mb_entry: u32 = |lpir|::append_block(@mutable program);
+    let mb_true: u32 = |lpir|::append_block(@mutable program);
+    let mb_false: u32 = |lpir|::append_block(@mutable program);
+    let mb_join: u32 = |lpir|::append_block(@mutable program);
+
+    |lpir|::begin_block_insts(@mutable program, mb_entry);
+    let flag: u32 = |lpir|::append_inst(@mutable program, mb_entry, |lpir|::OP_CALL, |tside|::TYPE_BOOL, 1u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, mb_entry, |lpir|::TERM_BRANCH, flag, 0u32, mb_true, mb_false);
+
+    |lpir|::begin_block_insts(@mutable program, mb_true);
+    let c17: u32 = |lpir|::append_inst(@mutable program, mb_true, |lpir|::OP_CONST_INT, |tside|::TYPE_I64, 0u32, 0u32, 17u64);
+    _ = |lpir|::append_inst(@mutable program, mb_true, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_UNIT, l_joined, c17, 0u64);
+    |lpir|::set_block_terminator(@mutable program, mb_true, |lpir|::TERM_JUMP, 0u32, 0u32, mb_join, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, mb_false);
+    let c5: u32 = |lpir|::append_inst(@mutable program, mb_false, |lpir|::OP_CONST_INT, |tside|::TYPE_I64, 0u32, 0u32, 5u64);
+    _ = |lpir|::append_inst(@mutable program, mb_false, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_UNIT, l_joined, c5, 0u64);
+    |lpir|::set_block_terminator(@mutable program, mb_false, |lpir|::TERM_JUMP, 0u32, 0u32, mb_join, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, mb_join);
+    let ld_joined: u32 = |lpir|::append_inst(@mutable program, mb_join, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I64, l_joined, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, ld_joined));
+    let call_read: u32 = |lpir|::append_inst(@mutable program, mb_join, |lpir|::OP_CALL, |tside|::TYPE_I64, 2u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, mb_join, |lpir|::TERM_RETURN, call_read, 0u32, 0u32, 0u32);
+
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        param_start: 1u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: mb_entry,
+        block_start: 2u32,
+        block_count: 4u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+    program.machine_count = 3u32;
+
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin B: when choose() has an unrestricted bool return, both arms merge [5..17] -> refused.
+    program.result_ranges[0] = |lpir|::EntryRange::Unrestricted;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_value()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    // Part A: Disjoint @Source field read preserves Source's invariant while @mutable Counter has pending debt.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let counter_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 50u32, 0u32, 0u32);
+    let source_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 51u32, 0u32, 0u32);
+    let mut_counter_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, counter_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let ref_source_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, source_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    typed.sym_types[99] = |tside|::TYPE_I32;
+    typed.sym_types[100] = |tside|::TYPE_I32;
+    program.fields[0] = |lpir|::SourceField { symbol: 100u32, type_id: |tside|::TYPE_I32, .. };
+    program.fields[1] = |lpir|::SourceField { symbol: 101u32, type_id: |tside|::TYPE_I32, .. };
+    program.field_count = 2u64;
+    program.records[49] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.records[50] = |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 };
+
+    mutable b_counter: |lpir|::FieldBound;
+    b_counter.owner = 50u32;
+    b_counter.offsets[0] = 0u32;
+    b_counter.depth = 1u64;
+    b_counter.upper = true;
+    b_counter.endpoint = 60u64;
+    program.field_bounds[0] = b_counter;
+
+    mutable b_source: |lpir|::FieldBound;
+    b_source.owner = 51u32;
+    b_source.offsets[0] = 0u32;
+    b_source.depth = 1u64;
+    b_source.upper = true;
+    b_source.endpoint = 60u64;
+    program.field_bounds[1] = b_source;
+    program.field_bound_count = 2u64;
+
+    let p_counter: u32 = |lpir|::append_local(@mutable program, 10u32, mut_counter_ty, true, false);
+    let p_source: u32 = |lpir|::append_local(@mutable program, 11u32, ref_source_ty, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let ld_counter1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, mut_counter_ty, p_counter, 0u32, 0u64);
+    let c61: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 61u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_I32, ld_counter1, c61, 0u64);
+    let ld_source: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, ref_source_ty, p_source, 0u32, 0u64);
+    let rd_source: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |tside|::TYPE_I32, ld_source, 0u32, 0u64);
+    let ld_counter2: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, mut_counter_ty, p_counter, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_I32, ld_counter2, rd_source, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+    program.machine_count = 1u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin A: reading from the corrupted `counter` itself must NOT trust Counter's invariant.
+    require_ok(ld_source == 4u32);
+    program.insts[3].type_id = mut_counter_ty;
+    program.insts[3].arg_a = p_counter;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    // Part B: Block-local reaching field value for mutable record local proves ParameterComparison.
+    |lpir|::init_lowered_program(@mutable program);
+    let pair_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 52u32, 0u32, 0u32);
+    typed.sym_types[109] = |tside|::TYPE_U32;
+    typed.sym_types[110] = |tside|::TYPE_U32;
+    program.fields[0] = |lpir|::SourceField { symbol: 110u32, type_id: |tside|::TYPE_U32, .. };
+    program.fields[1] = |lpir|::SourceField { symbol: 111u32, type_id: |tside|::TYPE_U32, .. };
+    program.field_count = 2u64;
+    program.records[51] = |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+
+    // Machine 0: gap(count: u32, used: u32) requires used <= count { count - used }
+    let p_cnt: u32 = |lpir|::append_local(@mutable program, 20u32, |tside|::TYPE_U32, true, false);
+    let p_used: u32 = |lpir|::append_local(@mutable program, 21u32, |tside|::TYPE_U32, true, false);
+    let gb0: u32 = |lpir|::append_block(@mutable program);
+    let ld_cnt: u32 = |lpir|::append_inst(@mutable program, gb0, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U32, p_cnt, 0u32, 0u64);
+    let ld_used: u32 = |lpir|::append_inst(@mutable program, gb0, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U32, p_used, 0u32, 0u64);
+    let diff: u32 = |lpir|::append_inst(@mutable program, gb0, |lpir|::OP_SUB, |tside|::TYPE_U32, ld_cnt, ld_used, 0u64);
+    |lpir|::set_block_terminator(@mutable program, gb0, |lpir|::TERM_RETURN, diff, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_U32,
+        entry_block: gb0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+    program.comparisons[0] = |lpir|::ParameterComparison {
+        relation: |lpir|::ParameterRelation::LessOrEqual,
+        owner: 0u64,
+        left: p_used,
+        right: p_cnt,
+        left_length: false,
+        right_length: false,
+        carrier: |tside|::TYPE_U32
+    };
+    program.comparison_count = 1u64;
+
+    // Machine 1: entry() { mutable a = Pair { count: 11, used: 4 }; gap(a.count, a.used) }
+    let l_a: u32 = |lpir|::append_local(@mutable program, 22u32, pair_ty, false, true);
+    let eb0: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, eb0);
+    let c11: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U32, 0u32, 0u32, 11u64);
+    let c4: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U32, 0u32, 0u32, 4u64);
+    require_ok(|lpir|::append_arg(@mutable program, c11));
+    require_ok(|lpir|::append_arg(@mutable program, c4));
+    let mk_a: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_STRUCT_INIT, pair_ty, 0u32, 2u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_UNIT, l_a, mk_a, 0u64);
+    let ld_a1: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_LOAD_LOCAL, pair_ty, l_a, 0u32, 0u64);
+    let rd_cnt: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_FIELD_READ, |tside|::TYPE_U32, ld_a1, 0u32, 0u64);
+    let ld_a2: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_LOAD_LOCAL, pair_ty, l_a, 0u32, 0u64);
+    let rd_used: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_FIELD_READ, |tside|::TYPE_U32, ld_a2, 1u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, rd_cnt));
+    require_ok(|lpir|::append_arg(@mutable program, rd_used));
+    let call_gap: u32 = |lpir|::append_inst(@mutable program, eb0, |lpir|::OP_CALL, |tside|::TYPE_U32, 1u32, 2u32, 2u64);
+    |lpir|::set_block_terminator(@mutable program, eb0, |lpir|::TERM_RETURN, call_gap, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 2u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_U32,
+        entry_block: eb0,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 2u32,
+        local_count: 1u32
+    };
+    program.machine_count = 2u32;
+
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin B: setting used = 12 (> count = 11) refuses at call precondition.
+    require_ok(c4 == 5u32);
+    program.insts[4].imm_u64 = 12u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}

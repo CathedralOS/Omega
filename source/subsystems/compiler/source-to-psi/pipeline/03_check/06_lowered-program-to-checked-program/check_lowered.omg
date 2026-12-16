@@ -88,6 +88,8 @@ data MachineCheckWorkspace {
     dominators: [Dominators; MAX_MACHINE_BLOCKS];
     block_checked: [bool; MAX_MACHINE_BLOCKS];
     normal_entry: [bool; MAX_MACHINE_BLOCKS];
+    normal_exit: [bool; MAX_MACHINE_BLOCKS];
+    known_taken: [u32; MAX_MACHINE_BLOCKS];
     branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
     history: |projection_bounds|::History;
     normal_path: bool;
@@ -255,6 +257,8 @@ machine reset_machine_workspace(
                 workspace.dominators[block_index] = Dominators { .. };
                 workspace.block_checked[block_index] = false;
                 workspace.normal_entry[block_index] = false;
+                workspace.normal_exit[block_index] = false;
+                workspace.known_taken[block_index] = 0u32;
                 workspace.out_cyclic[block_index] = 0u8;
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
@@ -642,7 +646,7 @@ machine merge_predecessor_local_states(
     transition {
         pred_begin > pred_end || pred_end > MAX_MACHINE_EDGES -> BlockEntry::Capacity,
         !has_predecessor(pred_begin, pred_end, workspace) -> BlockEntry::Unreached,
-        !merge_all_locals(program, local_start, 0u64, local_count, pred_begin, pred_end, workspace, states) -> BlockEntry::Capacity,
+        !merge_all_locals(program, local_start, 0u64, local_count, block_local_slot, pred_begin, pred_end, workspace, states) -> BlockEntry::Capacity,
         _ -> BlockEntry::Reached
     }
 
@@ -651,12 +655,14 @@ machine merge_predecessor_local_states(
         local_start: u64,
         offset: u64,
         local_count: u64,
+        block_local_slot: u64,
         pred_begin: u64,
         pred_end: u64,
         workspace: @MachineCheckWorkspace,
         states: @mutable LocalStateTable
     ) -> bool
         requires offset <= local_count && local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start
+        requires block_local_slot < MAX_MACHINE_BLOCKS
         requires pred_begin <= pred_end && pred_end <= MAX_MACHINE_EDGES
         terminates by local_count - offset
     {
@@ -666,6 +672,7 @@ machine merge_predecessor_local_states(
                 let global_slot: u64 = local_start + offset;
                 let merged: bool = merge_one_local(
                     program,
+                    block_local_slot,
                     pred_begin,
                     pred_end,
                     local_count,
@@ -682,7 +689,7 @@ machine merge_predecessor_local_states(
                 );
                 transition merged {
                     false -> false,
-                    true -> merge_all_locals(program, local_start, offset + 1u64, local_count, pred_begin, pred_end, workspace, states)
+                    true -> merge_all_locals(program, local_start, offset + 1u64, local_count, block_local_slot, pred_begin, pred_end, workspace, states)
                 }
             }
         }
@@ -710,6 +717,7 @@ machine merge_predecessor_local_states(
 
     machine merge_one_local(
         program: @|lpir|::LoweredProgram,
+        block_local_slot: u64,
         edge_index: u64,
         pred_end: u64,
         local_count: u64,
@@ -724,6 +732,7 @@ machine merge_predecessor_local_states(
         global_slot: u64,
         states: @mutable LocalStateTable
     ) -> bool
+        requires block_local_slot < MAX_MACHINE_BLOCKS
         requires edge_index <= pred_end && pred_end <= MAX_MACHINE_EDGES
         requires local_offset < local_count && global_slot < |lpir|::MAX_LOWERED_LOCALS
         terminates by pred_end - edge_index
@@ -746,11 +755,19 @@ machine merge_predecessor_local_states(
             true -> {
                 let pred_slot: u64 = workspace.pred_sources[edge_index];
                 let cell_slot: u64 = (pred_slot *| local_count) +| local_offset;
+                let edge: u64 = workspace.incoming_edges[edge_index];
+                let target: u64 = match edge > 0 && edge <= workspace.cfg_edges.length {
+                    true -> workspace.cfg_edges[edge - 1].target_block,
+                    false -> 0
+                };
+                let skip_infeasible: bool = pred_slot < MAX_MACHINE_BLOCKS && workspace.normal_entry[block_local_slot] && (!workspace.normal_exit[pred_slot]
+                    || (workspace.known_taken[pred_slot] != 0u32 && target != (workspace.known_taken[pred_slot] as u64)));
                 transition {
                     pred_slot >= MAX_MACHINE_BLOCKS -> false,
-                    !workspace.block_checked[pred_slot] ->
+                    !workspace.block_checked[pred_slot] || skip_infeasible ->
                         merge_one_local(
                             program,
+                            block_local_slot,
                             edge_index + 1u64,
                             pred_end,
                             local_count,
@@ -771,13 +788,6 @@ machine merge_predecessor_local_states(
                             true -> |s6_reach|::reached_established(0u64),
                             false -> |s6_reach|::reached_unestablished()
                         };
-                        // Restrict this predecessor on the edge that actually reaches
-                        // the join. Its stored exit remains common to both successors.
-                        let edge: u64 = workspace.incoming_edges[edge_index];
-                        let target: u64 = match edge > 0 && edge <= workspace.cfg_edges.length {
-                            true -> workspace.cfg_edges[edge - 1].target_block,
-                            false -> 0
-                        };
                         let pred_branch: |branch_bounds|::Branch = workspace.branches[pred_slot];
                         let has_branch_local: bool = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32;
                         let narrow_local: u64 = match workspace.exit_init[cell_slot] && has_branch_local && !program.locals[global_slot].is_mutable
@@ -793,6 +803,7 @@ machine merge_predecessor_local_states(
                             true ->
                                 merge_one_local(
                                     program,
+                                    block_local_slot,
                                     edge_index + 1u64,
                                     pred_end,
                                     local_count,
@@ -815,6 +826,7 @@ machine merge_predecessor_local_states(
                                 let merged_value: u64 = acc_kb_value & merged_mask;
                                 merge_one_local(
                                     program,
+                                    block_local_slot,
                                     edge_index + 1u64,
                                     pred_end,
                                     local_count,
@@ -2323,6 +2335,132 @@ machine ctor_field_origin(
                 false -> |lpir|::VALUE_NONE
             }
         }
+    }
+}
+
+// Recover a field value written to a mutable local earlier in the same block.
+// Stops fail-closed at any borrow, call, index write, or indirect field write.
+machine reaching_local_field_value(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    before_inst: u32,
+    recv_val: u32,
+    field_offset: u32
+) -> u32 {
+    let recv_slot: u64 = (recv_val as u64) -| 1u64;
+    let blk_slot: u64 = (block_idx as u64) -| 1u64;
+    let before_slot: u64 = (before_inst as u64) -| 1u64;
+    transition {
+        recv_val == 0u32 || recv_slot >= program.insts.length || block_idx == 0u32 || blk_slot >= program.blocks.length -> |lpir|::VALUE_NONE,
+        before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lpir|::MAX_LOWERED_INSTS -> |lpir|::VALUE_NONE,
+        _ -> {
+            let load: |lpir|::LoweredInst = program.insts[recv_slot];
+            let start: u64 = program.blocks[blk_slot].inst_start as u64;
+            let cursor: u64 = before_slot - 1u64;
+            transition load.op != |lpir|::OP_LOAD_LOCAL || load.arg_a == |lpir|::LOCAL_NONE || cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
+                true -> |lpir|::VALUE_NONE,
+                false -> scan_back(program, start, cursor, load.arg_a, field_offset)
+            }
+        }
+    }
+
+    machine scan_back(
+        program: @|lpir|::LoweredProgram,
+        start: u64,
+        cursor: u64,
+        local_id: u32,
+        field_offset: u32
+    ) -> u32
+        requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
+        terminates by cursor - start
+    {
+        let cand: |lpir|::LoweredInst = program.insts[cursor];
+        transition {
+            cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id -> {
+                let rhs_slot: u64 = (cand.arg_b as u64) -| 1u64;
+                transition cand.arg_b != 0u32 && rhs_slot < program.insts.length {
+                    false -> |lpir|::VALUE_NONE,
+                    true -> {
+                        let ctor: |lpir|::LoweredInst = program.insts[rhs_slot];
+                        let field_pos: u64 = field_offset as u64;
+                        let arg_idx: u64 = (ctor.arg_a as u64) +| field_pos;
+                        match ctor.op == |lpir|::OP_STRUCT_INIT && field_pos < (ctor.arg_b as u64) && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                            true -> program.args[arg_idx],
+                            false -> |lpir|::VALUE_NONE
+                        }
+                    }
+                }
+            },
+            cand.op == |lpir|::OP_FIELD_WRITE -> {
+                let w_recv_slot: u64 = (cand.arg_a as u64) -| 1u64;
+                transition cand.arg_a != 0u32 && w_recv_slot < program.insts.length && program.insts[w_recv_slot].op == |lpir|::OP_LOAD_LOCAL
+                        && program.insts[w_recv_slot].arg_a != |lpir|::LOCAL_NONE {
+                    false -> |lpir|::VALUE_NONE,
+                    true -> {
+                        let write_local: u32 = program.insts[w_recv_slot].arg_a;
+                        transition {
+                            write_local == local_id && cand.imm_u64 == (field_offset as u64) -> cand.arg_b,
+                            cursor > start -> scan_back(program, start, cursor - 1u64, local_id, field_offset),
+                            _ -> |lpir|::VALUE_NONE
+                        }
+                    }
+                }
+            },
+            cand.op == |lpir|::OP_BORROW || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDEX_WRITE ->
+                |lpir|::VALUE_NONE,
+            cursor > start -> scan_back(program, start, cursor - 1u64, local_id, field_offset),
+            _ -> |lpir|::VALUE_NONE
+        }
+    }
+}
+
+machine call_embedded_range(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    callee_slot: u64,
+    arg_base: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    transition callee_slot >= program.result_embeddings.length {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let embed_param: u64 = program.result_embeddings[callee_slot] as u64;
+            let param_start: u64 = callee.param_start as u64;
+            transition embed_param == 0u64 || embed_param <= param_start || embed_param > param_start + (callee.param_count as u64) {
+                true -> |cverdict|::Interval { .. },
+                false -> {
+                    let arg_idx: u64 = (arg_base as u64) +| ((embed_param - 1u64) - param_start);
+                    transition arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                        false -> |cverdict|::Interval { .. },
+                        true -> {
+                            let actual_val: u32 = program.args[arg_idx];
+                            transition actual_val > 0u32 && ((actual_val - 1u32) as u64) < verdict.ranges.length {
+                                true -> verdict.ranges[(actual_val - 1u32) as u64],
+                                false -> |cverdict|::Interval { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine intersect_intervals(
+    first: |cverdict|::Interval,
+    second: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let low: i128 = match first.minimum >= second.minimum {
+        true -> first.minimum,
+        false -> second.minimum
+    };
+    let high: i128 = match first.maximum <= second.maximum {
+        true -> first.maximum,
+        false -> second.maximum
+    };
+    match low <= high {
+        true -> |cverdict|::Interval { known: true, minimum: low, maximum: high },
+        false -> first
     }
 }
 
@@ -4188,12 +4326,17 @@ machine check_instruction(
                     record_projection(typed, inst, inst_slot, recv_slot, workspace);
                     let active_case: u32 = verdict.payload_case[inst_slot];
                     let case_proved: bool = inst.imm_u64 == 0u64 || (active_case != 0u32 && (active_case as u64) == inst.imm_u64);
-                    let ctor_val: u32 = match case_proved {
+                    let direct_ctor_val: u32 = match case_proved {
                         true -> ctor_field_origin(program, block_idx, workspace, inst.arg_a, inst.arg_b, inst.imm_u64),
                         false -> |lpir|::VALUE_NONE
                     };
+                    let ctor_val: u32 = match direct_ctor_val != |lpir|::VALUE_NONE || !case_proved || inst.imm_u64 != 0u64 {
+                        true -> direct_ctor_val,
+                        false -> reaching_local_field_value(program, block_idx, inst_id, inst.arg_a, inst.arg_b)
+                    };
                     workspace.val_ctor_origin[inst_slot] = ctor_val;
-                    match case_proved && workspace.pending_fields.count == 0u64 && bit_width > 0u32 && bit_width <= 64u32 {
+                    let receiver_clean: bool = |field_restoration|::receiver_is_clean(program, @typed.pool, @workspace.pending_fields, inst.arg_a);
+                    match case_proved && receiver_clean && bit_width > 0u32 && bit_width <= 64u32 {
                         true -> {
                             let seed: |cverdict|::Interval = match ctor_val != |lpir|::VALUE_NONE && ((ctor_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
                                     && verdict.ranges[(ctor_val - 1u32) as u64].known {
@@ -4385,16 +4528,24 @@ machine check_instruction(
                                     // verdict also checks the selected callee, including recursive exits.
                                     let callee_slot: u64 = (callee_id - 1u32) as u64;
                                     match |cverdict|::is_ok(verdict) && !program.residual_ensures[callee_slot] && callee.return_type == inst.type_id {
-                                        true ->
-                                            match program.result_ranges[callee_slot] {
+                                        true -> {
+                                            let range_from_contract: |cverdict|::Interval = match program.result_ranges[callee_slot] {
                                                 |lpir|::EntryRange::Bounded { minimum, maximum } ->
-                                                    |cverdict|::set_value_range(
-                                                        verdict,
-                                                        inst_id,
-                                                        |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum }
-                                                    ),
-                                                _ -> {}
-                                            },
+                                                    |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum },
+                                                _ -> |cverdict|::Interval { .. }
+                                            };
+                                            let range_from_embed: |cverdict|::Interval = call_embedded_range(program, callee, callee_slot, inst.arg_b, verdict);
+                                            let combined: |cverdict|::Interval = match {
+                                                range_from_contract.known && range_from_embed.known ->
+                                                    intersect_intervals(range_from_contract, range_from_embed),
+                                                range_from_embed.known -> range_from_embed,
+                                                _ -> range_from_contract
+                                            };
+                                            match combined.known {
+                                                true -> |cverdict|::set_value_range(verdict, inst_id, combined),
+                                                false -> {}
+                                            };
+                                        },
                                         false -> {}
                                     };
                                     let caller: CrashContract = contract_for(workspace, machine_idx);
@@ -4885,6 +5036,9 @@ machine check_block(
 
     // Keep structural, SSA and storage checks on both arms. Only propagate
     // crash and normal-return obligations along feasible control-flow edges.
+    workspace.normal_exit[block_local_slot] = |cverdict|::is_ok(verdict) && workspace.normal_path && (blk.terminator_kind == |lpir|::TERM_JUMP
+        || blk.terminator_kind == |lpir|::TERM_BRANCH);
+    workspace.known_taken[block_local_slot] = 0u32;
     match |cverdict|::is_ok(verdict) && workspace.normal_path && block_slot >= block_local_slot {
         false -> {},
         true -> {
@@ -4893,6 +5047,7 @@ machine check_block(
                 blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
                 blk.terminator_kind == |lpir|::TERM_BRANCH -> {
                     let taken: u32 = known_successor(program, typed, verdict, blk);
+                    workspace.known_taken[block_local_slot] = taken;
                     match taken != 0 {
                         true -> {
                             mark_successor(workspace, first, taken);
