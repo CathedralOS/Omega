@@ -1,6 +1,6 @@
 //! Stage 05 contract and invariant lowering (`requires`, `ensures`, `data ... requires`,
 //! and domain membership predicate expansion) directly from frozen `SyntaxTrees` and
-//! Stage 02–04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
+//! Stage 02â€“04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
 
 use semantic_vocabulary::{
     ByteSequencePredicate, CanonicalStructuralPathSegment, ContentPlaceVersion,
@@ -300,7 +300,7 @@ impl<'a> ClauseScope<'a> {
     }
 
     fn push_arg_substitutions(&self, bindings: Vec<(String, ExpressionHandle)>) -> Option<Self> {
-        if self.inline_depth >= 48 {
+        if self.inline_depth >= 128 {
             return None;
         }
         let caller_depth = self.parent_substitutions.len();
@@ -316,7 +316,7 @@ impl<'a> ClauseScope<'a> {
     }
 
     fn push_local_substitution(&self, name: String, expr: ExpressionHandle) -> Option<Self> {
-        if self.inline_depth >= 48 {
+        if self.inline_depth >= 128 {
             return None;
         }
         let current_depth = self.parent_substitutions.len();
@@ -2553,6 +2553,36 @@ fn lower_dereferenced_scalar_term(
     scope: &ClauseScope<'_>,
     operand: ExpressionHandle,
 ) -> Checked<(ScalarTerm, ScalarType)> {
+    if let ExpressionNode::Cast(cast) = context.syntax.expressions.expression(operand)
+        && let ExpressionNode::Borrow(borrow) = context.syntax.expressions.expression(cast.value)
+        && borrow.access == language_core::ReferenceAccess::Shared
+        && let Some(target_type_id) = context.type_reference_type(
+            match *context
+                .syntax
+                .type_references
+                .type_reference(cast.target_type)
+            {
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    referee,
+                    access: language_core::ReferenceAccess::Shared,
+                    ..
+                } => referee,
+                _ => cast.target_type,
+            },
+        )
+        && let Some(ScalarType::Integer(target_int)) = scalar_type_from_type_id(
+            context,
+            substitute_generic_param_type(context, target_type_id, scope.spec_type_args),
+        )
+    {
+        let (inner_term, inner_scalar) = lower_scalar_term(context, scope, borrow.target, None)?;
+        if let ScalarType::IeeeFloat(format) = inner_scalar
+            && target_int == format.bits_type()
+            && let Ok(term) = ScalarTerm::ieee_float_bits(format, inner_term)
+        {
+            return Ok((term, ScalarType::Integer(target_int)));
+        }
+    }
     if let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(operand) {
         let idents = context.syntax.expressions.identifier_path_members(*members);
         if idents.len() == 1 {
@@ -3040,44 +3070,52 @@ fn is_float_semantics_int_conversion_call(
             | "is_infinite"
             | "is_normal"
             | "is_subnormal"
-    ) && matches!(
-        context.syntax.expressions.expression(call.callee),
-        ExpressionNode::Name { members, .. }
-            if context
-                .syntax
-                .expressions
-                .identifier_path_members(*members)
-                .iter()
-                .any(|ident| ident.as_str(context.syntax) == "FloatSemantics")
-    )
+    ) && (expr_path_contains_any(context, call.callee, &["FloatSemantics"])
+        || expr_path_contains_any(context, call.receiver, &["FloatSemantics"]))
+}
+
+fn expr_path_contains_any(
+    context: &SideTableContext<'_>,
+    expr_handle: ExpressionHandle,
+    needles: &[&str],
+) -> bool {
+    if !expr_handle.is_valid() {
+        return false;
+    }
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Name { members, .. } => context
+            .syntax
+            .expressions
+            .identifier_path_members(*members)
+            .iter()
+            .any(|ident| {
+                let text = ident.as_str(context.syntax);
+                needles.iter().any(|needle| {
+                    text == *needle || text.rsplit("::").any(|segment| segment == *needle)
+                })
+            }),
+        ExpressionNode::Member(member) => {
+            let member_text = member.member.as_str(context.syntax);
+            needles.contains(&member_text)
+                || expr_path_contains_any(context, member.receiver, needles)
+        }
+        _ => false,
+    }
 }
 
 fn is_float_meaning_term(context: &SideTableContext<'_>, expr_handle: ExpressionHandle) -> bool {
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(expr_handle) else {
         return false;
     };
-    if let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(call.callee)
+    if expr_path_contains_any(context, call.callee, &["FloatSemantics"])
+        || expr_path_contains_any(context, call.receiver, &["FloatSemantics"])
     {
-        let idents = context.syntax.expressions.identifier_path_members(*members);
-        if idents
-            .iter()
-            .any(|ident| ident.as_str(context.syntax) == "FloatSemantics")
-        {
-            return true;
-        }
-        if let Some(last) = idents.last()
-            && matches!(
-                last.as_str(context.syntax),
-                "meaning" | "meaning32" | "meaning64"
-            )
-            && idents
-                .iter()
-                .any(|ident| matches!(ident.as_str(context.syntax), "Float" | "F32" | "F64"))
-        {
-            return true;
-        }
+        return true;
     }
-    false
+    let leaf = call_leaf_name(context, call);
+    matches!(leaf, "meaning" | "meaning32" | "meaning64")
+        && (expr_path_contains_any(context, call.callee, &["Float", "F32", "F64"])
+            || expr_path_contains_any(context, call.receiver, &["Float", "F32", "F64"]))
 }
 
 fn enclosing_conformance_type_parameters(
@@ -5912,6 +5950,138 @@ mod contract_tests {
             build_case(false),
             vec![terminal_psi::TerminalCallableTermination::NotGuaranteed],
             "boundary trait method with `terminates?` must remain NotGuaranteed"
+        );
+    }
+
+    #[test]
+    fn deref_shared_float_bits_cast_lowers_and_refuses_wrong_width() {
+        let build_case = |target_name: &str, target_type_id: TypeId| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let f64_ty = syntax.type_references.insert_named(ident("f64", 1));
+            let target_scalar_ty = syntax.type_references.insert_named(ident(target_name, 5));
+            let target_ref_ty =
+                syntax
+                    .type_references
+                    .insert(syntax_trees::types::TypeReferenceNode::Reference {
+                        lifetime: None,
+                        access: language_core::ReferenceAccess::Shared,
+                        referee: target_scalar_ty,
+                    });
+            let p_val = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("value", 10),
+                    type_reference: f64_ty,
+                    ..Default::default()
+                });
+            let params = push_params(&mut syntax, &[p_val]);
+            let val_ref = make_name_expr(&mut syntax, "value", 20);
+            let borrow_val = syntax.expressions.insert(ExpressionNode::Borrow(
+                syntax_trees::expression::TableBorrowExpression {
+                    access: language_core::ReferenceAccess::Shared,
+                    target: val_ref,
+                },
+            ));
+            let cast_expr = syntax.expressions.insert(ExpressionNode::Cast(
+                syntax_trees::expression::TableCastExpression {
+                    value: borrow_val,
+                    target_type: target_ref_ty,
+                    target_label: HandleSpan::empty(),
+                    domain: numerics::arithmetic::ArithmeticDomain::Exact,
+                    semantic_domain: HandleSpan::empty(),
+                    semantic_domain_arguments: HandleSpan::empty(),
+                    form: language_core::cast_form::CastForm::Recast(
+                        language_core::ReferenceAccess::Shared,
+                    ),
+                },
+            ));
+            let deref_expr = syntax.expressions.insert(ExpressionNode::Unary(
+                syntax_trees::expression::TableUnaryExpression {
+                    operator: super::UnaryOperator::Dereference,
+                    operand: cast_expr,
+                },
+            ));
+            let result_ref = make_name_expr(&mut syntax, "result", 30);
+            let eq_expr =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Binary(TableBinaryExpression {
+                        operator: BinaryOperator::Equal,
+                        left: result_ref,
+                        right: deref_expr,
+                        policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                        negation: false,
+                    }));
+            let fact_h = syntax
+                .items
+                .append_proof_fact(ProofFact::Expression(eq_expr));
+            let contract_h = syntax.items.append_capability_contract(CapabilityContract {
+                kind: CapabilityContractKind::Ensures,
+                facts: HandleSpan::from_parts(fact_h, 1),
+                ..Default::default()
+            });
+            let body_lit = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+            let body_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(body_lit));
+            let stmts = push_statements(&mut syntax, &[body_stmt]);
+            let state = syntax.items.insert_state(&State {
+                name: ident("to_bits", 40),
+                parameters: params,
+                return_type: target_scalar_ty,
+                contracts: HandleSpan::from_parts(contract_h, 1),
+                statements: stmts,
+                ..Default::default()
+            });
+            let states = push_states(&mut syntax, &[state]);
+            let item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("to_bits", 40),
+                is_public: true,
+                declares_no_crash_route: true,
+                states,
+                ..Default::default()
+            }));
+            let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+            let sym = SymbolId::new(2).unwrap();
+            resolved.bind_item_symbol(&dense_index, item, sym);
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(f64_ty).unwrap(),
+                TypeId::F64,
+            );
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(target_scalar_ty).unwrap(),
+                target_type_id,
+            );
+            typed.bind_expression_type(
+                dense_index.expression_slot(body_lit).unwrap(),
+                target_type_id,
+            );
+            prepared.register_monomorphic_specialization(
+                sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+            lower_from_side_tables(SideTableLoweringInput {
+                syntax: &syntax,
+                dense_index: &dense_index,
+                resolved: &resolved,
+                typed: &typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            })
+        };
+
+        assert!(
+            build_case("u64", TypeId::U64).is_ok(),
+            "$(@f64_val as @u64) must lower to ScalarTerm::ieee_float_bits"
+        );
+        assert!(
+            build_case("u32", TypeId::U32).is_err(),
+            "$(@f64_val as @u32) mismatched width must stay fail-closed"
         );
     }
 }
