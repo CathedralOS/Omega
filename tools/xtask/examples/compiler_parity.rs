@@ -379,6 +379,49 @@ fn main() {
         failures
     }
 
+    fn predecessor_settings(dir: &Path, compilers: &[PathBuf]) -> usize {
+        fs::write(dir.join("entry.omg"), "public machine selected() {}").unwrap();
+        fs::write(
+            dir.join("next.omg"),
+            r#"machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: "terminal" }; }"#,
+        )
+        .unwrap();
+        let mut failures = 0;
+        let mut total = 0;
+        for (imports, selection) in [
+            (
+                "use entry.omg as app;",
+                "Build::bind(builder, linux_x86_64::ProgramEntry, |app|::selected);",
+            ),
+            ("", "builder.tests.disabled = true;"),
+            ("", "builder.proof.index_expansion_terms = 63;"),
+        ] {
+            fs::write(
+                dir.join("build.omg"),
+                format!(
+                    r#"{imports}
+machine build(builder: @mutable BuildPlan) {{
+    {selection}
+    builder.product = BuildProduct::InterpretedBuild {{ entry: "next.omg" }};
+}}"#
+                ),
+            )
+            .unwrap();
+            for (mode, code) in [("build", 1), ("--check", 1), ("run", 200)] {
+                total += 1;
+                failures += compare_rejection(
+                    dir,
+                    compilers,
+                    &[mode, "build.omg"],
+                    code,
+                    "this interpreted successor has an unsupported executable selection or setting",
+                );
+            }
+        }
+        println!("{}/{total} predecessor refusals matched", total - failures);
+        failures
+    }
+
     fn check_entry_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         // Deliberately make both sources invalid for different reasons.
         // The requested file must still be admitted before choosing Build.
@@ -793,6 +836,9 @@ fn main() {
         let dir = root.0.join("check-entry");
         fs::create_dir(&dir).unwrap();
         failures += check_entry_diagnostics(&dir, &args);
+        let dir = root.0.join("predecessor");
+        fs::create_dir(&dir).unwrap();
+        failures += predecessor_settings(&dir, &args);
         let dir = root.0.join("check-products");
         fs::create_dir(&dir).unwrap();
         failures += check_products(&dir, &args);

@@ -1,0 +1,21 @@
+// preparation.rs::complete_successor checks the completed stage before
+// the next Build can reuse its receiver. Only executed selections count.
+// Provider selections belong to the later library and provider join.
+use host/dependency_requests.omg as requests;
+use activation/receiver_inputs.omg as receiver;
+use {compiler_build_settings}/normalized_settings.omg as settings;
+
+public machine supports(
+    host: @|requests|::Host,
+    proof: |receiver|::ProofLimit,
+    tests_disabled: bool
+) -> bool {
+    transition {
+        host.roots.committed != 0 || host.roots.native_count != 0 || host.roots.group_count != 0 || tests_disabled -> false,
+        _ ->
+            match proof {
+                |receiver|::ProofLimit::Absent -> true,
+                |receiver|::ProofLimit::Terms { value } -> value == |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+            }
+    }
+}
