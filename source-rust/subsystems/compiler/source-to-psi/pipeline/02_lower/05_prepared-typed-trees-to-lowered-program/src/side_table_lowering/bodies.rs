@@ -472,7 +472,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })?;
                 let concrete_type_id =
                     substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
-                let is_ref = self.context.is_reference_type(concrete_type_id);
+                let is_ref = self.context.reference_access(concrete_type_id).is_some();
                 let value_type = self
                     .context
                     .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)?
@@ -1545,6 +1545,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         return Ok(folded);
                     }
+                    // 2b. Unfolded `Item::Const` declaration fallback.
+                    if let Some(item_handle) = self.context.item_for_symbol(symbol_id.raw())
+                        && let syntax_trees::item::Item::Const(const_def) =
+                            self.context.syntax.items.item(item_handle)
+                    {
+                        return self.lower_expression(const_def.value());
+                    }
                 }
                 // 3. Fallback by written identifier name for formals/locals or nullary sum cases.
                 let path = self
@@ -1552,6 +1559,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .syntax
                     .expressions
                     .identifier_path_members(members);
+                if path.len() == 2 {
+                    let type_name = path[0].as_str(self.context.syntax);
+                    let bound_name = path[1].as_str(self.context.syntax);
+                    if let Some(bound_expr) =
+                        builtin_integer_bound_expression(type_name, bound_name, result_type, source)
+                    {
+                        return Ok(bound_expr);
+                    }
+                }
                 if path.len() == 1 {
                     let ident_name = path[0].as_str(self.context.syntax);
                     if ident_name == "self"
@@ -1568,6 +1584,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         });
                     }
+                    // 3b. Specialized `const` generic parameter (`machine f<const N: u64>`).
+                    if let Some(const_expr) =
+                        self.lookup_const_generic_param(ident_name, result_type, source)
+                    {
+                        return Ok(const_expr);
+                    }
+                }
+                if let Some(ValueType::Record(record_id, _, _)) = result_type
+                    && let Some(record) = self.context.records.get(record_id)
+                    && let StorageShape::Record(fields) = &record.shape
+                    && fields.is_empty()
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Record {
+                            mutable_omission: None,
+                            fields: Vec::new(),
+                            erased: Vec::new(),
+                            package_witnesses: Vec::new(),
+                        },
+                        result: result_type,
+                        source,
+                    });
                 }
                 if let Some(ValueType::Record(record_id, _, _)) = result_type
                     && let Some(last_ident) = path.last()
@@ -2073,6 +2112,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 result: qualified,
                                 source,
                             });
+                        }
+                    }
+                    // Parameterized marker domains without `requires` facts (e.g.
+                    // `domain<T, const I: u64> T::Indexed<I>;`) carry type-indexed domain identity
+                    // that must be checked before erasure; fail closed instead of dropping them.
+                    if !cast.semantic_domain.is_empty()
+                        && !cast.semantic_domain_arguments.is_empty()
+                    {
+                        let domain_name = self
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(cast.semantic_domain)
+                            .last()
+                            .map(|ident| ident.as_str(self.context.syntax))
+                            .unwrap_or("");
+                        if self
+                            .context
+                            .domain_definition_by_name(domain_name)
+                            .is_some_and(|def| def.facts.is_empty())
+                        {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression(
+                                    "parameterized marker domain cast requires domain-index tracking",
+                                ),
+                            ));
                         }
                     }
                     // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
@@ -3131,6 +3198,49 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }))
     }
 
+    fn lookup_const_generic_param(
+        &self,
+        ident_name: &str,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Option<Expression> {
+        let machine_decl = self.context.machine_decl(self.source)?;
+        let params = self
+            .context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        for (param, &raw_arg) in params.iter().zip(self.spec_type_args.iter()) {
+            if param.name.as_str(self.context.syntax) != ident_name {
+                continue;
+            }
+            let type_id = TypeId::new(raw_arg)?;
+            let row = self.context.typed.type_pool.row(type_id)?;
+            if row.kind != typed_trees::side_table::TypeKind::ConstInteger {
+                continue;
+            }
+            let raw_bits = u64::from(row.data_second) | (u64::from(row.data_third) << 32);
+            let int_ty = match result_type.and_then(ValueType::scalar) {
+                Some(ScalarType::Integer(ty)) => ty,
+                _ => IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+            };
+            let integer_val = if int_ty.sign() == IntegerSign::Signed {
+                IntegerValue::Signed(i128::from(raw_bits as i64))
+            } else {
+                IntegerValue::Unsigned(u128::from(raw_bits))
+            };
+            return Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(integer_val),
+                result: Some(
+                    result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty))),
+                ),
+                source,
+            });
+        }
+        None
+    }
+
     fn lower_prepared_const(
         &self,
         const_value: PreparedConstValue,
@@ -3426,6 +3536,48 @@ fn lower_binary_operator(operator: BinaryOperator) -> Strict {
         BinaryOperator::GreaterOrEqual => Strict::GreaterOrEqual,
         BinaryOperator::And | BinaryOperator::Or => unreachable!("short-circuit handled above"),
     }
+}
+
+fn builtin_integer_bound_expression(
+    type_name: &str,
+    bound_name: &str,
+    result_type: Option<ValueType>,
+    source: SourceOrigin,
+) -> Option<Expression> {
+    let (sign, bits, raw_val): (IntegerSign, u16, i128) = match (type_name, bound_name) {
+        ("u8", "MIN") => (IntegerSign::Unsigned, 8, 0),
+        ("u8", "MAX") => (IntegerSign::Unsigned, 8, u8::MAX as i128),
+        ("u16", "MIN") => (IntegerSign::Unsigned, 16, 0),
+        ("u16", "MAX") => (IntegerSign::Unsigned, 16, u16::MAX as i128),
+        ("u32", "MIN") => (IntegerSign::Unsigned, 32, 0),
+        ("u32", "MAX") => (IntegerSign::Unsigned, 32, u32::MAX as i128),
+        ("u64", "MIN") => (IntegerSign::Unsigned, 64, 0),
+        ("u64", "MAX") => (IntegerSign::Unsigned, 64, u64::MAX as i128),
+        ("i8", "MIN") => (IntegerSign::Signed, 8, i8::MIN as i128),
+        ("i8", "MAX") => (IntegerSign::Signed, 8, i8::MAX as i128),
+        ("i16", "MIN") => (IntegerSign::Signed, 16, i16::MIN as i128),
+        ("i16", "MAX") => (IntegerSign::Signed, 16, i16::MAX as i128),
+        ("i32", "MIN") => (IntegerSign::Signed, 32, i32::MIN as i128),
+        ("i32", "MAX") => (IntegerSign::Signed, 32, i32::MAX as i128),
+        ("i64", "MIN") => (IntegerSign::Signed, 64, i64::MIN as i128),
+        ("i64", "MAX") => (IntegerSign::Signed, 64, i64::MAX as i128),
+        _ => return None,
+    };
+    let int_ty = match result_type.and_then(ValueType::scalar) {
+        Some(ScalarType::Integer(ty)) => ty,
+        _ => IntegerType::new(sign, bits).ok()?,
+    };
+    let integer_val = if int_ty.sign() == IntegerSign::Signed {
+        IntegerValue::Signed(raw_val)
+    } else {
+        IntegerValue::Unsigned(raw_val as u128)
+    };
+    Some(Expression {
+        call_context: None,
+        kind: ExpressionKind::Integer(integer_val),
+        result: Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty)))),
+        source,
+    })
 }
 
 fn integer_value_from_literal(
