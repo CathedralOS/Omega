@@ -785,7 +785,7 @@ machine block_index(
 {
     transition {
         !dense -> scan_block(program, start, count, wanted, 0),
-        wanted > start && wanted <= start + count -> wanted - start - 1,
+        wanted > start && wanted <= start + count -> (wanted - 1) - start,
         _ -> count
     }
 }

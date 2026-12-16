@@ -258,3 +258,17 @@ transition_blocks.collect from reading BoundFieldDescriptor.binding.
 Compare the selected manifests with the current originals when a
 selection reports missing direct dependency authority. Restore the
 existing authority in the copy before diagnosing the compiler.
+
+## Check shared sizes and block offsets before an image build
+
+Use the installed contract count for supplier tables. When the thirteenth
+contract landed, three fixtures still allocated twelve slots. Check all
+callers of seed_entry_contracts as a batch.
+
+Check both dense block lookups (allocator and emitter) when a one-based
+ID fails exact subtraction. Use a small input with the same branch shape
+for each lookup, including the fallback arm after rejecting IDs at or
+below the base. Run `omega source analyze FILE --summary` on the original,
+the reordered subtraction, and a twin allowing equality. Alpha.5 rejected
+the original and the unsafe twin for both lookups. Both reordered versions
+passed. Preserve the strict guard and the sparse lookup path.
