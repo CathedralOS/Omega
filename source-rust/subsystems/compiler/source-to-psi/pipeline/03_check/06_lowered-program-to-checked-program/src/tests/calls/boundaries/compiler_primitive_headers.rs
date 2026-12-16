@@ -2595,6 +2595,98 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn a_saved_assembly_output_keeps_the_guarantees_on_the_value_written() {
+    let source = r#"use {omega}/language/core/hardware/assembly.omg;
+machine main() -> u64
+    reaches |assembly|::MachineControl
+{
+    mutable value: u64 = 0;
+    read_root(@write value);
+    value
+}
+
+asm machine read_root(value: @write u64)
+    reaches |assembly|::MachineControl
+    ensures ($value & 4095u64) == 0u64 && $value <= 0xF_FFFF_FFFF_F000u64
+{
+    read_cr3 $value;
+    ret;
+}
+"#;
+    let typed = crate::tests::build_purpose::frontier_with_core(
+        source,
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &[(
+            "hardware/assembly.omg",
+            "assembly",
+            include_str!(
+                "../../../../../../../../../../../source/library/core/hardware/assembly.omg"
+            ),
+        )],
+    );
+    let verdicts = crate::judge_compilation(crate::tests::calling_policies::prepared(
+        typed,
+        &["main"],
+        terminal_codec::TerminalPublication::Portable,
+    ));
+    let [Ok(crate::RouteVerdict::Accepted(accepted))] = verdicts.as_slice() else {
+        panic!("the CR3 read must establish alignment and range: {verdicts:?}");
+    };
+    let bytes = terminal_codec::encode_module(&accepted.elaboration.module).unwrap();
+    let module = terminal_codec::decode_module(&bytes).unwrap();
+    let output = module
+        .machines
+        .iter()
+        .position(|machine| {
+            machine
+                .structural_parameters
+                .iter()
+                .any(|formal| formal.access == terminal_psi::StructuralAccess::WriteOnlyBorrow)
+        })
+        .unwrap();
+    let refuses_read = |module: &terminal_psi::TerminalModule| {
+        let changed = terminal_codec::encode_module(module).unwrap();
+        assert!(matches!(
+            terminal_codec::decode_module(&changed),
+            Err(terminal_codec::CodecError::MalformedStructuralFoundation(
+                "scalar field predicate has no readable declared root"
+            ))
+        ));
+    };
+
+    let mut before = module.clone();
+    let contract = &mut before.machines[output].contract;
+    contract
+        .requires
+        .push(contract.ensures[0].proposition.clone());
+    refuses_read(&before);
+
+    let mut uncovered = module.clone();
+    uncovered.machines[output].contract.published_writes = Some(Vec::new());
+    refuses_read(&uncovered);
+
+    // A valid mask on one operand grants no access to the incoming value
+    // of that same output in a second comparison.
+    use semantic_vocabulary::{ContentPlaceVersion, Proposition, ScalarTerm};
+    let mut mixed = module;
+    let Proposition::Conjunction(clauses) =
+        &mut mixed.machines[output].contract.ensures[0].proposition
+    else {
+        panic!("expected both the alignment and range guarantees");
+    };
+    let version = clauses
+        .iter_mut()
+        .find_map(|clause| match clause {
+            Proposition::LessOrEqual(ScalarTerm::IntegerField { version, .. }, _) => Some(version),
+            _ => None,
+        })
+        .unwrap();
+    *version = ContentPlaceVersion::Entry;
+    refuses_read(&mixed);
+}
+
+#[test]
 fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_authority() {
     const ASSEMBLY_CORE: &str =
         include_str!("../../../../../../../../../../../source/library/core/hardware/assembly.omg");

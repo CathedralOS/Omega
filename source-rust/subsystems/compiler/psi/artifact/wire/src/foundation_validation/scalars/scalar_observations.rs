@@ -95,7 +95,7 @@ pub(crate) fn machine(
         if !arguments.is_empty() {
             scratch_scalars.clear();
             scratch_scalars.extend(arguments.iter().map(|term| (term, false)));
-            validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+            validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
         }
         for route in routes.iter().flat_map(|row| &row.alternatives) {
             if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
@@ -116,7 +116,7 @@ pub(crate) fn machine(
                 scratch_scalars.clear();
                 scratch_scalars
                     .extend(invocation.erased_arguments.iter().map(|term| (term, false)));
-                validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+                validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
             }
             for route in invocation
                 .crash_continuations
@@ -140,7 +140,7 @@ pub(crate) fn machine(
             } if !erased_arguments.is_empty() => {
                 scratch_scalars.clear();
                 scratch_scalars.extend(erased_arguments.iter().map(|term| (term, false)));
-                validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+                validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
             }
             Terminator::Conditional {
                 when_true,
@@ -157,7 +157,7 @@ pub(crate) fn machine(
                         .chain(&when_false.erased_arguments)
                         .map(|term| (term, false)),
                 );
-                validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+                validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
             }
             Terminator::Crash { site_guard, .. } => {
                 for predicate in site_guard {
@@ -342,27 +342,6 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
             Proposition::IeeeFloatIntegerExact { source, .. }
             | Proposition::IntegerIeeeFloatExact { source, .. } => scalars.push((source, false)),
             Proposition::Equal(a, b)
-                if let Some(contract) = returned_stores
-                    && let Some((place, ty)) =
-                        stored_scalar(contract, a, b).or_else(|| stored_scalar(contract, b, a)) =>
-            {
-                // The value a callee stored is observable when the caller regains
-                // its storage. Only this equality can use the write-only root.
-                let mut stored_scalars = vec![(a, false), (b, false)];
-                validate_terms_in_place(
-                    module,
-                    &mut stored_scalars,
-                    &|root| {
-                        if root == place {
-                            Some(ty)
-                        } else {
-                            root_type(root)
-                        }
-                    },
-                    value_type,
-                )?;
-            }
-            Proposition::Equal(a, b)
             | Proposition::LessThan(a, b)
             | Proposition::LessOrEqual(a, b)
             | Proposition::ScalarIeeeFloatComparison {
@@ -389,14 +368,16 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
     if scalars.is_empty() {
         return Ok(());
     }
-    validate_terms_in_place(module, &mut scalars, root_type, value_type)
+    validate_terms_in_place(module, &mut scalars, returned_stores, root_type, value_type)
 }
 
-fn stored_scalar(
+// A normal guarantee describes the storage the caller regains. Resolve each
+// current scalar leaf separately so a covered field never grants access to
+// its siblings, the entry value or another read through the same loan.
+fn returned_scalar_root(
     contract: &terminal_psi::MachineContract,
     field: &ScalarTerm,
-    value: &ScalarTerm,
-) -> Option<(PlaceId, StructuralTypeId)> {
+) -> Option<StructuralTypeId> {
     use semantic_vocabulary::{CanonicalStructuralPathSegment, ContentPlaceVersion};
     let (ScalarTerm::BooleanField {
         version,
@@ -413,21 +394,11 @@ fn stored_scalar(
         return None;
     };
     if *version != ContentPlaceVersion::Current
-        || value.scalar_type() != field.scalar_type()
         || !path
             .iter()
             .all(|step| matches!(step, CanonicalStructuralPathSegment::Field(_)))
     {
         return None;
-    }
-    match value {
-        ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } => {}
-        ScalarTerm::Value { id, scalar_type }
-            if contract
-                .parameters
-                .iter()
-                .any(|p| p.id == *id && p.scalar_type == *scalar_type) => {}
-        _ => return None,
     }
     let formal = terminal_psi::StructuralParameterDeclaration::find_by_place(
         &contract.structural_parameters,
@@ -448,12 +419,13 @@ fn stored_scalar(
                     .zip(path)
                     .all(|(id, step)| *step == CanonicalStructuralPathSegment::Field(*id))
         });
-    covers_field.then_some((*root, formal.structural_type))
+    covers_field.then_some(formal.structural_type)
 }
 
 fn validate_terms_in_place(
     module: &TerminalModule,
     scalars: &mut Vec<(&ScalarTerm, bool)>,
+    returned_stores: Option<&terminal_psi::MachineContract>,
     root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
     value_type: &impl Fn(ValueId) -> Option<ScalarType>,
 ) -> Result<(), CodecError> {
@@ -477,7 +449,11 @@ fn validate_terms_in_place(
         | ScalarTerm::IeeeFloatField { root, path, .. }
         | ScalarTerm::ViewExtent { root, path, .. } = term
         {
-            let Some(root) = root_type(*root) else {
+            let Some(root) = root_type(*root).or_else(|| {
+                returned_stores
+                    .filter(|_| !selector)
+                    .and_then(|contract| returned_scalar_root(contract, term))
+            }) else {
                 return malformed("scalar field predicate has no readable declared root");
             };
             let types = &module.types.structural_types;
