@@ -51,7 +51,7 @@ public machine parse(
                             args.index = args.index - 1;
                             blocks? |build_args|::parse_build(true, @mutable args, output, names, inputs)
                         },
-                        |tokens|::bytes_equal(token, "packages") -> |packages|::packages_command(@mutable args, output),
+                        |tokens|::bytes_equal(token, "packages") -> |packages|::packages_command(@mutable args, output, names),
                         |tokens|::bytes_equal(token, "source") -> |source|::source_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "psi") -> |inspect|::psi_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "run") -> |run|::parse_run(@mutable args, output, inputs),

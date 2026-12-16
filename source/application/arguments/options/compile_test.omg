@@ -192,6 +192,30 @@ public machine test_build_named_targets()
     assert_true(|pb|::resolve_targets(@one) in |pb|::RequestedTargets::Unavailable);
 }
 
+public machine test_exact_package_target_requests()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable names: |pb|::TargetNames = |pb|::TargetNames { .. };
+    let defaults: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@names);
+    assert_true(defaults.ok && defaults.count == 0);
+    |pb|::add_target(@mutable names, "linux_x86_64");
+    |pb|::add_target(@mutable names, "linux_arm64");
+    |pb|::add_target(@mutable names, "linux_x86_64");
+    let sorted: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@names);
+    assert_true(sorted.ok && sorted.count == 2 && sorted.profiles[0] == |tp|::PROFILE_LINUX_ARM64 && sorted.profiles[1] == |tp|::PROFILE_LINUX_X64);
+    |pb|::add_target(@mutable names, "imaginary");
+    let unknown: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@names);
+    assert_true(!unknown.ok && unknown.first_error == |sets|::TSET_ERR_UNKNOWN_PROFILE);
+    mutable one: |pb|::TargetNames = |pb|::TargetNames { .. };
+    |pb|::add_target(@mutable one, "all");
+    let wildcard: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@one);
+    assert_true(!wildcard.ok && wildcard.first_error == |sets|::TSET_ERR_WILDCARD);
+    one.exhausted = true;
+    let unavailable: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@one);
+    assert_true(!unavailable.ok && unavailable.count == 0);
+}
+
 public machine test_target_refusal_rendering()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap
