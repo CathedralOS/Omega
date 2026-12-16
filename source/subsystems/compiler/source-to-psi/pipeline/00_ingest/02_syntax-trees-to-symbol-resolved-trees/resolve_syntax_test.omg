@@ -331,6 +331,28 @@ public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime
     check_view(source, @tables, single, false, @mutable resolved);
     tables.type_references.nodes[4] = borrow(1, shared, outer);
 
+    // A stored nominal application can forward the sole binder. Its
+    // argument must be on the field's page and after the applied name.
+    tables.type_references.names[1] = outer;
+    tables.type_references.used = 2;
+    tables.type_references.lifetime_count = 1;
+    tables.type_references.lifetimes[0] = inner;
+    let base: |types|::StaticName = |types|::StaticName { path: make_span(1, 1), .. };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Generic { base_name: base, lifetime_arguments: single, .. };
+    check_view(source, @tables, single, true, @mutable resolved);
+    tables.type_references.lifetimes[0] = make_ident(34, 39);
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.lifetimes[0] = outer;
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.lifetimes[0] = inner;
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Generic {
+        base_name: base,
+        lifetime_arguments: |rel|::page_handle_span(0, 1, 2),
+        ..
+    };
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, outer);
+
     // The field still belongs to its case. Its borrow names the sum's binder.
     tables.payload_fields[0] = |decl|::DataField { name: make_ident(19, 23), type_reference: make_handle(4), .. };
     tables.payload_field_count = 1;
