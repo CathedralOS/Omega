@@ -3,6 +3,7 @@ use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/memory/aggregate_results.omg as aggregate;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
@@ -36,7 +37,7 @@ data Fixture {
     rows: [|catalog|::StructuralRow; 2];
     call: |requests|::Pending;
     answer: |contents|::Description;
-    result: |contents|::Aggregate;
+    result: |results|::Reply;
 }
 
 machine fixture(
@@ -60,6 +61,9 @@ machine fixture(
     write_fields(@mutable writer, @mutable f.bytes[..], sign, 1);
     f.rows[0].header.type_id = 9;
     f.rows[1].header.type_id = 12;
+    f.rows[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    f.rows[1].header.no_code_affine_cleanup = true;
+    f.rows[1].header.descriptor_cleanup = true;
     f.rows[1].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
     f.rows[1].header.shape.offset = text.length;
     f.rows[1].field_count = 6;
@@ -67,6 +71,7 @@ machine fixture(
     f.rows[1].storage_start = 0;
     f.call = |requests|::Pending {
         available: true,
+        aggregate: true,
         serial: 15,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
         result_type: 12,
@@ -142,17 +147,17 @@ public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars
     mutable f: Fixture;
     fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
     check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    check(f.result.structural_type == 12 && f.result.count == 6);
+    check(f.result.serial == 15 && f.result.structural_type == 12 && f.result.count == 6);
     check(f.result.fields[0].id == 90 && f.result.fields[1].id == 91);
     check(
-        match f.result.fields[0].contents {
-            |contents|::Contents::Bytes { span } -> span.start == 1 && span.len == 2,
+        match f.result.fields[0].value {
+            |aggregate|::Value::Bytes { offset, length } -> offset == 1 && length == 2,
             _ -> false
         }
     );
     check(
-        match f.result.fields[1].contents {
-            |contents|::Contents::Word { value } -> value == 18446744073709551615,
+        match f.result.fields[1].value {
+            |aggregate|::Value::Word { value } -> value == 18446744073709551615,
             _ -> false
         }
     );
@@ -170,6 +175,10 @@ public machine test_no_query_result_survives_another_call_or_a_damaged_row()
     check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
     check(!project(@mutable f, |ops|::BUILD_OP_FIELD_DESCRIPTION));
     check(f.result.count == 0 && f.result.structural_type == 0);
+    f.call.aggregate = false;
+    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(f.result.serial == 0);
+    f.call.aggregate = true;
     f.call.result_type = 9;
     check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
     f.call.result_type = 12;

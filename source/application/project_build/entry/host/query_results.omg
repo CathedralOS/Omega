@@ -5,6 +5,7 @@ use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_evaluation_host_product_queries}/product_queries.omg as queries;
 use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/memory/aggregate_results.omg as aggregate;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
@@ -12,6 +13,15 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {wire}/record_views.omg as views;
+
+// resume_record_with_fields consumes only this prefix and the original
+// answer pool. Publish the serial last so rejected replies cannot resume.
+public data Reply {
+    serial: u64;
+    structural_type: u64;
+    count: u64;
+    fields: [|aggregate|::Field; 11];
+}
 
 public machine project(
     operation: u8,
@@ -22,8 +32,9 @@ public machine project(
     records: @[|catalog|::StructuralRow],
     answer: |contents|::Description,
     payload: @[u8],
-    output: @mutable |contents|::Aggregate
+    output: @mutable Reply
 ) -> bool {
+    output.serial = 0;
     output.count = 0;
     output.structural_type = 0;
     let query: u8 = match operation {
@@ -33,7 +44,7 @@ public machine project(
         _ -> 255
     };
     transition {
-        query == 255 || !call.available || call.serial == 0 || call.scalar_count != 0 || call.structural_count != 0 -> false,
+        query == 255 || !call.available || !call.aggregate || call.serial == 0 || call.scalar_count != 0 || call.structural_count != 0 -> false,
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0 || call.result_scalar != 0 -> false,
         result_type == 0 || result_type != call.result_type -> false,
         _ -> {
@@ -49,13 +60,45 @@ public machine project(
                     };
                     let count: u64 = row.field_count;
                     mutable layout: [|contents|::Field; 11];
+                    mutable projected: |contents|::Aggregate;
                     transition {
                         count == 0 || count > layout.length || start == 0 || start >= end || end > row.payload_end || row.payload_end > semantic.length -> false,
                         !read_fields(semantic, identities, start, end, @mutable layout[..count], 0) -> false,
-                        _ -> |contents|::project(query, result_type, semantic, @layout[..count], answer, payload, output)
+                        !|contents|::project(query, result_type, semantic, @layout[..count], answer, payload, @mutable projected) -> false,
+                        projected.count != count || projected.structural_type != result_type || count > projected.fields.length || count > output.fields.length ->
+                            false,
+                        _ -> {
+                            copy_fields(@projected.fields[..count], @mutable output.fields[..count], 0);
+                            output.count = count;
+                            output.structural_type = result_type;
+                            output.serial = call.serial;
+                            true
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+machine copy_fields(
+    cells: @[|contents|::Cell],
+    fields: @mutable [|aggregate|::Field],
+    index: u64
+)
+    requires index <= cells.length && cells.length == fields.length
+    terminates by cells.length - index
+{
+    transition index < cells.length {
+        false -> {},
+        true -> {
+            let value: |aggregate|::Value = match cells[index].contents {
+                |contents|::Contents::Bytes { span } -> |aggregate|::Value::Bytes { offset: span.start, length: span.len },
+                |contents|::Contents::Word { value as word } -> |aggregate|::Value::Word { value: word },
+                |contents|::Contents::Boolean { value as flag } -> |aggregate|::Value::Boolean { value: flag }
+            };
+            fields[index] = |aggregate|::Field { id: cells[index].id, value: value };
+            copy_fields(cells, fields, index + 1)
         }
     }
 }
