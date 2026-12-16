@@ -226,6 +226,21 @@ public machine can_cse_delete_invariant_candidate(
     !block_has_settlement && !dst_vreg_protected && !has_other_origin_dependent && reg_classes_match
 }
 
+// Mirrors `licm.rs::hoist_invariants` `protected_same_home_vregs` (`#19027`):
+// protects `Argument | Parameter | Case | CaseParameter` successor edge registers
+// (failing closed on unknown roles; `Structural` is tracked via `is_cse_vreg_protected`).
+public const LICM_EDGE_ROLE_ARGUMENT: u8 = 1u8;
+public const LICM_EDGE_ROLE_PARAMETER: u8 = 2u8;
+public const LICM_EDGE_ROLE_STRUCTURAL: u8 = 3u8;
+public const LICM_EDGE_ROLE_CASE: u8 = 4u8;
+public const LICM_EDGE_ROLE_CASE_PARAMETER: u8 = 5u8;
+
+public machine is_licm_protected_same_home_edge_role(
+    role: u8
+) -> bool {
+    role != LICM_EDGE_ROLE_STRUCTURAL
+}
+
 public machine bit_u64(
     idx: u64
 ) -> u64

@@ -1087,3 +1087,77 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
     );
     require_true(pos.changed == 1u8 && pos.new_inst_count == 1u64 && bufs.insts[0u64].kind == |pm|::IK_LOAD64_PAIR);
 }
+
+// Mirrors Rust `#19027` (`pair_memory.rs`): deep (>4-hop) reverse-ordered
+// copy-chain escape fixpoint, dual-local collision escape, and terminator defs.
+public machine test_pair_memory_deep_copy_chain_escape_fixpoint_and_terminator_defs(
+    bufs: @mutable TestBufs
+)
+    satisfies PairMemoryTests::run
+    crashes? Trap
+{
+    _ = clear_bufs(bufs);
+    // 1. 6-hop reverse-ordered copy chain from local slot 0 (v0 -> v1 -> ... -> v6)
+    //    where v6 is multi-def: a 4-hop cap would miss escaping local 0!
+    //    Plus colliding chain from local slot 1 (v8 -> v9) and local slot 2 (v10 -> v9)
+    //    must mark BOTH local 1 and local 2 escaped, leaving untouched local 3 non-escaped.
+    let copies: [|pp|::PairCopyEdge; 8] = [
+        |pp|::PairCopyEdge { src: 5u32, dst: 6u32 },
+        |pp|::PairCopyEdge { src: 4u32, dst: 5u32 },
+        |pp|::PairCopyEdge { src: 3u32, dst: 4u32 },
+        |pp|::PairCopyEdge { src: 2u32, dst: 3u32 },
+        |pp|::PairCopyEdge { src: 1u32, dst: 2u32 },
+        |pp|::PairCopyEdge { src: 0u32, dst: 1u32 },
+        |pp|::PairCopyEdge { src: 8u32, dst: 9u32 },
+        |pp|::PairCopyEdge { src: 10u32, dst: 9u32 }
+    ];
+    mutable multi_def: [u8; 16];
+    multi_def[6u64] = 1u8;
+    mutable has_slot: [u8; 16];
+    mutable slots: [u32; 16];
+    mutable escaped: [u8; 8];
+    has_slot[0u64] = 1u8;
+    slots[0u64] = 0u32;
+    has_slot[8u64] = 1u8;
+    slots[8u64] = 1u32;
+    has_slot[10u64] = 1u8;
+    slots[10u64] = 2u32;
+    has_slot[11u64] = 1u8;
+    slots[11u64] = 3u32;
+
+    |pp|::propagate_local_copy_chain_escapes(@copies[..], @multi_def[..], @mutable has_slot[..], @mutable slots[..], @mutable escaped[..]);
+    require_true(escaped[0u64] == 1u8);
+    require_true(escaped[1u64] == 1u8);
+    require_true(escaped[2u64] == 1u8);
+    require_true(escaped[3u64] == 0u8);
+
+    // 2. Terminator instruction writes are counted in `collect_pair_multi_def_flags`.
+    let entry_defs: [u32; 1] = [1u32];
+    bufs.insts[0u64] = |pm|::InstRec {
+        id: 1u32,
+        kind: |pm|::IK_COPY_I64,
+        op0: 1u32,
+        op1: 2u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 0u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    let term_insts: [|pm|::InstRec; 1] = [|pm|::InstRec { id: 2u32, kind: |pm|::IK_CALL_OR_BARRIER, op0: 2u32, op1: |pm|::NONE_U32, op2: |pm|::NONE_U32, op_count: 1u8, op0_reads: 0u8, op0_writes: 1u8, op1_reads: 0u8, op1_writes: 0u8, byte_offset: 0u32, access_width: 0u32, slot_kind: |pm|::SLOT_NONE, slot_id: 0u32, is_protected: 0u8, has_disqualifying_attr: 0u8 }];
+    mutable seen_def: [u8; 8];
+    mutable out_multi: [u8; 8];
+    |pp|::collect_pair_multi_def_flags(@entry_defs[..], @bufs.insts[..], 1u64, @term_insts[..], 1u64, @mutable seen_def[..], @mutable out_multi[..]);
+    require_true(out_multi[1u64] == 0u8);
+    require_true(out_multi[2u64] == 1u8);
+    // Negative twin: without terminator write, v2 stays single-def.
+    |pp|::collect_pair_multi_def_flags(@entry_defs[..], @bufs.insts[..], 1u64, @term_insts[..], 0u64, @mutable seen_def[..], @mutable out_multi[..]);
+    require_true(out_multi[2u64] == 0u8);
+}

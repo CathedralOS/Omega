@@ -941,3 +941,61 @@ public machine test_flag_ccmp_and_addr_cse_fail_closed()
     require_true(sp.split_defs == 1u32 && sp.updated_users == 1u32);
     require_true(split_insts[0u64].byte_offset == 98304u32 && split_insts[2u64].byte_offset == 16u32);
 }
+
+// Mirrors Rust `#19027` (`address_cse.rs`): entry-defined origins (including
+// `entry_fixed_view`), deduplicated `Parameter | CaseParameter` block-entry
+// defs, and `Argument | Structural | Case` edge-use non-local protection.
+public machine test_address_cse_entry_defs_and_structural_case_edge_roles()
+    satisfies FlagCcmpAddrCseTests::run
+    crashes? Trap
+{
+    // 1. Entry fixed view + instruction def -> def_count == 2 (multi-def).
+    //    CaseParameter edge def + instruction def -> def_count == 2 (multi-def).
+    //    Duplicate Parameter + CaseParameter on v4 -> deduplicated to 1 block-entry def.
+    let vregs: [|acse|::AddrVregMeta; 3] = [
+        |acse|::AddrVregMeta {
+            vreg: 1u32,
+            is_entry_defined: true,
+            has_entry_fixed_view: false
+        },
+        |acse|::AddrVregMeta {
+            vreg: 2u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: true
+        },
+        |acse|::AddrVregMeta {
+            vreg: 3u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false
+        }
+    ];
+    let inst_defs: [u32; 3] = [2u32, 3u32, 5u32];
+    let edges: [|acse|::AddrEdgeReg; 6] = [
+        |acse|::AddrEdgeReg { role: |acse|::ADDR_EDGE_ROLE_CASE_PARAMETER, vreg: 3u32 },
+        |acse|::AddrEdgeReg { role: |acse|::ADDR_EDGE_ROLE_PARAMETER, vreg: 4u32 },
+        |acse|::AddrEdgeReg { role: |acse|::ADDR_EDGE_ROLE_CASE_PARAMETER, vreg: 4u32 },
+        |acse|::AddrEdgeReg { role: |acse|::ADDR_EDGE_ROLE_STRUCTURAL, vreg: 5u32 },
+        |acse|::AddrEdgeReg { role: |acse|::ADDR_EDGE_ROLE_CASE, vreg: 6u32 },
+        |acse|::AddrEdgeReg { role: |acse|::ADDR_EDGE_ROLE_ARGUMENT, vreg: 7u32 }
+    ];
+    mutable def_counts: [u32; 8];
+    mutable has_entry_def: [bool; 8];
+    |acse|::collect_address_cse_vreg_def_counts(@vregs[..], @inst_defs[..], @edges[..], @mutable def_counts[..], @mutable has_entry_def[..]);
+    require_true(def_counts[1u64] == 1u32);
+    require_true(def_counts[2u64] == 2u32);
+    require_true(def_counts[3u64] == 2u32);
+    require_true(def_counts[4u64] == 1u32);
+    require_true(def_counts[5u64] == 1u32);
+
+    // 2. Structural, Case, and Argument edge roles mark vregs non-local;
+    //    Parameter and CaseParameter do NOT; unknown role 99 fails closed as use.
+    mutable nonlocal: [bool; 8];
+    |acse|::mark_address_cse_edge_uses(@edges[..], @mutable nonlocal[..]);
+    require_true(!nonlocal[3u64] && !nonlocal[4u64]);
+    require_true(nonlocal[5u64] && nonlocal[6u64] && nonlocal[7u64]);
+    require_true(|acse|::is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_STRUCTURAL));
+    require_true(|acse|::is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_CASE));
+    require_true(|acse|::is_address_cse_edge_use_role(99u8));
+    require_true(!|acse|::is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_PARAMETER));
+    require_true(!|acse|::is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_CASE_PARAMETER));
+}

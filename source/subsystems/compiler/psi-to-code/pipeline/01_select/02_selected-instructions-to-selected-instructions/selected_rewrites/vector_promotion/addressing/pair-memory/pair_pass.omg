@@ -1931,3 +1931,219 @@ public machine collect_global_non_escaping_local_ptrs(
         @mutable edge_deltas[..]
     );
 }
+
+// =========================================================================
+// #19027 Deep local-slot copy-chain escape fixpoint (no 4-hop cap, marks
+// both colliding locals escaped) and terminator-inclusive multi-def flags.
+// Mirrors `pair_memory.rs::{BlockDisjointInfo::new, collect_multi_def_stamp}`.
+// =========================================================================
+
+public data PairCopyEdge [copy] {
+    src: u32;
+    dst: u32;
+}
+
+// Iterates local-slot pointer copy-chain escape propagation to a true fixed
+// point (up to `copies.length + 1` rounds, never truncated at 4 hops). When a
+// single-def copy destination already tracks a different local slot, BOTH
+// colliding local slots are marked escaped.
+public machine propagate_local_copy_chain_escapes(
+    copies: @[PairCopyEdge],
+    multi_def: @[u8],
+    ptr_has_slot: @mutable [u8],
+    ptr_slot: @mutable [u32],
+    escaped_locals: @mutable [u8]
+)
+    requires ptr_has_slot.length == ptr_slot.length
+{
+    let max_rounds: u64 = match copies.length < 18446744073709551615u64 {
+        true -> copies.length + 1u64,
+        false -> copies.length
+    };
+    fixpoint_rounds(copies, multi_def, ptr_has_slot, ptr_slot, escaped_locals, max_rounds);
+
+    machine mark_local_escaped(
+        escaped: @mutable [u8],
+        local_slot: u32
+    ) {
+        let idx: u64 = local_slot as u64;
+        match idx < escaped.length {
+            true -> {
+                escaped[idx] = 1u8;
+            },
+            false -> {}
+        }
+    }
+
+    machine relax_once(
+        edges: @[PairCopyEdge],
+        mdef: @[u8],
+        has_slot: @mutable [u8],
+        slots: @mutable [u32],
+        escaped: @mutable [u8],
+        pos: u64,
+        progress: bool
+    ) -> bool
+        requires has_slot.length == slots.length && pos <= edges.length
+        terminates by edges.length - pos
+    {
+        transition pos < edges.length {
+            false -> progress,
+            true -> {
+                let edge: PairCopyEdge = edges[pos];
+                let src_idx: u64 = edge.src as u64;
+                let dst_idx: u64 = edge.dst as u64;
+                let did_progress: bool = match src_idx < has_slot.length && has_slot[src_idx] != 0u8 {
+                    false -> false,
+                    true -> {
+                        let local: u32 = slots[src_idx];
+                        match is_multi_def_flag(mdef, edge.dst) || dst_idx >= has_slot.length {
+                            true -> {
+                                mark_local_escaped(escaped, local);
+                                false
+                            },
+                            false ->
+                                match has_slot[dst_idx] != 0u8 {
+                                    true -> {
+                                        let existing: u32 = slots[dst_idx];
+                                        match existing != local {
+                                            true -> {
+                                                mark_local_escaped(escaped, local);
+                                                mark_local_escaped(escaped, existing);
+                                            },
+                                            false -> {}
+                                        };
+                                        false
+                                    },
+                                    false -> {
+                                        has_slot[dst_idx] = 1u8;
+                                        slots[dst_idx] = local;
+                                        true
+                                    }
+                                }
+                        }
+                    }
+                };
+                relax_once(edges, mdef, has_slot, slots, escaped, pos + 1u64, progress || did_progress)
+            }
+        }
+    }
+
+    machine fixpoint_rounds(
+        edges: @[PairCopyEdge],
+        mdef: @[u8],
+        has_slot: @mutable [u8],
+        slots: @mutable [u32],
+        escaped: @mutable [u8],
+        remaining: u64
+    )
+        requires has_slot.length == slots.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let progressed: bool = relax_once(edges, mdef, has_slot, slots, escaped, 0u64, false);
+                match progressed {
+                    true -> fixpoint_rounds(edges, mdef, has_slot, slots, escaped, remaining - 1u64),
+                    false -> {}
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `pair_memory.rs::collect_multi_def_stamp` (#19027): accounts for
+// entry-defined virtual registers, body instruction writes, AND terminator
+// instruction writes so terminator-redefined registers are marked multi-def.
+public machine collect_pair_multi_def_flags(
+    entry_def_vregs: @[u32],
+    body_insts: @[|pm|::InstRec],
+    body_count: u64,
+    term_insts: @[|pm|::InstRec],
+    term_count: u64,
+    seen_def: @mutable [u8],
+    multi_def: @mutable [u8]
+)
+    requires body_count <= body_insts.length
+    requires term_count <= term_insts.length
+    requires seen_def.length == multi_def.length
+{
+    _ = reset_u8_loop(seen_def, 0u64, seen_def.length);
+    _ = reset_u8_loop(multi_def, 0u64, multi_def.length);
+    record_entries(entry_def_vregs, seen_def, multi_def, 0u64);
+    record_inst_slice(body_insts, body_count, seen_def, multi_def, 0u64);
+    record_inst_slice(term_insts, term_count, seen_def, multi_def, 0u64);
+
+    machine record_write(
+        vreg: u32,
+        seen: @mutable [u8],
+        multi: @mutable [u8]
+    )
+        requires seen.length == multi.length
+    {
+        let idx: u64 = vreg as u64;
+        match idx < seen.length {
+            true ->
+                match seen[idx] != 0u8 {
+                    true -> {
+                        multi[idx] = 1u8;
+                    },
+                    false -> {
+                        seen[idx] = 1u8;
+                    }
+                },
+            false -> {}
+        }
+    }
+
+    machine record_entries(
+        vregs: @[u32],
+        seen: @mutable [u8],
+        multi: @mutable [u8],
+        pos: u64
+    )
+        requires seen.length == multi.length && pos <= vregs.length
+        terminates by vregs.length - pos
+    {
+        transition pos < vregs.length {
+            false -> {},
+            true -> {
+                record_write(vregs[pos], seen, multi);
+                record_entries(vregs, seen, multi, pos + 1u64)
+            }
+        }
+    }
+
+    machine record_inst_slice(
+        rows: @[|pm|::InstRec],
+        count: u64,
+        seen: @mutable [u8],
+        multi: @mutable [u8],
+        pos: u64
+    )
+        requires count <= rows.length && seen.length == multi.length && pos <= count
+        terminates by count - pos
+    {
+        transition pos < count {
+            false -> {},
+            true -> {
+                let r: |pm|::InstRec = rows[pos];
+                match r.op_count >= 1u8 && r.op0_writes != 0u8 {
+                    true -> record_write(r.op0, seen, multi),
+                    false -> {}
+                };
+                match r.op_count >= 2u8 && r.op1_writes != 0u8 {
+                    true -> record_write(r.op1, seen, multi),
+                    false -> {}
+                };
+                let op2_writes: bool = r.op_count >= 3u8 && (r.kind == |pm|::IK_LOAD64_PAIR || r.kind == |pm|::IK_PACKED_LOAD128_PAIR);
+                match op2_writes {
+                    true -> record_write(r.op2, seen, multi),
+                    false -> {}
+                };
+                record_inst_slice(rows, count, seen, multi, pos + 1u64)
+            }
+        }
+    }
+}
