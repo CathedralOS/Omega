@@ -1496,13 +1496,13 @@ machine validate_core_type_entry(
     ensures result.next_cursor <= end_limit
 {
     mutable decl_stack: [u32; 16];
-    step_core_type(bytes, start_cursor, end_limit, end_limit - start_cursor, @mutable decl_stack, 0u64, TYPE_MODE_PARSE_TYPE)
+    step_core_type(bytes, start_cursor, end_limit, end_limit - start_cursor, @mutable decl_stack[..], 0u64, TYPE_MODE_PARSE_TYPE)
 
     machine pop_done_core_frames(
-        stack_buf: @mutable [u32; 16],
+        stack_buf: @mutable [u32],
         depth: u64
     ) -> u64
-        requires depth <= MAX_TYPE_NESTING_DEPTH
+        requires depth <= MAX_TYPE_NESTING_DEPTH && stack_buf.length >= MAX_TYPE_NESTING_DEPTH
         ensures result <= MAX_TYPE_NESTING_DEPTH
         terminates by depth
     {
@@ -1615,11 +1615,11 @@ machine validate_core_type_entry(
         cursor: u64,
         limit_end: u64,
         remaining_budget: u64,
-        stack_buf: @mutable [u32; 16],
+        stack_buf: @mutable [u32],
         depth: u64,
         mode: u8
     ) -> CursorResult
-        requires limit_end <= buffer.length && cursor <= limit_end && depth <= MAX_TYPE_NESTING_DEPTH
+        requires limit_end <= buffer.length && cursor <= limit_end && depth <= MAX_TYPE_NESTING_DEPTH && stack_buf.length >= MAX_TYPE_NESTING_DEPTH
         ensures result.next_cursor <= limit_end
         terminates by remaining_budget
     {
@@ -2694,14 +2694,14 @@ machine validate_comp_type_entry(
     ensures result.next_cursor <= end_limit
 {
     mutable frames: [CompInstanceTypeFrame; 16];
-    step_comp_type(bytes, start_cursor, end_limit, end_limit - start_cursor, @mutable frames, 0u64, TYPE_MODE_PARSE_TYPE, outer_comp_types)
+    step_comp_type(bytes, start_cursor, end_limit, end_limit - start_cursor, @mutable frames[..], 0u64, TYPE_MODE_PARSE_TYPE, outer_comp_types)
 
     machine unwind_comp_type_frames(
-        frame_stack: @mutable [CompInstanceTypeFrame; 16],
+        frame_stack: @mutable [CompInstanceTypeFrame],
         depth: u64,
         completed_type_decl: bool
     ) -> CompTypeUnwindResult
-        requires depth <= MAX_TYPE_NESTING_DEPTH
+        requires depth <= MAX_TYPE_NESTING_DEPTH && frame_stack.length >= MAX_TYPE_NESTING_DEPTH
         ensures result.next_depth <= MAX_TYPE_NESTING_DEPTH
         terminates by depth
     {
@@ -2908,12 +2908,12 @@ machine validate_comp_type_entry(
         cursor: u64,
         limit_end: u64,
         remaining_budget: u64,
-        frame_stack: @mutable [CompInstanceTypeFrame; 16],
+        frame_stack: @mutable [CompInstanceTypeFrame],
         depth: u64,
         mode: u8,
         active_comp_types: u32
     ) -> CursorResult
-        requires limit_end <= buffer.length && cursor <= limit_end && depth <= MAX_TYPE_NESTING_DEPTH
+        requires limit_end <= buffer.length && cursor <= limit_end && depth <= MAX_TYPE_NESTING_DEPTH && frame_stack.length >= MAX_TYPE_NESTING_DEPTH
         ensures result.next_cursor <= limit_end
         terminates by remaining_budget
     {

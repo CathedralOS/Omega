@@ -408,9 +408,9 @@ public machine toposort_worker_machines(
             mutable stack: [WorkerVisitFrame; 64];
             mutable stack_count: u64 = 0u64;
             output.ok = true;
-            init_states(@mutable states, 0u64);
-            push_all_roots(total, total, @mutable stack, @mutable stack_count, output);
-            step_postorder(nodes, total, @mutable states, @mutable stack, @mutable stack_count, output, 128u64);
+            init_states(@mutable states[..], 0u64);
+            push_all_roots(total, total, @mutable stack[..], @mutable stack_count, output);
+            step_postorder(nodes, total, @mutable states[..], @mutable stack[..], @mutable stack_count, output, 128u64);
             match !output.ok || stack_count != 0u64 || output.ordered_count != total {
                 true -> {
                     output.ok = false;
@@ -440,14 +440,14 @@ public machine toposort_worker_machines(
     }
 
     machine init_states(
-        buf: @mutable [u8; 16],
+        buf: @mutable [u8],
         cursor: u64
     )
         reaches none
-        requires cursor <= MAX_WORKER_NODES
-        terminates by MAX_WORKER_NODES - cursor
+        requires cursor <= buf.length
+        terminates by buf.length - cursor
     {
-        match cursor < MAX_WORKER_NODES {
+        match cursor < buf.length {
             false -> {},
             true -> {
                 buf[cursor] = 0u8;
@@ -458,14 +458,14 @@ public machine toposort_worker_machines(
 
     machine push_frame(
         frame: WorkerVisitFrame,
-        stack_buf: @mutable [WorkerVisitFrame; 64],
+        stack_buf: @mutable [WorkerVisitFrame],
         count_ref: @mutable u64,
         result: @mutable WorkerTopoOrder
     )
         reaches none
     {
         let current: u64 = $count_ref;
-        match current < 64u64 {
+        match current < stack_buf.length {
             true -> {
                 stack_buf[current] = frame;
                 $count_ref = current + 1u64;
@@ -479,7 +479,7 @@ public machine toposort_worker_machines(
     machine push_all_roots(
         total_count: u64,
         remaining: u64,
-        stack_buf: @mutable [WorkerVisitFrame; 64],
+        stack_buf: @mutable [WorkerVisitFrame],
         count_ref: @mutable u64,
         result: @mutable WorkerTopoOrder
     )
@@ -529,17 +529,18 @@ public machine toposort_worker_machines(
     machine push_children_reverse(
         rows: @[WorkerDepNode],
         count: u64,
-        state_buf: @[u8; 16],
-        dep_ids: @[u64; 4],
+        state_buf: @[u8],
+        dep_ids: @[u64],
         remaining: u64,
-        stack_buf: @mutable [WorkerVisitFrame; 64],
+        stack_buf: @mutable [WorkerVisitFrame],
         count_ref: @mutable u64,
         result: @mutable WorkerTopoOrder
     )
         reaches none
         requires count <= rows.length
         requires count <= MAX_WORKER_NODES
-        requires remaining <= 4u64
+        requires count <= state_buf.length
+        requires remaining <= dep_ids.length
         terminates by remaining
     {
         match remaining == 0u64 {
@@ -572,8 +573,8 @@ public machine toposort_worker_machines(
     machine step_postorder(
         rows: @[WorkerDepNode],
         count: u64,
-        state_buf: @mutable [u8; 16],
-        stack_buf: @mutable [WorkerVisitFrame; 64],
+        state_buf: @mutable [u8],
+        stack_buf: @mutable [WorkerVisitFrame],
         stack_count_ref: @mutable u64,
         result: @mutable WorkerTopoOrder,
         remaining_steps: u64
@@ -581,14 +582,16 @@ public machine toposort_worker_machines(
         reaches none
         requires count <= rows.length
         requires count <= MAX_WORKER_NODES
+        requires count <= state_buf.length
+        requires stack_buf.length > 0u64
         terminates by remaining_steps
     {
         match remaining_steps == 0u64 || $stack_count_ref == 0u64 || !result.ok {
             true -> {},
             false -> {
-                let top_index: u64 = match $stack_count_ref <= 64u64 {
+                let top_index: u64 = match $stack_count_ref <= stack_buf.length {
                     true -> $stack_count_ref - 1u64,
-                    false -> 63u64
+                    false -> stack_buf.length - 1u64
                 };
                 $stack_count_ref = top_index;
                 let frame: WorkerVisitFrame = stack_buf[top_index];
@@ -627,7 +630,7 @@ public machine toposort_worker_machines(
                                                 result.ok = false;
                                             },
                                             true -> {
-                                                push_children_reverse(rows, count, state_buf, @node.dep_ids, node.dep_count, stack_buf, stack_count_ref, result);
+                                                push_children_reverse(rows, count, @state_buf[..], @node.dep_ids[..], node.dep_count, stack_buf, stack_count_ref, result);
                                             }
                                         };
                                         step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64)
