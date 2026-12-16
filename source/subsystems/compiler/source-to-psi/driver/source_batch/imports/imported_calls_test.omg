@@ -1,3 +1,7 @@
+use {omega_source}/source.omg as src;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage06;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use driver/source_batch/type_source_batch.omg as type_batch;
 use driver/source_batch/prepare_source_batch.omg as preparation;
@@ -539,4 +543,213 @@ public machine test_inferred_imported_type_arguments_obey_declared_multiplicity(
         81,
         true
     ) in Result::Mismatch);
+}
+
+public machine test_publication_uses_declaring_file_across_alias_changes()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    // Capture order is fixed. Rename and reverse the imports while keeping
+    // the first call bound to the left file and the second to the right.
+    publish_pair(
+        "use left/lib.omg as a; use right/lib.omg as b; machine main() crashes? Trap { transition |a|::value() == |b|::value() { true -> { crash Trap; }, false -> {} } }",
+        1,
+        2
+    );
+    publish_pair(
+        "use right/lib.omg as first; use left/lib.omg as second; machine main() crashes? Trap { transition |second|::value() == |first|::value() { true -> { crash Trap; }, false -> {} } }",
+        2,
+        1
+    );
+
+    machine publish_pair(
+        entry: @[u8],
+        first_id: u64,
+        second_id: u64
+    )
+        crashes? Trap
+    {
+        mutable pool: [u8; 512];
+        mutable used: u64 = 0;
+        mutable files: [|custody|::SourceFile; 3];
+        files[0] = capture(@mutable pool[..], @mutable used, 0, "main.omg", entry);
+        files[1] = capture(@mutable pool[..], @mutable used, 1, "left/lib.omg", "public machine value() -> u64 { 7u64 }");
+        files[2] = capture(@mutable pool[..], @mutable used, 2, "right/lib.omg", "public machine value() -> u64 { 9u64 }");
+        let bytes: @[u8] = @pool[..];
+        let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+        let imports: [|sources|::SourceImportBinding; 2] = [
+            |sources|::SourceImportBinding {
+                importer_source_id: 0,
+                import_ordinal: 0,
+                declaration_source_id: first_id
+            },
+            |sources|::SourceImportBinding {
+                importer_source_id: 0,
+                import_ordinal: 1,
+                declaration_source_id: second_id
+            }
+        ];
+        mutable pages: [|batch|::ParsedSource; 3];
+        mutable first: |resolve_batch|::ResolvedPage;
+        mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        mutable output: [|type_batch|::TypedPage; 3];
+        mutable facts: |prepared|::PreparedSyntaxSideTable;
+        mutable saved: [|preparation|::PreparedPage; 3];
+        mutable program: |ir|::LoweredProgram;
+        check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+        check(|resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            |sources|::SourceRoots { demand_imported_bodies: true, .. },
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) in |resolve_batch|::ModuleResult::Complete);
+        check(|type_batch|::type_with_entry(
+            entry,
+            @pages[0].parsed.roots,
+            @first,
+            bytes,
+            @pages[1..],
+            @bindings[..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable output[..]
+        ) in |type_batch|::ModuleResult::Complete);
+        check(|preparation|::prepare_with_entry(
+            @pages[0].parsed.roots,
+            @first,
+            @pages[1..],
+            @bindings[..],
+            @output[..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable facts,
+            @mutable saved[..]
+        ) in |preparation|::ModuleResult::Complete);
+        check(|lowering|::lower_with_entry(
+            entry,
+            @pages[0].parsed,
+            @first,
+            bytes,
+            @pages[1..],
+            @bindings[..],
+            @output[..],
+            @saved[..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable facts,
+            @mutable program
+        ) in |lowering|::ModuleResult::Complete);
+        check(program.machine_count == 3 && program.inst_count >= 2);
+        check(program.machines[1].sym_id == bindings[0].root_syms[0] && program.machines[2].sym_id == bindings[1].root_syms[0]);
+        check(program.insts[0].op == |ir|::OP_CALL && program.insts[0].arg_a == program.machines[1].spec_id);
+        check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == program.machines[2].spec_id);
+
+        mutable verdict: |checked|::CheckedProgramVerdict;
+        |stage06|::check_lowered_program(@program, @typed, @mutable verdict);
+        check(|stage06|::is_admitted(@verdict));
+        let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+        mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+        mutable artifact: [u8; 32768];
+        let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+            @symbols,
+            @typed,
+            @program,
+            @verdict,
+            @custody,
+            "main",
+            @mutable publication,
+            @mutable artifact[..]
+        );
+        check(published.result.ok && published.result.written > 0 && published.result.entry_machine_id == 1);
+        check(publication.input.machine_count == 3);
+        check_name(@publication, 0, "main.omg::main");
+        check(|stage07|::select_entry(@symbols, @program, "main") == 1);
+        check(|stage07|::select_entry(@symbols, @program, "main.omg::main") == 0);
+        check_name(@publication, 1, "left/lib.omg::value");
+        check_name(@publication, 2, "right/lib.omg::value");
+
+        // Reuse the publication workspace. A stale filename must never
+        // silently fall back to an ambiguous root name.
+        symbols.module_filename[0] = symbols.names.count +| 1;
+        let stale: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+            @symbols,
+            @typed,
+            @program,
+            @verdict,
+            @custody,
+            "main",
+            @mutable publication,
+            @mutable artifact[..]
+        );
+        check(!stale.result.ok);
+
+        // Distinct source IDs cannot claim the same logical path in
+        // one Product, even if the importer gives each a unique alias.
+        pages[2].file.path = files[1].path;
+        check(|resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            |sources|::SourceRoots { demand_imported_bodies: true, .. },
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) in |resolve_batch|::ModuleResult::InvalidPage);
+    }
+
+    machine capture(
+        pool: @mutable [u8],
+        used: @mutable u64,
+        id: u64,
+        path: @[u8],
+        source: @[u8]
+    ) -> |custody|::SourceFile
+        crashes? Trap
+    {
+        let start: u64 = $used;
+        transition start <= pool.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let body: u64 = |src|::append_bytes(pool, start, path);
+                let end: u64 = |src|::append_bytes(pool, body, source);
+                check(body -| start == path.length && end -| body == source.length);
+                $used = end;
+                mutable item: |custody|::SourceFile = file(id, body, source.length);
+                item.path = |custody|::TextSpan { start: start, len: path.length };
+                item.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+                item
+            }
+        }
+    }
+
+    machine check_name(
+        publication: @|stage07|::CanonicalPsiPublishWorkspace,
+        index: u64,
+        expected: @[u8]
+    )
+        requires index < publication.input.machines.length
+        crashes? Trap
+    {
+        let start: u64 = publication.input.machines[index].name_start;
+        let length: u64 = publication.input.machines[index].name_len;
+        check(|source_text|::source_bytes_eq(
+            @publication.input.name_pool[..],
+            |source_text|::SourceByteRange { start: start, end: start +| length },
+            expected,
+            |source_text|::SourceByteRange { start: 0, end: expected.length }
+        ));
+    }
 }
