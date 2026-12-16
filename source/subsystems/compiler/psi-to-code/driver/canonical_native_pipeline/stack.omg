@@ -1,5 +1,7 @@
 // The target owns Wasm lowering, validation and encoding. Keep the
 // output private until the complete module fits the caller's buffer.
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {wire}/codec_bytes.omg;
 use {backend_wasm}/saved_psi_to_wasm.omg as wasm;
 use canonical_native_pipeline.omg as pipeline;
@@ -24,6 +26,8 @@ machine failed(
 machine compile_freestanding(
     artifact: @[u8],
     limits: |closed_module|::PsiLoadLimits,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
     output: @mutable [u8]
 ) -> |pipeline|::CanonicalNativeResult {
     mutable workspace: |wasm|::SavedPsiToWasmWorkspace;
@@ -32,6 +36,8 @@ machine compile_freestanding(
         artifact,
         limits,
         |wasm|::CoreEntry::Freestanding,
+        ids,
+        inspection,
         @mutable workspace,
         @mutable bytes[..]
     );
