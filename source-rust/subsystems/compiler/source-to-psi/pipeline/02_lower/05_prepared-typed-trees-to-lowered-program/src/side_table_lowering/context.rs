@@ -2365,6 +2365,51 @@ impl<'a> SideTableContext<'a> {
     /// Lowers a `TypeId` alongside its authored `TypeReferenceHandle`, preserving
     /// `syntax_trees::types::TypeReferenceNode::Constrained` arithmetic policies on scalars and nested fixed arrays
     /// (such as `[[i32 in |numeric_policy|::Wrapping; 3]; 3]`).
+    pub(crate) fn effective_machine_type_parameters(
+        &self,
+        decl: &Machine,
+    ) -> arena::HandleSpan<syntax_trees::item::TypeParameter> {
+        if !decl.type_parameters.is_empty() {
+            return decl.type_parameters;
+        }
+        let target_span = decl.name.source_span();
+        fn find_enclosing(
+            syntax: &SyntaxTrees,
+            machine: &Machine,
+            target_span: source_text::SourceSpan,
+        ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
+            for nested in machine.nested_machines.handles() {
+                if let Item::Machine(child) = syntax.items.item(nested) {
+                    if child.name.source_span() == target_span {
+                        return Some(machine.type_parameters);
+                    }
+                    if let Some(found) = find_enclosing(syntax, child, target_span) {
+                        return if !found.is_empty() {
+                            Some(found)
+                        } else {
+                            Some(machine.type_parameters)
+                        };
+                    }
+                }
+            }
+            None
+        }
+        self.syntax
+            .roots
+            .items
+            .iter()
+            .find_map(|&root_handle| {
+                let Item::Machine(root_m) = self.syntax.items.item(root_handle) else {
+                    return None;
+                };
+                if root_m.type_parameters.is_empty() {
+                    return None;
+                }
+                find_enclosing(self.syntax, root_m, target_span)
+            })
+            .unwrap_or(decl.type_parameters)
+    }
+
     pub(crate) fn lower_type_for_reference(
         &mut self,
         machine_id: MachineId,
@@ -2409,13 +2454,16 @@ impl<'a> SideTableContext<'a> {
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third)
                 .to_vec();
-            let tparams_span = self.active_type_parameters.or_else(|| {
-                self.machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == machine_id)
-                    .and_then(|plan| self.machine_decl(plan.source))
-                    .map(|decl| decl.type_parameters)
-            });
+            let tparams_span = self
+                .active_type_parameters
+                .filter(|span| !span.is_empty())
+                .or_else(|| {
+                    self.machine_plans
+                        .iter()
+                        .find(|plan| plan.machine_id == machine_id)
+                        .and_then(|plan| self.machine_decl(plan.source))
+                        .map(|decl| self.effective_machine_type_parameters(decl))
+                });
             if arg_refs.len() == raw_instance_args.len()
                 && let Some(tparams_span) = tparams_span
             {
@@ -3580,7 +3628,12 @@ impl<'a> SideTableContext<'a> {
                     .push((owner_symbol, param_index, witness_id));
             }
         }
+        let prev_active_tparams = self.active_type_parameters;
+        if !definition.type_parameters.is_empty() {
+            self.active_type_parameters = Some(definition.type_parameters);
+        }
         let shape_result = self.lower_data_shape(machine_id, definition, type_args);
+        self.active_type_parameters = prev_active_tparams;
         self.active_some_witnesses.truncate(prev_witnesses_len);
         let (shape, field_names, case_names, case_field_names) = shape_result?;
         let record_id = self.records.push(RecordType {

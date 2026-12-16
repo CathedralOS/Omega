@@ -2033,6 +2033,69 @@ fn dungeon_crawler_gui_samples_pass_stage03_and_stage04_with_qualified_const_ext
     );
 }
 
+#[test]
+fn nested_generic_machine_and_qualified_const_static_args_specialize_cleanly() {
+    let valid_nested_src = r#"
+const LIMIT: u64 = 4;
+
+machine leaf<const Rooms: u64>(x: u64) -> u64
+requires Rooms >= 1 && x < Rooms {
+    x
+}
+
+machine outer<const Rooms: u64>(x: u64) -> u64
+requires Rooms >= 1 && x < Rooms {
+    transition true {
+        true -> inner(x),
+        _ -> (0)
+    }
+    machine inner(x: u64) -> u64
+    requires Rooms >= 1 && x < Rooms {
+        leaf::<Rooms>(x)
+    }
+}
+
+machine main() -> u64 {
+    outer::<LIMIT>(2)
+}
+"#;
+    assert!(
+        publish_additive_portable(valid_nested_src, false).is_ok(),
+        "nested generic machine forwarding const param + named const static arg must publish cleanly: {:?}",
+        publish_additive_portable(valid_nested_src, false).err()
+    );
+
+    // Fail-closed negative twin: passing a const violating `requires Rooms >= 1` must be refused.
+    let invalid_zero_src = r#"
+const ZERO: u64 = 0;
+
+machine leaf<const Rooms: u64>() -> u64
+requires Rooms >= 1 {
+    Rooms
+}
+
+machine outer<const Rooms: u64>() -> u64
+requires Rooms >= 1 {
+    transition true {
+        true -> inner(),
+        _ -> (0)
+    }
+    machine inner() -> u64
+    requires Rooms >= 1 {
+        leaf::<Rooms>()
+    }
+}
+
+machine main() -> u64 {
+    outer::<ZERO>()
+}
+"#;
+    assert!(
+        publish_additive_portable(invalid_zero_src, false).is_err(),
+        "const generic arg violating `requires Rooms >= 1` must fail closed"
+    );
+}
+
 #[derive(Debug, PartialEq)]
 enum SealedPsiExecutionOutcome {
     Executed(terminal_interpreter::TerminalExecutionStatus),
