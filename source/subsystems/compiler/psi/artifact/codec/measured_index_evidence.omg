@@ -21,14 +21,15 @@ public machine copy_element(
     index: u64,
     length: u64,
     selector: |integer|::OperandFact,
-    extent: |integer|::OperandFact
+    extent: |integer|::OperandFact,
+    guarded_length: u64
 ) -> u64 {
     let first: u64 = input.path_seg_count;
     let seals: u64 = input.evidence_seal_count;
     let used: u64 = input.evidence_payload_len;
     let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
     transition {
-        first >= input.path_segs.length || !push(input, machine_id, goal, selector, extent) -> 0,
+        first >= input.path_segs.length || !push_read(input, machine_id, goal, selector, extent, guarded_length) -> 0,
         _ -> {
             input.path_segs[first] = |publish|::PublishedPathSeg {
                 tag: |tags|::SEG_RUNTIME_INDEX,
@@ -60,7 +61,8 @@ public machine prove_element(
     obligation: u64,
     length: u64,
     minimum: u64,
-    selector: |integer|::OperandFact
+    selector: |integer|::OperandFact,
+    guarded_length: u64
 ) -> bool {
     let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
     let extent: |integer|::OperandFact = |integer|::OperandFact {
@@ -69,7 +71,7 @@ public machine prove_element(
         hi_mag: 18446744073709551615,
         ..
     };
-    minimum > 0 && push(input, machine_id, goal, selector, extent)
+    (minimum > 0 || guarded_length != 0) && push_read(input, machine_id, goal, selector, extent, guarded_length)
 }
 
 // Both operands are u64 values in the measured-index goal. The facts
@@ -81,6 +83,17 @@ public machine push(
     selector: |integer|::OperandFact,
     extent: |integer|::OperandFact
 ) -> bool {
+    push_read(input, machine_id, goal, selector, extent, 0)
+}
+
+machine push_read(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    goal: |place|::MeasuredIndexGoal,
+    selector: |integer|::OperandFact,
+    extent: |integer|::OperandFact,
+    guarded_length: u64
+) -> bool {
     transition goal {
         |place|::MeasuredIndexGoal::LessThan { obligation, index, length } -> {
             let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0, 18446744073709551615i128);
@@ -88,14 +101,18 @@ public machine push(
             transition {
                 machine_id == 0 || obligation == 0 || index == 0 || length == 0 || index == length -> false,
                 input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
-                !upper.known || !lower.known || lower.constant || upper.endpoint >= lower.endpoint -> false,
+                guarded_length != 0 && guarded_length != length -> false,
+                guarded_length == 0 && (!upper.known || !lower.known || lower.constant || upper.endpoint >= lower.endpoint) -> false,
                 _ -> {
                     mutable payload: |integer|::Payload;
                     payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
                     payload.carrier = |scalar|::unsigned_type(64);
                     payload.left = index;
                     payload.right = length;
-                    encode(@mutable payload, input.evidence_seal_count + 1, upper, lower.endpoint);
+                    match guarded_length != 0 {
+                        true -> from_guard(@mutable payload, input.evidence_seal_count + 1),
+                        false -> encode(@mutable payload, input.evidence_seal_count + 1, upper, lower.endpoint)
+                    };
                     let used: u64 = payload.cursor.next_pos;
                     transition payload.cursor.ok && used <= payload.bytes.length {
                         true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
@@ -106,6 +123,26 @@ public machine push(
         },
         _ -> false
     }
+}
+
+// The taken edge supplies the strict comparison as a single context
+// fact. Keep both live values instead of manufacturing literal bounds.
+machine from_guard(
+    payload: @mutable |integer|::Payload,
+    identity: u64
+) {
+    let index: u64 = payload.left;
+    let length: u64 = payload.right;
+    relation(payload, true, index, 0, length, 0);
+    |integer|::count(payload, 1);
+    relation(payload, true, index, 0, length, 0);
+    |integer|::count(payload, 0);
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 1);
+    |integer|::tag(payload, 4); // Assumption
+    |integer|::word(payload, 0);
+    relation(payload, true, index, 0, length, 0);
 }
 
 machine relation(

@@ -1105,6 +1105,12 @@ public machine test_shared_record_suffix_measures_the_formal_and_releases_the_re
     require_ok(bufs.workspace.input.struct_args[2].access == |declaration|::ACCESS_OWNED);
     verdict.index_minimum_length[6] = 0;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    // A stale guard for another selector or receiver supplies no bound.
+    verdict.guarded_index[6] = |checked_verdict|::GuardedIndex { collection: source, index: start +| 1 };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.guarded_index[6] = |checked_verdict|::GuardedIndex { collection: source +| 1, index: start };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.guarded_index[6] = |checked_verdict|::GuardedIndex { .. };
     verdict.index_minimum_length[6] = 1;
     resolved.multiplicity[(token - 1) as u64] = |semantics|::MULTIPLICITY_AFFINE;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
@@ -3092,6 +3098,17 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     bufs.workspace.input.struct_ops[8].id_b = read.id_b;
     bufs.workspace.input.struct_ops[8].first_a = 0;
     require_ok(!|canonical_publish|::publish_source_psiart_v4(@mutable bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.out_bytes[..]).ok);
+
+    // A dynamic byte selector uses its own receiver's guard. A
+    // measurement of the outer list cannot establish a byte read.
+    verdict.index_minimum_length[11] = 0;
+    verdict.guarded_index[11] = |checked_verdict|::GuardedIndex { collection: selected, index: selector +| 1 };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.guarded_index[11] = |checked_verdict|::GuardedIndex { collection: selected -| 1, index: selector };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.guarded_index[11] = |checked_verdict|::GuardedIndex { collection: selected, index: selector };
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.evidence_seal_count == 2 && bufs.workspace.input.struct_ops[8].id_c == bufs.workspace.input.evidence_seals[1].obligation_id);
 
     machine shared(
         pool: @mutable |typed_table|::TypePool,

@@ -1521,6 +1521,7 @@ machine emit_array_access(
 machine emit_byte_read(
     fact: |facts|::OperandFact,
     minimum: u64,
+    guarded_length: u64,
     slot: u64,
     index: u64,
     argument: u64,
@@ -1536,7 +1537,7 @@ machine emit_byte_read(
     transition {
         argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             block_state_error(CANONICAL_PUB_CAPACITY),
-        !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact) ->
+        !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact, guarded_length) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
@@ -1626,9 +1627,16 @@ machine emit_element_view(
                 increment_u64_clamped(state.next_op_id),
                 increment_u64_clamped(state.next_value_id)
             );
+            // Translate the checked relation only for the exact reloads
+            // at this read. The upper operand is the adjacent measurement.
+            let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[slot];
+            let limit: u64 = match read && (record != 0 || byte) && guard.collection == inst.arg_a && guard.index == inst.arg_b {
+                true -> measured.id,
+                false -> 0
+            };
             transition {
                 tag == 0 || (!length && !byte && element == 0) -> invalid,
-                read && record == 0 && (|projection|::whole(source) == 0 || verdict.index_minimum_length[slot] == 0) -> invalid,
+                read && record == 0 && (|projection|::whole(source) == 0 || (verdict.index_minimum_length[slot] == 0 && limit == 0)) -> invalid,
                 read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                 !|collection_views|::measure(@mutable workspace.input, source, tag, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
                 length -> {
@@ -1640,7 +1648,7 @@ machine emit_element_view(
                 byte -> {
                     let index: u64 = workspace.val_remap[b - 1];
                     let bound: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, index, @workspace.input, state.first_op);
-                    emit_byte_read(bound, verdict.index_minimum_length[slot], slot, index, argument, measured.id, next, workspace)
+                    emit_byte_read(bound, verdict.index_minimum_length[slot], limit, slot, index, argument, measured.id, next, workspace)
                 },
                 _ -> {
                     let selector: u64 = workspace.val_remap[b - 1];
@@ -1664,7 +1672,8 @@ machine emit_element_view(
                                 selector,
                                 measured.id,
                                 fact,
-                                extent
+                                extent,
+                                limit
                             ),
                         false -> {
                             let descriptor: u64 = |collection_views|::shared_descriptor(

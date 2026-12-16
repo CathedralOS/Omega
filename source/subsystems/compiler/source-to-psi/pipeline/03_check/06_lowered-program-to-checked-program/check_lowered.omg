@@ -2294,8 +2294,52 @@ machine array_init_element_range(
     }
 }
 
+// Comparing independent endpoints loses the correlation in i < rows.length.
+// Use only the same immutable bindings on a dominating branch. In the
+// branch table a collection local denotes its length, never an element.
+machine guarded_read(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @MachineCheckWorkspace,
+    block: u64,
+    collection: u32,
+    index: u32
+) -> bool
+    requires block < MAX_MACHINE_BLOCKS
+{
+    let a: u64 = collection as u64;
+    let b: u64 = index as u64;
+    transition {
+        a == 0 || a > program.insts.length || b == 0 || b > program.insts.length -> false,
+        program.insts[b - 1].type_id != |tside|::TYPE_U64 -> false,
+        _ -> {
+            let ty: u32 = program.insts[a - 1].type_id;
+            let slice: u32 = |tside|::type_data_a(@typed.pool, ty);
+            let receiver: u32 = |branch_bounds|::stable_local(program, collection);
+            let selector: u32 = |branch_bounds|::stable_local(program, index);
+            transition {
+                receiver == 0 || selector == 0 || receiver == selector -> false,
+                |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, ty) != |tside|::REF_ACCESS_SHARED ->
+                    false,
+                |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE -> false,
+                _ -> {
+                    let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                        @workspace.branches[..],
+                        @workspace.dominators[block].positive,
+                        @workspace.dominators[block].negative,
+                        |branch_bounds|::Operand { local: selector, .. },
+                        |branch_bounds|::Operand { local: receiver, .. }
+                    );
+                    order.less && !order.equal && !order.greater
+                }
+            }
+        }
+    }
+}
+
 machine check_index_bounds(
     program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
     block_local_slot: u64,
     collection_val: u32,
     index_val: u32,
@@ -2320,8 +2364,17 @@ machine check_index_bounds(
                         length.minimum as u64
                     ) || (length.minimum >= 1i128 && index_proved_below_length(program, block_idx, workspace, verdict, collection_val, index_val)));
                     let site: u64 = inst_id as u64;
+                    let guarded: bool = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
+                        && program.insts[site - 1].op == |lpir|::OP_INDEX_READ && guarded_read(
+                        program,
+                        typed,
+                        workspace,
+                        block_local_slot,
+                        collection_val,
+                        index_val
+                    );
                     match {
-                        !in_bounds -> {
+                        !in_bounds && !guarded -> {
                             let first: bool = |cverdict|::is_ok(verdict);
                             let index: |cverdict|::Interval = verdict.ranges[index_slot];
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val);
@@ -2339,6 +2392,12 @@ machine check_index_bounds(
                         site == 0 || site > verdict.index_minimum_length.length ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
                         _ -> {
+                            match guarded {
+                                true -> {
+                                    verdict.guarded_index[site - 1] = |cverdict|::GuardedIndex { collection: collection_val, index: index_val };
+                                },
+                                false -> {}
+                            };
                             verdict.index_minimum_length[site - 1] = length.minimum as u64;
                             record_discharged_obligation(verdict);
                         }
@@ -3787,7 +3846,7 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
-                true -> check_index_bounds(program, block_local_slot, inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict),
+                true -> check_index_bounds(program, typed, block_local_slot, inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict),
                 false -> {}
             };
             let base: u64 = inst.arg_a as u64;
@@ -3825,7 +3884,7 @@ machine check_instruction(
             check_ssa_use(rhs_val, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
                 true -> {
-                    check_index_bounds(program, block_local_slot, inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict);
+                    check_index_bounds(program, typed, block_local_slot, inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict);
                     check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict);
                 },
                 false -> {}
