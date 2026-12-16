@@ -624,3 +624,55 @@ public machine test_licm_untracked_origins_and_convergence()
     require_true(!|licm|::dominates(@rev_doms[..], 3u64, 1u64));
     require_true(!|licm|::dominates(@rev_doms[..], 2u64, 0u64));
 }
+
+// Mirrors `licm_tests.rs::licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure` (`#18441`).
+public machine test_licm_packed_load_256_and_shared_vector_register_budget()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // 1. Packed vector load widths: 4, 8, 16, 32 bytes; 512-bit / unknown fail closed (0).
+    require_true(|licm|::packed_vec_load_width(|licm|::LICM_LOAD_PACKED_32) == 4u32);
+    require_true(|licm|::packed_vec_load_width(|licm|::LICM_LOAD_PACKED_64) == 8u32);
+    require_true(|licm|::packed_vec_load_width(|licm|::LICM_LOAD_PACKED_128) == 16u32);
+    require_true(|licm|::packed_vec_load_width(|licm|::LICM_LOAD_PACKED_256) == 32u32);
+    require_true(|licm|::packed_vec_load_width(0u8) == 0u32);
+    require_true(|licm|::packed_vec_load_width(5u8) == 0u32);
+
+    // 2. XMM (128), YMM (256), and ZMM (512) overlap and share one pressure budget,
+    //    even though 512-bit loads themselves are not hoisted.
+    let x86_vecs: |licm|::SharedVectorClasses = |licm|::SharedVectorClasses {
+        vec128_class: 1u32,
+        has_vec256: true,
+        vec256_class: 2u32,
+        has_vec512: true,
+        vec512_class: 3u32
+    };
+    require_true(|licm|::is_shared_vector_class(x86_vecs, 1u32));
+    require_true(|licm|::is_shared_vector_class(x86_vecs, 2u32));
+    require_true(|licm|::is_shared_vector_class(x86_vecs, 3u32));
+    require_true(!|licm|::is_shared_vector_class(x86_vecs, 0u32));
+
+    // Shared allocatable views take the minimum across present overlapping classes.
+    let alloc_x86: u64 = |licm|::shared_allocatable_vector_views(16u64, true, 16u64, false, 0u64);
+    require_true(alloc_x86 == 16u64);
+    require_true(|licm|::shared_allocatable_vector_views(32u64, true, 16u64, false, 0u64) == 16u64);
+    require_true(|licm|::shared_allocatable_vector_views(32u64, true, 32u64, true, 16u64) == 16u64);
+    require_true(|licm|::shared_allocatable_vector_views(32u64, false, 0u64, false, 0u64) == 32u64);
+
+    // 3. Six live 128-bit + six live 256-bit values (12 total) exhaust the 16-register
+    //    budget after the 4-register reserve -> 0 headroom, while 0 live pairs leave 12.
+    require_true(|licm|::compute_vec_headroom(alloc_x86, 12u64) == 0u64);
+    require_true(|licm|::compute_vec_headroom(alloc_x86, 0u64) == 12u64);
+
+    // 4. 32-byte (PackedLoad256) vs 16-byte (PackedLoad128) at the same offset on SharedBorrow
+    //    vs MutableBorrow and local slot boundary checks.
+    let w128: u32 = |licm|::packed_vec_load_width(|licm|::LICM_LOAD_PACKED_128);
+    let w256: u32 = |licm|::packed_vec_load_width(|licm|::LICM_LOAD_PACKED_256);
+    require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_STRUCTURAL_SHARED, 0u32, 0u32, w128, 0u64, false, false, true, false, false, false, false, false));
+    require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_STRUCTURAL_SHARED, 0u32, 0u32, w256, 0u64, false, false, true, false, false, false, false, false));
+    // Negative twin: MutableBorrow with a loop store to mutable storage blocks 32-byte hoist.
+    require_true(!|licm|::is_load_safe_to_hoist(|licm|::ROOT_STRUCTURAL_MUTABLE, 0u32, 0u32, w256, 0u64, false, false, true, false, false, false, false, true));
+    // Local slot of 24 bytes fits a 16-byte load at offset 0, but rejects a 32-byte load at offset 0!
+    require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_LOCAL, 0u32, 0u32, w128, 24u64, false, false, true, false, false, false, false, false));
+    require_true(!|licm|::is_load_safe_to_hoist(|licm|::ROOT_LOCAL, 0u32, 0u32, w256, 24u64, false, false, true, false, false, false, false, false));
+}
