@@ -196,20 +196,27 @@ fn resolve_use_target_source(
     let joined_path = components.join("/");
     let root_name = use_item.root.as_ref().map(|root| root.as_str(syntax));
 
-    let (expected_package_root, relative_path, is_core) = match root_name {
+    let (expected_package_root, relative_path, is_toolchain) = match root_name {
         None => (
             Some(importer.package_root.as_path()),
             joined_path.as_str(),
             false,
         ),
-        Some("omega") => (None, joined_path.strip_prefix("language/core/")?, true),
+        Some("omega") => (
+            None,
+            joined_path
+                .strip_prefix("language/core/")
+                .unwrap_or(&joined_path),
+            true,
+        ),
         Some(_) => return None,
     };
 
     let target_with_ext = format!("{relative_path}.omg");
+    let target_mod = format!("{relative_path}/mod.omg");
     let mut matched: Option<SourceId> = None;
     for file in source_map.selected_files() {
-        let owner_matches = if is_core {
+        let owner_matches = if is_toolchain {
             file.origin == source_admission::SourceOrigin::Toolchain
                 && file.path != file.package_root
         } else {
@@ -223,7 +230,9 @@ fn resolve_use_target_source(
             continue;
         };
         let file_relative_normalized = file_relative.to_string_lossy().replace('\\', "/");
-        if file_relative_normalized == target_with_ext || file_relative_normalized == relative_path
+        if file_relative_normalized == target_with_ext
+            || file_relative_normalized == target_mod
+            || file_relative_normalized == relative_path
         {
             if matched.is_some() {
                 return None;
@@ -239,10 +248,26 @@ pub(crate) fn index_all_declarations(
     symbols: &mut SideTableSymbolIndex,
 ) {
     let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
+    let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
     for item_handle in root_items {
         let source_id = item_source_id(&program.ast, program.ast.root_item(item_handle));
         let module_scope = symbols.ensure_source_module(source_id);
+        if matches!(
+            program.ast.root_item(item_handle),
+            Item::Machine(machine) if machine.attached_data.is_some()
+        ) {
+            deferred_attached_machines.push((module_scope, item_handle));
+            continue;
+        }
         index_item(program, symbols, module_scope, item_handle, false);
+    }
+
+    // Index data-owned / attached machines after all nominal `Data` and `TypeAlias`
+    // items are registered so forward references to the owning data type resolve cleanly.
+    for (module_scope, item_handle) in deferred_attached_machines {
+        if let Item::Machine(machine) = program.ast.root_item(item_handle).clone() {
+            index_attached_machine_item(program, symbols, module_scope, item_handle, machine);
+        }
     }
 
     let math_defs: Vec<MathematicalDefinitionHandle> =
@@ -723,6 +748,46 @@ fn index_item(
     }
 }
 
+fn index_attached_machine_item(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    module_scope: SymbolId,
+    item_handle: ItemHandle,
+    machine: Machine,
+) {
+    let Some(attached_ident) = machine.attached_data.as_ref() else {
+        index_machine_item(program, symbols, module_scope, item_handle, machine, false);
+        return;
+    };
+    let owner_name = attached_ident.as_str(&program.ast).to_owned();
+    let owner_segments: Vec<&str> = owner_name.split("::").collect();
+    let source_id = machine.name.source_span().source_id;
+    let owner_symbol = match symbols.resolve_qualified_path(
+        &program.side_table,
+        module_scope,
+        source_id,
+        &owner_segments,
+        NS_TYPE,
+    ) {
+        super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
+            if symbols.is_data_or_alias(symbol) =>
+        {
+            symbol
+        }
+        _ => {
+            SideTableSymbolIndex::record_refusal(
+                &mut program.side_table,
+                ResolveRefusalKind::DataOwnedMachine,
+                attached_ident.source_span(),
+                None,
+                None,
+            );
+            return;
+        }
+    };
+    index_machine_item(program, symbols, owner_symbol, item_handle, machine, false);
+}
+
 fn index_machine_item(
     program: &mut ResolvedSyntaxProgram,
     symbols: &mut SideTableSymbolIndex,
@@ -732,7 +797,16 @@ fn index_machine_item(
     is_nested: bool,
 ) {
     let source_id = machine.name.source_span().source_id;
-    let name_id = symbols.intern_identifier(&program.ast, &machine.name);
+    let raw_machine_name = machine.name.as_str(&program.ast);
+    let effective_name = if machine.attached_data.is_some() {
+        raw_machine_name
+            .rsplit("::")
+            .next()
+            .unwrap_or(raw_machine_name)
+    } else {
+        raw_machine_name
+    };
+    let name_id = symbols.names.intern(effective_name);
     let kind = if is_nested {
         SideTableSymbolKind::State
     } else {

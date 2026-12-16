@@ -368,3 +368,197 @@ fn refuses_type_mismatch_non_bool_condition_and_alias_cycle_fail_closed() {
         "expected NonBoolCondition in {refusal_kinds:?}"
     );
 }
+
+fn parse_resolve_and_type(source: &str) -> TypedSyntaxProgram {
+    let tokens = crate::frontend_fixture::Lexer::new(source)
+        .tokenize()
+        .unwrap_or_else(|err| panic!("lexing failed: {err:?}"));
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(SourceId(1), &tokens)
+        .unwrap_or_else(|err| panic!("parsing failed: {err:?}"));
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+        syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+            syntax,
+            sources: None,
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        },
+    );
+    type_resolved_syntax_program(resolved)
+}
+
+#[test]
+fn types_generics_substitution_aliases_and_arbitrary_width_ints_end_to_end() {
+    let source = "
+        data Wrapper<T> { item: T; tag: u7; }
+        data Boxed<T> = Wrapper<T>;
+
+        machine identity<T>(value: T) -> T { value }
+
+        machine use_generics() -> i32 {
+            let boxed: Boxed<i32> = Wrapper::<i32> { item: 42, tag: 3 };
+            let extracted: i32 = boxed.item;
+            let explicit: i32 = identity::<i32>(extracted);
+            let inferred: i32 = identity(explicit);
+            inferred
+        }
+    ";
+
+    let typed_program = parse_resolve_and_type(source);
+    assert!(
+        typed_program.is_ok(),
+        "expected clean generic resolution & typing; stage02={:?}, stage03={:?}",
+        typed_program.resolved.refusals(),
+        typed_program.refusals()
+    );
+
+    // Verify `boxed.item` recorded a substituted `FieldApplicationEntry` with type `i32`.
+    assert!(
+        typed_program
+            .typed
+            .field_applications
+            .iter()
+            .any(|entry| entry.field_type == TypeId::I32),
+        "expected substituted generic field type i32 in {:?}",
+        typed_program.typed.field_applications
+    );
+}
+
+#[test]
+fn types_sum_variants_match_destructuring_and_pattern_bindings_end_to_end() {
+    let source = "
+        data Option<T> {
+            case None;
+            case Some(value: T);
+        }
+
+        machine unwrap_or(opt: Option<i32>, fallback: i32) -> i32 {
+            match opt {
+                Option::Some { value as v } -> v,
+                Option::None -> fallback
+            }
+        }
+
+        machine make_some() -> Option<i32> {
+            let constructed: Option<i32> = Option::Some { value: 99 };
+            constructed
+        }
+    ";
+
+    let typed_program = parse_resolve_and_type(source);
+    assert!(
+        typed_program.is_ok(),
+        "expected clean sum variant & match destructuring typing; stage02={:?}, stage03={:?}",
+        typed_program.resolved.refusals(),
+        typed_program.refusals()
+    );
+}
+
+#[test]
+fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
+    let source = "
+        data Counter { value: i32; }
+
+        machine Counter::read(counter: @Counter) -> i32 { counter.value }
+
+        machine convert(x: i32) -> i32 { x + 1 }
+        machine convert(flag: bool) -> i32 {
+            match flag {
+                true -> 1,
+                false -> 0
+            }
+        }
+
+        machine count_down(start: i32) -> i32 {
+            loop_step(start, 0)
+            machine loop_step(remaining: i32, acc: i32) -> i32 {
+                transition remaining > 0 {
+                    true -> loop_step(remaining - 1, acc + remaining),
+                    false -> acc
+                }
+            }
+        }
+
+        machine caller(c: @mutable Counter) -> i32 {
+            let a: i32 = c.read();
+            let b: i32 = convert(a);
+            let d: i32 = convert(true);
+            let total: i32 = count_down(3);
+            b + d + total
+        }
+    ";
+
+    let typed_program = parse_resolve_and_type(source);
+    assert!(
+        typed_program.is_ok(),
+        "expected clean attached methods, multi-state, and overload typing; stage02={:?}, stage03={:?}",
+        typed_program.resolved.refusals(),
+        typed_program.refusals()
+    );
+
+    // Both `convert(a)` and `convert(true)` should resolve to distinct overload targets.
+    let mut convert_targets = Vec::new();
+    for (_, expr_handle) in typed_program.dense_index.expressions.handles() {
+        if let ExpressionNode::Call(call) = typed_program.ast.expressions.expression(expr_handle)
+            && (call.target.as_str(&typed_program.ast) == "convert"
+                || (call.callee.is_valid()
+                    && matches!(
+                        typed_program.ast.expressions.expression(call.callee),
+                        ExpressionNode::Name { members, .. }
+                            if typed_program
+                                .ast
+                                .expressions
+                                .identifier_path_members(*members)
+                                .last()
+                                .is_some_and(|id| id.as_str(&typed_program.ast) == "convert")
+                    )))
+            && let Some(target) = typed_program.call_target_for_expression(expr_handle)
+        {
+            convert_targets.push(target);
+        }
+    }
+    assert_eq!(convert_targets.len(), 2);
+    assert_ne!(
+        convert_targets[0], convert_targets[1],
+        "same-arity overloads convert(i32) and convert(bool) must resolve to distinct symbols"
+    );
+}
+
+#[test]
+fn types_traits_conformances_domains_slices_and_arrays_end_to_end() {
+    let source = "
+        data Metric { raw: i32; }
+
+        domain i32::Positive requires self > 0i32;
+
+        trait Scorable<T> {
+            machine score(metric: @T) -> i32;
+        }
+
+        MetricScorable satisfies Scorable<Metric> {
+            machine score(metric: @Metric) -> i32 { metric.raw }
+        }
+
+        machine sum_first(items: [i32]) -> i32 {
+            let count: usize = items.len();
+            transition count > 0 {
+                true -> items[0],
+                false -> 0
+            }
+        }
+
+        machine driver(m: Metric) -> i32 {
+            let arr: [i32; 3] = [1, 2, 3];
+            let first: i32 = sum_first(arr);
+            let s: i32 = m.score();
+            first + s
+        }
+    ";
+
+    let typed_program = parse_resolve_and_type(source);
+    assert!(
+        typed_program.is_ok(),
+        "expected clean trait/conformance/domain/slice/array typing; stage02={:?}, stage03={:?}",
+        typed_program.resolved.refusals(),
+        typed_program.refusals()
+    );
+}

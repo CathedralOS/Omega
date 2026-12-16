@@ -1,0 +1,378 @@
+//! Generic parameter metadata, type substitution, generic argument inference,
+//! and builtin type lowering for Stage 03's additive [`TypedSideTable`] pass.
+
+use numeric_literals::{FloatFormat, LandedIntegerType};
+use symbol_resolved_trees::side_table::SymbolId;
+use typed_trees::side_table::{TypeId, TypeKind, TypePool};
+
+const MAX_SUBSTITUTION_DEPTH: usize = 32;
+
+#[derive(Debug, Clone)]
+pub(super) struct GenericParamEntry {
+    pub(super) owner_symbol: u32,
+    pub(super) param_index: u32,
+    pub(super) param_name: String,
+    pub(super) param_symbol: Option<SymbolId>,
+    pub(super) is_const: bool,
+    pub(super) const_type: Option<TypeId>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ActiveGenericParam {
+    pub(super) owner_symbol: u32,
+    pub(super) param_index: u32,
+    pub(super) param_name: String,
+    pub(super) is_const: bool,
+    pub(super) const_type: Option<TypeId>,
+}
+
+/// Lowers any Omega builtin type spelling, including `Unit`, `Never`, `char`, `address`,
+/// `usize`/`isize`, `f32`/`f64`, and arbitrary-width integers `u1`..`u128` / `i1`..`i128`.
+pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<TypeId> {
+    match name {
+        "unit" | "Unit" => Some(TypeId::UNIT),
+        "bool" => Some(TypeId::BOOL),
+        "never" | "Never" => Some(TypeId::NEVER),
+        "str" => Some(TypeId::STR),
+        "char" => Some(TypeId::U32),
+        "u8" => Some(TypeId::U8),
+        "u16" => Some(TypeId::U16),
+        "u32" => Some(TypeId::U32),
+        "u64" => Some(TypeId::U64),
+        "i8" => Some(TypeId::I8),
+        "i16" => Some(TypeId::I16),
+        "i32" => Some(TypeId::I32),
+        "i64" => Some(TypeId::I64),
+        "address" | "usize" => Some(TypeId::ADDRESS),
+        "isize" => Some(TypeId::ISIZE),
+        "f32" => Some(TypeId::F32),
+        "f64" => Some(TypeId::F64),
+        _ => parse_arbitrary_width_integer(pool, name),
+    }
+}
+
+fn parse_arbitrary_width_integer(pool: &mut TypePool, name: &str) -> Option<TypeId> {
+    let bytes = name.as_bytes();
+    if bytes.len() < 2 {
+        return None;
+    }
+    let signed = match bytes[0] {
+        b'u' => 0u32,
+        b'i' => 1u32,
+        _ => return None,
+    };
+    let width_str = &name[1..];
+    if width_str.starts_with('0') {
+        return None;
+    }
+    let bit_width: u32 = width_str.parse().ok()?;
+    if !(1..=128).contains(&bit_width) {
+        return None;
+    }
+    Some(pool.intern(TypeKind::Int, signed, bit_width, 0))
+}
+
+pub(super) fn type_id_from_landed_integer(landed: LandedIntegerType) -> TypeId {
+    if matches!(landed, LandedIntegerType::Addr) {
+        return TypeId::ADDRESS;
+    }
+    match (landed.is_signed(), landed.bit_width()) {
+        (false, Some(8)) => TypeId::U8,
+        (false, Some(16)) => TypeId::U16,
+        (false, Some(32)) => TypeId::U32,
+        (false, Some(64)) => TypeId::U64,
+        (true, Some(8)) => TypeId::I8,
+        (true, Some(16)) => TypeId::I16,
+        (true, Some(32)) => TypeId::I32,
+        (true, Some(64)) => TypeId::I64,
+        _ => TypeId::UNTYPED_INT,
+    }
+}
+
+pub(super) fn type_id_from_float_format(format: FloatFormat) -> TypeId {
+    match format {
+        FloatFormat::F32 => TypeId::F32,
+        FloatFormat::F64 => TypeId::F64,
+    }
+}
+
+/// Builds `(generic_param_symbol_raw, concrete_type_id)` pairs for `owner_symbol` given
+/// positional `type_arguments`.
+pub(super) fn generic_bindings_for_owner(
+    generic_params: &[GenericParamEntry],
+    owner_symbol: u32,
+    type_arguments: &[u32],
+) -> Vec<(u32, TypeId)> {
+    let mut bindings = Vec::new();
+    for entry in generic_params {
+        if entry.owner_symbol != owner_symbol || entry.is_const {
+            continue;
+        }
+        let Some(param_symbol) = entry.param_symbol else {
+            continue;
+        };
+        if let Some(&arg_raw) = type_arguments.get(entry.param_index as usize)
+            && let Some(arg_type) = TypeId::new(arg_raw)
+        {
+            bindings.push((param_symbol.raw(), arg_type));
+        }
+    }
+    bindings
+}
+
+/// Recursively substitutes [`TypeKind::GenericParam`] occurrences in `type_id` using `bindings`.
+pub(super) fn substitute_type(
+    pool: &mut TypePool,
+    type_id: TypeId,
+    bindings: &[(u32, TypeId)],
+) -> TypeId {
+    if bindings.is_empty() {
+        return type_id;
+    }
+    substitute_type_bounded(pool, type_id, bindings, 0)
+}
+
+fn substitute_type_bounded(
+    pool: &mut TypePool,
+    type_id: TypeId,
+    bindings: &[(u32, TypeId)],
+    depth: usize,
+) -> TypeId {
+    if depth >= MAX_SUBSTITUTION_DEPTH {
+        return type_id;
+    }
+    let Some(row) = pool.row(type_id) else {
+        return type_id;
+    };
+    match row.kind {
+        TypeKind::GenericParam => bindings
+            .iter()
+            .find_map(|&(param_sym, replacement)| {
+                (param_sym == row.data_first).then_some(replacement)
+            })
+            .unwrap_or(type_id),
+        TypeKind::Reference => {
+            let Some(referent) = TypeId::new(row.data_first) else {
+                return type_id;
+            };
+            let substituted = substitute_type_bounded(pool, referent, bindings, depth + 1);
+            if substituted == referent {
+                type_id
+            } else {
+                pool.intern_reference(substituted, row.data_second)
+            }
+        }
+        TypeKind::Slice => {
+            let Some(element) = TypeId::new(row.data_first) else {
+                return type_id;
+            };
+            let substituted = substitute_type_bounded(pool, element, bindings, depth + 1);
+            if substituted == element {
+                type_id
+            } else {
+                pool.intern_slice(substituted)
+            }
+        }
+        TypeKind::Array => {
+            let Some(element) = TypeId::new(row.data_first) else {
+                return type_id;
+            };
+            let substituted = substitute_type_bounded(pool, element, bindings, depth + 1);
+            if substituted == element {
+                type_id
+            } else {
+                let extent = pool.array_extent(type_id);
+                pool.intern_array(substituted, extent).unwrap_or(type_id)
+            }
+        }
+        TypeKind::Tuple => {
+            let raw_elements: Vec<u32> = pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
+            let mut changed = false;
+            let mut substituted = Vec::with_capacity(raw_elements.len());
+            for raw in raw_elements {
+                let elem = TypeId::new(raw).unwrap_or(TypeId::UNIT);
+                let next = substitute_type_bounded(pool, elem, bindings, depth + 1);
+                if next != elem {
+                    changed = true;
+                }
+                substituted.push(next);
+            }
+            if changed {
+                pool.intern_tuple(&substituted)
+            } else {
+                type_id
+            }
+        }
+        TypeKind::GenericInstance => {
+            let raw_args: Vec<u32> = pool
+                .arguments_slice(row.data_second, row.data_third)
+                .to_vec();
+            let mut changed = false;
+            let mut substituted = Vec::with_capacity(raw_args.len());
+            for raw in raw_args {
+                if let Some(arg) = TypeId::new(raw) {
+                    let next = substitute_type_bounded(pool, arg, bindings, depth + 1);
+                    if next != arg {
+                        changed = true;
+                    }
+                    substituted.push(next.raw());
+                } else {
+                    substituted.push(raw);
+                }
+            }
+            if changed {
+                pool.intern_generic_instance(row.data_first, &substituted)
+            } else {
+                type_id
+            }
+        }
+        TypeKind::Machine => {
+            let raw_params: Vec<u32> = pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
+            let mut changed = false;
+            let mut substituted_params = Vec::with_capacity(raw_params.len());
+            for raw in raw_params {
+                let param = TypeId::new(raw).unwrap_or(TypeId::UNIT);
+                let next = substitute_type_bounded(pool, param, bindings, depth + 1);
+                if next != param {
+                    changed = true;
+                }
+                substituted_params.push(next);
+            }
+            let ret = TypeId::new(row.data_third).unwrap_or(TypeId::UNIT);
+            let substituted_ret = substitute_type_bounded(pool, ret, bindings, depth + 1);
+            if substituted_ret != ret {
+                changed = true;
+            }
+            if changed {
+                pool.intern_machine(&substituted_params, substituted_ret)
+            } else {
+                type_id
+            }
+        }
+        _ => type_id,
+    }
+}
+
+/// Infers generic parameter bindings for `owner_symbol` by structurally matching `formal`
+/// against `actual`.
+pub(super) fn infer_generic_bindings(
+    pool: &TypePool,
+    generic_params: &[GenericParamEntry],
+    owner_symbol: u32,
+    formal: TypeId,
+    actual: TypeId,
+    bindings: &mut Vec<(u32, TypeId)>,
+) {
+    infer_generic_bindings_bounded(
+        pool,
+        generic_params,
+        owner_symbol,
+        formal,
+        actual,
+        bindings,
+        0,
+    );
+}
+
+fn infer_generic_bindings_bounded(
+    pool: &TypePool,
+    generic_params: &[GenericParamEntry],
+    owner_symbol: u32,
+    formal: TypeId,
+    actual: TypeId,
+    bindings: &mut Vec<(u32, TypeId)>,
+    depth: usize,
+) {
+    if depth >= MAX_SUBSTITUTION_DEPTH {
+        return;
+    }
+    let (Some(formal_row), Some(actual_row)) = (pool.row(formal), pool.row(actual)) else {
+        return;
+    };
+    match formal_row.kind {
+        TypeKind::GenericParam => {
+            let param_sym = formal_row.data_first;
+            let belongs_to_owner = generic_params.iter().any(|entry| {
+                entry.owner_symbol == owner_symbol
+                    && entry.param_symbol.map(SymbolId::raw) == Some(param_sym)
+            });
+            if belongs_to_owner && !bindings.iter().any(|&(sym, _)| sym == param_sym) {
+                bindings.push((param_sym, actual));
+            }
+        }
+        TypeKind::Reference if actual_row.kind == TypeKind::Reference => {
+            if let (Some(f_inner), Some(a_inner)) = (
+                TypeId::new(formal_row.data_first),
+                TypeId::new(actual_row.data_first),
+            ) {
+                infer_generic_bindings_bounded(
+                    pool,
+                    generic_params,
+                    owner_symbol,
+                    f_inner,
+                    a_inner,
+                    bindings,
+                    depth + 1,
+                );
+            }
+        }
+        TypeKind::Slice if matches!(actual_row.kind, TypeKind::Slice | TypeKind::Array) => {
+            if let (Some(f_elem), Some(a_elem)) = (
+                TypeId::new(formal_row.data_first),
+                TypeId::new(actual_row.data_first),
+            ) {
+                infer_generic_bindings_bounded(
+                    pool,
+                    generic_params,
+                    owner_symbol,
+                    f_elem,
+                    a_elem,
+                    bindings,
+                    depth + 1,
+                );
+            }
+        }
+        TypeKind::Array if actual_row.kind == TypeKind::Array => {
+            if let (Some(f_elem), Some(a_elem)) = (
+                TypeId::new(formal_row.data_first),
+                TypeId::new(actual_row.data_first),
+            ) {
+                infer_generic_bindings_bounded(
+                    pool,
+                    generic_params,
+                    owner_symbol,
+                    f_elem,
+                    a_elem,
+                    bindings,
+                    depth + 1,
+                );
+            }
+        }
+        TypeKind::GenericInstance
+            if actual_row.kind == TypeKind::GenericInstance
+                && formal_row.data_first == actual_row.data_first
+                && formal_row.data_third == actual_row.data_third =>
+        {
+            let f_args = pool.arguments_slice(formal_row.data_second, formal_row.data_third);
+            let a_args = pool.arguments_slice(actual_row.data_second, actual_row.data_third);
+            for (&f_raw, &a_raw) in f_args.iter().zip(a_args.iter()) {
+                if let (Some(f_ty), Some(a_ty)) = (TypeId::new(f_raw), TypeId::new(a_raw)) {
+                    infer_generic_bindings_bounded(
+                        pool,
+                        generic_params,
+                        owner_symbol,
+                        f_ty,
+                        a_ty,
+                        bindings,
+                        depth + 1,
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+}

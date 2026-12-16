@@ -408,6 +408,10 @@ fn side_table_refusals_agree_with_legacy_resolver() {
             "data Sum { case Present(value: i32); } data SumAlias = Sum; machine bad() -> Sum { SumAlias::Absent { value: 1i32 } }",
             ResolveRefusalKind::InvalidConstructorApplication,
         ),
+        (
+            "machine Ghost::method(value: i32) -> i32 { value }",
+            ResolveRefusalKind::DataOwnedMachine,
+        ),
     ];
 
     for &(source, expected_kind) in additive_stage02_refusal_cases {
@@ -426,4 +430,87 @@ fn side_table_refusals_agree_with_legacy_resolver() {
             program.side_table.refusals()
         );
     }
+}
+
+#[test]
+fn side_table_resolves_attached_machines_conformances_and_generic_call_args() {
+    let source = "
+        data Point { x: i32; y: i32; }
+        data Line { length: i32; }
+
+        machine Point::measure(point: @Point) -> i32 { point.x + point.y }
+        machine Line::measure(line: @Line) -> i32 { line.length }
+
+        trait Measurable<T> {
+            machine score(value: @T) -> i32;
+        }
+
+        PointMeasurable satisfies Measurable<Point> {
+            machine score(value: @Point) -> i32 { value.x }
+        }
+
+        machine identity<T>(value: T) -> T { value }
+
+        machine driver(p: Point, l: Line) -> i32 {
+            let a: i32 = Point::measure(@p);
+            let b: i32 = Line::measure(@l);
+            let c: i32 = identity::<i32>(a + b);
+            c
+        }
+    ";
+
+    let program = resolve_to_side_table(source_request(source));
+    assert!(
+        program.is_ok(),
+        "attached machines, conformances, and generic call args should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+
+    // Both `Point::measure` and `Line::measure` are bound to distinct symbols without colliding.
+    let mut measure_symbols = Vec::new();
+    for &item_handle in program.ast.root_item_handles() {
+        if let Item::Machine(machine) = program.ast.root_item(item_handle)
+            && machine.name.as_str(&program.ast).ends_with("measure")
+        {
+            let sym = program
+                .item_symbol(item_handle)
+                .expect("attached machine should be bound in item_syms");
+            assert!(!measure_symbols.contains(&sym));
+            measure_symbols.push(sym);
+        }
+    }
+    assert_eq!(measure_symbols.len(), 2);
+}
+
+#[test]
+fn side_table_records_build_selection_call_routes() {
+    let source = "
+        data Root {}
+        data Product {}
+        machine configure(root: Root, product: Product) {
+            root.file(\"main.omg\");
+            product.executable(\"app\");
+        }
+    ";
+
+    let program = resolve_to_side_table(source_request(source));
+    assert!(
+        program.is_ok(),
+        "build selection calls should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+
+    let mut saw_root_path = false;
+    let mut saw_product = false;
+    for (_, expr_handle) in program.dense_index.expressions.handles() {
+        if let Some(route) = program.call_route_for_expression(expr_handle) {
+            match route.kind {
+                CallRouteKind::RootPath => saw_root_path = true,
+                CallRouteKind::Product => saw_product = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_root_path, "expected RootPath call route");
+    assert!(saw_product, "expected Product call route");
 }

@@ -4,9 +4,10 @@
 
 use super::declarations::item_source_id;
 use super::symbols::{
-    NS_DOMAIN, NS_MATHEMATICAL, NS_TYPE, NS_VALUE, QualifiedNameLookup, SideTableSymbolIndex,
-    SideTableSymbolKind,
+    NS_CONFORMANCE, NS_DOMAIN, NS_MATHEMATICAL, NS_TYPE, NS_VALUE, QualifiedNameLookup,
+    SideTableSymbolIndex, SideTableSymbolKind,
 };
+use crate::source_symbols::is_builtin_type_spelling;
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{
     CallRoute, CallRouteKind, ResolveRefusalKind, ResolvedSyntaxProgram, SymbolId,
@@ -159,6 +160,82 @@ fn resolve_item_body(
                 source_id,
                 data.type_parameters,
             );
+            if let Some(generic_instance) = data.generic_instance {
+                resolve_type_reference(program, symbols, item_scope, source_id, generic_instance);
+            }
+            resolve_conformance_bounds(
+                program,
+                symbols,
+                item_scope,
+                source_id,
+                &data.conformance_bounds,
+            );
+            if let Some(quotient) = data.quotient {
+                resolve_type_reference(program, symbols, item_scope, source_id, quotient.carrier);
+                let rel_args = program
+                    .ast
+                    .type_references
+                    .type_reference_handles(quotient.relation_arguments)
+                    .to_vec();
+                for arg in rel_args {
+                    resolve_type_reference(program, symbols, item_scope, source_id, arg);
+                }
+                let rel_idents = program
+                    .ast
+                    .items
+                    .identifier_path_members(quotient.relation)
+                    .to_vec();
+                if !rel_idents.is_empty() {
+                    let segments_owned: Vec<String> = rel_idents
+                        .iter()
+                        .map(|ident| ident.as_str(&program.ast).to_owned())
+                        .collect();
+                    let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
+                    let _ = symbols.resolve_qualified_path(
+                        &program.side_table,
+                        item_scope,
+                        source_id,
+                        &segments,
+                        NS_VALUE | NS_MATHEMATICAL,
+                    );
+                }
+                if let Some(equivalence) = quotient.equivalence {
+                    let eq_rel_args = program
+                        .ast
+                        .type_references
+                        .type_reference_handles(equivalence.relation_arguments)
+                        .to_vec();
+                    for arg in eq_rel_args {
+                        resolve_type_reference(program, symbols, item_scope, source_id, arg);
+                    }
+                    let eq_trait_args = program
+                        .ast
+                        .type_references
+                        .type_reference_handles(equivalence.trait_arguments)
+                        .to_vec();
+                    for arg in eq_trait_args {
+                        resolve_type_reference(program, symbols, item_scope, source_id, arg);
+                    }
+                    let eq_conf_args = program
+                        .ast
+                        .type_references
+                        .type_reference_handles(equivalence.conformance_arguments)
+                        .to_vec();
+                    for arg in eq_conf_args {
+                        resolve_type_reference(program, symbols, item_scope, source_id, arg);
+                    }
+                }
+            }
+            if let Some(cleanup_selection) = data.cleanup_selection {
+                resolve_static_machine_argument(
+                    program,
+                    symbols,
+                    item_scope,
+                    source_id,
+                    &cleanup_selection,
+                    NS_VALUE | NS_TYPE,
+                );
+            }
             let members: Vec<DataMember> = program.ast.items.data_members(data.members).to_vec();
             for member in members {
                 match member {
@@ -217,6 +294,19 @@ fn resolve_item_body(
                 source_id,
                 trait_def.type_parameters,
             );
+            resolve_conformance_bounds(
+                program,
+                symbols,
+                item_scope,
+                source_id,
+                &trait_def.conformance_bounds,
+            );
+            if let Some(refines) = trait_def.refines {
+                resolve_type_reference(program, symbols, item_scope, source_id, refines);
+            }
+            for clause in &trait_def.refinement_clauses {
+                resolve_state_signature(program, symbols, item_scope, source_id, &clause.signature);
+            }
             let parents = program
                 .ast
                 .type_references
@@ -263,6 +353,13 @@ fn resolve_item_body(
                 source_id,
                 alias.type_parameters,
             );
+            resolve_conformance_bounds(
+                program,
+                symbols,
+                item_scope,
+                source_id,
+                &alias.conformance_bounds,
+            );
         }
         Item::Const(constant) => {
             let source_id = constant.name.source_span().source_id;
@@ -307,7 +404,24 @@ fn resolve_item_body(
             for arg in index_args {
                 resolve_type_reference(program, symbols, item_scope, source_id, arg);
             }
-            resolve_proof_facts(program, symbols, item_scope, source_id, domain.facts);
+            let fact_scope = symbols.insert_symbol(
+                SideTableSymbolKind::BlockScope,
+                Some(item_scope),
+                0,
+                source_id,
+                false,
+                None,
+            );
+            let self_name = symbols.names.intern("self");
+            symbols.insert_symbol(
+                SideTableSymbolKind::Parameter,
+                Some(fact_scope),
+                self_name,
+                source_id,
+                false,
+                None,
+            );
+            resolve_proof_facts(program, symbols, fact_scope, source_id, domain.facts);
         }
         Item::Capability(capability) => {
             let source_id = capability.name.source_span().source_id;
@@ -351,6 +465,28 @@ fn resolve_item_body(
                 source_id,
                 conformance.type_parameters,
             );
+            let trait_text = conformance.trait_name.as_str(&program.ast).to_owned();
+            if !trait_text.is_empty() {
+                let segments: Vec<&str> = trait_text.split("::").collect();
+                if matches!(
+                    symbols.resolve_qualified_path(
+                        &program.side_table,
+                        item_scope,
+                        source_id,
+                        &segments,
+                        NS_TYPE | NS_CONFORMANCE,
+                    ),
+                    QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
+                ) {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredType,
+                        conformance.trait_name.source_span(),
+                        None,
+                        None,
+                    );
+                }
+            }
             let trait_args = program
                 .ast
                 .type_references
@@ -379,7 +515,37 @@ fn resolve_item_body(
                             .unwrap_or(item_scope);
                         resolve_machine_body(program, symbols, member_scope, &machine);
                     }
-                    ConformanceMember::Selection { .. } => {}
+                    ConformanceMember::Selection { target, .. } => {
+                        let target_idents =
+                            program.ast.items.identifier_path_members(target).to_vec();
+                        if !target_idents.is_empty() {
+                            let segments_owned: Vec<String> = target_idents
+                                .iter()
+                                .map(|ident| ident.as_str(&program.ast).to_owned())
+                                .collect();
+                            let segments: Vec<&str> =
+                                segments_owned.iter().map(String::as_str).collect();
+                            if matches!(
+                                symbols.resolve_qualified_path(
+                                    &program.side_table,
+                                    item_scope,
+                                    source_id,
+                                    &segments,
+                                    NS_VALUE,
+                                ),
+                                QualifiedNameLookup::NotFound
+                                    | QualifiedNameLookup::UnknownMember { .. }
+                            ) {
+                                SideTableSymbolIndex::record_refusal(
+                                    &mut program.side_table,
+                                    ResolveRefusalKind::UndeclaredIdentifier,
+                                    target_idents[0].source_span(),
+                                    None,
+                                    None,
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -481,6 +647,13 @@ fn resolve_machine_body(
         machine_scope,
         source_id,
         machine.type_parameters,
+    );
+    resolve_conformance_bounds(
+        program,
+        symbols,
+        machine_scope,
+        source_id,
+        &machine.conformance_bounds,
     );
 
     let reaches = program
@@ -603,6 +776,14 @@ fn resolve_machine_body(
     for subject in ranking_subjects {
         resolve_expression(program, symbols, contract_scope, source_id, subject, false);
     }
+    let ranking_view_args = program
+        .ast
+        .expressions
+        .expression_handles(machine.ranking_view_arguments)
+        .to_vec();
+    for arg in ranking_view_args {
+        resolve_expression(program, symbols, contract_scope, source_id, arg, false);
+    }
     if machine.ranking_range.is_valid() {
         resolve_expression(
             program,
@@ -694,6 +875,47 @@ fn resolve_state_signature(
             .to_vec();
         for stmt in stmts {
             resolve_statement(program, symbols, sig_scope, source_id, stmt);
+        }
+    }
+}
+
+fn resolve_conformance_bounds(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    bounds: &[syntax_trees::item::GenericConformanceBound],
+) {
+    for bound in bounds {
+        let trait_text = bound.trait_name.as_str(&program.ast).to_owned();
+        if !trait_text.is_empty() {
+            let segments: Vec<&str> = trait_text.split("::").collect();
+            if matches!(
+                symbols.resolve_qualified_path(
+                    &program.side_table,
+                    scope,
+                    source_id,
+                    &segments,
+                    NS_TYPE | NS_CONFORMANCE,
+                ),
+                QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
+            ) {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::UndeclaredType,
+                    bound.trait_name.source_span(),
+                    None,
+                    None,
+                );
+            }
+        }
+        let arg_handles = program
+            .ast
+            .type_references
+            .type_reference_handles(bound.arguments)
+            .to_vec();
+        for arg in arg_handles {
+            resolve_type_reference(program, symbols, scope, source_id, arg);
         }
     }
 }
@@ -1092,6 +1314,16 @@ pub(crate) fn resolve_type_reference(
             resolve_expression(program, symbols, scope, source_id, expr, false)
         }
         TypeReferenceNode::SomeOpening(ident) => {
+            if is_builtin_type_spelling(ident.as_str(&program.ast)) {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::BindingNameConflict,
+                    ident.source_span(),
+                    None,
+                    None,
+                );
+                return None;
+            }
             let name_id = symbols.intern_identifier(&program.ast, &ident);
             let sym = symbols.insert_symbol(
                 SideTableSymbolKind::GenericParam,
@@ -1880,11 +2112,49 @@ fn resolve_call_expression(
         kind: CallRouteKind::Ordinary,
         operation: 0,
     };
+    if call.receiver.is_valid() {
+        let method_name = call.target.as_str(&program.ast);
+        if let ExpressionNode::Name { members, .. } =
+            program.ast.expressions.expression(call.receiver)
+            && let Some(receiver_ident) = program
+                .ast
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+        {
+            match (receiver_ident.as_str(&program.ast), method_name) {
+                ("root", "file" | "directory" | "package" | "source" | "sources") => {
+                    route.kind = CallRouteKind::RootPath;
+                }
+                ("root", "description" | "project" | "metadata") => {
+                    route.kind = CallRouteKind::RootDescription;
+                }
+                ("product", "executable" | "library" | "test" | "artifact") => {
+                    route.kind = CallRouteKind::Product;
+                }
+                _ => {}
+            }
+        }
+    }
 
     let resolved_callee = if call.callee.is_valid() {
-        if let ExpressionNode::Name { members, .. } =
-            program.ast.expressions.expression(call.callee).clone()
+        if let ExpressionNode::Name {
+            members,
+            application,
+        } = program.ast.expressions.expression(call.callee).clone()
         {
+            if let Some(app) = application {
+                for arg in &app.arguments {
+                    resolve_static_machine_argument(
+                        program,
+                        symbols,
+                        scope,
+                        source_id,
+                        arg,
+                        NS_TYPE | NS_VALUE,
+                    );
+                }
+            }
             let member_idents = program
                 .ast
                 .expressions
