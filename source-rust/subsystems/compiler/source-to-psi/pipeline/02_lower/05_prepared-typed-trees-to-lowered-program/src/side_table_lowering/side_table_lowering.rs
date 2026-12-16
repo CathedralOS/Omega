@@ -704,7 +704,7 @@ fn lower_from_side_tables_internal(
             matches!(
                 candidate,
                 syntax_trees::item::Item::Machine(machine)
-                    if machine.name.as_str(input.syntax) == "main"
+                    if matches!(machine.name.as_str(input.syntax), "main" | "entry_start")
             )
         });
     if !has_entry_main {

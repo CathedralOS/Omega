@@ -2874,7 +2874,23 @@ impl<'input> SideTableTyper<'input> {
                     }
                     return true;
                 }
-                if self.const_values.iter().any(|entry| entry.name == name) {
+                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
+                if self.const_values.iter().any(|entry| {
+                    entry.name == name
+                        || (resolved_sym.is_some() && entry.symbol_id == resolved_sym)
+                }) {
+                    if let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
+                        && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
+                        && actual != expected
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            identifier.source_span(),
+                            Some(expected),
+                            Some(actual),
+                        );
+                        return false;
+                    }
                     return true;
                 }
                 if !is_value_param
@@ -2892,6 +2908,51 @@ impl<'input> SideTableTyper<'input> {
                         Some(expected),
                         None,
                     );
+                    return false;
+                }
+                true
+            }
+            TypeReferenceNode::StaticSelection(selection) => {
+                if selection.type_reference.is_valid() {
+                    let inner = selection.type_reference;
+                    return self.validate_const_generic_argument(
+                        inner,
+                        expected_type,
+                        is_value_param,
+                        span,
+                    );
+                }
+                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
+                if let Some(sym) = resolved_sym
+                    && self
+                        .const_values
+                        .iter()
+                        .any(|entry| entry.symbol_id == Some(sym))
+                {
+                    if let Some(expected) = expected_type
+                        && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
+                        && actual != expected
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            Some(expected),
+                            Some(actual),
+                        );
+                        return false;
+                    }
+                    return true;
+                }
+                if !is_value_param
+                    && let Some(expected) = expected_type
+                    && self.typed.type_pool.row(expected).is_some_and(|row| {
+                        matches!(
+                            row.kind,
+                            TypeKind::Int | TypeKind::Bool | TypeKind::Float | TypeKind::Array
+                        )
+                    })
+                {
+                    self.record_refusal(TypeRefusalKind::TypeMismatch, span, Some(expected), None);
                     return false;
                 }
                 true
