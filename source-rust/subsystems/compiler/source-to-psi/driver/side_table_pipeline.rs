@@ -432,6 +432,65 @@ impl SideTablePipelineRequest {
         Ok(request)
     }
 
+    /// Returns `true` when `source` is a standalone, policy-free compilation
+    /// eligible to execute end-to-end through the zero-`TypedTrees` additive
+    /// side-table pipeline.
+    pub fn is_stage_source_eligible(source: &crate::StageSource<'_>) -> bool {
+        is_standalone_side_table_eligible(&source.product)
+    }
+
+    /// Builds a [`SideTablePipelineRequest`] from an already-parsed
+    /// [`crate::StageSource`], materializing any deferred toolchain parses into
+    /// a local syntax copy.
+    pub fn from_stage_source(
+        source: &crate::StageSource<'_>,
+        entry_machine_name: Option<&str>,
+        timings: &mut CompileTimings,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        side_table_request_from_stage_source(
+            &source.parsed,
+            &source.product,
+            entry_machine_name,
+            timings,
+        )
+    }
+
+    /// Checks an eligible standalone [`crate::StageSource`] through Stages
+    /// `02 -> 06` via the additive side-table pipeline (zero `SymbolResolvedTrees`,
+    /// zero `TypedTrees`, zero `PreparedTypedTrees`), skipping Stage 07 encoding.
+    pub fn check_stage_source(
+        source: &crate::StageSource<'_>,
+        entry_machine_name: Option<&str>,
+        declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
+        check_standalone_stage_via_side_tables(
+            &source.parsed,
+            &source.product,
+            entry_machine_name,
+            declaration_usage,
+            timings,
+        )
+    }
+
+    /// Compiles and publishes an eligible standalone [`crate::StageSource`]
+    /// through Stages `02 -> 07` into a modular `PSIMOD\0\0` container plus a
+    /// 64-byte-aligned `PSIALN\0\0` Section 6 summary buffer.
+    pub fn publish_stage_modular_psi(
+        source: &crate::StageSource<'_>,
+        entry_machine_name: Option<&str>,
+        declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
+        publish_standalone_modular_psi_via_side_tables(
+            &source.parsed,
+            &source.product,
+            entry_machine_name,
+            declaration_usage,
+            timings,
+        )
+    }
+
     /// Creates a default additive pipeline request from frozen [`syntax_trees::SyntaxTrees`].
     pub fn from_syntax_trees(syntax: syntax_trees::SyntaxTrees) -> Self {
         Self {
@@ -881,16 +940,16 @@ pub(crate) fn side_table_request_from_stage_source(
     Ok(request)
 }
 
-/// Compiles and seals an eligible standalone [`crate::StageSource`] directly
-/// through Stages `02 -> 07` via the additive side-table pipeline (zero
-/// `SymbolResolvedTrees`, zero `TypedTrees`, zero `PreparedTypedTrees`).
-pub(crate) fn publish_standalone_stage_via_side_tables(
+/// Checks an eligible standalone [`crate::StageSource`] directly through Stages
+/// `02 -> 06` via the additive side-table pipeline (zero `SymbolResolvedTrees`,
+/// zero `TypedTrees`, zero `PreparedTypedTrees`), skipping Stage 07 Psi encoding.
+pub(crate) fn check_standalone_stage_via_side_tables(
     parsed: &crate::ParsedStageSources,
     product: &crate::compile_product::ProductSourceInputs<'_>,
     entry_machine_name: Option<&str>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
-) -> Result<(crate::PublishedPsi, SideTableCheckedProgram), Vec<Diagnostic>> {
+) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
     use artifacts::compile_timings::source as stages;
 
     let started = Instant::now();
@@ -907,9 +966,38 @@ pub(crate) fn publish_standalone_stage_via_side_tables(
     let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
         judge_publication(compilation, optimization, proof_policy)
     })?;
+
+    stats.record_baseline(started.elapsed());
+    Ok(SideTableCheckedProgram {
+        checked,
+        advisories,
+        stats,
+    })
+}
+
+/// Compiles and seals an eligible standalone [`crate::StageSource`] directly
+/// through Stages `02 -> 07` via the additive side-table pipeline (zero
+/// `SymbolResolvedTrees`, zero `TypedTrees`, zero `PreparedTypedTrees`).
+pub(crate) fn publish_standalone_stage_via_side_tables(
+    parsed: &crate::ParsedStageSources,
+    product: &crate::compile_product::ProductSourceInputs<'_>,
+    entry_machine_name: Option<&str>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<(crate::PublishedPsi, SideTableCheckedProgram), Vec<Diagnostic>> {
+    use artifacts::compile_timings::source as stages;
+
+    let started = Instant::now();
+    let mut checked_program = check_standalone_stage_via_side_tables(
+        parsed,
+        product,
+        entry_machine_name,
+        declaration_usage,
+        timings,
+    )?;
     let artifact = timings.record_scope(stages::EMIT_PSI, |timings| {
         let produced = publish_checked_program(
-            checked.program(),
+            checked_program.checked.program(),
             terminal_codec::TerminalPublication::Portable,
             timings,
         )?;
@@ -921,13 +1009,54 @@ pub(crate) fn publish_standalone_stage_via_side_tables(
         Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
     })?;
 
-    stats.record_baseline(started.elapsed());
-    Ok((
-        artifact,
-        SideTableCheckedProgram {
-            checked,
-            advisories,
-            stats,
-        },
-    ))
+    checked_program.stats.record_baseline(started.elapsed());
+    Ok((artifact, checked_program))
+}
+
+/// Compiles and publishes an eligible standalone [`crate::StageSource`] directly
+/// through Stages `02 -> 07` into a modular `PSIMOD\0\0` container plus a
+/// 64-byte-aligned `PSIALN\0\0` Section 6 summary buffer.
+pub(crate) fn publish_standalone_modular_psi_via_side_tables(
+    parsed: &crate::ParsedStageSources,
+    product: &crate::compile_product::ProductSourceInputs<'_>,
+    entry_machine_name: Option<&str>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
+    use artifacts::compile_timings::source as stages;
+
+    let started = Instant::now();
+    let mut checked_program = check_standalone_stage_via_side_tables(
+        parsed,
+        product,
+        entry_machine_name,
+        declaration_usage,
+        timings,
+    )?;
+    let (modular_bytes, summary, aligned_summaries) =
+        timings.record_scope(stages::EMIT_PSI, |_| {
+            let (modular_bytes, summary) = emit_modular_psi_from_checked_program(
+                checked_program.checked.program(),
+            )
+            .map_err(|error| {
+                vec![Diagnostic::error(format!(
+                    "modular Psi Section 6 emission failed: {error:?}"
+                ))]
+            })?;
+            let aligned_summaries = terminal_codec::encode_aligned_machine_summaries(&summary)
+                .map_err(|error| {
+                    vec![Diagnostic::error(format!(
+                        "aligned Section 6 machine summary encoding failed: {error:?}"
+                    ))]
+                })?;
+            Ok::<_, Vec<Diagnostic>>((modular_bytes, summary, aligned_summaries))
+        })?;
+
+    checked_program.stats.record_baseline(started.elapsed());
+    Ok(SideTableModularPsiPublication {
+        modular_bytes,
+        summary,
+        aligned_summaries,
+        stats: checked_program.stats,
+    })
 }

@@ -82,15 +82,102 @@ pub use native_compiler::{
 use source_compiler as source_to_psi;
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
-    DeclarationUsageAdvisories, PublishedPsi, RetainedProductTyping, RewriteSourceId, RewriteSpan,
+    DeclarationUsageAdvisories, ProgramArena, PublishedPsi, RetainedProductTyping, RewriteSourceId,
+    RewriteSpan, ScratchArena, SideTableCheckedProgram, SideTableCoreSnapshot,
+    SideTableLoweredCompilation, SideTableModularPsiPublication, SideTablePipelineRequest,
     SourceRewriteAnalysis, SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery,
     SourceRewriteSnapshot, StageSource, StagedSourceOverride, analyze_source_rewrites,
-    check_with_declaration_usage, check_with_retained_typing_and_declaration_usage, inspect,
-    recheck_staged_source_rewrites,
+    check_syntax_via_side_tables, inspect, lower_syntax_to_psi_via_side_tables,
+    publish_modular_psi_via_side_tables, publish_syntax_via_side_tables,
+    publish_syntax_via_side_tables_with_timings, recheck_staged_source_rewrites,
+    stream_program_via_side_tables,
 };
 pub use source_compiler::{
     InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,
 };
+
+/// Check a settled `StageSource` and return advisories, routing eligible
+/// standalone compilations through the zero-`TypedTrees` additive side-table
+/// pipeline with fail-closed fallback for policy/target builds.
+pub fn check_with_declaration_usage(
+    source: StageSource<'_>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    check_with_retained_typing_and_declaration_usage(source, None, declaration_usage, timings)
+}
+
+/// Check a settled `StageSource` with optional retained typing, routing
+/// eligible standalone compilations (`retained.is_none()`) through the
+/// zero-`TypedTrees` additive side-table pipeline with fail-closed fallback.
+pub fn check_with_retained_typing_and_declaration_usage(
+    source: StageSource<'_>,
+    retained: Option<RetainedProductTyping>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    if retained.is_none() && SideTablePipelineRequest::is_stage_source_eligible(&source) {
+        let mut observed_usage = declaration_usage
+            .as_ref()
+            .map(|_| DeclarationUsageAdvisories::default());
+        if let Ok(checked) = SideTablePipelineRequest::check_stage_source(
+            &source,
+            None,
+            observed_usage.as_mut(),
+            timings,
+        ) {
+            if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
+                target_usage.extend(&observed);
+            }
+            return Ok(checked.advisories.get().to_vec());
+        }
+    }
+    source_to_psi::check_with_retained_typing_and_declaration_usage(
+        source,
+        retained,
+        declaration_usage,
+        timings,
+    )
+}
+
+/// Compile an eligible standalone `StageSource` through Stages `02 -> 06` into a
+/// source-free [`SideTableCheckedProgram`] without constructing legacy
+/// `SymbolResolvedTrees` or `TypedTrees`. Fails closed if `source` requires
+/// multi-package or target build policy.
+pub fn compile_source_to_checked_program(
+    source: StageSource<'_>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
+    if !SideTablePipelineRequest::is_stage_source_eligible(&source) {
+        return Err(vec![
+            Diagnostic::error(
+                "compile_source_to_checked_program requires a standalone policy-free StageSource",
+            )
+            .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
+    }
+    SideTablePipelineRequest::check_stage_source(&source, None, declaration_usage, timings)
+}
+
+/// Compile and publish an eligible standalone `StageSource` through Stages
+/// `02 -> 07` into a modular `PSIMOD\0\0` container plus a 64-byte-aligned
+/// `PSIALN\0\0` Section 6 summary buffer without constructing legacy
+/// `SymbolResolvedTrees` or `TypedTrees`. Fails closed if `source` requires
+/// multi-package or target build policy.
+pub fn publish_modular_psi(
+    source: StageSource<'_>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
+    if !SideTablePipelineRequest::is_stage_source_eligible(&source) {
+        return Err(vec![
+            Diagnostic::error("publish_modular_psi requires a standalone policy-free StageSource")
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
+    }
+    SideTablePipelineRequest::publish_stage_modular_psi(&source, None, declaration_usage, timings)
+}
 
 /// Source-checked package declarations and target publication, before semantic
 /// bindings and independent component descriptions enter native provider review.
@@ -689,5 +776,123 @@ impl Program<'_> {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{PackageKeyIdentity, source_selections::ProductTarget};
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_compiler::compile_product::ProductSourceInputs;
+    use source_compiler::representations::source_inputs::SourceMap;
+    use source_compiler::{CompileTimings, ParsedStageSources};
+    use source_provenance::DependencyScope;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    fn standalone_stage(source_text: &str) -> StageSource<'static> {
+        let package = PackageKeyIdentity::from_digest([0x73; 32]).expect("fixture package key");
+        let mut files = SourceMap::default();
+        let root_id = files
+            .add_checked_instance(
+                Path::new("compiler_cutover").join("main.omg"),
+                source_text,
+                "compiler_cutover".into(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let parsed = ParsedStageSources::parse(Arc::new(files), vec![root_id], vec![])
+            .expect("parse standalone fixture");
+        StageSource {
+            parsed: Box::new(parsed),
+            product: ProductSourceInputs {
+                reach_policy: Default::default(),
+                build_accounting: None,
+                declaration_scope: None,
+                build_host: ProductTarget::LinuxX86_64,
+                targets: &[],
+                realization_targets: &[],
+                calling_targets: &[],
+                subject: None,
+                root_binding_requests: &[],
+                policy: Default::default(),
+                default_provider_selections: &[],
+                native_bindings: Default::default(),
+                optimizations: Default::default(),
+                proof_index_expansion_terms: 64,
+                automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+            },
+        }
+    }
+
+    #[test]
+    fn compiler_entrypoints_route_standalone_source_via_side_table_fast_path() {
+        let source_text = "\
+machine double(value: u64) -> u64 requires value < 1000u64 { value + value }
+machine main() -> u64 { double(21u64) }
+";
+
+        // 1. CompileRequest::Psi routes through driver's side-table fast path.
+        let mut advisories = Vec::new();
+        let mut usage = DeclarationUsageAdvisories::default();
+        let output = compile(
+            CompileRequest::Psi(standalone_stage(source_text)),
+            CompileOptions {
+                validators: None,
+                advisories: Some(&mut advisories),
+                declaration_usage: Some(&mut usage),
+            },
+        )
+        .expect("CompileRequest::Psi succeeds");
+        let Artifact::Psi(psi) = output.artifact else {
+            panic!("expected Artifact::Psi");
+        };
+        assert!(!psi.to_bytes().is_empty());
+
+        // 2. check_with_declaration_usage routes eligible standalone StageSource via side tables.
+        let mut check_usage = DeclarationUsageAdvisories::default();
+        let mut timings = CompileTimings::default();
+        let check_advisories = check_with_declaration_usage(
+            standalone_stage(source_text),
+            Some(&mut check_usage),
+            &mut timings,
+        )
+        .expect("check_with_declaration_usage succeeds via side tables");
+        assert!(check_advisories.is_empty());
+
+        // 3. compile_source_to_checked_program produces a source-free SideTableCheckedProgram.
+        let checked =
+            compile_source_to_checked_program(standalone_stage(source_text), None, &mut timings)
+                .expect("compile_source_to_checked_program succeeds");
+        assert!(checked.stats.resolved.symbol_count > 0);
+        assert!(checked.stats.lowered_psi.machine_count > 0);
+
+        // 4. publish_modular_psi emits PSIMOD\0\0 + 64-byte-aligned PSIALN\0\0 view.
+        let modular = publish_modular_psi(standalone_stage(source_text), None, &mut timings)
+            .expect("publish_modular_psi succeeds");
+        assert!(modular.modular_bytes.starts_with(b"PSIMOD\0\0"));
+        let aligned_policy = terminal_codec::InterfaceSummaryTrustPolicy::authorize_exact(
+            modular.aligned_summaries.trusted_artifact(),
+        );
+        let aligned = modular
+            .open_aligned_view(&aligned_policy)
+            .expect("open aligned summary view");
+        assert!(aligned.len() >= 2);
+    }
+
+    #[test]
+    fn compiler_side_table_entrypoints_fail_closed_for_ineligible_policy_sources() {
+        let mut stage = standalone_stage("machine main() -> u64 { 0 }\n");
+        stage.product.calling_targets = &["linux_x86_64"];
+        let mut timings = CompileTimings::default();
+        assert!(compile_source_to_checked_program(stage, None, &mut timings).is_err());
+
+        let mut modular_stage = standalone_stage("machine main() -> u64 { 0 }\n");
+        modular_stage.product.calling_targets = &["linux_x86_64"];
+        assert!(publish_modular_psi(modular_stage, None, &mut timings).is_err());
     }
 }
