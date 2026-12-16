@@ -589,7 +589,7 @@ impl crate::StageSource<'_> {
         let supplied = judge_lowered_source::SourcePublication::judge(
             accepted.prepared().clone(),
             roster,
-            publication.optimizations().clone(),
+            publication.optimizations()?.clone(),
             &mut timings,
         )?;
         supplied

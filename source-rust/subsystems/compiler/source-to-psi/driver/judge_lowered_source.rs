@@ -369,21 +369,108 @@ pub(super) fn judge_terminal_source_with_timings(
     )
 }
 
+#[derive(Debug)]
+enum PublicationKind {
+    Legacy(checked_program_to_psi::SourcePublication),
+    SideTable {
+        stats: crate::driver::frontend_stats::FrontendStageStats,
+    },
+}
+
 /// Source preparation may judge a new roster before the fixed product is published.
 #[derive(Debug)]
 pub struct SourcePublication {
-    publication: checked_program_to_psi::SourcePublication,
+    kind: PublicationKind,
     advisories: AcceptedAdvisories,
 }
 
-impl std::ops::Deref for SourcePublication {
-    type Target = checked_program_to_psi::SourcePublication;
-    fn deref(&self) -> &Self::Target {
-        &self.publication
-    }
-}
-
 impl SourcePublication {
+    pub(crate) fn from_side_table(
+        advisories: AcceptedAdvisories,
+        stats: crate::driver::frontend_stats::FrontendStageStats,
+    ) -> Self {
+        Self {
+            kind: PublicationKind::SideTable { stats },
+            advisories,
+        }
+    }
+
+    pub(crate) fn side_table_stats(
+        &self,
+    ) -> Option<crate::driver::frontend_stats::FrontendStageStats> {
+        match &self.kind {
+            PublicationKind::SideTable { stats } => Some(*stats),
+            PublicationKind::Legacy(_) => None,
+        }
+    }
+
+    pub(crate) fn as_legacy(
+        &self,
+    ) -> Result<&checked_program_to_psi::SourcePublication, Vec<Diagnostic>> {
+        match &self.kind {
+            PublicationKind::Legacy(publication) => Ok(publication),
+            PublicationKind::SideTable { .. } => Err(vec![Diagnostic::error(
+                "source-free side-table publication does not retain legacy TypedTrees publication state",
+            )]),
+        }
+    }
+
+    pub fn accepted(&self) -> Result<&AcceptedTerminalSource, Vec<Diagnostic>> {
+        self.as_legacy()?.accepted()
+    }
+
+    pub fn roster(&self) -> Result<&SourceCompilationRoster, Vec<Diagnostic>> {
+        self.as_legacy()?.roster()
+    }
+
+    pub fn unpublished_roster(&self) -> Result<&SourceCompilationRoster, Vec<Diagnostic>> {
+        self.as_legacy()?.unpublished_roster()
+    }
+
+    pub fn optimizations(&self) -> Result<&PsiOptimizationSelections, Vec<Diagnostic>> {
+        Ok(self.as_legacy()?.optimizations())
+    }
+
+    pub fn publish(
+        &self,
+        optimizations: &PsiOptimizationSelections,
+        authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
+        timings: &mut CompileTimings,
+    ) -> Result<crate::PublishedPsi, Vec<Diagnostic>> {
+        self.as_legacy()?.publish(optimizations, authority, timings)
+    }
+
+    pub fn review_package(
+        &self,
+        optimizations: &PsiOptimizationSelections,
+        authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
+        timings: &mut CompileTimings,
+    ) -> Result<crate::PublishedPsi, Vec<Diagnostic>> {
+        self.as_legacy()?
+            .review_package(optimizations, authority, timings)
+    }
+
+    pub fn prepare_provider_demand(
+        &self,
+        target: Option<&str>,
+        explicit_providers: &[provider_choice_inputs::ProviderSelection],
+        native_supplies: &[provider_choice_inputs::NativeBuildSupply],
+        review_package: bool,
+        reach_policy: &semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
+        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
+    ) -> Result<
+        checked_program_to_psi::SourceProviderFacts<checked_program_to_psi::SourceProviderDemand>,
+        Vec<Diagnostic>,
+    > {
+        self.as_legacy()?.prepare_provider_demand(
+            target,
+            explicit_providers,
+            native_supplies,
+            review_package,
+            reach_policy,
+            numeric_support,
+        )
+    }
     pub fn lower_product(
         source: PreparedTypedTrees,
         roster: SourceCompilationRoster,
@@ -678,7 +765,7 @@ impl SourcePublication {
             },
         )?;
         Ok(Self {
-            publication,
+            kind: PublicationKind::Legacy(publication),
             advisories,
         })
     }
@@ -707,7 +794,9 @@ impl SourcePublication {
         authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
         timings: &mut CompileTimings,
     ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        self.publication.check_selections(authority, timings)?;
+        if let PublicationKind::Legacy(publication) = &self.kind {
+            publication.check_selections(authority, timings)?;
+        }
         timings.record_result(stages::ADVISORIES, || Ok(self.advisories().to_vec()))
     }
 }

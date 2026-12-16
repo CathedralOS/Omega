@@ -810,3 +810,179 @@ fn with_bundled_core_preloads_toolchain_indexing_declarations() {
         "bundled core SourceMap must register core/math/nat.omg as Toolchain"
     );
 }
+
+#[test]
+fn publish_stage_routes_eligible_standalone_source_through_side_table_fast_path() {
+    let source_text = "\
+machine helper(value: u64) -> u64 {
+    value +% 7
+}
+
+machine main() -> u64 {
+    helper(35)
+}
+";
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source_id = sources
+        .add_checked_instance(
+            "standalone_driver_cutover/main.omg".into(),
+            source_text,
+            "standalone_driver_cutover".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let parsed = crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
+        .expect("parse standalone stage source");
+
+    let stage_source = crate::StageSource {
+        parsed: Box::new(parsed.clone()),
+        product: crate::compile_product::ProductSourceInputs {
+            reach_policy: Arc::new(
+                semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
+            ),
+            build_accounting: None,
+            declaration_scope: None,
+            build_host: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
+            targets: &[],
+            realization_targets: &[],
+            calling_targets: &[],
+            subject: None,
+            root_binding_requests: &[],
+            policy: crate::compile_product::ProductPolicyInputs::default(),
+            default_provider_selections: &[],
+            native_bindings: crate::compile_product::NativeBindingInputs::default(),
+            optimizations: PsiOptimizationSelections::default(),
+            proof_index_expansion_terms: 0,
+            automatic_discharge: crate::AutomaticDischargeMode::default(),
+        },
+    };
+
+    let mut stats = FrontendStageStats::default();
+    let mut timings = crate::CompileTimings::enabled();
+    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
+    let (psi, completed) = crate::driver::publish_stage_with_typing_and_stats(
+        stage_source,
+        None,
+        crate::compile_product::ProductEntry::BuildBindings,
+        None,
+        None,
+        &mut accounting,
+        &mut timings,
+        Some(&mut stats),
+    )
+    .expect("standalone stage source should publish via side-table fast path");
+
+    assert_sealed_psi_artifact(&psi);
+    assert!(
+        completed.terminal_publication.side_table_stats().is_some(),
+        "eligible standalone StageSource must execute through the side-table fast path"
+    );
+    assert_eq!(stats.syntax.root_item_count, 2);
+    assert_eq!(stats.typed.machine_count, 2);
+    assert!(stats.lowered_psi.machine_count >= 1);
+    assert!(stats.baseline.is_some());
+
+    // Named inspection entry (`ProductEntry::Inspection`) also routes through side tables.
+    let inspect_stage = crate::StageSource {
+        parsed: Box::new(parsed),
+        product: crate::compile_product::ProductSourceInputs {
+            reach_policy: Arc::new(
+                semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
+            ),
+            build_accounting: None,
+            declaration_scope: None,
+            build_host: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
+            targets: &[],
+            realization_targets: &[],
+            calling_targets: &[],
+            subject: None,
+            root_binding_requests: &[],
+            policy: crate::compile_product::ProductPolicyInputs::default(),
+            default_provider_selections: &[],
+            native_bindings: crate::compile_product::NativeBindingInputs::default(),
+            optimizations: PsiOptimizationSelections::default(),
+            proof_index_expansion_terms: 0,
+            automatic_discharge: crate::AutomaticDischargeMode::default(),
+        },
+    };
+    let (inspected_psi, inspected_completed) = crate::driver::publish_stage_with_typing_and_stats(
+        inspect_stage,
+        None,
+        crate::compile_product::ProductEntry::Inspection("helper"),
+        None,
+        None,
+        &mut accounting,
+        &mut crate::CompileTimings::default(),
+        None,
+    )
+    .expect("named standalone inspection entry should publish via side-table fast path");
+    assert_sealed_psi_artifact(&inspected_psi);
+    assert!(
+        inspected_completed
+            .terminal_publication
+            .side_table_stats()
+            .is_some(),
+        "named standalone inspection must route through the side-table fast path"
+    );
+}
+
+#[test]
+fn side_table_pipeline_settles_compile_time_constant_execution_requests() {
+    let source_text = "\
+machine compute_seed() -> u64 {
+    20 +% 22
+}
+
+machine main() -> u64 {
+    compute_seed()
+}
+";
+    let (syntax, sources) = parse_fixture(source_text);
+    let mut seed_request = SideTablePipelineRequest::from_syntax_trees(syntax.clone());
+    seed_request.resolution.sources = Some(Arc::clone(&sources));
+    let resolved_preview =
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(seed_request.resolution);
+    let typed_preview =
+        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_preview);
+    let prepared_preview = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &typed_preview.ast,
+        &typed_preview.dense_index,
+        &typed_preview.resolved,
+        &typed_preview.typed,
+    );
+    let compute_spec = prepared_preview
+        .specs
+        .iter()
+        .enumerate()
+        .find_map(|(index, spec)| {
+            let handle = typed_preview
+                .dense_index
+                .items
+                .handle_at(spec.declaration_index as usize)?;
+            let machine = typed_preview.ast.root_item(handle).as_machine()?;
+            (machine.name.as_str(&typed_preview.ast) == "compute_seed")
+                .then(|| prepared_source::side_table::SpecId::from_zero_based(index))
+        })
+        .expect("compute_seed specialization exists");
+
+    let mut request = SideTablePipelineRequest::from_syntax_trees(syntax)
+        .with_compile_time_requests(vec![
+            crate::compile_time_invocations::side_table::SideTableExecutionRequest::Constant {
+                symbol_id: 999,
+                entry_specialization: compute_spec,
+                scalar_arguments: Vec::new(),
+                prerequisites: Vec::new(),
+            },
+        ]);
+    request.resolution.sources = Some(sources);
+
+    let checked = check_syntax_via_side_tables(request)
+        .expect("side-table pipeline should settle compile-time request and pass Stage 06");
+    assert!(
+        checked.stats.prepared.constant_count >= 1,
+        "settled compile-time constant must be installed into PreparedSideTable before Stage 05"
+    );
+}

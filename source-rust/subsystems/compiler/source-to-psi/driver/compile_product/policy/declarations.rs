@@ -15,6 +15,7 @@ use source_declarations::source_selections::TestGroupRegistration;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
+#[derive(Default)]
 pub struct AdmittedProductDeclarations {
     pub service_audits: Vec<SymbolHandle>,
     /// Each authored Product path a Build named with `Build::service` without
