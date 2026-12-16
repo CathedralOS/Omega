@@ -6,6 +6,11 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
 use production/build_requests.omg as requests;
 use production/root_bindings.omg as roots;
+use production/provider_options.omg as options;
+use production/provider_bindings.omg as providers;
+use production/field_projection.omg as projection;
+use production/machine_results.omg as results;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use production/boundary_calls.omg as boundaries;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {syntax_trees_text}/storage/relocation.omg as handles;
@@ -2378,6 +2383,281 @@ public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars(
     require_ok(bufs.workspace.input.arg_count == 1 && bufs.workspace.input.args[0] == bufs.workspace.input.ops[2].result.id);
     program.args[0] = 3;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_provider_options_use_source_labels_and_declared_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.input.structural_type_count = 1;
+    bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |type_wire|::TAG_SUM,
+        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+        first_case: 1,
+        case_count: 2,
+        ..
+    };
+    bufs.workspace.input.structural_case_count = 3;
+    label(@mutable bufs.workspace.input, 1, "Independent");
+    label(@mutable bufs.workspace.input, 2, "Fused");
+    let mode: |options|::Shape = |options|::shape(@bufs.workspace.input, 1, false);
+    require_ok(mode.storage == 1 && !mode.target);
+    match |options|::read(@mode, 1, 2) {
+        |options|::Choice::Mode { code } -> require_ok(code == |selections|::COMP_MODE_INDEPENDENT),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(|options|::read(@mode, 2, 2) in |options|::Choice::Invalid);
+    require_ok(|options|::read(@mode, 1, 1) in |options|::Choice::Invalid);
+    bufs.workspace.input.structural_cases[2].field_count = 1;
+    require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
+    label(@mutable bufs.workspace.input, 2, "Independent");
+    require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
+    label(@mutable bufs.workspace.input, 2, "Unknown");
+    require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
+    bufs.workspace.input.structural_types[0].case_count = 16;
+    bufs.workspace.input.structural_case_count = 17;
+    targets(@mutable bufs.workspace.input, 16);
+    let platform: |options|::Shape = |options|::shape(@bufs.workspace.input, 1, true);
+    require_ok(platform.storage == 1 && platform.target);
+    match |options|::read(@platform, 1, 16) {
+        |options|::Choice::Target { code } -> require_ok(code == |selections|::TARGET_LINUX_X86_64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    label(@mutable bufs.workspace.input, 15, "linux_x86_64");
+    require_ok(|options|::shape(@bufs.workspace.input, 1, true).storage == 0);
+    require_ok(|selections|::product_target_from_canonical_name("linux_x86_64") == |selections|::TARGET_LINUX_X86_64);
+    require_ok(|selections|::product_target_from_canonical_name("LinuxX86_64") == |selections|::TARGET_NONE);
+}
+
+machine label(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    index: u64,
+    name: @[u8]
+)
+    requires index < input.structural_cases.length
+{
+    let start: u64 = |canonical_publish|::push_name_bytes(input, name);
+    input.structural_cases[index] = |canonical_publish|::PublishedStructuralCase { id: index + 1, name_start: start, name_len: name.length, .. };
+}
+
+machine targets(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    left: u64
+)
+    requires left <= 16
+    terminates by left
+    crashes? Trap
+{
+    transition left > 0 {
+        false -> {},
+        true -> {
+            mutable text: [u8; 32];
+            let length: u64 = |selections|::product_target_write_source_case((16 - left) as u8, @mutable text[..], 0).next_pos;
+            match length > 0 && length <= text.length {
+                true -> label(input, left, @text[..length]),
+                false -> {
+                    crash Trap;
+                }
+            };
+            targets(input, left - 1)
+        }
+    }
+}
+
+public machine test_provider_publication_pairs_the_applied_option_with_its_activation(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
+    require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let plan: u32 = record(@mutable resolved, @mutable typed, "BuildPlan");
+    let target: u32 = record(@mutable resolved, @mutable typed, "BuildTarget");
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_receiver");
+    resolved.selection_receiver = helper;
+    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
+    resolved.selection_protocol = owner;
+    let borrow: u32 = shared(@mutable typed, plan);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
+    let prepare: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "prepare", first, |typed_table|::TYPE_U64);
+    let second: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let option: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, target));
+    let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "select_provider_option", second, |typed_table|::TYPE_UNIT);
+    require_ok(commit == 2 && prepare == 1);
+    let member: u32 = typed.boundary_applications[1].symbol;
+    require_ok(member != 0 && (member as u64) <= resolved.type_parameters.length);
+    resolved.type_parameters[(member - 1) as u64].count = 1;
+    let applied: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, member, option, 1);
+    typed.boundary_applications[1].member_arguments = applied;
+    mutable row: |typed_table|::BuildSelection;
+    row.prepare = prepare;
+    row.commit = commit;
+    row.protocol = |build_ops|::SEL_PROTO_SELECT_PROVIDER_OPTION;
+    row.receiver = |typed_table|::SelectionReceiver::Helper { symbol: helper };
+    row.route.kind = |resolved_table|::CALL_PRODUCT;
+    row.route.operation = |build_ops|::BUILD_OP_PROVIDER_SELECTION;
+    row.names.count = 2;
+    row.values.count = 1;
+    row.provider.source_span.source_id = 9;
+    row.provider.source_span.span.start = 2;
+    row.provider.source_span.span.end = 24;
+    row.provider.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|hosted|::HostTarget");
+    row.provider.subject.written.start = 27;
+    row.provider.subject.written.end = 47;
+    row.provider.provider.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|hosted|::LinuxX64");
+    row.provider.provider.written.start = 49;
+    row.provider.provider.written.end = 67;
+    typed.selections[0] = row;
+    typed.selections[1] = row;
+    typed.selection_count = 2;
+    require_ok(|requests|::provider_action(@resolved, @typed, 1, prepare) in |providers|::Action::Prepare);
+    require_ok(|requests|::provider_action(@resolved, @typed, 1, commit) in |providers|::Action::Option);
+    typed.boundary_applications[1].member_arguments = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, member, first, 1);
+    require_ok(|requests|::provider_action(@resolved, @typed, 1, commit) in |providers|::Action::Absent);
+    typed.boundary_applications[1].member_arguments = applied;
+    let declaration: u32 = |typed_table|::type_data_a(@typed.pool, target);
+    require_ok(declaration > 0 && (declaration as u64) <= resolved.build_prelude_data.length);
+    resolved.build_prelude_data[(declaration - 1) as u64] = false;
+    require_ok(|requests|::provider_action(@resolved, @typed, 1, prepare) in |providers|::Action::Absent);
+    resolved.build_prelude_data[(declaration - 1) as u64] = true;
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
+    bufs.workspace.boundaries.collect_requests = true;
+    bufs.workspace.input.structural_type_count = 2;
+    bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |type_wire|::TAG_SUM,
+        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        first_case: 1,
+        case_count: 16,
+        ..
+    };
+    bufs.workspace.input.structural_types[1] = |canonical_publish|::PublishedStructuralTypeSpec { id: 2, .. };
+    bufs.workspace.input.structural_case_count = 17;
+    targets(@mutable bufs.workspace.input, 16);
+    require_ok(target > 0 && (target as u64) <= bufs.workspace.storage_types.ids.length);
+    bufs.workspace.storage_types.ids[(target -1) as u64] = 1;
+    program.inst_count = 4;
+    program.arg_count = 3;
+    program.args[0] = 1;
+    program.args[1] = 2;
+    program.args[2] = 3;
+    program.insts[0].type_id = borrow;
+    program.insts[1] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_BOUNDARY_CALL,
+        selection: 1,
+        arg_a: prepare,
+        imm_u64: 1,
+        type_id: |typed_table|::TYPE_U64,
+        ..
+    };
+    program.insts[2].type_id = target;
+    program.insts[3] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_BOUNDARY_CALL,
+        selection: 1,
+        arg_a: commit,
+        arg_b: 1,
+        imm_u64: 2,
+        type_id: |typed_table|::TYPE_UNIT
+    };
+    bufs.workspace.value_places[0] = |projection|::Place {
+        id: 1,
+        storage: 2,
+        access: |declaration|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    bufs.workspace.value_places[2] = |projection|::Place { id: 2, storage: 1, access: |declaration|::ACCESS_OWNED, .. };
+    bufs.workspace.val_remap[1] = 1;
+    bufs.workspace.val_types[1] = |scalar_body|::unsigned_type(64);
+    mutable moves: [u32; 4];
+    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64), .. };
+    require_ok(|boundaries|::emit(
+        @resolved,
+        @typed,
+        @program,
+        1,
+        3,
+        5,
+        result,
+        |results|::Shape { source: |typed_table|::TYPE_U64, .. },
+        @bufs.workspace.val_remap[..],
+        @bufs.workspace.val_types[..],
+        @bufs.workspace.value_places[..],
+        @bufs.workspace.storage_types,
+        @moves[..],
+        @mutable bufs.workspace.boundaries,
+        @mutable bufs.workspace.input
+    ).ok);
+    require_ok(!bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.pending_providers.count == 1);
+    let action: |providers|::Action = |requests|::provider_action(@resolved, @typed, 1, commit);
+    let site: |roots|::Site = |roots|::Site { machine_id: 3, operation_id: 8, boundary_id: 2 };
+    program.insts[3].selection = 2;
+    require_ok(!|providers|::retain(
+        @typed,
+        @program,
+        3,
+        site,
+        action,
+        @bufs.workspace.storage_types,
+        @bufs.workspace.input,
+        @mutable bufs.workspace.boundaries.pending_providers,
+        @mutable bufs.workspace.boundaries.requests.providers
+    ));
+    program.insts[3].selection = 1;
+    require_ok(|boundaries|::emit(
+        @resolved,
+        @typed,
+        @program,
+        3,
+        3,
+        8,
+        |scalar_body|::ScalarValue { .. },
+        |results|::Shape { source: |typed_table|::TYPE_UNIT, .. },
+        @bufs.workspace.val_remap[..],
+        @bufs.workspace.val_types[..],
+        @bufs.workspace.value_places[..],
+        @bufs.workspace.storage_types,
+        @moves[..],
+        @mutable bufs.workspace.boundaries,
+        @mutable bufs.workspace.input
+    ).ok);
+    require_ok(!bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.pending_providers.count == 0);
+    require_ok(bufs.workspace.boundaries.requests.providers.count == 1 && bufs.workspace.boundaries.requests.count == 0);
+    typed.selection_names = zero_value::<|resolved_table|::NamePool>();
+    let saved: |providers|::Binding = bufs.workspace.boundaries.requests.providers.rows[0];
+    require_ok(saved.prepare.operation_id == 5 && saved.select.operation_id == 8 && !saved.targeted);
+    require_ok(saved.option.storage == 1 && saved.option.target && saved.option.cases[1] == 16);
+    require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.providers.names, saved.request.provider.name, "|hosted|::LinuxX64"));
+    require_ok(!|providers|::retain(
+        @typed,
+        @program,
+        3,
+        site,
+        action,
+        @bufs.workspace.storage_types,
+        @bufs.workspace.input,
+        @mutable bufs.workspace.boundaries.pending_providers,
+        @mutable bufs.workspace.boundaries.requests.providers
+    ));
 }
 
 public machine test_path_bindings_pair_only_their_own_activations(

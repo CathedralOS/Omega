@@ -7,6 +7,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use production/root_bindings.omg as roots;
+use production/provider_bindings.omg as providers;
 
 public data Request [copy] {
     case Unsupported;
@@ -32,6 +33,7 @@ public data Companions {
     entry_id: u64;
     fingerprint: [u8; 32];
     roots: |roots|::Bindings;
+    providers: |providers|::Bindings;
     count: u64;
     calls: [Call; |codec|::CANONICAL_MAX_STRUCT_OPS];
     refused: bool;
@@ -128,6 +130,96 @@ public machine path_binding(
     }
 }
 
+// Select only installed Product provider operations. One option may close
+// the member's Value parameter. The applied option must be the very same
+// type that the signature consumes.
+public machine provider_action(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    occurrence: u32,
+    application: u32
+) -> |providers|::Action {
+    let id: u64 = occurrence as u64;
+    transition {
+        id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 ->
+            |providers|::Action::Absent,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let installed: bool = match row.receiver {
+                |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
+                _ -> false
+            };
+            transition {
+                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_PROVIDER_SELECTION || row.names.count != 2 ->
+                    |providers|::Action::Absent,
+                application != row.prepare && application != row.commit -> |providers|::Action::Absent,
+                !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) -> |providers|::Action::Absent,
+                _ -> {
+                    let action: |providers|::Action = match {
+                        row.protocol == |ops|::SEL_PROTO_SELECT && row.values.count == 0 && row.target == 0 && selection_member(resolved, typed, row.commit, row.protocol) ->
+                            |providers|::Action::Select,
+                        row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION && row.values.count == 1 && row.target == 0 ->
+                            option_member(resolved, typed, row, false),
+                        row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER && row.values.count == 2 && row.target != 0 && row.target == resolved.selection_target ->
+                            option_member(resolved, typed, row, true),
+                        _ -> |providers|::Action::Absent
+                    };
+                    match application == row.prepare && !(action in |providers|::Action::Absent) {
+                        true -> |providers|::Action::Prepare,
+                        false -> action
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine option_member(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    row: |types|::BuildSelection,
+    targeted: bool
+) -> |providers|::Action {
+    let id: u64 = (row.commit as u64) -| 1;
+    let signature: u32 = |types|::applied_boundary_signature(typed, row.commit);
+    let first: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+    let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
+    let next: u64 = first + 1;
+    let option_at: u64 = match targeted {
+        true -> first + 2,
+        false -> next
+    };
+    let absent: |providers|::Action = |providers|::Action::Absent;
+    transition {
+        row.commit == 0 || id >= typed.boundary_applications.length || |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> absent,
+        |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT || (targeted && count != 3) || (!targeted && count != 2) -> absent,
+        option_at >= (typed.pool.args_count as u64) || option_at >= typed.pool.args.length -> absent,
+        first >= typed.pool.args.length || next >= typed.pool.args.length -> absent,
+        typed.pool.args[first] != |types|::TYPE_U64 || (targeted && typed.pool.args[next] != |types|::TYPE_U64) -> absent,
+        _ -> {
+            let app: |types|::BoundaryApplication = typed.boundary_applications[id];
+            let args: u32 = app.member_arguments;
+            let at: u64 = |types|::type_data_b(@typed.pool, args) as u64;
+            let member: u64 = app.symbol as u64;
+            let slot: u64 = member -| 1;
+            let option: u32 = typed.pool.args[option_at];
+            transition {
+                member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> absent,
+                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
+                    absent,
+                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], |ops|::selection_protocol_requirement_name(row.protocol)) -> absent,
+                resolved.type_parameters[slot].count != 1 || resolved.generic_binders[slot].lifetimes != 0 -> absent,
+                args == 0 || |types|::type_data_c(@typed.pool, args) != 1 || at >= typed.pool.args.length || at >= (typed.pool.args_count as u64) -> absent,
+                typed.pool.args[at] != option -> absent,
+                !targeted && installed_record(resolved, typed, option, "BuildTarget") ->
+                    |providers|::Action::Option { ty: option, target: true, targeted: false },
+                installed_record(resolved, typed, option, "CompositionMode") -> |providers|::Action::Option { ty: option, target: false, targeted: targeted },
+                _ -> absent
+            }
+        }
+    }
+}
+
 machine selection_member(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -155,6 +247,12 @@ machine selection_member(
                     result == |types|::TYPE_U64 && installed_record(resolved, typed, plan, "BuildPlan") && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
                         && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], "prepare")
                 },
+                protocol == |ops|::SEL_PROTO_SELECT ->
+                    argument == |types|::TYPE_U64 && result == |types|::TYPE_UNIT && |symbols|::name_equals(
+                        @resolved.names,
+                        resolved.symbol_name[slot],
+                        "select"
+                    ),
                 protocol == |ops|::SEL_PROTO_BIND ->
                     argument == |types|::TYPE_U64 && result == |types|::TYPE_UNIT && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], "bind"),
                 protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE ->

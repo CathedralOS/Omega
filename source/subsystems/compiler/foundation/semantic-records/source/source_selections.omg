@@ -26,6 +26,7 @@ public const TARGET_NONE: u8 = 255u8;
 // CompositionMode.
 public const COMP_MODE_FUSED: u8 = 0u8;
 public const COMP_MODE_INDEPENDENT: u8 = 1u8;
+public const COMP_MODE_NONE: u8 = 255u8;
 
 // WireCompatibilityFact.
 public const WIRE_FACT_READABLE: u8 = 0u8;
@@ -168,30 +169,45 @@ public machine product_target_from_code(
 public machine product_target_from_canonical_name(
     name: @[u8]
 ) -> u8 {
-    scan(name, 0u64)
+    target_index(name, @TARGET_NAME_POOL[..], @TARGET_NAME_START, @TARGET_NAME_LEN, 0)
+}
 
-    machine scan(
-        name: @[u8],
-        target_index: u64
-    ) -> u8
-        requires target_index <= 16u64
-        terminates by 16u64 - target_index
-    {
-        transition target_index < 16u64 {
-            true -> {
-                let start: u64 = TARGET_NAME_START[target_index];
-                let len: u64 = TARGET_NAME_LEN[target_index];
-                match start <= TARGET_NAME_POOL_LEN && len <= TARGET_NAME_POOL_LEN - start {
-                    true ->
-                        match pool_eq(@TARGET_NAME_POOL[..], start, len, name) {
-                            true -> target_index as u8,
-                            _ -> scan(name, target_index + 1u64)
-                        },
-                    _ -> scan(name, target_index + 1u64)
-                }
-            },
-            _ -> TARGET_NONE
+public machine product_target_from_source_case(
+    name: @[u8]
+) -> u8 {
+    target_index(name, @TARGET_CASE_POOL[..], @TARGET_CASE_START, @TARGET_CASE_LEN, 0)
+}
+
+machine target_index(
+    name: @[u8],
+    pool: @[u8],
+    starts: @[u64; 16],
+    lengths: @[u64; 16],
+    index: u64
+) -> u8
+    requires index <= starts.length
+    terminates by starts.length - index
+{
+    transition index < starts.length && index < lengths.length {
+        false -> TARGET_NONE,
+        true -> {
+            let start: u64 = starts[index];
+            let length: u64 = lengths[index];
+            transition {
+                start <= pool.length && length <= pool.length - start && pool_eq(pool, start, length, name) -> index as u8,
+                _ -> target_index(name, pool, starts, lengths, index + 1)
+            }
         }
+    }
+}
+
+public machine composition_mode_from_source_case(
+    name: @[u8]
+) -> u8 {
+    match {
+        pool_eq("Fused", 0, 5, name) -> COMP_MODE_FUSED,
+        pool_eq("Independent", 0, 11, name) -> COMP_MODE_INDEPENDENT,
+        _ -> COMP_MODE_NONE
     }
 }
 
