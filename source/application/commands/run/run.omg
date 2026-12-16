@@ -29,7 +29,6 @@ use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {psi_publication_records}/published_entry.omg as publication;
 use {system}/arguments.omg as argv;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
@@ -51,7 +50,7 @@ public domain RunScratch::RunMemory;
 public data RunScratch {
     artifact_bytes: [u8; 8388608];
     identities: [|prefix|::IdentitySlot; 16384];
-    metadata: |publication|::PublishedEntryMetadata;
+    metadata: |mi|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
     dec_scratch: [u8; 1048576];
     vm: |vmst|::InterpreterState;
@@ -272,7 +271,7 @@ machine run_in_scratch(
                                     },
                                 false -> base_limits
                             };
-                            match |mi|::read(
+                            match |mi|::read_for_execution(
                                     @scratch.artifact_bytes[0u64..length],
                                     limits,
                                     @mutable scratch.identities[..],

@@ -1273,7 +1273,7 @@ CLI_DEPENDENCIES = {
     ),
     'build_entry': (
         'wire', 'omega_interpreter', 'build_evaluation_activation', 'psi_artifact_codec',
-        'psi_publication_records', 'psi_artifact_wire', 'psi_declaration_encoding',
+        'psi_artifact_wire', 'psi_declaration_encoding',
         'psi_wire_structural_field_wire', 'psi_wire_structural_type_wire',
         'backend_target', 'build_inputs_declarations_and_library', 'compiler_build_manifest_planner',
         'compiler_build_inputs_anonymous_owner', 'syntax_trees_text',

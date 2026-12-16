@@ -13,9 +13,11 @@ use inspection/inspection_records.omg as records;
 use publication/closed_module.omg as closed;
 use envelope.omg;
 
-// Callers lend inspection its entry buffer. The codec owns the record layout
-// and performs the decoding and validation before execution.
-public data EntryMetadataBuffer = |publication|::PublishedEntryMetadata;
+// Execution lends the codec storage without naming the publication record.
+// A type alias would retain the publication package as the type's owner.
+public data EntryMetadataBuffer {
+    entry: |publication|::PublishedEntryMetadata;
+}
 
 public data ModuleSummary [copy] {
     identity: |loading|::TerminalPsiIdentity;
@@ -36,6 +38,18 @@ public data ModuleInspection {
     case RecordRefusal(reason: |records|::InspectionRecords);
     case InvalidCatalog(status: u8, failed_section: u8, failed_offset: u64);
     case UnsupportedDebugSection;
+}
+
+// Reuse the caller's buffer for both the entry check and execution.
+public machine read_for_execution(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables
+) -> ModuleInspection {
+    read(bytes, limits, identities, declaration_scratch, @mutable metadata.entry, tables)
 }
 
 // Inspect a full Terminal Psi module artifact across all catalog sections

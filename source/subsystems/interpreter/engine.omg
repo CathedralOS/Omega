@@ -6664,7 +6664,7 @@ machine execute_bound(
 ) -> RunEvent
     terminates?
 {
-    match |mi|::read(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
+    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
@@ -6766,7 +6766,7 @@ public machine execute_artifact(
 ) -> RunEvent
     terminates?
 {
-    match |mi|::read(artifact, limits, identities, declaration_scratch, metadata, tables) {
+    match |mi|::read_for_execution(artifact, limits, identities, declaration_scratch, metadata, tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;

@@ -13,7 +13,6 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/wire.omg;
-use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/record_views.omg as views;
 
 public data Invocation [copy] {
@@ -118,13 +117,13 @@ public machine invoke_compiled_build(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |storage|::InterpreterState
 ) -> Invocation
     terminates?
 {
-    match |inspection|::read(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
+    match |inspection|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
         |inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let size: u64 = summary.sections.semantic_len;
