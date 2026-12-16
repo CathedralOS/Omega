@@ -270,7 +270,7 @@ impl GenericCallableForm {
 pub struct PreparedTerminalPublication {
     kind: terminal_codec::TerminalPublication,
     module: checked_program::CheckedPublicationModule,
-    selections: crate::source::selection_publication::PreparedSelections,
+    selections: Option<crate::source::selection_publication::PreparedSelections>,
     provenance: psi_publication_records::TerminalMachineProvenance,
     calling_locations: Vec<(
         terminal_psi::TerminalIdentityIndex,
@@ -280,7 +280,76 @@ pub struct PreparedTerminalPublication {
     source_records: Vec<crate::source_state::SourceRecordCorrespondence>,
 }
 
+fn build_machine_provenance(
+    elaboration: &Elaboration,
+    entry: Option<semantic_vocabulary::MachineId>,
+) -> Result<psi_publication_records::TerminalMachineProvenance, Vec<Diagnostic>> {
+    let mut provenance = psi_publication_records::TerminalMachineProvenance::default();
+    for (machine, _) in elaboration.machines.iter() {
+        let name = elaboration.names.get(machine).ok_or_else(|| {
+            vec![
+                Diagnostic::error(
+                    "no product route yet: accepted machine lost its source name correspondence",
+                )
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
+            ]
+        })?;
+        // The saved name carries no source span: a span's `SourceId` is
+        // the capture number this invocation gave the file, which means
+        // nothing to a reader of the saved artifact and would make the
+        // published bytes depend on the order the loader met the files.
+        provenance.name(machine, name.machine.clone(), None);
+    }
+    // A declaration module has no entry: every machine keeps its name,
+    // and there is no call chain from a root to record.
+    Ok(match entry {
+        Some(entry) => provenance.for_root(&elaboration.module, entry, None),
+        None => provenance,
+    })
+}
+
+/// Publish a checked program directly from Stage 06 without retaining
+/// `FrozenTypedTrees`, `PreparedTypedTrees`, or any frontend AST tables.
+pub fn publish_checked_program(
+    closure: &CheckedProgram,
+    kind: terminal_codec::TerminalPublication,
+    timings: &mut artifacts::compile_timings::CompileTimings,
+) -> Result<crate::ProducedTerminalProgram, Vec<Diagnostic>> {
+    PreparedTerminalPublication::from_checked_program(closure, kind)?.publish(timings)
+}
+
 impl PreparedTerminalPublication {
+    /// Prepare publication solely from a Stage 06 `CheckedProgram` with zero
+    /// frontend AST dependencies.
+    pub fn from_checked_program(
+        closure: &CheckedProgram,
+        kind: terminal_codec::TerminalPublication,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let module = closure.prepare_publication().map_err(|error| {
+            vec![
+                Diagnostic::error(format!(
+                    "no product route yet: accepted Terminal publication failed: {error:?}"
+                ))
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
+            ]
+        })?;
+        let elaboration = closure.elaboration();
+        let entry = match elaboration.module.entry {
+            Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
+            _ => None,
+        };
+        let provenance = build_machine_provenance(elaboration, entry)?;
+        Ok(Self {
+            kind,
+            module,
+            selections: None,
+            provenance,
+            calling_locations: Vec::new(),
+            companions: Default::default(),
+            source_records: Vec::new(),
+        })
+    }
+
     pub fn uses_build_filesystem(&self) -> bool {
         !self.companions.filesystem.is_empty()
     }
@@ -347,12 +416,14 @@ impl PreparedTerminalPublication {
                 }
             },
         )?;
-        let source_selections = crate::TerminalSourceSelections::new(
-            program.view(),
-            self.selections.questions,
-            self.selections.invocation_consent,
-            self.selections.captured_entry,
-        );
+        let source_selections = self.selections.map(|selections| {
+            Arc::new(crate::TerminalSourceSelections::new(
+                program.view(),
+                selections.questions,
+                selections.invocation_consent,
+                selections.captured_entry,
+            ))
+        });
         let provenance = self.provenance;
         let companions = self.companions;
         crate::build::bindings::validate_companions(program.view(), &companions).map_err(
@@ -385,7 +456,7 @@ impl PreparedTerminalPublication {
             calling_locations: self.calling_locations,
             exported_data: Vec::new(),
             source_records: self.source_records,
-            source_selections: Some(Arc::new(source_selections)),
+            source_selections,
         })
     }
 }
@@ -622,26 +693,7 @@ impl AcceptedTerminalSource {
                 },
             )
             .map_err(|diagnostic| vec![diagnostic])?;
-        let mut provenance = psi_publication_records::TerminalMachineProvenance::default();
-        for (machine, _) in elaboration.machines.iter() {
-            let name = elaboration.names.get(machine).ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "no product route yet: accepted machine lost its source name correspondence",
-                )
-                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed)]
-            })?;
-            // The saved name carries no source span: a span's `SourceId` is
-            // the capture number this invocation gave the file, which means
-            // nothing to a reader of the saved artifact and would make the
-            // published bytes depend on the order the loader met the files.
-            provenance.name(machine, name.machine.clone(), None);
-        }
-        // A declaration module has no entry: every machine keeps its name,
-        // and there is no call chain from a root to record.
-        let provenance = match self.entry() {
-            Some(entry) => provenance.for_root(&elaboration.module, entry, None),
-            None => provenance,
-        };
+        let provenance = build_machine_provenance(elaboration, self.entry())?;
         let companions = timings
             .record_result(
                 StageMeta::new(
@@ -676,7 +728,7 @@ impl AcceptedTerminalSource {
         Ok(PreparedTerminalPublication {
             kind: self.publication,
             module,
-            selections,
+            selections: Some(selections),
             provenance,
             calling_locations,
             companions,
@@ -1469,5 +1521,68 @@ mod tests {
                 ("svc::z".to_owned(), 9u8),
             ]
         );
+    }
+
+    #[test]
+    fn publish_checked_program_publishes_portable_artifact_without_typed_trees() {
+        let (typed, _) = crate::fixture_trees(
+            &[crate::FixtureFile {
+                path: "source_free_pub/main.omg",
+                text: "machine helper(value: u64) -> u64 { value }\nmachine main() -> u64 { helper(7u64) }\n",
+                root: "source_free_pub",
+                package: Some(
+                    semantic_vocabulary::PackageKeyIdentity::from_digest([0x31; 32]).unwrap(),
+                ),
+                origin: source_admission::SourceOrigin::User,
+                scope: source_provenance::DependencyScope::Product,
+            }],
+            |_| Vec::new(),
+        );
+        let accepted = crate::judge_entry(
+            crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap(),
+            "main",
+            &[None],
+            source_provenance::DependencyScope::Product,
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .expect("check fixture");
+
+        // Publish directly from Stage 06's `CheckedProgram` without reading
+        // `AcceptedTerminalSource` or `FrozenTypedTrees`.
+        let produced = publish_checked_program(
+            accepted.closure(),
+            terminal_codec::TerminalPublication::Portable,
+            &mut Default::default(),
+        )
+        .expect("source-free Stage 07 publish");
+        assert!(produced.source_selections().is_none());
+        assert!(produced.source_records().is_empty());
+        assert!(produced.evidence().is_some());
+
+        let artifact = produced
+            .into_portable_publication()
+            .expect("seal portable artifact");
+        assert!(!artifact.view().module().machines.is_empty());
+
+        // Also verify `SourceFreeTargetSupplyContext` runs target supply on a
+        // pure module without `TypedTrees`.
+        let module = &accepted.closure().elaboration().module;
+        let entry = accepted.entry().expect("entry machine");
+        let supply = crate::PreparedTargetSupply::prepare(crate::TargetSupplyRequest {
+            purpose: crate::SupplyPurpose::Product,
+            source: &crate::SourceFreeTargetSupplyContext,
+            module,
+            declared: &[],
+            boundary_symbols: None,
+            roots: &[entry],
+            judged: &[],
+            build: &[],
+            native_bindings: &[],
+            defaults: &[],
+            target: Some("linux_x86_64"),
+            numeric_support: None,
+        })
+        .expect("source-free target supply");
+        assert!(supply.requirements().is_empty());
     }
 }

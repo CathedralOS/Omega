@@ -176,7 +176,7 @@ pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries
 pub use build::receiver::CheckedBuildReceiver;
 pub use production::accepted::{
     AcceptedTerminalSource, DeclaredBoundaryRequirement, PreparedTerminalPublication,
-    boundary_requirements_declared_for,
+    boundary_requirements_declared_for, publish_checked_program,
 };
 pub use source::publication::{SourcePublication, check_lowered_selections};
 pub use source::selections::TerminalSourceSelections;
@@ -198,7 +198,7 @@ pub use build_requests::{
 };
 pub use production::custody::{ProducedTerminalProgram, TerminalProductionCustody};
 pub use provider_supply::{
-    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceProviderDemand,
-    SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
-    UnchosenSupply, choose_supply,
+    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceFreeTargetSupplyContext,
+    SourceProviderDemand, SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection,
+    TargetSupplyRequest, TargetSupplySourceContext, UnchosenSupply, choose_supply,
 };

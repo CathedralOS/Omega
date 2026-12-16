@@ -21,8 +21,8 @@ use source_provider_publication::{SourceNativeBinding, SourcePackageReviewRequir
 use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
 use validation::{
-    explicit_build_requirements, locate_checked_float_machine, names_requirement, refuse,
-    require_numeric_support, unplanned_boundary, unplanned_demands,
+    explicit_build_requirements, names_requirement, refuse, require_numeric_support,
+    unplanned_boundary, unplanned_demands,
 };
 pub(crate) use validation::{generated_accessor_boundaries, is_direct_compiler_primitive};
 
@@ -126,9 +126,63 @@ pub enum SupplyPurpose {
     CompilerInvocation,
 }
 
+/// Narrow source-lookup seam used by `TargetSupplyRequest` so provider supply
+/// resolution does not depend directly on cloned `TypedTrees` AST tables.
+pub trait TargetSupplySourceContext {
+    fn locate_checked_float_machine(
+        &self,
+        expected: language_core::float_operations::CheckedFloatMachine,
+    ) -> Result<symbols::SymbolHandle, &'static str>;
+
+    fn native_requirement_identity(
+        &self,
+        selection: &provider_choice_inputs::NativeBindingSelection,
+        requirement: symbols::SymbolHandle,
+    ) -> Result<Option<String>, String>;
+}
+
+impl<T: TargetSupplySourceContext + ?Sized> TargetSupplySourceContext for std::sync::Arc<T> {
+    fn locate_checked_float_machine(
+        &self,
+        expected: language_core::float_operations::CheckedFloatMachine,
+    ) -> Result<symbols::SymbolHandle, &'static str> {
+        (**self).locate_checked_float_machine(expected)
+    }
+
+    fn native_requirement_identity(
+        &self,
+        selection: &provider_choice_inputs::NativeBindingSelection,
+        requirement: symbols::SymbolHandle,
+    ) -> Result<Option<String>, String> {
+        (**self).native_requirement_identity(selection, requirement)
+    }
+}
+
+/// Source-free provider supply context for compilations without `TypedTrees`.
+/// Fails closed if a checked float realization or native binding lookup is demanded.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SourceFreeTargetSupplyContext;
+
+impl TargetSupplySourceContext for SourceFreeTargetSupplyContext {
+    fn locate_checked_float_machine(
+        &self,
+        _expected: language_core::float_operations::CheckedFloatMachine,
+    ) -> Result<symbols::SymbolHandle, &'static str> {
+        Err("checked float realization lookup requires source declaration metadata")
+    }
+
+    fn native_requirement_identity(
+        &self,
+        _selection: &provider_choice_inputs::NativeBindingSelection,
+        _requirement: symbols::SymbolHandle,
+    ) -> Result<Option<String>, String> {
+        Err("native binding requirement lookup requires source declaration metadata".into())
+    }
+}
+
 pub struct TargetSupplyRequest<'a> {
     pub purpose: SupplyPurpose,
-    pub source: &'a crate::source_state::TypedTrees,
+    pub source: &'a dyn TargetSupplySourceContext,
     /// Accepted module and its declared boundary requirements
     /// (`AcceptedTerminalSource::{module, boundary_requirements_declared}`).
     pub module: &'a TerminalModule,
@@ -427,7 +481,7 @@ impl PreparedTargetSupply {
                         {
                             Ok(language_core::float_operations::NumericOperationSupport::CatalogIntrinsic) => {}
                             Ok(language_core::float_operations::NumericOperationSupport::CheckedMachine(expected)) => {
-                                match locate_checked_float_machine(source, expected) {
+                                match source.locate_checked_float_machine(expected) {
                                     Ok(machine_symbol) => {
                                         let Some(requirement_symbol) = boundary_symbols
                                             .and_then(|table| table.get(boundary).copied())
@@ -526,9 +580,8 @@ impl PreparedTargetSupply {
                     .iter()
                     .take_while(|supply| supply.selection.subject == requirement.slot)
                 {
-                    match supply
-                        .selection
-                        .requirement_identity_for(source, requirement.requirement)
+                    match source
+                        .native_requirement_identity(&supply.selection, requirement.requirement)
                     {
                         Ok(Some(_)) => supplies.push(ProviderSupply {
                             authority: SupplyAuthority::NativeBinding,

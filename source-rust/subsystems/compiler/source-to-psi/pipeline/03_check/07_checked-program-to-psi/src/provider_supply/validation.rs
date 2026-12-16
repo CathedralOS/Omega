@@ -301,6 +301,40 @@ pub(super) fn require_numeric_support(
     }
 }
 
+impl super::TargetSupplySourceContext for crate::source_state::FrozenTypedTrees {
+    fn locate_checked_float_machine(
+        &self,
+        expected: language_core::float_operations::CheckedFloatMachine,
+    ) -> Result<symbols::SymbolHandle, &'static str> {
+        locate_checked_float_machine(self, expected)
+    }
+
+    fn native_requirement_identity(
+        &self,
+        selection: &provider_choice_inputs::NativeBindingSelection,
+        requirement: symbols::SymbolHandle,
+    ) -> Result<Option<String>, String> {
+        selection.requirement_identity_for(self, requirement)
+    }
+}
+
+impl super::TargetSupplySourceContext for crate::source_state::TypedTrees {
+    fn locate_checked_float_machine(
+        &self,
+        expected: language_core::float_operations::CheckedFloatMachine,
+    ) -> Result<symbols::SymbolHandle, &'static str> {
+        locate_checked_float_machine(self, expected)
+    }
+
+    fn native_requirement_identity(
+        &self,
+        selection: &provider_choice_inputs::NativeBindingSelection,
+        requirement: symbols::SymbolHandle,
+    ) -> Result<Option<String>, String> {
+        selection.requirement_identity_for(self, requirement)
+    }
+}
+
 pub(super) fn locate_checked_float_machine(
     source: &crate::source_state::TypedTrees,
     expected: language_core::float_operations::CheckedFloatMachine,
