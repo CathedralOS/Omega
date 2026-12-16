@@ -2433,7 +2433,8 @@ machine check_instruction(
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot].positive,
                         @workspace.dominators[block_local_slot].negative,
-                        inst
+                        inst,
+                        |projection_bounds|::unmodified(@workspace.history, inst.arg_a)
                     );
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;
                     workspace.val_origin_local[inst_slot] = workspace.val_origin_local[recv_slot];

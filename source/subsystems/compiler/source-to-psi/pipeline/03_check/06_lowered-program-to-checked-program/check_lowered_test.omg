@@ -1,4 +1,5 @@
 use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/projection_bounds.omg as projections;
 use check_lowered.omg as checker;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -1795,13 +1796,13 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
     let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
     mutable read: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, arg_a: subject, imm_u64: 52, .. };
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 52);
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @empty, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 52);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @empty, read, false) == 0);
     read.arg_a = other;
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 0);
     read.arg_a = subject;
     read.imm_u64 = 53;
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 0);
     read.imm_u64 = 52;
     program.records[50] = |lpir|::SourceRecord::Cases { first: 0, count: 3 };
     program.cases[0] = |lpir|::SourceCase { symbol: 52, .. };
@@ -1811,16 +1812,27 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     read.imm_u64 = 54;
     let both: |bounds|::BlockSet = |bounds|::include(positive, 1);
     branches[1] = branches[0];
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read, false) == 0);
     branches[1].variant = 53;
     branches[1].case_subject = other;
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read, false) == 0);
     branches[1].case_subject = subject;
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 54);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read, false) == 54);
     read.imm_u64 = 52;
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read, false) == 0);
     program.locals[0].is_mutable = true;
-    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, true) == 0);
+    program.locals[0].is_param = false;
+    mutable history: |projections|::History;
+    |projections|::record(@mutable history, 0, |lpir|::OP_LOAD_LOCAL);
+    |projections|::record(@mutable history, 1, |lpir|::OP_CASE_TEST);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, |projections|::unmodified(@history, subject)) == 52);
+    |projections|::record(@mutable history, 2, |lpir|::OP_STORE_LOCAL);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, |projections|::unmodified(@history, subject)) == 0);
+    |projections|::record(@mutable history, 0, |lpir|::OP_LOAD_LOCAL);
+    |projections|::record(@mutable history, 3, |lpir|::OP_CALL);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, |projections|::unmodified(@history, subject)) == 0);
 }
 
 public machine test_reversed_guard_protects_only_its_original_operands()
