@@ -1,8 +1,12 @@
+use {omega}/build/dependency.omg;
+use formation_test.omg as ft;
 use proof_bearing_scalar_test.omg as pbstest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_semantics_proof_bearing_scalar" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|ft|::FormationTests::run>();
     _ = builder.tests.group::<|pbstest|::PsiSemanticsProofBearingScalarTests::run>();
 }

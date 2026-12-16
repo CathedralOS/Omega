@@ -2,6 +2,7 @@
 // (fields 1 through 12 of `TerminalMachine` in `machine_wire.rs`, stopping
 // cleanly at field 13 `contract`).
 use {psi_declaration_encoding}/wire.omg;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use codecs/values/semantic_prefix.omg as prefix;
 use verification/operation_evidence.omg as evidence;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -1409,7 +1410,16 @@ machine decode_operation_payload(
     result: |places|::ScalarTypeWire
 ) -> u8 {
     transition {
-        operation_tag >= 24 && operation_tag <= 32 -> read_integer_goal(reader, bytes, keys, sites, goals, operation_tag, result),
+        operation_tag >= |scalar|::TAG_INTEGER_EXACT_CAST && operation_tag <= |scalar|::TAG_SAT_REM -> {
+            let row: |scalar|::ProofBearingRow = |scalar|::row_for_tag(operation_tag);
+            transition {
+                !row.valid -> |codec|::CODEC_ERR_INVALID_TAG,
+                row.operands == |scalar|::OPERANDS_BINARY_INT -> read_integer_goal(reader, bytes, keys, sites, goals, row.tag, result),
+                row.operands == |scalar|::OPERANDS_SHIFT -> read_safety_operands(reader, bytes, keys, sites, 2),
+                row.operands == |scalar|::OPERANDS_EXACT_CAST -> read_safety_operands(reader, bytes, keys, sites, 1),
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        },
         operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
         operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
         operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
@@ -1511,8 +1521,6 @@ machine decode_operation_kind_low(
         (operation_tag >= 3u8 && operation_tag <= 8u8) || (operation_tag >= 10u8 && operation_tag <= 18u8) || operation_tag == 43u8 ->
             skip_fixed_ids(reader, bytes, 2u64),
         operation_tag == 9u8 || operation_tag == 19u8 || operation_tag == 20u8 || operation_tag == 37u8 -> |wire|::read_id(reader, bytes).status,
-        operation_tag == 21u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
-        operation_tag >= 22u8 && operation_tag <= 23u8 -> read_safety_operands(reader, bytes, keys, sites, 2),
         operation_tag == 45u8 -> skip_fixed_ids(reader, bytes, 3u64),
         operation_tag == 33u8 -> decode_scalar_call(reader, bytes),
         operation_tag == 34u8 || operation_tag == 39u8 -> decode_call_unit_or_structural_scalar(reader, bytes, keys, sites),
