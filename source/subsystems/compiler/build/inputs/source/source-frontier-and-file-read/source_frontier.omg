@@ -25,6 +25,17 @@ public const INSERT_OK_ALREADY_PRESENT: u8 = 1u8;
 public const INSERT_ERR_CAPACITY: u8 = 2u8;
 public const INSERT_ERR_UNSORTED: u8 = 3u8;
 
+public const SHARED_CAPTURE_UNINITIALIZED: u8 = 0u8;
+public const SHARED_CAPTURE_OK: u8 = 1u8;
+public const SHARED_CAPTURE_ERR: u8 = 2u8;
+
+public const SHARED_BUILD_LIB_REUSE_SLOT: u8 = 0u8;
+public const SHARED_BUILD_LIB_ADMIT_CAPTURED: u8 = 1u8;
+public const SHARED_BUILD_LIB_FALLBACK_FRESH_ADMIT: u8 = 2u8;
+public const SHARED_BUILD_LIB_ERR_SLOT_CONFLICT: u8 = 3u8;
+public const SHARED_BUILD_LIB_ERR_REDIRECTED: u8 = 4u8;
+public const SHARED_BUILD_LIB_ERR_AUTHENTICATE: u8 = 5u8;
+
 public data SearchIndexResult [copy] {
     found: bool;
     index: u64;
@@ -491,4 +502,86 @@ public machine should_seed_described_entry(
 ) -> bool {
     input.has_owner && input.origin == ORIGIN_USER && input.resolution_stratum == STRATUM_BASE && input.dependency_scope == SCOPE_PRODUCT && input.package_root_matches
         && input.package_for_source_matches && input.owner_in_closure && input.has_captured_namespace && input.capture_bytes_match
+}
+
+public data SharedBuildLibraryCache [copy] {
+    state: u8;
+    captured_root_id: u64;
+}
+
+public data SharedBuildLibraryRequest [copy] {
+    requested_root_id: u64;
+    overlaps_declared_package_root: bool;
+    slot_occupied: bool;
+    slot_matches_root_and_kind: bool;
+    fresh_capture_ok: bool;
+    canonical_matches_requested: bool;
+}
+
+public machine shared_build_library_cache_empty(
+) -> SharedBuildLibraryCache {
+    SharedBuildLibraryCache { state: SHARED_CAPTURE_UNINITIALIZED, captured_root_id: 0u64 }
+}
+
+// Mirrors `frontier.rs::SourceStorage::admit_shared_build_library` and
+// `check_installed_root_slot`: validates declared-package and installed-root
+// slot ownership first without disturbing the shared once-init capture cache,
+// initializes the cache at most once (poisoning it on authentication failure
+// or canonical root redirection), reuses the cached capture when the requested
+// root matches, and falls back to fresh admission when another root is requested.
+public machine admit_shared_build_library_step(
+    cache: @mutable SharedBuildLibraryCache,
+    req: SharedBuildLibraryRequest
+) -> u8 {
+    transition req.overlaps_declared_package_root {
+        true -> SHARED_BUILD_LIB_ERR_SLOT_CONFLICT,
+        _ -> {
+            transition req.slot_occupied {
+                true -> {
+                    transition req.slot_matches_root_and_kind {
+                        true -> SHARED_BUILD_LIB_REUSE_SLOT,
+                        _ -> SHARED_BUILD_LIB_ERR_SLOT_CONFLICT
+                    }
+                },
+                _ -> {
+                    transition cache.state == SHARED_CAPTURE_UNINITIALIZED {
+                        true -> {
+                            transition !req.fresh_capture_ok {
+                                true -> {
+                                    cache.state = SHARED_CAPTURE_ERR;
+                                    cache.captured_root_id = 0u64;
+                                    SHARED_BUILD_LIB_ERR_AUTHENTICATE
+                                },
+                                _ -> {
+                                    transition !req.canonical_matches_requested {
+                                        true -> {
+                                            cache.state = SHARED_CAPTURE_ERR;
+                                            cache.captured_root_id = 0u64;
+                                            SHARED_BUILD_LIB_ERR_REDIRECTED
+                                        },
+                                        _ -> {
+                                            cache.state = SHARED_CAPTURE_OK;
+                                            cache.captured_root_id = req.requested_root_id;
+                                            SHARED_BUILD_LIB_ADMIT_CAPTURED
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition cache.state == SHARED_CAPTURE_OK {
+                                true -> {
+                                    transition cache.captured_root_id == req.requested_root_id {
+                                        true -> SHARED_BUILD_LIB_ADMIT_CAPTURED,
+                                        _ -> SHARED_BUILD_LIB_FALLBACK_FRESH_ADMIT
+                                    }
+                                },
+                                _ -> SHARED_BUILD_LIB_ERR_AUTHENTICATE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
