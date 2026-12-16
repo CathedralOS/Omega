@@ -1,0 +1,183 @@
+// Host side of product_queries.rs::description_contents. Read the result
+// type from the admitted module, not the declaration being described.
+// The caller owns the selected site and the answer bytes until resume.
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {build_evaluation_host_product_queries}/description_contents.omg as contents;
+use {build_evaluation_host_product_queries}/product_queries.omg as queries;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/memory/aggregate_results.omg as aggregate;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {wire}/record_views.omg as views;
+
+// resume_record_with_fields consumes only this prefix and the original
+// answer pool. Publish the serial last so rejected replies cannot resume.
+public data Reply {
+    serial: u64;
+    structural_type: u64;
+    count: u64;
+    fields: [|aggregate|::Field; 11];
+}
+
+public machine project(
+    operation: u8,
+    result_type: u64,
+    call: |requests|::Pending,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    answer: |contents|::Description,
+    payload: @[u8],
+    output: @mutable Reply
+) -> bool {
+    output.serial = 0;
+    output.count = 0;
+    output.structural_type = 0;
+    let query: u8 = match operation {
+        |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |queries|::QUERY_OPERATION_PARAMETER,
+        |ops|::BUILD_OP_FIELD_DESCRIPTION -> |queries|::QUERY_OPERATION_FIELD,
+        |ops|::BUILD_OP_CASE_DESCRIPTION -> |queries|::QUERY_OPERATION_CASE,
+        _ -> 255
+    };
+    transition {
+        query == 255 || !call.available || !call.aggregate || call.serial == 0 || call.scalar_count != 0 || call.structural_count != 0 -> false,
+        call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0 || call.result_scalar != 0 -> false,
+        result_type == 0 || result_type != call.result_type -> false,
+        _ -> {
+            let index: u64 = find(records, result_type, 0);
+            transition index < records.length {
+                false -> false,
+                true -> {
+                    let row: |catalog|::StructuralRow = records[index];
+                    let start: u64 = |catalog|::record_fields_start(semantic, row);
+                    let end: u64 = match row.storage_start == 0 {
+                        true -> row.payload_end,
+                        false -> row.storage_start
+                    };
+                    let count: u64 = row.field_count;
+                    mutable layout: [|contents|::Field; 11];
+                    mutable projected: |contents|::Aggregate;
+                    transition {
+                        count == 0 || count > layout.length || start == 0 || start >= end || end > row.payload_end || row.payload_end > semantic.length -> false,
+                        !read_fields(semantic, identities, start, end, @mutable layout[..], 0, count) -> false,
+                        !|contents|::project(query, result_type, semantic, @layout[..count], answer, payload, @mutable projected) -> false,
+                        projected.count != count || projected.structural_type != result_type -> false,
+                        !copy_fields(@projected.fields[..], @mutable output.fields[..], count) -> false,
+                        _ -> {
+                            output.count = count;
+                            output.structural_type = result_type;
+                            output.serial = call.serial;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_fields(
+    cells: @[|contents|::Cell],
+    fields: @mutable [|aggregate|::Field],
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        count > cells.length || count > fields.length -> false,
+        _ -> {
+            let index: u64 = count - 1;
+            let cell: |contents|::Cell = cells[index];
+            let value: |aggregate|::Value = match cell.contents {
+                |contents|::Contents::Bytes { span } -> |aggregate|::Value::Bytes { offset: span.start, length: span.len },
+                |contents|::Contents::Word { value as word } -> |aggregate|::Value::Word { value: word },
+                |contents|::Contents::Boolean { value as flag } -> |aggregate|::Value::Boolean { value: flag }
+            };
+            fields[index] = |aggregate|::Field { id: cell.id, value: value };
+            copy_fields(cells, fields, index)
+        }
+    }
+}
+
+machine find(
+    rows: @[|catalog|::StructuralRow],
+    id: u64,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> index,
+        rows[index].header.type_id == id -> index,
+        _ -> find(rows, id, index + 1)
+    }
+}
+
+// Only the declaration's shared text views, u64 words and booleans
+// have corresponding host contents. An equal-sized integer is insufficient.
+machine shape(
+    field: @|fields|::FieldDeclaration
+) -> u8 {
+    match field.field_type {
+        |fields|::FieldType::ByteSequence { carrier } ->
+            match field.header.has_inline_carrier && field.header.inline_carrier != 0 && carrier.tag == |fields|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |fields|::TAG_ACCESS_SHARED_BORROW {
+                true -> |queries|::VALUE_SHAPE_BYTES,
+                false -> 255
+            },
+        |fields|::FieldType::Scalar { value } ->
+            match {
+                field.header.has_inline_carrier -> 255,
+                value.tag == |places|::SCALAR_BOOLEAN -> |queries|::VALUE_SHAPE_BOOLEAN,
+                value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64 -> |queries|::VALUE_SHAPE_WORD,
+                _ -> 255
+            },
+        _ -> 255
+    }
+}
+
+machine read_fields(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    offset: u64,
+    end: u64,
+    layout: @mutable [|contents|::Field],
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    mutable field: |fields|::FieldDeclaration;
+    transition {
+        end > semantic.length -> false,
+        remaining == 0 -> offset == end,
+        index >= layout.length -> false,
+        offset >= end || |fields|::decode_field(@semantic[..end], offset, @mutable field) != |codec|::CODEC_OK -> false,
+        _ -> {
+            let id: u64 = field.header.identity as u64;
+            let kind: u8 = shape(@field);
+            transition {
+                id == 0 || id >= identities.length || kind == 255 || field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
+                _ -> {
+                    let name: |prefix|::IdentitySlot = identities[id];
+                    transition name.start < name.end && name.end <= semantic.length {
+                        false -> false,
+                        true -> {
+                            layout[index] = |contents|::Field {
+                                id: field.header.field_id,
+                                name: |views|::FieldSpan { offset: name.start, length: name.end - name.start },
+                                shape: kind
+                            };
+                            read_fields(semantic, identities, field.end, end, layout, index + 1, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
