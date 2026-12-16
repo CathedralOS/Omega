@@ -4,6 +4,7 @@ use cleanup.omg;
 use production/boundary_calls.omg;
 use production/call_arguments.omg;
 use production/collection_views.omg;
+use {psi_artifact_codec}/subslice_evidence.omg as suffix;
 use production/machine_results.omg;
 use production/returned_borrow.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
@@ -1132,6 +1133,98 @@ machine emit_index_read(
     }
 }
 
+// An omitted end denotes the measured length of this argument. The
+// checked lower bound proves start <= length but cannot replace length.
+machine emit_element_view(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let a: u64 = inst.arg_a as u64;
+    let b: u64 = inst.arg_b as u64;
+    let length: bool = inst.op == |lowered_ir|::OP_COLLECTION_LENGTH;
+    let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
+    transition {
+        a == 0 || a > slot || inst.imm_u64 != 0 -> invalid,
+        length && (b != 0 || inst.type_id != |typed_table|::TYPE_U64) -> invalid,
+        !length && (b == 0 || b > slot || program.insts[a - 1].type_id != inst.type_id) -> invalid,
+        _ -> {
+            let ty: u32 = program.insts[a - 1].type_id;
+            let source: |projection|::Place = workspace.value_places[a - 1];
+            let element: u64 = |collection_views|::nominal_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
+            let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: state.next_value_id,
+                scalar_type: |scalar_body|::unsigned_type(64)
+            };
+            mutable next: MachineBlockState = block_state_with_op_and_value(
+                state,
+                increment_u64_clamped(state.next_op_id),
+                increment_u64_clamped(state.next_value_id)
+            );
+            transition {
+                element == 0 -> invalid,
+                !|collection_views|::measure(@mutable workspace.input, source.id, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
+                length -> {
+                    workspace.val_remap[slot] = measured.id;
+                    workspace.val_types[slot] = measured.scalar_type;
+                    next
+                },
+                b == 0 || b > slot || workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
+                _ -> {
+                    let selector: u64 = workspace.val_remap[b - 1];
+                    let fact: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, selector, @workspace.input, state.first_op);
+                    let extent: |facts|::OperandFact = |facts|::OperandFact {
+                        has_bounds: true,
+                        lo_mag: verdict.index_minimum_length[slot],
+                        hi_mag: 18446744073709551615,
+                        ..
+                    };
+                    let descriptor: u64 = |collection_views|::shared_descriptor(
+                        inst.type_id,
+                        element,
+                        @mutable workspace.storage_types,
+                        @mutable workspace.input
+                    );
+                    let result: u64 = |suffix|::element_suffix(
+                        @mutable workspace.input,
+                        state.machine_id,
+                        next.next_op_id,
+                        source.id,
+                        source.storage,
+                        descriptor,
+                        state.next_obligation_id,
+                        selector,
+                        measured.id,
+                        fact,
+                        extent
+                    );
+                    transition result == 0 {
+                        true -> invalid,
+                        false -> {
+                            workspace.value_places[slot] = |projection|::Place {
+                                id: result,
+                                storage: source.storage,
+                                access: |declaration|::ACCESS_SHARED_BORROW,
+                                ..
+                            };
+                            next.next_op_id = increment_u64_clamped(next.next_op_id);
+                            next.next_obligation_id = increment_u64_clamped(state.next_obligation_id);
+                            next.pending_views = state.pending_views +| 1;
+                            next
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
@@ -1153,6 +1246,8 @@ machine emit_place(
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
+        inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && b != 0) ->
+            emit_element_view(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(
                     @typed.pool,
@@ -2295,7 +2390,7 @@ machine publish_selected(
                 match {
                     opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (verdict.payload_case[inst_slot] as u64) != instruction.imm_u64 ->
                         block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_COLLECTION_LENGTH || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(resolved, typed, verdict, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true ->

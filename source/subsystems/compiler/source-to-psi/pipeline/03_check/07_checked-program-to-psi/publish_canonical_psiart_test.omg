@@ -853,6 +853,90 @@ public machine test_whole_array_view_borrows_until_the_consuming_call(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
+public machine test_shared_record_suffix_measures_the_formal_and_releases_the_result(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let token: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Token");
+    require_ok(token > 0 && (token as u64) <= program.records.length && (token as u64) <= resolved.multiplicity.length);
+    resolved.multiplicity[(token - 1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    program.records[(token - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
+    let element: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, token, 0, 0);
+    let slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, element, 0, 0);
+    let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice, |typed_table|::REF_ACCESS_SHARED, 0);
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "forward");
+    let target: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "consume");
+    let local: u32 = |lowered_ir|::append_local(@mutable program, 101, shared, true, false);
+    _ = |lowered_ir|::append_local(@mutable program, 102, shared, true, false);
+    let body: u32 = |lowered_ir|::append_block(@mutable program);
+    let source: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_LOAD_LOCAL, shared, local, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_COLLECTION_LENGTH, |typed_table|::TYPE_U64, source, 0, 0);
+    let start: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 1);
+    let tail: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_COLLECTION_WINDOW, shared, source, start, 0);
+    require_ok(|lowered_ir|::append_arg(@mutable program, tail));
+    _ = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_CALL, |typed_table|::TYPE_UNIT, 3, 0, 1);
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    let consume: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, consume, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: helper,
+        spec_id: 2,
+        param_start: 0,
+        param_count: 1,
+        local_start: 0,
+        local_count: 1,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: body,
+        block_start: 1,
+        block_count: 1
+    };
+    program.machines[2] = |lowered_ir|::LoweredMachine {
+        sym_id: target,
+        spec_id: 3,
+        param_start: 1,
+        param_count: 1,
+        local_start: 1,
+        local_count: 1,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: consume,
+        block_start: 2,
+        block_count: 1
+    };
+    program.machine_count = 3;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(start == 6 && tail == 7);
+    verdict.ranges[5] = |checked_verdict|::unsigned_interval(1, 1);
+    verdict.index_minimum_length[6] = 1;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_op_count == 5);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    let window: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[2];
+    require_ok(window.op_tag == |structural|::OP_ELEMENT_VIEW_SUBSLICE && window.first_a == bufs.workspace.input.struct_ops[1].first_a);
+    require_ok(window.id_b == window.id_c && window.id_b != 0 && window.id_d != 0);
+    require_ok(bufs.workspace.input.struct_ops[3].op_tag == |structural|::OP_CALL_UNIT);
+    require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_RELEASE_REFERENCE);
+    require_ok(bufs.workspace.input.struct_ops[4].id_a == bufs.workspace.input.struct_op_results[0].place_id);
+    verdict.index_minimum_length[6] = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.index_minimum_length[6] = 1;
+    program.insts[5].imm_u64 = 2;
+    verdict.ranges[5] = |checked_verdict|::unsigned_interval(2, 2);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.index_minimum_length[6] = 2;
+    program.insts[6].imm_u64 = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_fixed_array_places_and_constant_projections(
     bufs: @mutable CanonicalPsiartTestBufs
 )

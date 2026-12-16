@@ -1,7 +1,11 @@
 // A whole array lends its elements to a call. The parameter names the
 // slice, while the temporary place holds the shared reference descriptor.
 use production/field_projection.omg as projection;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
 use production/storage_types.omg as storage;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -24,6 +28,83 @@ machine sequence(
             id
         }
     }
+}
+
+// The shared parameter stores a bare slice. Its reference descriptor is
+// only materialized when a window is passed to another machine.
+public machine nominal_element(
+    pool: @|types|::TypePool,
+    ty: u32,
+    source: |projection|::Place,
+    map: @|storage|::TypeMap,
+    input: @|codec|::CanonicalPublishInput
+) -> u64 {
+    let slice: u32 = |types|::type_data_a(pool, ty);
+    let element: u32 = |types|::type_data_a(pool, slice);
+    let storage: u64 = source.storage;
+    transition {
+        |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
+        |types|::type_data_b(pool, ty) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(pool, ty) != 0 -> 0,
+        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || !|projection|::nominal(pool, element) -> 0,
+        |projection|::whole(source) == 0 || source.access != |tags|::ACCESS_SHARED_BORROW -> 0,
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
+        slice == 0 || (slice as u64) > map.ids.length || element == 0 || (element as u64) > map.ids.length -> 0,
+        map.ids[(slice as u64) - 1] != storage -> 0,
+        _ -> {
+            let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            let id: u64 = map.ids[(element as u64) - 1];
+            match row.id == storage && row.shape_tag == |wire|::TAG_ELEMENT_VIEW && !row.has_target_access && row.target_type == id && id < storage {
+                true -> id,
+                false -> 0
+            }
+        }
+    }
+}
+
+// Only whole shared slice parameters reach this operation. Keep its
+// argument row for the operation that consumes the measured length.
+public machine measure(
+    input: @mutable |codec|::CanonicalPublishInput,
+    place: u64,
+    producer: u64,
+    result: |scalar|::ScalarValue
+) -> bool {
+    let argument: u64 = input.struct_arg_count;
+    let item: u64 = input.struct_op_count;
+    let target: u64 = input.op_count;
+    transition {
+        argument >= input.struct_args.length || item >= input.struct_ops.length || target >= input.ops.length -> false,
+        _ -> {
+            input.struct_args[argument] = |codec|::PublishedStructArg { place_id: place, access: |tags|::ACCESS_SHARED_BORROW, .. };
+            input.struct_arg_count = argument + 1;
+            input.struct_ops[item] = |codec|::PublishedStructOp {
+                op_tag: |operations|::OP_ELEMENT_VIEW_LENGTH,
+                result_kind: |blocks|::TAG_OP_RESULT_SCALAR,
+                first_a: argument as u32,
+                count_a: 1,
+                ..
+            };
+            input.struct_op_count = item + 1;
+            input.ops[target] = |scalar|::ScalarOperation {
+                id: producer,
+                kind: |codec|::OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: result,
+                ..
+            };
+            input.op_count = target + 1;
+            true
+        }
+    }
+}
+
+public machine shared_descriptor(
+    ty: u32,
+    element: u64,
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    sequence(@mutable map.ids[..], ty, input, element, |codec|::NominalSequence::SharedView)
 }
 
 public machine establish(
@@ -61,7 +142,7 @@ public machine establish(
                 _ -> {
                     let id: u64 = map.ids[index];
                     let formal: u64 = sequence(@mutable map.ids[..], slice, input, id, |codec|::NominalSequence::Slice);
-                    let descriptor: u64 = sequence(@mutable map.ids[..], inst.type_id, input, id, |codec|::NominalSequence::SharedView);
+                    let descriptor: u64 = shared_descriptor(inst.type_id, id, map, input);
                     let place: u64 = |codec|::push_collection_view(input, producer, source.id, source.storage, descriptor);
                     transition place != 0 && formal != 0 && slot < places.length {
                         false -> false,
