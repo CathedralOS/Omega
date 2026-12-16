@@ -17,7 +17,7 @@ public data Session {
     // The interpreter indexes every published operation in order. The
     // dependency adapter only indexes actual registration calls.
     call_count: u64;
-    calls: [|requests|::Site; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    calls: [|requests|::Site; |publish|::CANONICAL_MAX_OPS];
 }
 
 // Keep the issuing counter for the lifetime of the command workspace.
@@ -67,13 +67,13 @@ public machine install(
         // A registration pair needs a settings loan, including when the
         // ordinary dependency call table is empty.
         companion.groups.count != 0 -> false,
-        count > companion.calls.length || count > session.calls.length || count > session.host.sites.length -> false,
+        count > companion.calls.length || count > session.calls.length -> false,
         roots > session.host.roots.pairs.length || roots > session.host.roots.roots.length -> false,
         providers > session.host.roots.pairs.length - roots || providers > companion.providers.rows.length -> false,
         roots + providers >(session.calls.length - count) / 2 -> false,
         count == 0 && roots == 0 && providers == 0 -> true,
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
-        !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..count], @mutable rows, 0) -> false,
+        !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> false,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> false,
         rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> false,
         !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> false,
@@ -113,7 +113,7 @@ machine collect(
 {
     transition {
         index == source_calls.length -> true,
-        index >= calls.length || index >= sites.length -> false,
+        index >= calls.length -> false,
         _ -> {
             let row: |source|::Call = source_calls[index];
             let site: |requests|::Site = |requests|::Site {
@@ -130,7 +130,6 @@ machine collect(
             };
             transition {
                 row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 || row.request in |source|::Request::Unsupported -> false,
-                rows.registrations >= sites.length -> false,
                 index > 0 && calls[index - 1].machine_id > row.machine_id -> false,
                 index > 0 && calls[index - 1].machine_id == row.machine_id && calls[index - 1].operation_id >= row.operation_id -> false,
                 _ -> {
@@ -165,7 +164,7 @@ machine collect(
                             true
                         },
                         _ -> {
-                            match kind in |dependencies|::Source::Unknown {
+                            match kind in |dependencies|::Source::Unknown || rows.registrations >= sites.length {
                                 true -> false,
                                 false -> {
                                     sites[rows.registrations] = |dependencies|::Site { call: site, source: kind };

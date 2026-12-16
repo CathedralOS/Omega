@@ -5,6 +5,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {wire}/record_views.omg as views;
 use host/dependency_requests.omg as dependencies;
 use host/installed_requests.omg as installed;
+use host/query_sites.omg;
 use host/selected_requests.omg as selected;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
@@ -372,4 +373,77 @@ public machine test_extra_companion_cannot_install_a_service_on_a_closed_entry(
         }
     };
     |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.count == 0 && buffers.session.host.used == 0);
+}
+
+public machine test_full_call_order_keeps_registration_capacity_separate(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    buffers.companion.entry_id = 2;
+    buffers.companion.fingerprint[31] = 17;
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    let count: u64 = |publish|::CANONICAL_MAX_OPS - 2;
+    let registrations: u64 = buffers.session.host.sites.length;
+    |fixtures|::check(count >= registrations + 2);
+    buffers.companion.count = count;
+    fill(@mutable buffers.companion.calls[..count], registrations, 0);
+    buffers.companion.roots.count = 1;
+    buffers.companion.roots.rows[0].request.slot = |symbols|::intern_name(@mutable buffers.companion.roots.names, "linux_x86_64::ProgramEntry");
+    buffers.companion.roots.rows[0].request.implementation = |symbols|::intern_name(@mutable buffers.companion.roots.names, "main");
+    buffers.companion.roots.rows[0].request.source_span.span.end = 8;
+    buffers.companion.roots.rows[0].prepare = |roots|::Site {
+        machine_id: 1,
+        operation_id: count + 1,
+        boundary_id: count + 1
+    };
+    buffers.companion.roots.rows[0].bind = |roots|::Site {
+        machine_id: 1,
+        operation_id: count + 2,
+        boundary_id: count + 2
+    };
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == count + 2 && buffers.session.host.site_count == registrations);
+    let last: |requests|::Site = buffers.session.calls[count - 1];
+    |fixtures|::check(|query_sites|::ordinary(@buffers.companion, @buffers.session.calls[..count + 2], last) == count);
+    let issued: u64 = buffers.session.last_activation;
+    buffers.companion.count = count + 1;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0);
+    buffers.companion.count = registrations + 1;
+    buffers.companion.calls[registrations].request = |source|::Request::RegisterBundled;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0 && buffers.session.last_activation == issued);
+
+    machine fill(
+        calls: @mutable [|source|::Call],
+        registrations: u64,
+        index: u64
+    )
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        transition index < calls.length {
+            true -> {
+                let id: u64 = index + 1;
+                let occurrence: u32 = (index / 2 + 1) as u32;
+                let atom: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
+                let action: |source|::Request = match {
+                    index < registrations -> |source|::Request::RegisterPath,
+                    index % 2 == 0 -> |source|::Request::PrepareUnsafe { occurrence: occurrence, atom: atom },
+                    _ -> |source|::Request::EnableUnsafe { occurrence: occurrence, atom: atom }
+                };
+                calls[index] = |source|::Call {
+                    machine_id: 1,
+                    operation_id: id,
+                    boundary_id: id,
+                    request: action
+                };
+                fill(calls, registrations, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
