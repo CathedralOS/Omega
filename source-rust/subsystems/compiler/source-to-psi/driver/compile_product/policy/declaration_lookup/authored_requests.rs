@@ -330,3 +330,135 @@ impl<'program, 'request> AuthoredRequests<'program, 'request> {
         Ok((index, author, activation))
     }
 }
+
+#[cfg(test)]
+mod side_table_authored_requests_tests {
+    use super::*;
+    use crate::declaration_selection::{ProductDeclarationOperand, ProductDeclarationRequest};
+    use semantic_vocabulary::PackageKeyIdentity;
+    use source_text::{SourceSpan, Span};
+    use std::path::Path;
+
+    #[test]
+    fn side_table_authored_requests_resolves_build_author_and_fails_closed() {
+        let mut files = crate::source_inputs::SourceMap::default();
+        let pkg = PackageKeyIdentity::from_digest([0xa1; 32]).unwrap();
+        let build_id = files
+            .add_checked_instance(
+                Path::new("pkg/build.omg").to_path_buf(),
+                "public machine build_entry() -> u32 { 0u32 }",
+                "pkg".into(),
+                Some(pkg),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let prod_id = files
+            .add_checked_instance(
+                Path::new("pkg/main.omg").to_path_buf(),
+                "public machine app_entry() -> u32 { 0u32 }",
+                "pkg".into(),
+                Some(pkg),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+
+        let parsed = crate::ParsedStageSources::parse(
+            Arc::new(files.clone()),
+            vec![build_id, prod_id],
+            vec![],
+        )
+        .unwrap();
+        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+        req.sources = Some(Arc::new(files.clone()));
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
+        assert!(resolved.is_ok());
+
+        let build_occ = SourceSpan::new(build_id, Span::new(0, 6));
+        let declared_req = Arc::new(ProductDeclarationRequest {
+            operation: BuildOperation::ServiceExclusion,
+            operands: vec![ProductDeclarationOperand {
+                path: "Clock".to_owned(),
+                source_span: build_occ,
+                application: None,
+            }]
+            .into_boxed_slice(),
+            source_span: build_occ,
+        });
+
+        // Positive: Build-scope request resolves author and lookup_executed matches.
+        let declared_slice = [declared_req.clone()];
+        let authored = SideTableAuthoredRequests::new_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            &declared_slice,
+            BuildOperation::ServiceExclusion,
+        )
+        .expect("Build-scope authored request succeeds");
+        assert_eq!(authored.rows().len(), 1);
+        let found = authored
+            .lookup_executed(&ExecutedProductSelection {
+                request: declared_req,
+                test_group: None,
+                static_environment: None,
+                target: None,
+                selecting_machine: None,
+                composition: None,
+            })
+            .expect("matching executed event resolves");
+        assert_eq!(found.request.source_span, build_occ);
+
+        // Negative twin 1: undeclared executed event refused fail-closed.
+        let missing_exec = ExecutedProductSelection {
+            request: Arc::new(ProductDeclarationRequest {
+                operation: BuildOperation::ServiceExclusion,
+                operands: Vec::new().into_boxed_slice(),
+                source_span: SourceSpan::new(build_id, Span::new(20, 26)),
+            }),
+            test_group: None,
+            static_environment: None,
+            target: None,
+            selecting_machine: None,
+            composition: None,
+        };
+        let missing_err = authored
+            .lookup_executed(&missing_exec)
+            .err()
+            .expect("unmatched executed event must be refused");
+        assert_eq!(
+            missing_err[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestOccurrenceMissing
+            ))
+        );
+
+        // Negative twin 2: Product-scope request author refused fail-closed.
+        let prod_req = Arc::new(ProductDeclarationRequest {
+            operation: BuildOperation::ServiceExclusion,
+            operands: Vec::new().into_boxed_slice(),
+            source_span: SourceSpan::new(prod_id, Span::new(0, 6)),
+        });
+        let prod_err = SideTableAuthoredRequests::new_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            &[prod_req],
+            BuildOperation::ServiceExclusion,
+        )
+        .err()
+        .expect("Product-scope author must be refused");
+        assert_eq!(
+            prod_err[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestAuthorInvalid
+            ))
+        );
+    }
+}

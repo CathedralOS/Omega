@@ -56,7 +56,7 @@ fn resolve_root_grant_subject_in_syntax(
         ));
     };
     let path = operand.path.as_str();
-    let tail_name = path.rsplit("::").next().unwrap_or(path);
+    let scope = super::SideTableProductScope::new(sources, operand.source_span, path);
     let mut matches = syntax
         .root_item_handles()
         .iter()
@@ -64,11 +64,13 @@ fn resolve_root_grant_subject_in_syntax(
         .filter_map(|handle| {
             let symbol = resolved.item_symbol(dense_index, handle)?;
             match syntax.root_item(handle) {
-                Item::Machine(machine) if machine.name.as_str(syntax) == tail_name => {
+                Item::Machine(machine) => {
+                    let name = machine.name.as_str(syntax);
                     let span = machine.name.source_span();
                     let file = sources.get(span.source_id)?;
                     if !sources.source_is_selected(span.source_id)
                         || file.dependency_scope != source_provenance::DependencyScope::Product
+                        || !scope.contains(sources, name, span, machine.is_public)
                     {
                         return None;
                     }
@@ -87,14 +89,14 @@ fn resolve_root_grant_subject_in_syntax(
                 }
                 Item::Trait(definition) if definition.is_boundary => {
                     let (owner_path, method_name) = path.rsplit_once("::")?;
-                    let owner_name = owner_path.rsplit("::").next().unwrap_or(owner_path);
-                    if definition.name.as_str(syntax) != owner_name {
-                        return None;
-                    }
+                    let owner_scope =
+                        super::SideTableProductScope::new(sources, operand.source_span, owner_path);
+                    let name = definition.name.as_str(syntax);
                     let span = definition.name.source_span();
                     let file = sources.get(span.source_id)?;
                     if !sources.source_is_selected(span.source_id)
                         || file.dependency_scope != source_provenance::DependencyScope::Product
+                        || !owner_scope.contains(sources, name, span, definition.is_public)
                     {
                         return None;
                     }
@@ -112,13 +114,12 @@ fn resolve_root_grant_subject_in_syntax(
                 }
                 Item::Conformance(conformance) => {
                     let alias = conformance.alias.as_ref()?;
-                    if alias.as_str(syntax) != tail_name {
-                        return None;
-                    }
+                    let name = alias.as_str(syntax);
                     let span = alias.source_span();
                     let file = sources.get(span.source_id)?;
                     if !sources.source_is_selected(span.source_id)
                         || file.dependency_scope != source_provenance::DependencyScope::Product
+                        || !scope.contains(sources, name, span, conformance.is_public)
                     {
                         return None;
                     }
@@ -569,5 +570,140 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
                 "{refused:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod side_table_root_grants_tests {
+    use super::*;
+    use crate::declaration_selection::{ProductDeclarationOperand, ProductDeclarationRequest};
+    use semantic_vocabulary::PackageKeyIdentity;
+    use source_text::{SourceSpan, Span};
+    use std::path::Path;
+
+    #[test]
+    fn collect_product_root_grants_from_side_tables_validates_and_refuses_private_cross_package() {
+        let mut files = crate::source_inputs::SourceMap::default();
+        let pkg_a = PackageKeyIdentity::from_digest([0x91; 32]).unwrap();
+        let pkg_b = PackageKeyIdentity::from_digest([0x92; 32]).unwrap();
+        let build_id = files
+            .add_checked_instance(
+                Path::new("pkg_a/build.omg").to_path_buf(),
+                "public machine build_entry() -> u32 { 0u32 }",
+                "pkg_a".into(),
+                Some(pkg_a),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let prod_a = files
+            .add_checked_instance(
+                Path::new("pkg_a/main.omg").to_path_buf(),
+                "boundary trait LocalClock { machine now() -> u64 reaches LocalClock; }",
+                "pkg_a".into(),
+                Some(pkg_a),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let prod_b = files
+            .add_checked_instance(
+                Path::new("pkg_b/lib.omg").to_path_buf(),
+                "public boundary trait PublicClock { machine now() -> u64 reaches PublicClock; }
+boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
+                "pkg_b".into(),
+                Some(pkg_b),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+
+        let parsed = crate::ParsedStageSources::parse(
+            Arc::new(files.clone()),
+            vec![build_id, prod_a, prod_b],
+            vec![],
+        )
+        .unwrap();
+        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+        req.sources = Some(Arc::new(files.clone()));
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
+        assert!(resolved.is_ok());
+
+        let occ_local = SourceSpan::new(build_id, Span::new(0, 6));
+        let occ_pub = SourceSpan::new(build_id, Span::new(7, 14));
+        let activation = SymbolId::new(1).unwrap();
+        let make_req = |path: &str, occ: SourceSpan| {
+            Arc::new(ProductDeclarationRequest {
+                operation: BuildOperation::BoundaryAcceptance,
+                operands: vec![ProductDeclarationOperand {
+                    path: path.to_owned(),
+                    source_span: occ,
+                    application: None,
+                }]
+                .into_boxed_slice(),
+                source_span: occ,
+            })
+        };
+
+        // Positive: same-package private + cross-package public boundary requirements succeed.
+        let req_local = make_req("LocalClock::now", occ_local);
+        let req_pub = make_req("PublicClock::now", occ_pub);
+        let grants = collect_product_root_grants_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            Some(activation),
+            &[req_local.clone(), req_pub.clone()],
+            &[
+                ExecutedProductSelection {
+                    request: req_local,
+                    test_group: None,
+                    static_environment: None,
+                    target: None,
+                    selecting_machine: None,
+                    composition: None,
+                },
+                ExecutedProductSelection {
+                    request: req_pub,
+                    test_group: None,
+                    static_environment: None,
+                    target: None,
+                    selecting_machine: None,
+                    composition: None,
+                },
+            ],
+        )
+        .expect("visible root grants succeed");
+        assert_eq!(grants.len(), 2);
+
+        // Negative twin: private cross-package boundary requirement refused fail-closed.
+        let req_hidden = make_req("HiddenClock::now", occ_local);
+        let err = collect_product_root_grants_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            Some(activation),
+            std::slice::from_ref(&req_hidden),
+            &[ExecutedProductSelection {
+                request: Arc::clone(&req_hidden),
+                test_group: None,
+                static_environment: None,
+                target: None,
+                selecting_machine: None,
+                composition: None,
+            }],
+        )
+        .expect_err("private cross-package root grant must be refused");
+        assert!(
+            err[0]
+                .message
+                .contains("unique visible provider or allowed machine")
+        );
     }
 }
