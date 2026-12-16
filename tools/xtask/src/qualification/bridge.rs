@@ -30,6 +30,7 @@ impl Suite {
 const SUITES: &[&Suite] = &[
     &SCALAR_PROOFS,
     &INTEGER_PUBLICATION,
+    &INTEGER_SEALS,
     &SCALAR_WIRE,
     &SELECTIONS,
     &BRIDGE,
@@ -42,6 +43,22 @@ const SUITES: &[&Suite] = &[
     &SHIFT_IMAGES,
     &PUBLISHED_OBJECTS,
 ];
+
+const INTEGER_SEALS: Suite = Suite {
+    label: "optimizer-integer-seals",
+    build: "source/subsystems/compiler/psi/artifact/codec/build.omg",
+    group: "CanonicalPublishSealTests::run",
+    required: &[
+        "test_arithmetic_evidence_matches_rust",
+        "test_canonical_publish_psioevd_seals_roundtrip_and_tamper",
+        "test_division_goal_matches_rust_and_requires_a_witness",
+        "test_exact_cast_evidence",
+        "test_mixed_width_shift_seals",
+        "test_shift_and_index_goals",
+    ],
+    filter_group: true,
+    additional_groups: &[],
+};
 
 const INTEGER_PUBLICATION: Suite = Suite {
     label: "optimizer-integer-publication",
@@ -496,6 +513,9 @@ mod tests {
         for name in [
             "test_division_seal_uses_checked_divisor",
             "test_exact_shift_obligations",
+            "test_mixed_width_shift_seals",
+            "test_shift_and_index_goals",
+            "test_canonical_publish_psioevd_seals_roundtrip_and_tamper",
             "test_publish_trapping_shift_sites",
             "test_canonical_goal_shift_and_division_shapes",
             "test_proof_bearing_cohort_and_trapping_dispatch",
