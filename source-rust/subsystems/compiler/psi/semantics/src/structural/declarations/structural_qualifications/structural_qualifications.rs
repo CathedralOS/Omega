@@ -262,17 +262,14 @@ struct Declared<'a> {
     >,
     /// Every root place that declares memberships, by place identity.
     declared: Vec<(PlaceId, StructuralTypeId, Memberships)>,
+    /// Sorted unique non-`Owned` block parameters that pass `arrival_parameter` validation.
+    borrowed_block_params: Vec<PlaceId>,
 }
 
 impl<'a> Declared<'a> {
     fn new(machine: &'a TerminalMachine) -> Judged<Self> {
         let mut declared = Vec::new();
-        for parameter in machine.structural_parameters.iter().chain(
-            machine
-                .blocks
-                .iter()
-                .flat_map(|block| &block.structural_parameters),
-        ) {
+        for parameter in &machine.structural_parameters {
             declared.push((
                 parameter.place,
                 parameter.structural_type,
@@ -281,6 +278,26 @@ impl<'a> Declared<'a> {
                     &parameter.projected_qualifications,
                 ),
             ));
+        }
+        let mut borrowed_candidates = Vec::new();
+        for block in &machine.blocks {
+            let can_be_borrowed_arrival = block.id != machine.entry;
+            for (idx, parameter) in block.structural_parameters.iter().enumerate() {
+                declared.push((
+                    parameter.place,
+                    parameter.structural_type,
+                    Memberships::of(
+                        &parameter.qualifications,
+                        &parameter.projected_qualifications,
+                    ),
+                ));
+                if can_be_borrowed_arrival
+                    && parameter.access != terminal_psi::StructuralAccess::Owned
+                    && usize::try_from(parameter.position).ok() == Some(idx)
+                {
+                    borrowed_candidates.push((parameter.place, block.id, parameter.position));
+                }
+            }
         }
         if let Some(result) = machine.result.structural() {
             declared.push((
@@ -307,6 +324,59 @@ impl<'a> Declared<'a> {
                 "a structural place declares its memberships twice",
             );
         }
+        let borrowed_block_params = if borrowed_candidates.is_empty() {
+            Vec::new()
+        } else {
+            // `declared` already proved each parameter place is unique across
+            // machine and block parameters; match `arrival_parameter`'s exact
+            // uniqueness checks on `machine.blocks` and `machine.structural_places`.
+            let mut candidate_blocks: Vec<(BlockId, u8)> = borrowed_candidates
+                .iter()
+                .map(|(_, block, _)| (*block, 0u8))
+                .collect();
+            candidate_blocks.sort_unstable_by_key(|(block, _)| *block);
+            candidate_blocks.dedup_by_key(|(block, _)| *block);
+            for block in &machine.blocks {
+                if let Some(pos) =
+                    sorted_index_by_u64_id(&candidate_blocks, block.id.get(), |(id, _)| id.get())
+                {
+                    candidate_blocks[pos].1 = candidate_blocks[pos].1.saturating_add(1);
+                }
+            }
+            borrowed_candidates.sort_unstable_by_key(|(place, _, _)| *place);
+            let mut place_counts = vec![0u8; borrowed_candidates.len()];
+            let mut place_kind_matches = vec![false; borrowed_candidates.len()];
+            for row in &machine.structural_places {
+                if let Some(pos) =
+                    sorted_index_by_u64_id(&borrowed_candidates, row.id.get(), |(place, _, _)| {
+                        place.get()
+                    })
+                {
+                    place_counts[pos] = place_counts[pos].saturating_add(1);
+                    let (_, expected_block, expected_position) = borrowed_candidates[pos];
+                    if matches!(
+                        row.kind,
+                        semantic_vocabulary::StructuralPlaceKind::BlockParameter {
+                            block,
+                            position,
+                        } if block == expected_block && position == expected_position
+                    ) {
+                        place_kind_matches[pos] = true;
+                    }
+                }
+            }
+            borrowed_candidates
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, &(place, block, _))| {
+                    let block_unique =
+                        sorted_index_by_u64_id(&candidate_blocks, block.get(), |(id, _)| id.get())
+                            .is_some_and(|block_pos| candidate_blocks[block_pos].1 == 1);
+                    (block_unique && place_counts[pos] == 1 && place_kind_matches[pos])
+                        .then_some(place)
+                })
+                .collect()
+        };
         // Additional physical roots (literal and trivial homes) have no
         // declaration memberships. Merge sorted actual rows once, without
         // repeated whole-machine place lookup or sparse-ID allocation.
@@ -354,7 +424,15 @@ impl<'a> Declared<'a> {
             partition_casts: std::cell::OnceCell::new(),
             machine,
             declared: merged,
+            borrowed_block_params,
         })
+    }
+
+    /// Whether `place` is a valid non-`Owned` block parameter matching `arrival_parameter`.
+    fn is_borrowed_block_parameter(&self, place: PlaceId) -> bool {
+        !self.borrowed_block_params.is_empty()
+            && sorted_index_by_u64_id(&self.borrowed_block_params, place.get(), |id| id.get())
+                .is_some()
     }
 
     /// What `place` declares. A root no declaration covers (a literal, an
@@ -500,10 +578,75 @@ impl PreparedTypeDefaults {
 /// select what must be proved; they never supply predicate truth.
 pub struct DefaultRequirements<'a> {
     types: &'a [StructuralTypeDeclaration],
+    type_index: Option<&'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>>,
     domains: &'a [StructuralDomainDeclaration],
     machine: &'a TerminalMachine,
     declared: Declared<'a>,
     type_defaults: std::borrow::Cow<'a, [bool]>,
+}
+
+#[derive(Clone, Copy)]
+enum TypeLookup<'a> {
+    Slice(&'a [StructuralTypeDeclaration]),
+    Indexed(&'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>),
+}
+
+impl<'a> crate::StructuralDeclarations<'a> for TypeLookup<'a> {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Slice(types) => types.iter().find_declaration(id),
+            Self::Indexed(index) => (*index).find_declaration(id),
+        }
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        match self {
+            Self::Slice(types) => types.iter().any_with_id(id, predicate),
+            Self::Indexed(index) => (*index).any_with_id(id, predicate),
+        }
+    }
+
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Slice(types) => types.iter().unique(id),
+            Self::Indexed(index) => (*index).unique(id),
+        }
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<ScalarType>,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Slice(types) => types.iter().representation_view(view, stored),
+            Self::Indexed(index) => (*index).representation_view(view, stored),
+        }
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Slice(types) => types.iter().inline_carrier(field),
+            Self::Indexed(index) => (*index).inline_carrier(field),
+        }
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &terminal_psi::StructuralFieldType,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Slice(types) => types.iter().leaf_declaration(field_type),
+            Self::Indexed(index) => (*index).leaf_declaration(field_type),
+        }
+    }
 }
 
 type SnapshotIndices<'a> = dyn Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>> + 'a;
@@ -917,30 +1060,15 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
     {
         return Ok(());
     }
-    let prepared_defaults = if module.machines.is_empty() {
-        None
-    } else {
-        Some(
-            PreparedTypeDefaults::new(&module.types.structural_types).map_err(|detail| {
-                StructuralQualificationError {
-                    violation: None,
-                    machine: Some(module.machines[0].id),
-                    detail,
-                }
-            })?,
-        )
-    };
+    let type_index = rows.type_index();
     let defaults = module
         .machines
         .iter()
         .map(|machine| {
-            DefaultRequirements::with_prepared_defaults(
-                &module.types.structural_types,
+            DefaultRequirements::with_type_index(
+                type_index,
                 &module.types.structural_domains,
                 machine,
-                prepared_defaults
-                    .as_ref()
-                    .expect("non-empty machines prepared type defaults"),
             )
         })
         .collect::<Judged<Vec<_>>>()?;
