@@ -376,15 +376,24 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     let imm_sat: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
     require_ok(imm_sat == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
-    // 4. Negative twin: saturating DIV (overflow_policy = 2) must fail closed.
+    // The zero-divisor obligation is required even when overflow saturates.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[1u64].arithmetic.operator = |integer|::OP_DIVIDE;
     bufs.abstract_program.operations[1u64].arithmetic.obligation = 7;
     bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
+    bufs.abstract_program.facts.count = 0;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) != |selected_ir|::SELECT_OK);
     bufs.abstract_program.facts.rows[0] = operation_fact(2, 7);
     bufs.abstract_program.facts.count = 1;
     let sat_div: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
-    require_ok(sat_div == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(sat_div == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
+    require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_DIVIDE);
+    bufs.abstract_program.operations[1].arithmetic.operator = |integer|::OP_REMAINDER;
+    bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_REMAINDER);
+    require_ok(bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_I64 && bufs.selected_program.instructions[1].auxiliary_kind == 0);
 }
 
 public machine test_constant_normalization_preserves_narrow_integer_types(

@@ -537,8 +537,10 @@ machine select_integer_arithmetic(
     );
     let use_imm: bool = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
     let pos: u64 = out_selected.instruction_count;
+    let alpha: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
+    let alpha_form: bool = add_sub || (op == |integer|::OP_MULTIPLY && |arithmetic|::saturating_carrier_is_narrow(carrier.carrier));
     transition {
-        !carrier.some || (sat && (operation.has_immediate || (!add_sub && op != |integer|::OP_MULTIPLY) || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || (target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && op == |integer|::OP_MULTIPLY && !|arithmetic|::saturating_carrier_is_narrow(carrier.carrier)))) ->
+        !carrier.some || (sat && (operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || (alpha && !alpha_form))) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         !note_vreg_use(state, operation.left_value_id, block_id, pos) || (!use_imm && !note_vreg_use(state, operation.right_value_id, block_id, pos)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
@@ -569,7 +571,7 @@ machine select_integer_arithmetic(
                     source_right_vreg: operation.right_value_id,
                     immediate_value: operation.immediate_magnitude,
                     auxiliary_kind: match {
-                        add_sub || op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
+                        sat || add_sub || op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
                         |abstract_ir|::signed_integer(operation.result_scalar_type) -> |selected_ir|::SEL_DIV_SIGNED,
                         _ -> |selected_ir|::SEL_DIV_UNSIGNED
                     },
@@ -579,7 +581,9 @@ machine select_integer_arithmetic(
                                 operation: match op {
                                     |integer|::OP_ADD -> |arithmetic|::SAT_OP_ADD,
                                     |integer|::OP_SUBTRACT -> |arithmetic|::SAT_OP_SUBTRACT,
-                                    _ -> |arithmetic|::SAT_OP_MULTIPLY
+                                    |integer|::OP_MULTIPLY -> |arithmetic|::SAT_OP_MULTIPLY,
+                                    |integer|::OP_DIVIDE -> |arithmetic|::SAT_OP_DIVIDE,
+                                    _ -> |arithmetic|::SAT_OP_REMAINDER
                                 },
                                 carrier: carrier.carrier
                             },
