@@ -148,7 +148,8 @@ public machine test_structural_case_membership_captures_the_last_remaining_paylo
     check(result.ok && result.written > 0 && result.written <= bytes.length);
     check(publication.input.struct_arg_count == 2 && publication.input.struct_op_result_count == 1);
     check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.path_seg_count == 2 && publication.input.path_segs[1].field_index == 1);
+    check(publication.input.path_seg_count == 2 && publication.input.path_segs[1].u64_a == publication.input.structural_fields[1].id);
+    check(publication.input.path_segs[1].field_index != 0 && publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
     check(publication.input.path_segs[0].tag == 7u8 && publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
 }
 
