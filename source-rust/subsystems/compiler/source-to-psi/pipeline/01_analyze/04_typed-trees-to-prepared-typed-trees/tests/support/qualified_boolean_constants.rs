@@ -203,3 +203,75 @@ pub fn declared_value(declaration: &ConstDeclaration) -> bool {
         other => panic!("expected a Boolean constant, found {other:?}"),
     }
 }
+
+/// Prepares the literal-initialized `|east|::ON` / `|west|::ON` two-module
+/// program directly through the additive side-table pipeline (zero `TypedTrees`).
+pub fn prepare_side_table_literal(
+    east: bool,
+) -> (
+    typing::TypedSyntaxProgram,
+    prepared_source::side_table::PreparedSideTable,
+) {
+    let package = PackageKeyIdentity::from_digest([0x45; 32]).unwrap();
+    let eastern = Initializer::Literal.module(east);
+    let western = Initializer::Literal.module(!east);
+    let mut sources = SourceMap::default();
+    let mut syntax = None;
+    for (path, text) in [
+        ("product/main.omg", MAIN),
+        ("product/east/value.omg", eastern.as_str()),
+        ("product/west/value.omg", western.as_str()),
+    ] {
+        let id = sources
+            .add_checked_instance(
+                path.into(),
+                text,
+                "product".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = frontend::Lexer::new(text).tokenize().unwrap();
+        match &mut syntax {
+            Some(syntax) => {
+                frontend::parse(syntax, id, &tokens).unwrap();
+            }
+            None => syntax = Some(frontend::parse_syntax_trees_with_id(id, &tokens).unwrap()),
+        }
+    }
+    let mut request = resolution::ResolutionRequest::new(syntax.unwrap());
+    request.top_level_bindings = resolution::test_support::fixture_file_bindings(
+        &sources,
+        &[
+            ("product/main.omg", "product/east/value.omg", "east"),
+            ("product/main.omg", "product/west/value.omg", "west"),
+        ],
+    );
+    request.sources = Some(std::sync::Arc::new(sources));
+    let resolved = resolution::resolve_to_side_table(request);
+    assert!(
+        resolved.is_ok(),
+        "side-table resolution refused: {:?}",
+        resolved.side_table.refusals()
+    );
+    let typed = typing::type_resolved_syntax_program(resolved);
+    assert!(
+        typed.is_ok(),
+        "side-table typing refused: {:?}",
+        typed.typed.refusals()
+    );
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    assert!(
+        prepared.is_ok(),
+        "side-table preparation refused: {:?}",
+        prepared.refusals()
+    );
+    (typed, prepared)
+}

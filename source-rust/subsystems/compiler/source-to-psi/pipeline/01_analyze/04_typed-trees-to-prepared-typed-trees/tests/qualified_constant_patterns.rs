@@ -89,3 +89,41 @@ fn each_qualified_pattern_arrives_with_its_own_declaration_and_value() {
         }
     }
 }
+
+#[test]
+fn side_table_preparation_distinguishes_qualified_boolean_constants() {
+    use prepared_source::side_table::PreparedConstValue;
+    use syntax_trees::item::Item;
+
+    for east in [true, false] {
+        let (typed, prepared) = program::prepare_side_table_literal(east);
+        let mut const_values: Vec<(u32, PreparedConstValue)> = typed
+            .ast
+            .roots
+            .items
+            .iter()
+            .filter_map(|&item_handle| {
+                let Item::Const(constant) = typed.ast.items.item(item_handle) else {
+                    return None;
+                };
+                if constant.name.as_str(&typed.ast) != "ON" {
+                    return None;
+                }
+                let symbol = typed
+                    .resolved
+                    .item_symbol(&typed.dense_index, item_handle)?;
+                let value = prepared.symbol_const_value(symbol.raw())?;
+                Some((symbol.raw(), value))
+            })
+            .collect();
+        const_values.sort_unstable_by_key(|(sym, _)| *sym);
+        assert_eq!(
+            const_values.len(),
+            2,
+            "expected distinct side-table symbols for east::ON and west::ON"
+        );
+        assert_ne!(const_values[0].0, const_values[1].0);
+        assert_eq!(const_values[0].1, PreparedConstValue::Bool(east));
+        assert_eq!(const_values[1].1, PreparedConstValue::Bool(!east));
+    }
+}

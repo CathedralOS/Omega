@@ -25,6 +25,7 @@ use syntax_trees::expression::{
 };
 use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine, ProofFact};
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
+use syntax_trees::types::TypeReferenceNode;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{TypeId, TypeKind, TypedSideTable};
 
@@ -240,6 +241,7 @@ struct DeclarationIndex {
     consts: Vec<ConstDeclRecord>,
     machines: Vec<MachineTemplateRecord>,
     conformance_methods: Vec<ConformanceMethodRecord>,
+    atomic_type_symbols: Vec<u32>,
 }
 
 /// Deterministic high-bit namespace tag for synthesized conformance-member machine IDs
@@ -284,6 +286,19 @@ impl DeclarationIndex {
         for &item_handle in &syntax.roots.items {
             index.index_item(syntax, dense_index, resolved, typed, item_handle, false);
         }
+        for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
+            let type_name = match node {
+                TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax)),
+                TypeReferenceNode::Generic { base_name, .. } => Some(base_name.as_str(syntax)),
+                _ => None,
+            };
+            if let Some(name) = type_name
+                && is_builtin_atomic_type_name(name)
+                && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
+            {
+                index.atomic_type_symbols.push(symbol.raw());
+            }
+        }
         index.consts.sort_unstable_by_key(|record| record.symbol_id);
         index
             .machines
@@ -295,6 +310,8 @@ impl DeclarationIndex {
                 record.member_index,
             )
         });
+        index.atomic_type_symbols.sort_unstable();
+        index.atomic_type_symbols.dedup();
         index
     }
 
@@ -402,6 +419,11 @@ impl DeclarationIndex {
             }
             _ => {}
         }
+    }
+
+    #[inline]
+    fn is_atomic_type_symbol(&self, symbol_id: u32) -> bool {
+        symbol_id != NONE_SENTINEL && self.atomic_type_symbols.binary_search(&symbol_id).is_ok()
     }
 
     #[inline]
@@ -825,6 +847,72 @@ fn evaluate_const_expression(
             }
             return None;
         }
+        ExpressionNode::ArrayLiteral(elements) => {
+            let element_handles = syntax.expressions.expression_handles(*elements);
+            let mut evaluated_elements = Vec::with_capacity(element_handles.len());
+            for &element_expr in element_handles {
+                let element_id = evaluate_const_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    element_expr,
+                    require_const,
+                    owner_symbol_id,
+                )?;
+                evaluated_elements.push(element_id);
+            }
+            let mut encoded = String::from("array:[");
+            for (element_index, element_id) in evaluated_elements.into_iter().enumerate() {
+                if element_index > 0 {
+                    encoded.push(',');
+                }
+                append_prepared_const_encoding(prepared, element_id, &mut encoded);
+            }
+            encoded.push(']');
+            let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+            prepared.record_expression_const(expression_slot, value_id);
+            prepared.metrics.const_folded_count =
+                prepared.metrics.const_folded_count.saturating_add(1);
+            return Some(value_id);
+        }
+        ExpressionNode::StructLiteral(literal) => {
+            let fields = syntax.expressions.struct_fields(literal.fields);
+            let mut evaluated_fields = Vec::with_capacity(fields.len());
+            for field in fields {
+                let field_id = evaluate_const_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    field.value,
+                    require_const,
+                    owner_symbol_id,
+                )?;
+                evaluated_fields.push((field.name.as_str(syntax), field_id));
+            }
+            let mut encoded = String::from("record:");
+            encoded.push_str(literal.constructor_name.as_str(syntax));
+            encoded.push('{');
+            for (field_index, (field_name, field_id)) in evaluated_fields.into_iter().enumerate() {
+                if field_index > 0 {
+                    encoded.push(',');
+                }
+                encoded.push_str(field_name);
+                encoded.push('=');
+                append_prepared_const_encoding(prepared, field_id, &mut encoded);
+            }
+            encoded.push('}');
+            let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+            prepared.record_expression_const(expression_slot, value_id);
+            prepared.metrics.const_folded_count =
+                prepared.metrics.const_folded_count.saturating_add(1);
+            return Some(value_id);
+        }
         ExpressionNode::Indexed(indexed) => {
             let index_id = evaluate_const_expression(
                 syntax,
@@ -853,11 +941,25 @@ fn evaluate_const_expression(
                 );
                 return None;
             };
-            if indexed.collection.is_valid()
-                && let ExpressionNode::ArrayLiteral(elements) =
-                    syntax.expressions.expression(indexed.collection)
-            {
-                let handles = syntax.expressions.expression_handles(*elements);
+            let resolved_collection = if indexed.collection.is_valid() {
+                match syntax.expressions.expression(indexed.collection) {
+                    ExpressionNode::ArrayLiteral(elements) => Some(*elements),
+                    ExpressionNode::Name { .. } => resolved
+                        .expression_symbol(dense_index, indexed.collection)
+                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
+                        .and_then(|const_decl| {
+                            match syntax.expressions.expression(const_decl.initializer) {
+                                ExpressionNode::ArrayLiteral(elements) => Some(*elements),
+                                _ => None,
+                            }
+                        }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(elements) = resolved_collection {
+                let handles = syntax.expressions.expression_handles(elements);
                 let Some(&element_expr) = handles.get(element_index) else {
                     record_const_refusal_if_required(
                         require_const,
@@ -897,11 +999,25 @@ fn evaluate_const_expression(
             return None;
         }
         ExpressionNode::Member(member) => {
-            if member.receiver.is_valid()
-                && let ExpressionNode::StructLiteral(literal) =
-                    syntax.expressions.expression(member.receiver)
-            {
-                let fields = syntax.expressions.struct_fields(literal.fields);
+            let resolved_struct = if member.receiver.is_valid() {
+                match syntax.expressions.expression(member.receiver) {
+                    ExpressionNode::StructLiteral(literal) => Some(literal.fields),
+                    ExpressionNode::Name { .. } => resolved
+                        .expression_symbol(dense_index, member.receiver)
+                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
+                        .and_then(|const_decl| {
+                            match syntax.expressions.expression(const_decl.initializer) {
+                                ExpressionNode::StructLiteral(literal) => Some(literal.fields),
+                                _ => None,
+                            }
+                        }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(literal_fields) = resolved_struct {
+                let fields = syntax.expressions.struct_fields(literal_fields);
                 let target_field = if let Some(position) = member.position {
                     fields.get(position as usize)
                 } else {
@@ -1078,6 +1194,94 @@ fn evaluate_const_expression(
     prepared.record_expression_const(expression_slot, value_id);
     prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
     Some(value_id)
+}
+
+fn append_prepared_const_encoding(
+    prepared: &PreparedSideTable,
+    value_id: ConstValueId,
+    out: &mut String,
+) {
+    use core::fmt::Write;
+    let Some(value) = prepared.const_value(value_id) else {
+        out.push_str("none");
+        return;
+    };
+    match value {
+        PreparedConstValue::Uint(unsigned_value) => {
+            let _ = write!(out, "u:{unsigned_value}");
+        }
+        PreparedConstValue::Int(signed_value) => {
+            let _ = write!(out, "i:{signed_value}");
+        }
+        PreparedConstValue::Bool(flag) => {
+            let _ = write!(out, "b:{flag}");
+        }
+        PreparedConstValue::FloatBits(bits) => {
+            let _ = write!(out, "f:{bits:016x}");
+        }
+        PreparedConstValue::NullaryCase { symbol_id } => {
+            let _ = write!(out, "c:{symbol_id}");
+        }
+        PreparedConstValue::EvaluatedRef { index } => {
+            if let Some(evaluated) = prepared.evaluated_constants.get(index as usize) {
+                match evaluated {
+                    EvaluatedConstant::Encoded(encoded) => out.push_str(encoded),
+                    EvaluatedConstant::UndeterminedNaN(_) => out.push_str("nan"),
+                }
+            } else {
+                let _ = write!(out, "ref:{index}");
+            }
+        }
+    }
+}
+
+#[inline]
+fn is_builtin_atomic_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Atomic"
+            | "AtomicBool"
+            | "AtomicU8"
+            | "AtomicU16"
+            | "AtomicU32"
+            | "AtomicU64"
+            | "AtomicI8"
+            | "AtomicI16"
+            | "AtomicI32"
+            | "AtomicI64"
+    )
+}
+
+#[inline]
+fn is_builtin_atomic_method(name: &str) -> bool {
+    matches!(
+        name,
+        "store"
+            | "load"
+            | "swap"
+            | "fetch_add"
+            | "fetch_sub"
+            | "fetch_and"
+            | "fetch_or"
+            | "fetch_xor"
+            | "fetch_min"
+            | "fetch_max"
+            | "compare_exchange"
+            | "compare_exchange_weak"
+    )
+}
+
+fn unwrap_reference_carrier(type_id: u32, typed: &TypedSideTable) -> Option<TypeId> {
+    let mut current = TypeId::new(type_id)?;
+    for _ in 0..8 {
+        let row = typed.type_pool.row(current)?;
+        if row.kind == TypeKind::Reference {
+            current = TypeId::new(row.data_first)?;
+        } else {
+            return Some(current);
+        }
+    }
+    Some(current)
 }
 
 #[inline]
@@ -1930,15 +2134,48 @@ fn close_specializations(
                     .unwrap_or(NONE_SENTINEL);
 
                 if callee_symbol_id == NONE_SENTINEL {
-                    if call.target_is_static && call.receiver.is_valid() {
-                        // Applied trait requirement call (e.g. `Identity::<Value>::identity(v)`):
-                        // dispatched at the trait boundary rather than as a direct machine symbol.
-                        prepared.record_closed_call(
-                            caller_spec,
-                            local_index,
-                            PreparedCallTarget::Boundary { application_id: 0 },
-                        );
-                        return;
+                    if call.receiver.is_valid() {
+                        if call.target_is_static {
+                            // Applied trait requirement call (e.g. `Identity::<Value>::identity(v)`):
+                            // dispatched at the trait boundary rather than as a direct machine symbol.
+                            prepared.record_closed_call(
+                                caller_spec,
+                                local_index,
+                                PreparedCallTarget::Boundary { application_id: 0 },
+                            );
+                            return;
+                        }
+                        let method_name = call.target.as_str(syntax);
+                        let receiver_type = dense_index
+                            .expression_slot(call.receiver)
+                            .and_then(|slot| typed.expression_type(slot))
+                            .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
+                            .and_then(|ty| unwrap_reference_carrier(ty, typed));
+                        if let Some(carrier_type) = receiver_type
+                            && let Some(carrier_row) = typed.type_pool.row(carrier_type)
+                        {
+                            let is_builtin_slice_len =
+                                matches!(carrier_row.kind, TypeKind::Slice | TypeKind::Array)
+                                    && method_name == "len"
+                                    && syntax
+                                        .expressions
+                                        .expression_handles(call.arguments)
+                                        .is_empty();
+                            let is_builtin_atomic = matches!(
+                                carrier_row.kind,
+                                TypeKind::Data | TypeKind::GenericInstance
+                            ) && index
+                                .is_atomic_type_symbol(carrier_row.data_first)
+                                && is_builtin_atomic_method(method_name);
+                            if is_builtin_slice_len || is_builtin_atomic {
+                                prepared.record_closed_call(
+                                    caller_spec,
+                                    local_index,
+                                    PreparedCallTarget::Boundary { application_id: 0 },
+                                );
+                                return;
+                            }
+                        }
                     }
                     prepared.record_refusal(PrepareRefusal {
                         kind: PrepareRefusalKind::UnresolvedCallTarget,

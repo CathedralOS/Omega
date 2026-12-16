@@ -341,3 +341,75 @@ pub fn integer(value: Option<DecodedCanonicalConstValue>) -> Option<i64> {
         other => panic!("expected an integer constant, found {other:?}"),
     }
 }
+
+/// Additive side-table Stage 02 -> 04 output for one test package (zero `TypedTrees`).
+pub struct SideTablePrepared {
+    pub typed: typing::TypedSyntaxProgram,
+    pub prepared: prepared_source::side_table::PreparedSideTable,
+}
+
+/// Prepares `files` directly through the additive side-table pipeline
+/// (`resolve_to_side_table` -> `type_resolved_syntax_program` -> `prepare_syntax_side_table`)
+/// without constructing legacy `TypedTrees`.
+pub fn prepare_side_table(files: &[(&str, &str)]) -> SideTablePrepared {
+    prepare_side_table_with_imports(files, &[])
+}
+
+/// Prepares `files` with explicit file-import bindings directly through the
+/// additive side-table pipeline without constructing legacy `TypedTrees`.
+pub fn prepare_side_table_with_imports(
+    files: &[(&str, &str)],
+    imports: &[(&str, &str, &str)],
+) -> SideTablePrepared {
+    let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
+    let mut sources = SourceMap::default();
+    let mut syntax = None;
+    for &(path, text) in files {
+        let id = sources
+            .add_checked_instance(
+                format!("product/{path}").into(),
+                text.to_owned(),
+                "product".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = frontend::Lexer::new(text).tokenize().unwrap();
+        match &mut syntax {
+            Some(syntax) => {
+                frontend::parse(syntax, id, &tokens)
+                    .unwrap_or_else(|error| panic!("{path} does not parse: {error:?}"));
+            }
+            None => {
+                syntax = Some(
+                    frontend::parse_syntax_trees_with_id(id, &tokens)
+                        .unwrap_or_else(|error| panic!("{path} does not parse: {error:?}")),
+                );
+            }
+        }
+    }
+    let mut request = resolution::ResolutionRequest::new(syntax.expect("at least one file"));
+    request.top_level_bindings = resolution::test_support::fixture_file_bindings(&sources, imports);
+    request.sources = Some(std::sync::Arc::new(sources));
+    let resolved = resolution::resolve_to_side_table(request);
+    assert!(
+        resolved.is_ok(),
+        "side-table resolution refused: {:?}",
+        resolved.side_table.refusals()
+    );
+    let typed = typing::type_resolved_syntax_program(resolved);
+    assert!(
+        typed.is_ok(),
+        "side-table typing refused: {:?}",
+        typed.typed.refusals()
+    );
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    SideTablePrepared { typed, prepared }
+}
