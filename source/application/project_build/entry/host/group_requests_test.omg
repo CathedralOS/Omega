@@ -1,4 +1,6 @@
 use host/group_requests.omg as adapter;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/receiver_inputs.omg as receiver;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -288,30 +290,54 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             |tickets|::begin(@mutable host, owner, |tickets|::Receiver { root: 41, record_type: 2 });
             let semantic: @[u8] = @artifact[start..start + size];
             let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
-            let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
-            let commit: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
-            check(!|adapter|::install(
-                @mutable host,
-                prepare,
-                commit,
-                0,
-                @summary,
-                semantic,
-                names,
-                @b.tables.structural_types[..5],
-                @b.tables.boundary_machines[..1]
-            ));
+            b.companion.entry_id = 1;
+            b.companion.fingerprint = published.fingerprint;
+            b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
+            b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
+            b.companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+            b.companion.groups.count = 1;
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], @b.tables.boundary_machines[..1]));
             let declared: @[|calling|::BoundaryMachineRow] = @b.tables.boundary_machines[..2];
             host.owner.fingerprint[31] = owner.fingerprint[31] ^ 1u8;
-            check(!|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
             host.owner = owner;
             b.tables.structural_types[4].target_access = |tags|::ACCESS_SHARED_BORROW;
-            check(!|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
             b.tables.structural_types[4].target_access = |tags|::ACCESS_MUTABLE_BORROW;
             b.tables.structural_types[4].target_type = 1;
-            check(!|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
             b.tables.structural_types[4].target_type = 4;
-            check(|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.companion.entry_id = 2;
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.companion.entry_id = 1;
+            b.companion.fingerprint[31] = published.fingerprint[31] ^ 1u8;
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.companion.fingerprint = published.fingerprint;
+            b.companion.refused = true;
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.companion.refused = false;
+            b.companion.groups.rows[1] = b.companion.groups.rows[0];
+            b.companion.groups.count = 2;
+            // Reusing an earlier pair must roll back the successful first row.
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(host.count == 0 && host.group_sites == 0 && host.group_layout.settings_reference == 0);
+            b.companion.groups.rows[1].prepare.operation_id = 15;
+            b.companion.groups.rows[1].registration.operation_id = 14;
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.companion.groups.rows[1].registration.operation_id = 16;
+            b.companion.groups.rows[1].request.provider.name = 2;
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.companion.groups.rows[1].request.provider.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
+            check(|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(host.group_sites == 2 && host.count == 2);
+            check(host.pairs[0].prepare.operation_id == 12 && host.pairs[1].commit.operation_id == 16);
+            match host.pairs[1].selection {
+                |tickets|::Selection::Group { index } -> check(index == 1),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(!|adapter|::install(@mutable host, @b.companion, @summary, semantic, names, @b.tables.structural_types[..5], declared));
             check(host.group_layout.tests_field == b.scratch.structural_field_id_idx[1] && host.group_layout.tests_field != 71);
             b.vm.next_root_id = host.original.root;
             b.vm.field_map_count = 0;
