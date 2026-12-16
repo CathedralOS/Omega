@@ -1186,6 +1186,44 @@ mod boundary_slots_tests {
     }
 
     #[test]
+    fn storage_admission_requires_the_installed_resolver() {
+        use crate::engine::calls::frames::tests::{empty_program, publish_fixture};
+
+        struct Resolver;
+        impl crate::TerminalProviderStorageResolver for Resolver {
+            fn resolve(
+                &self,
+                _: &crate::TerminalProviderStorageRequest,
+            ) -> Result<Option<crate::TerminalProviderStorageSupply>, TerminalEffectRejection>
+            {
+                panic!("admission must not call a storage resolver")
+            }
+        }
+
+        let mut fixture = empty_program();
+        let program = publish_fixture(std::sync::Arc::get_mut(&mut fixture).unwrap());
+        let mut instance = program
+            .instantiate(crate::TerminalInstantiation {
+                float_evaluation: Default::default(),
+                scalar_arguments: &[],
+                structural_inputs: Default::default(),
+                installation: None,
+                account: None,
+                entry_results: None,
+                scalar_application: None,
+                scalar_admission: None,
+            })
+            .unwrap();
+        let installed = std::rc::Rc::new(Resolver);
+        let other = std::rc::Rc::new(Resolver);
+        assert!(!instance.uses_local_storage(boundary(1), installed.as_ref()));
+        instance.bind_storage_resolver(installed.clone()).unwrap();
+        assert!(instance.uses_local_storage(boundary(1), installed.as_ref()));
+        assert!(!instance.uses_local_storage(boundary(1), other.as_ref()));
+        assert!(instance.bind_storage_resolver(other).is_err());
+    }
+
+    #[test]
     fn boundary_slots_lookup_handles_empty_dense_sparse_and_bounds() {
         let mut slots = BoundarySlots::new();
         assert!(!slots.contains_key(&boundary(1)));
