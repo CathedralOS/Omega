@@ -274,3 +274,90 @@ machine test_atomic_formatting_hashing_and_checked_queries()
     let ok_dedup: |dq|::CountResult = |dq|::try_dedup_source_target_profiles(@raw_profiles[..], @mutable fit_out[..]);
     require_true(ok_dedup.ok && ok_dedup.count == 3u64 && fit_out[0u64] == 3u8 && fit_out[1u64] == 2u8 && fit_out[2u64] == 4u8);
 }
+
+machine test_selected_declaration_source_key_v2_and_refusals()
+    satisfies CoreArtifactStoreTests::run
+    crashes? Trap
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+
+    // 1. Selected core sources digest matches manual blake3_hash_domain under
+    //    `omega-prechecked-core-selected-sources-v1` and changes on selection_digest mutation.
+    let sel_dig: [u8; 32] = |dde|::content_identity("sel-a");
+    let sel_dig_b: [u8; 32] = |dde|::content_identity("sel-b");
+    let enc_src: @[u8] = "encoded-selected-files";
+    let d1: [u8; 32] = |cas|::hash_selected_core_sources_digest(@mutable enc, enc_src, sel_dig);
+    let d2: [u8; 32] = |cas|::hash_selected_core_sources_digest(@mutable enc, enc_src, sel_dig_b);
+    require_true(!bytes_eq(@d1[..], @d2[..]));
+
+    // Cross-check exact domain framing against blake3_hash_domain over concatenated pool.
+    mutable manual_pool: [u8; 54];
+    let wm0: |cb|::WriteResult = |cb|::write_bytes(@mutable manual_pool[..], 0u64, enc_src);
+    let wm1: |cb|::WriteResult = |cb|::write_bytes(@mutable manual_pool[..], wm0.next_pos, @sel_dig[..]);
+    require_true(wm0.ok && wm1.ok && wm1.next_pos == 54u64);
+    let manual_segs: [|cas|::ByteSegment; 2] = [
+        |cas|::ByteSegment { start: 0u64, len: 22u64 },
+        |cas|::ByteSegment { start: 22u64, len: 32u64 }
+    ];
+    let manual_res: |cas|::DomainHashResult = |cas|::blake3_hash_domain(
+        @mutable enc,
+        "omega-prechecked-core-selected-sources-v1",
+        @manual_pool[..],
+        @manual_segs[..]
+    );
+    require_true(manual_res.ok && bytes_eq(@d1[..], @manual_res.digest[..]));
+
+    // 2. Declaration source key v2 encodes (source_id, path, package_root) for selected files only.
+    let pool: @[u8] = "/pkg/src/main.omg/pkg/alt/src/main.omg/alt";
+    let f_main: |cas|::SelectedFileLocation = |cas|::SelectedFileLocation {
+        source_id: 7u64,
+        path: |cas|::ByteSegment { start: 0u64, len: 17u64 },
+        package_root: |cas|::ByteSegment { start: 17u64, len: 4u64 }
+    };
+    let f_reloc: |cas|::SelectedFileLocation = |cas|::SelectedFileLocation {
+        source_id: 7u64,
+        path: |cas|::ByteSegment { start: 21u64, len: 17u64 },
+        package_root: |cas|::ByteSegment { start: 38u64, len: 4u64 }
+    };
+    let f_new_id: |cas|::SelectedFileLocation = |cas|::SelectedFileLocation {
+        source_id: 8u64,
+        path: |cas|::ByteSegment { start: 0u64, len: 17u64 },
+        package_root: |cas|::ByteSegment { start: 17u64, len: 4u64 }
+    };
+
+    mutable scratch: [u8; 256];
+    let s_base: [|cas|::SelectedFileLocation; 1] = [f_main];
+    let s_reloc: [|cas|::SelectedFileLocation; 1] = [f_reloc];
+    let s_id: [|cas|::SelectedFileLocation; 1] = [f_new_id];
+
+    let k_base: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @s_base[..], @mutable scratch[..]);
+    let k_reloc: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @s_reloc[..], @mutable scratch[..]);
+    let k_id: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @s_id[..], @mutable scratch[..]);
+    require_true(k_base.ok && k_reloc.ok && k_id.ok);
+    // Negative twins: relocating path/root or changing source_id invalidates the declaration reuse key.
+    require_true(!bytes_eq(@k_base.digest[..], @k_reloc.digest[..]));
+    require_true(!bytes_eq(@k_base.digest[..], @k_id.digest[..]));
+
+    // Negative twin: out-of-bounds span or tiny scratch fails closed without mutating encoder state.
+    |dde|::dde_init(@mutable enc, "guard");
+    let before_guard: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    |dde|::dde_init(@mutable enc, "guard");
+    let bad_loc: [|cas|::SelectedFileLocation; 1] = [|cas|::SelectedFileLocation { source_id: 7u64, path: |cas|::ByteSegment { start: 40u64, len: 10u64 }, package_root: |cas|::ByteSegment { start: 17u64, len: 4u64 } }];
+    let k_oob: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @bad_loc[..], @mutable scratch[..]);
+    let after_oob: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    require_true(!k_oob.ok && bytes_eq(@before_guard[..], @after_oob[..]));
+
+    |dde|::dde_init(@mutable enc, "guard");
+    mutable tiny_scratch: [u8; 8];
+    let k_short: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(
+        @mutable enc,
+        d1,
+        "subj",
+        "owner",
+        pool,
+        @s_base[..],
+        @mutable tiny_scratch[..]
+    );
+    let after_short: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    require_true(!k_short.ok && bytes_eq(@before_guard[..], @after_short[..]));
+}
