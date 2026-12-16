@@ -817,3 +817,826 @@ fn side_table_resolves_qualified_fields_nested_entry_overloads_and_address_bound
         program.side_table.refusals()
     );
 }
+
+fn unescape_rust_string_literal(raw: &str) -> String {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect("expected double-quoted string literal");
+    let mut output = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            output.push(character);
+            continue;
+        }
+        match chars.next().expect("unterminated escape") {
+            'n' => output.push('\n'),
+            'r' => output.push('\r'),
+            't' => output.push('\t'),
+            '\\' => output.push('\\'),
+            '"' => output.push('"'),
+            '\'' => output.push('\''),
+            '0' => output.push('\0'),
+            other => panic!("unexpected escape \\{other} in installed_prelude.omg"),
+        }
+    }
+    output
+}
+
+fn load_installed_build_prelude(repo_root: &std::path::Path) -> Vec<(String, String)> {
+    let prelude_path = repo_root.join(
+        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed_prelude.omg",
+    );
+    let text = std::fs::read_to_string(&prelude_path)
+        .unwrap_or_else(|error| panic!("failed reading {}: {error}", prelude_path.display()));
+    let mut paths = Vec::new();
+    let mut sources = Vec::new();
+    let mut in_paths = false;
+    let mut in_sources = false;
+    let mut expect_source_line = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("public machine unit_path(") {
+            in_paths = true;
+            in_sources = false;
+            continue;
+        }
+        if trimmed.starts_with("public machine unit_source(") {
+            in_paths = false;
+            in_sources = true;
+            continue;
+        }
+        if in_paths && let Some((_, rhs)) = trimmed.split_once("->") {
+            let rhs = rhs.trim().trim_end_matches(',');
+            if rhs != "\"\"" && rhs.starts_with('"') {
+                paths.push(unescape_rust_string_literal(rhs));
+            }
+        }
+        if in_sources {
+            if expect_source_line {
+                let literal = trimmed.trim_end_matches(',');
+                sources.push(unescape_rust_string_literal(literal));
+                expect_source_line = false;
+            } else if trimmed.ends_with("->") && !trimmed.starts_with('_') {
+                expect_source_line = true;
+            }
+        }
+    }
+    assert_eq!(paths.len(), 9, "expected 9 build prelude unit paths");
+    assert_eq!(sources.len(), 9, "expected 9 build prelude unit sources");
+    paths.into_iter().zip(sources).collect()
+}
+
+fn collect_build_omg_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    children.sort();
+    for path in children {
+        if path.is_dir() {
+            collect_build_omg_files(&path, out);
+        } else if path.file_name().and_then(|name| name.to_str()) == Some("build.omg") {
+            out.push(path);
+        }
+    }
+}
+
+fn parse_and_append_unit(
+    syntax: &mut Option<syntax_trees::SyntaxTrees>,
+    page_counter: &mut u32,
+    source_id: source_text::SourceId,
+    source_text: &str,
+) -> Result<(), String> {
+    let tokens = Lexer::new(source_text)
+        .tokenize()
+        .map_err(|error| format!("lex error: {error:?}"))?;
+    let trees = parse_syntax_trees_with_id(source_id, &tokens)
+        .map_err(|error| format!("parse error: {error:?}"))?;
+    match syntax {
+        None => *syntax = Some(trees),
+        Some(existing) => {
+            *page_counter += 1;
+            existing.begin_page(*page_counter);
+            existing.extend_from(&trees);
+        }
+    }
+    Ok(())
+}
+
+fn resolve_build_import_file(
+    repo_root: &std::path::Path,
+    importer_root: &std::path::Path,
+    importer_origin: source_admission::SourceOrigin,
+    importer_scope: source_provenance::DependencyScope,
+    use_root: Option<&str>,
+    components: &[String],
+) -> Option<(
+    PathBuf,
+    PathBuf,
+    source_admission::SourceOrigin,
+    source_provenance::DependencyScope,
+)> {
+    let joined = components.join("/");
+    let (base_dir, relative, origin, scope) = match use_root {
+        None => (
+            importer_root.to_path_buf(),
+            joined.as_str(),
+            importer_origin,
+            importer_scope,
+        ),
+        Some("omega") => {
+            if let Some(core_rel) = joined.strip_prefix("language/core/") {
+                (
+                    repo_root.join("source/library/core"),
+                    core_rel,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                )
+            } else if let Some(build_rel) = joined.strip_prefix("build/") {
+                (
+                    repo_root.join("source/library/build"),
+                    build_rel,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                )
+            } else {
+                (
+                    repo_root.join("source/library"),
+                    joined.as_str(),
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                )
+            }
+        }
+        Some(pkg_name) => {
+            let bundled_pkg = repo_root.join("source/library").join(pkg_name);
+            if bundled_pkg.is_dir() {
+                (
+                    bundled_pkg,
+                    joined.as_str(),
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Product,
+                )
+            } else {
+                let sibling_pkg = importer_root.join(pkg_name);
+                if sibling_pkg.is_dir() {
+                    (
+                        sibling_pkg,
+                        joined.as_str(),
+                        source_admission::SourceOrigin::User,
+                        source_provenance::DependencyScope::Product,
+                    )
+                } else {
+                    return None;
+                }
+            }
+        }
+    };
+
+    let candidates = [
+        base_dir.join(relative),
+        base_dir.join(format!("{relative}.omg")),
+        base_dir.join(relative).join("mod.omg"),
+    ];
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Some((candidate, base_dir, origin, scope));
+        }
+    }
+    None
+}
+
+#[test]
+#[ignore = "full 2,047-file samples/**/build.omg sweep; run with -- --ignored --nocapture"]
+fn side_table_resolves_samples_build_omg_sweep() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../..")
+        .canonicalize()
+        .expect("canonical repo root");
+    let prelude_units = load_installed_build_prelude(&repo_root);
+
+    // Pre-lex and pre-parse the 9 `<build-prelude>` units + their transitive `{omega}` imports ONCE.
+    let mut base_sources = SourceMap::default();
+    let mut base_syntax: Option<syntax_trees::SyntaxTrees> = None;
+    let mut base_page = 1u32;
+    let mut prelude_decls_source_id = source_text::SourceId(0);
+    let mut prelude_modules: Vec<(String, source_text::SourceId)> = Vec::new();
+    let mut loaded_paths: Vec<PathBuf> = Vec::new();
+
+    for (unit_path, unit_source) in &prelude_units {
+        let path_buf = PathBuf::from(unit_path);
+        let source_id = base_sources
+            .add_checked_instance(
+                path_buf.clone(),
+                unit_source.clone(),
+                PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        parse_and_append_unit(&mut base_syntax, &mut base_page, source_id, unit_source)
+            .unwrap_or_else(|error| panic!("failed parsing {unit_path}: {error}"));
+        loaded_paths.push(path_buf);
+        if unit_path == source_admission::source_identity::BUILD_PRELUDE_ROOT {
+            prelude_decls_source_id = source_id;
+        } else if let Some(rest) = unit_path
+            .strip_prefix(source_admission::source_identity::BUILD_PRELUDE_ROOT)
+            .and_then(|s| s.strip_prefix('/'))
+            .and_then(|s| s.strip_suffix("/mod.omg"))
+        {
+            prelude_modules.push((rest.to_owned(), source_id));
+        }
+    }
+
+    // Load transitive `{omega}` imports referenced by `<build-prelude>` into the base snapshot.
+    let mut pending_imports: Vec<(
+        PathBuf,
+        PathBuf,
+        source_admission::SourceOrigin,
+        source_provenance::DependencyScope,
+    )> = Vec::new();
+    if let Some(syntax) = base_syntax.as_ref() {
+        for &item_handle in syntax.root_item_handles() {
+            if let Item::Use(use_item) = syntax.root_item(item_handle) {
+                let root = use_item.root.as_ref().map(|r| r.as_str(syntax));
+                let components: Vec<String> = syntax
+                    .items
+                    .identifier_path_members(use_item.components)
+                    .iter()
+                    .map(|c| c.as_str(syntax).to_owned())
+                    .collect();
+                if let Some(found) = resolve_build_import_file(
+                    &repo_root,
+                    &repo_root,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_provenance::DependencyScope::Build,
+                    root,
+                    &components,
+                ) {
+                    pending_imports.push(found);
+                }
+            }
+        }
+    }
+    while let Some((file_path, pkg_root, origin, scope)) = pending_imports.pop() {
+        if loaded_paths.contains(&file_path) {
+            continue;
+        }
+        let Ok(file_text) = std::fs::read_to_string(&file_path) else {
+            continue;
+        };
+        let source_id = base_sources
+            .add_checked_instance(
+                file_path.clone(),
+                file_text.clone(),
+                pkg_root.clone(),
+                None,
+                origin,
+                source_admission::SourceResolutionStratum::Base,
+                scope,
+            )
+            .source_id;
+        let tokens = Lexer::new(&file_text)
+            .tokenize()
+            .expect("lex core prelude dep");
+        let trees = parse_syntax_trees_with_id(source_id, &tokens).expect("parse core prelude dep");
+        for &item_handle in trees.root_item_handles() {
+            if let Item::Use(use_item) = trees.root_item(item_handle) {
+                let root = use_item.root.as_ref().map(|r| r.as_str(&trees));
+                let components: Vec<String> = trees
+                    .items
+                    .identifier_path_members(use_item.components)
+                    .iter()
+                    .map(|c| c.as_str(&trees).to_owned())
+                    .collect();
+                let importer_root = file_path
+                    .ancestors()
+                    .find(|dir| *dir == pkg_root.as_path())
+                    .unwrap_or(&pkg_root);
+                if let Some(found) = resolve_build_import_file(
+                    &repo_root,
+                    importer_root,
+                    origin,
+                    scope,
+                    root,
+                    &components,
+                ) {
+                    pending_imports.push(found);
+                }
+            }
+        }
+        base_page += 1;
+        let existing = base_syntax.as_mut().expect("base syntax");
+        existing.begin_page(base_page);
+        existing.extend_from(&trees);
+        loaded_paths.push(file_path);
+    }
+
+    let mut build_files = Vec::new();
+    collect_build_omg_files(&repo_root.join("samples"), &mut build_files);
+    assert!(
+        build_files.len() >= 2000,
+        "expected >= 2000 samples/**/build.omg files, found {}",
+        build_files.len()
+    );
+
+    let mut passed = 0usize;
+    let mut parse_skipped = 0usize;
+    let mut failed = 0usize;
+    let mut failure_buckets: Vec<(String, usize, String)> = Vec::new();
+    let base_syntax = base_syntax.expect("base syntax");
+
+    for build_path in &build_files {
+        let Ok(build_text) = std::fs::read_to_string(build_path) else {
+            parse_skipped += 1;
+            continue;
+        };
+        let mut sources = base_sources.clone();
+        let mut syntax = base_syntax.clone();
+        let mut page = base_page;
+        let mut sample_loaded = loaded_paths.clone();
+        let sample_dir = build_path.parent().unwrap_or(&repo_root);
+
+        let build_source_id = sources
+            .add_checked_instance(
+                build_path.clone(),
+                build_text.clone(),
+                sample_dir.to_path_buf(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+
+        let Ok(build_tokens) = Lexer::new(&build_text).tokenize() else {
+            parse_skipped += 1;
+            continue;
+        };
+        let Ok(build_trees) = parse_syntax_trees_with_id(build_source_id, &build_tokens) else {
+            parse_skipped += 1;
+            continue;
+        };
+
+        let mut import_queue: Vec<(
+            PathBuf,
+            PathBuf,
+            source_admission::SourceOrigin,
+            source_provenance::DependencyScope,
+        )> = Vec::new();
+        for &item_handle in build_trees.root_item_handles() {
+            if let Item::Use(use_item) = build_trees.root_item(item_handle) {
+                let root = use_item.root.as_ref().map(|r| r.as_str(&build_trees));
+                let components: Vec<String> = build_trees
+                    .items
+                    .identifier_path_members(use_item.components)
+                    .iter()
+                    .map(|c| c.as_str(&build_trees).to_owned())
+                    .collect();
+                if let Some(found) = resolve_build_import_file(
+                    &repo_root,
+                    sample_dir,
+                    source_admission::SourceOrigin::User,
+                    source_provenance::DependencyScope::Build,
+                    root,
+                    &components,
+                ) {
+                    import_queue.push(found);
+                }
+            }
+        }
+        page += 1;
+        syntax.begin_page(page);
+        syntax.extend_from(&build_trees);
+        sample_loaded.push(build_path.clone());
+
+        while let Some((file_path, pkg_root, origin, scope)) = import_queue.pop() {
+            if sample_loaded.contains(&file_path) {
+                continue;
+            }
+            let Ok(file_text) = std::fs::read_to_string(&file_path) else {
+                continue;
+            };
+            let source_id = sources
+                .add_checked_instance(
+                    file_path.clone(),
+                    file_text.clone(),
+                    pkg_root.clone(),
+                    None,
+                    origin,
+                    source_admission::SourceResolutionStratum::Base,
+                    scope,
+                )
+                .source_id;
+
+            let Ok(tokens) = Lexer::new(&file_text).tokenize() else {
+                continue;
+            };
+            let Ok(parsed_trees) = parse_syntax_trees_with_id(source_id, &tokens) else {
+                continue;
+            };
+            for &item_handle in parsed_trees.root_item_handles() {
+                if let Item::Use(use_item) = parsed_trees.root_item(item_handle) {
+                    let root = use_item.root.as_ref().map(|r| r.as_str(&parsed_trees));
+                    let components: Vec<String> = parsed_trees
+                        .items
+                        .identifier_path_members(use_item.components)
+                        .iter()
+                        .map(|c| c.as_str(&parsed_trees).to_owned())
+                        .collect();
+                    if let Some(found) = resolve_build_import_file(
+                        &repo_root,
+                        &pkg_root,
+                        origin,
+                        scope,
+                        root,
+                        &components,
+                    ) {
+                        import_queue.push(found);
+                    }
+                }
+            }
+            page += 1;
+            syntax.begin_page(page);
+            syntax.extend_from(&parsed_trees);
+            sample_loaded.push(file_path);
+        }
+
+        // Attach the exact `<build-prelude>` bindings created by `build/inputs/source/assembly/toolchain.rs`.
+        let mut top_level_bindings = vec![crate::source_symbols::SourceScopedTopLevelBinding::new(
+            build_source_id,
+            prelude_decls_source_id,
+            "Build",
+        )];
+        for file in sources.selected_files() {
+            if file.dependency_scope == source_provenance::DependencyScope::Build {
+                for (namespace, module_source_id) in &prelude_modules {
+                    top_level_bindings.push(
+                        crate::source_symbols::SourceScopedTopLevelBinding::prelude_module(
+                            file.source_id,
+                            *module_source_id,
+                            namespace,
+                        ),
+                    );
+                }
+            }
+        }
+
+        let program = resolve_to_side_table(ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources.clone())),
+            top_level_bindings,
+            retained_base: None,
+        });
+
+        if program.is_ok() {
+            passed += 1;
+        } else {
+            failed += 1;
+            let first = &program.side_table.refusals()[0];
+            let snippet = sources
+                .get(first.span.source_id)
+                .and_then(|file| {
+                    let text = file.source.as_ref();
+                    let start = first.span.span.start.min(text.len());
+                    let end = first.span.span.end.min(text.len());
+                    text.get(start..end).map(|s| {
+                        let rel = file
+                            .path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("?");
+                        format!("{:?} @ {rel}: `{}`", first.kind, s.replace('\n', " "))
+                    })
+                })
+                .unwrap_or_else(|| format!("{:?}", first.kind));
+            if let Some(entry) = failure_buckets.iter_mut().find(|(k, _, _)| k == &snippet) {
+                entry.1 += 1;
+            } else {
+                let sample_rel = build_path
+                    .strip_prefix(&repo_root)
+                    .unwrap_or(build_path)
+                    .display()
+                    .to_string();
+                failure_buckets.push((snippet, 1, sample_rel));
+            }
+        }
+    }
+
+    failure_buckets.sort_by_key(|bucket| std::cmp::Reverse(bucket.1));
+    eprintln!(
+        "=== build.omg Stage 02 sweep: total={} passed={} failed={} parse_skipped={} ===",
+        build_files.len(),
+        passed,
+        failed,
+        parse_skipped
+    );
+    for (bucket, count, example) in failure_buckets.iter().take(40) {
+        eprintln!("  [{count:4}] {bucket}  (e.g. {example})");
+    }
+}
+
+#[test]
+fn side_table_resolves_representative_build_omg_samples_and_refuses_invalid() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../..")
+        .canonicalize()
+        .expect("canonical repo root");
+    let prelude_units = load_installed_build_prelude(&repo_root);
+
+    let representative_samples = [
+        "samples/programs/algorithms/binary_search_viz/build.omg",
+        "samples/spec/build/external_leaf_binding/build.omg",
+        "samples/programs/uefi/uefi_hello/build.omg",
+        "samples/spec/build/progress_provider/build.omg",
+        "samples/spec/support/reading_provider/build.omg",
+        "samples/spec/build/foreign_nested_record_backing/arrays/controls/computed_completions/build.omg",
+    ];
+
+    for relative_build_path in representative_samples {
+        let mut sources = SourceMap::default();
+        let mut syntax: Option<syntax_trees::SyntaxTrees> = None;
+        let mut page = 1u32;
+        let mut prelude_decls_source_id = source_text::SourceId(0);
+        let mut prelude_modules: Vec<(String, source_text::SourceId)> = Vec::new();
+        let mut loaded_paths: Vec<PathBuf> = Vec::new();
+
+        for (unit_path, unit_source) in &prelude_units {
+            let path_buf = PathBuf::from(unit_path);
+            let source_id = sources
+                .add_checked_instance(
+                    path_buf.clone(),
+                    unit_source.clone(),
+                    PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+                    None,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Build,
+                )
+                .source_id;
+            parse_and_append_unit(&mut syntax, &mut page, source_id, unit_source).unwrap();
+            loaded_paths.push(path_buf);
+            if unit_path == source_admission::source_identity::BUILD_PRELUDE_ROOT {
+                prelude_decls_source_id = source_id;
+            } else if let Some(rest) = unit_path
+                .strip_prefix(source_admission::source_identity::BUILD_PRELUDE_ROOT)
+                .and_then(|s| s.strip_prefix('/'))
+                .and_then(|s| s.strip_suffix("/mod.omg"))
+            {
+                prelude_modules.push((rest.to_owned(), source_id));
+            }
+        }
+
+        let build_path = repo_root.join(relative_build_path);
+        let build_text = std::fs::read_to_string(&build_path).unwrap();
+        let sample_dir = build_path.parent().unwrap();
+        let build_source_id = sources
+            .add_checked_instance(
+                build_path.clone(),
+                build_text.clone(),
+                sample_dir.to_path_buf(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        parse_and_append_unit(&mut syntax, &mut page, build_source_id, &build_text).unwrap();
+        loaded_paths.push(build_path.clone());
+
+        let mut import_queue = Vec::new();
+        if let Some(s) = syntax.as_ref() {
+            for &item_handle in s.root_item_handles() {
+                if let Item::Use(use_item) = s.root_item(item_handle) {
+                    let root = use_item.root.as_ref().map(|r| r.as_str(s));
+                    let components: Vec<String> = s
+                        .items
+                        .identifier_path_members(use_item.components)
+                        .iter()
+                        .map(|c| c.as_str(s).to_owned())
+                        .collect();
+                    let importer_file = sources.get(use_item.span.source_id);
+                    let importer_root = importer_file
+                        .map(|f| f.package_root.as_path())
+                        .unwrap_or(&repo_root);
+                    let importer_origin = importer_file
+                        .map(|f| f.origin)
+                        .unwrap_or(source_admission::SourceOrigin::Toolchain);
+                    let importer_scope = importer_file
+                        .map(|f| f.dependency_scope)
+                        .unwrap_or(source_provenance::DependencyScope::Build);
+                    if let Some(found) = resolve_build_import_file(
+                        &repo_root,
+                        importer_root,
+                        importer_origin,
+                        importer_scope,
+                        root,
+                        &components,
+                    ) {
+                        import_queue.push(found);
+                    }
+                }
+            }
+        }
+        while let Some((file_path, pkg_root, origin, scope)) = import_queue.pop() {
+            if loaded_paths.contains(&file_path) {
+                continue;
+            }
+            let Ok(file_text) = std::fs::read_to_string(&file_path) else {
+                continue;
+            };
+            let source_id = sources
+                .add_checked_instance(
+                    file_path.clone(),
+                    file_text.clone(),
+                    pkg_root.clone(),
+                    None,
+                    origin,
+                    source_admission::SourceResolutionStratum::Base,
+                    scope,
+                )
+                .source_id;
+            let tokens = Lexer::new(&file_text).tokenize().unwrap();
+            let trees = parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+            for &item_handle in trees.root_item_handles() {
+                if let Item::Use(use_item) = trees.root_item(item_handle) {
+                    let root = use_item.root.as_ref().map(|r| r.as_str(&trees));
+                    let components: Vec<String> = trees
+                        .items
+                        .identifier_path_members(use_item.components)
+                        .iter()
+                        .map(|c| c.as_str(&trees).to_owned())
+                        .collect();
+                    if let Some(found) = resolve_build_import_file(
+                        &repo_root,
+                        &pkg_root,
+                        origin,
+                        scope,
+                        root,
+                        &components,
+                    ) {
+                        import_queue.push(found);
+                    }
+                }
+            }
+            page += 1;
+            let existing = syntax.as_mut().unwrap();
+            existing.begin_page(page);
+            existing.extend_from(&trees);
+            loaded_paths.push(file_path);
+        }
+
+        let mut top_level_bindings = vec![crate::source_symbols::SourceScopedTopLevelBinding::new(
+            build_source_id,
+            prelude_decls_source_id,
+            "Build",
+        )];
+        for file in sources.selected_files() {
+            if file.dependency_scope == source_provenance::DependencyScope::Build {
+                for (namespace, module_source_id) in &prelude_modules {
+                    top_level_bindings.push(
+                        crate::source_symbols::SourceScopedTopLevelBinding::prelude_module(
+                            file.source_id,
+                            *module_source_id,
+                            namespace,
+                        ),
+                    );
+                }
+            }
+        }
+        let program = resolve_to_side_table(ResolutionRequest {
+            syntax: syntax.unwrap(),
+            sources: Some(Arc::new(sources.clone())),
+            top_level_bindings,
+            retained_base: None,
+        });
+        assert!(
+            program.is_ok(),
+            "expected {relative_build_path} to resolve cleanly, got refusals: {:?}",
+            program.side_table.refusals()
+        );
+    }
+
+    // Negative twin 1: unknown `Build::nonexistent_op` and private `Build::request_dependency`
+    // called from `build.omg` must fail closed.
+    let invalid_build_sources = [
+        (
+            "unknown Build operation",
+            "machine build(builder: @mutable BuildPlan) { Build::nonexistent_op(builder); }",
+        ),
+        (
+            "private Build prelude helper",
+            "machine build(builder: @mutable BuildPlan) { Build::retry_artifact(builder); }",
+        ),
+    ];
+    for (label, invalid_build_src) in invalid_build_sources {
+        let mut sources = SourceMap::default();
+        let mut syntax: Option<syntax_trees::SyntaxTrees> = None;
+        let mut page = 1u32;
+        let mut prelude_modules = Vec::new();
+        for (unit_path, unit_source) in &prelude_units {
+            if unit_path == "<build-prelude>" || unit_path == "<build-prelude>/Build/mod.omg" {
+                let source_id = sources
+                    .add_checked_instance(
+                        PathBuf::from(unit_path),
+                        unit_source.clone(),
+                        PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+                        None,
+                        source_admission::SourceOrigin::Toolchain,
+                        source_admission::SourceResolutionStratum::Base,
+                        source_provenance::DependencyScope::Build,
+                    )
+                    .source_id;
+                parse_and_append_unit(&mut syntax, &mut page, source_id, unit_source).unwrap();
+                if unit_path == "<build-prelude>/Build/mod.omg" {
+                    prelude_modules.push(("Build", source_id));
+                }
+            }
+        }
+        let build_id = sources
+            .add_checked_instance(
+                PathBuf::from("pkg/build.omg"),
+                invalid_build_src.to_owned(),
+                PathBuf::from("pkg"),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        parse_and_append_unit(&mut syntax, &mut page, build_id, invalid_build_src).unwrap();
+        let bindings: Vec<_> = prelude_modules
+            .iter()
+            .map(|&(ns, target)| {
+                crate::source_symbols::SourceScopedTopLevelBinding::prelude_module(
+                    build_id, target, ns,
+                )
+            })
+            .collect();
+        let program = resolve_to_side_table(ResolutionRequest {
+            syntax: syntax.unwrap(),
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: bindings,
+            retained_base: None,
+        });
+        assert!(
+            program.side_table.refusals().iter().any(|refusal| {
+                refusal.span.source_id == build_id
+                    && refusal.kind == ResolveRefusalKind::UndeclaredIdentifier
+            }),
+            "negative twin ({label}) must fail closed with UndeclaredIdentifier in build.omg, got: {:?}",
+            program.side_table.refusals()
+        );
+    }
+
+    // Negative twin 2: a Product-scope file must NOT see `<build-prelude>` declarations unqualified.
+    let product_using_build_plan = "machine main(builder: @mutable BuildPlan) {}";
+    let mut sources = SourceMap::default();
+    let mut syntax: Option<syntax_trees::SyntaxTrees> = None;
+    let mut page = 1u32;
+    let (prelude_path, prelude_text) = &prelude_units[0];
+    let prelude_id = sources
+        .add_checked_instance(
+            PathBuf::from(prelude_path),
+            prelude_text.clone(),
+            PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    parse_and_append_unit(&mut syntax, &mut page, prelude_id, prelude_text).unwrap();
+    let product_id = sources
+        .add_checked_instance(
+            PathBuf::from("pkg/main.omg"),
+            product_using_build_plan.to_owned(),
+            PathBuf::from("pkg"),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    parse_and_append_unit(&mut syntax, &mut page, product_id, product_using_build_plan).unwrap();
+    let program = resolve_to_side_table(ResolutionRequest {
+        syntax: syntax.unwrap(),
+        sources: Some(Arc::new(sources)),
+        top_level_bindings: Vec::new(),
+        retained_base: None,
+    });
+    assert!(
+        program.side_table.refusals().iter().any(|refusal| {
+            refusal.span.source_id == product_id
+                && refusal.kind == ResolveRefusalKind::UndeclaredType
+        }),
+        "Product-scope file referencing BuildPlan must fail closed with UndeclaredType, got: {:?}",
+        program.side_table.refusals()
+    );
+}

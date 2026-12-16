@@ -168,6 +168,13 @@ pub(crate) struct SideTableSymbolIndex {
     source_modules: Vec<(SourceId, SymbolId)>,
     /// Sorted list of toolchain `SourceId`s (for compiler-supplied core namespaces).
     toolchain_sources: Vec<SourceId>,
+    /// Module scope of `<build-prelude>` when admitted in `SourceMap`.
+    build_prelude_module: Option<SymbolId>,
+    /// Sorted list of `SourceId`s in `DependencyScope::Build` that can see `<build-prelude>` unqualified.
+    build_scope_sources: Vec<SourceId>,
+    /// Module scope of toolchain `core/math/nat.omg` when admitted in `SourceMap`
+    /// (exposes core proof natural `Nat` unqualified).
+    core_nat_module: Option<SymbolId>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -225,6 +232,9 @@ impl SideTableSymbolIndex {
             records: Vec::with_capacity(128),
             source_modules: Vec::new(),
             toolchain_sources: Vec::new(),
+            build_prelude_module: None,
+            build_scope_sources: Vec::new(),
+            core_nat_module: None,
         };
         let root_name = index.names.intern("");
         let root = index.insert_symbol(
@@ -365,6 +375,50 @@ impl SideTableSymbolIndex {
         self.toolchain_sources
             .binary_search_by_key(&source_id.0, |existing| existing.0)
             .is_ok()
+    }
+
+    pub(crate) fn set_build_prelude_module(&mut self, module_scope: SymbolId) {
+        self.build_prelude_module = Some(module_scope);
+    }
+
+    pub(crate) fn mark_build_scope_source(&mut self, source_id: SourceId) {
+        if let Err(position) = self
+            .build_scope_sources
+            .binary_search_by_key(&source_id.0, |existing| existing.0)
+        {
+            self.build_scope_sources.insert(position, source_id);
+        }
+    }
+
+    pub(crate) fn is_build_scope_source(&self, source_id: SourceId) -> bool {
+        self.build_scope_sources
+            .binary_search_by_key(&source_id.0, |existing| existing.0)
+            .is_ok()
+    }
+
+    pub(crate) fn set_core_nat_module(&mut self, module_scope: SymbolId) {
+        self.core_nat_module = Some(module_scope);
+    }
+
+    fn find_public_direct_child_in_namespace(
+        &self,
+        parent: SymbolId,
+        name_id: u32,
+        namespace_mask: u32,
+    ) -> Option<SymbolId> {
+        if name_id == 0 {
+            return None;
+        }
+        for (slot, record) in self.records.iter().enumerate() {
+            if record.parent == Some(parent)
+                && record.name_id == name_id
+                && record.is_public
+                && record.kind.in_namespace(namespace_mask)
+            {
+                return Some(SymbolId::from_zero_based(slot));
+            }
+        }
+        None
     }
 
     pub(crate) fn ensure_source_module(&mut self, source_id: SourceId) -> SymbolId {
@@ -510,6 +564,30 @@ impl SideTableSymbolIndex {
                 let Some(record) = self.record(scope_symbol) else {
                     break;
                 };
+                if record.kind == SideTableSymbolKind::Module {
+                    if self.is_build_scope_source(record.source_id)
+                        && let Some(prelude_module) = self.build_prelude_module
+                        && prelude_module != scope_symbol
+                        && let Some(found) = self.find_public_direct_child_in_namespace(
+                            prelude_module,
+                            name_id,
+                            namespace_mask,
+                        )
+                    {
+                        return Some(found);
+                    }
+                    if name == "Nat"
+                        && let Some(nat_module) = self.core_nat_module
+                        && nat_module != scope_symbol
+                        && let Some(found) = self.find_public_direct_child_in_namespace(
+                            nat_module,
+                            name_id,
+                            namespace_mask,
+                        )
+                    {
+                        return Some(found);
+                    }
+                }
                 if matches!(
                     record.kind,
                     SideTableSymbolKind::Machine | SideTableSymbolKind::State
@@ -643,13 +721,19 @@ impl SideTableSymbolIndex {
                     final_namespace_mask,
                 );
             }
-            return match self.lexical_candidate(scope, segments[0], final_namespace_mask) {
-                Some(symbol) => QualifiedNameLookup::Resolved {
+            if let Some(symbol) = self.lexical_candidate(scope, segments[0], final_namespace_mask) {
+                return QualifiedNameLookup::Resolved {
                     symbol,
                     public_only: false,
-                },
-                None => QualifiedNameLookup::NotFound,
-            };
+                };
+            }
+            if let Some(alias_entry) = self.lookup_file_alias(side_table, source_id, segments[0]) {
+                return QualifiedNameLookup::Resolved {
+                    symbol: alias_entry.target_scope,
+                    public_only: !alias_entry.same_instance,
+                };
+            }
+            return QualifiedNameLookup::NotFound;
         }
 
         // Multi-segment path: first check if segment 0 is an inline `|alias|::Member`

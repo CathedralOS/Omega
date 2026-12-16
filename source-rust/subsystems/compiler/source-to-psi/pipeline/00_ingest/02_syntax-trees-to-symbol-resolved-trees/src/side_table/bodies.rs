@@ -1901,7 +1901,10 @@ fn resolve_static_machine_argument(
         .flat_map(|ident| ident.as_str(&program.ast).split("::"))
         .map(str::to_owned)
         .collect();
-    if segments_owned.len() == 1 && segments_owned[0].starts_with('\'') {
+    if segments_owned.len() == 1
+        && (segments_owned[0].starts_with('\'')
+            || matches!(segments_owned[0].as_str(), "true" | "false"))
+    {
         return None;
     }
     let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
@@ -2747,9 +2750,11 @@ fn resolve_call_expression(
     handle: ExpressionHandle,
     call: &TableCallExpression,
 ) -> Option<SymbolId> {
-    if call.receiver.is_valid() {
-        resolve_expression(program, symbols, scope, source_id, call.receiver, false);
-    }
+    let receiver_symbol = if call.receiver.is_valid() {
+        resolve_expression(program, symbols, scope, source_id, call.receiver, false)
+    } else {
+        None
+    };
     for static_arg in &call.machine_arguments {
         resolve_static_machine_argument(
             program,
@@ -2766,7 +2771,14 @@ fn resolve_call_expression(
         .expression_handles(call.arguments)
         .to_vec();
     let argument_count = arg_handles.len();
-    for arg in arg_handles {
+    let is_root_binding_call =
+        syntax_trees::root_bindings::is_root_binding_candidate(&program.ast, call);
+    for (arg_index, arg) in arg_handles.into_iter().enumerate() {
+        // `Build::bind(builder, <target>::<EntrySlot>, <implementation>)`: the middle
+        // argument is a target entry-slot descriptor, not an ordinary runtime value.
+        if is_root_binding_call && arg_index == 1 {
+            continue;
+        }
         resolve_expression(program, symbols, scope, source_id, arg, false);
     }
 
@@ -2886,6 +2898,69 @@ fn resolve_call_expression(
         let target_text = call.target.as_str(&program.ast).to_owned();
         if target_text.is_empty() {
             None
+        } else if receiver_symbol.is_some_and(|sym| {
+            symbols
+                .record(sym)
+                .is_some_and(|record| record.kind == SideTableSymbolKind::Module)
+        }) && let ExpressionNode::Name { members, .. } =
+            program.ast.expressions.expression(call.receiver)
+            && let Some(receiver_ident) = program
+                .ast
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+        {
+            // Namespace-qualified call parsed with a module receiver (e.g. `Build::bind(...)`,
+            // `Build::dependency(...)`, `Optimizations::enable(...)`). Resolve through the
+            // module alias so `public` visibility and unknown-member refusals fail closed.
+            let receiver_text = receiver_ident.as_str(&program.ast).to_owned();
+            let mut segments_owned = vec![receiver_text];
+            segments_owned.extend(target_text.split("::").map(str::to_owned));
+            let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
+            match symbols.resolve_qualified_path(
+                &program.side_table,
+                scope,
+                source_id,
+                &segments,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE,
+            ) {
+                QualifiedNameLookup::Resolved {
+                    symbol,
+                    public_only,
+                } => {
+                    if public_only {
+                        route.kind = CallRouteKind::PublicOnly;
+                    }
+                    let selected = if symbols.is_overloaded_machine(symbol) {
+                        symbols
+                            .select_overload_by_arity(symbol, argument_count)
+                            .unwrap_or(symbol)
+                    } else {
+                        symbol
+                    };
+                    Some(selected)
+                }
+                QualifiedNameLookup::UnknownMember { parent } => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredIdentifier,
+                        call.target.source_span(),
+                        None,
+                        Some(parent),
+                    );
+                    None
+                }
+                QualifiedNameLookup::NotFound => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredIdentifier,
+                        call.target.source_span(),
+                        None,
+                        None,
+                    );
+                    None
+                }
+            }
         } else {
             let segments: Vec<&str> = target_text.split("::").collect();
             match symbols.resolve_qualified_path(
