@@ -227,6 +227,8 @@ machine copy_record(
     locals: @mutable LocalFields,
     destination: u64,
     source: u64,
+    destination_start: u64,
+    source_start: u64,
     count: u64,
     position: u64
 ) -> bool
@@ -236,11 +238,13 @@ machine copy_record(
     transition position == count {
         true -> true,
         false -> {
-            let from: u64 = field_index(locals, source, position, 0);
-            let to: u64 = field_index(locals, destination, position, 0);
+            let read: u64 = source_start +| position;
+            let write: u64 = destination_start +| position;
+            let from: u64 = field_index(locals, source, read, 0);
+            let to: u64 = field_index(locals, destination, write, 0);
             transition {
                 from >= 64 || to >= 64 || from == to -> false,
-                !|body|::same_type(|body|::local_field_type(@locals.layout, source, position), |body|::local_field_type(@locals.layout, destination, position)) ->
+                !|body|::same_type(|body|::local_field_type(@locals.layout, source, read), |body|::local_field_type(@locals.layout, destination, write)) ->
                     false,
                 _ -> {
                     let field: LocalField = locals.fields[from];
@@ -248,7 +252,38 @@ machine copy_record(
                     transition {
                         field.written != hit.found -> false,
                         hit.found && !store_field(locals, to, hit.value_register as u64) -> false,
-                        _ -> copy_record(locals, destination, source, count, position + 1)
+                        _ -> copy_record(locals, destination, source, destination_start, source_start, count, position + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Every element receives its own range of reaching stores at construction.
+// Later writes to the original place cannot affect a projected read.
+machine initialize_elements(
+    locals: @mutable LocalFields,
+    destination: u64,
+    width: u64,
+    count: u64,
+    element: u64
+) -> bool
+    requires element <= count
+    terminates by count - element
+{
+    transition {
+        element == count -> true,
+        destination == 0 || destination > locals.layout.first.length || width == 0 -> false,
+        _ -> {
+            let slot: u64 = (locals.layout.first[destination - 1] as u64) +| element;
+            transition {
+                slot >= locals.layout.element_sources.length -> false,
+                _ -> {
+                    let source: u64 = locals.layout.element_sources[slot] as u64;
+                    transition source != 0 && source != destination && copy_record(locals, destination, source, element *| width, 0, width, 0) {
+                        false -> false,
+                        true -> initialize_elements(locals, destination, width, count, element + 1)
                     }
                 }
             }
@@ -434,12 +469,19 @@ public machine lower(
                 ok: unit && op.right != 0 && op.argument_start <= arguments.length && op.argument_count <= arguments.length - op.argument_start,
                 next_dest: dest
             },
+        op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
+            FieldStep {
+                ok: unit && establish(locals, op.left, op.constant *| op.right) && initialize_elements(locals, op.left, op.right, op.constant, 0),
+                next_dest: dest
+            },
         op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY ->
             FieldStep {
                 ok: unit && op.right != 0 && op.left != op.right && establish(locals, op.left, op.constant) && copy_record(
                     locals,
                     op.left,
                     op.right,
+                    0,
+                    op.constant_high,
                     op.constant,
                     0
                 ),
