@@ -1850,7 +1850,7 @@ impl<'a> SideTableContext<'a> {
     }
 
     /// Extracts an authored arithmetic policy (`Wrapping`, `Saturating`, `Truncating`)
-    /// from a `TypeReferenceNode::Constrained` annotation (e.g. `u64 in |numeric_policy|::Wrapping`).
+    /// from a `syntax_trees::types::TypeReferenceNode::Constrained` annotation (e.g. `u64 in |numeric_policy|::Wrapping`).
     pub(crate) fn policy_for_type_reference(
         &self,
         type_reference: TypeReferenceHandle,
@@ -1870,7 +1870,7 @@ impl<'a> SideTableContext<'a> {
             .find_map(|constraint| policy_for_domain_name(constraint.name.as_str(self.syntax)))
     }
 
-    /// Returns the first non-policy semantic domain leaf name on a `TypeReferenceNode::Constrained`
+    /// Returns the first non-policy semantic domain leaf name on a `syntax_trees::types::TypeReferenceNode::Constrained`
     /// (unwrapping `Reference`), e.g. `"Marked"` for `f64 in Marked`.
     pub(crate) fn semantic_domain_for_type_reference(
         &self,
@@ -2001,7 +2001,7 @@ impl<'a> SideTableContext<'a> {
     }
 
     /// Lowers a `TypeId` alongside its authored `TypeReferenceHandle`, preserving
-    /// `TypeReferenceNode::Constrained` arithmetic policies on scalars and nested fixed arrays
+    /// `syntax_trees::types::TypeReferenceNode::Constrained` arithmetic policies on scalars and nested fixed arrays
     /// (such as `[[i32 in |numeric_policy|::Wrapping; 3]; 3]`).
     pub(crate) fn lower_type_for_reference(
         &mut self,
@@ -3093,7 +3093,7 @@ impl<'a> SideTableContext<'a> {
             shape,
             requires: Vec::new(),
             authored_layout: None,
-            has_erased_lifetimes: !definition.lifetime_parameters.is_empty(),
+            has_erased_lifetimes: self.data_has_erased_lifetimes(definition),
             erased: Vec::new(),
         });
         self.record_metadata.push(LoweredRecordMetadata {
@@ -3293,6 +3293,92 @@ impl<'a> SideTableContext<'a> {
             self.bind_type_record(type_id, record_id);
         }
         Ok(record_id)
+    }
+
+    fn collect_type_reference_lifetimes(
+        syntax: &SyntaxTrees,
+        reference: TypeReferenceHandle,
+        out: &mut Vec<String>,
+    ) {
+        match syntax.type_references.type_reference(reference) {
+            syntax_trees::types::TypeReferenceNode::Reference {
+                referee, lifetime, ..
+            } => {
+                if let Some(lt) = lifetime {
+                    out.push(lt.as_str(syntax).to_owned());
+                }
+                Self::collect_type_reference_lifetimes(syntax, *referee, out);
+            }
+            syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+                Self::collect_type_reference_lifetimes(syntax, *base_type, out);
+            }
+            syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
+                Self::collect_type_reference_lifetimes(syntax, *element_type, out);
+            }
+            syntax_trees::types::TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                for lt in lifetime_arguments {
+                    out.push(lt.as_str(syntax).to_owned());
+                }
+                for &arg in syntax.type_references.type_reference_handles(*arguments) {
+                    Self::collect_type_reference_lifetimes(syntax, arg, out);
+                }
+            }
+            syntax_trees::types::TypeReferenceNode::StaticSelection(path)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(path) => {
+                if let Some(app) = path.application.as_deref() {
+                    for lt in &app.lifetime_arguments {
+                        out.push(lt.as_str(syntax).to_owned());
+                    }
+                    for arg in &app.arguments {
+                        if arg.type_reference != TypeReferenceHandle::default() {
+                            Self::collect_type_reference_lifetimes(syntax, arg.type_reference, out);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn data_has_erased_lifetimes(&self, definition: &DataDefinition) -> bool {
+        if definition.lifetime_parameters.is_empty() {
+            return false;
+        }
+        let mut used_lifetimes = Vec::new();
+        for member in self.syntax.items.data_members(definition.members) {
+            match member {
+                DataMember::Field(field) => {
+                    if field.relevance != language_core::BindingRelevance::Erased {
+                        Self::collect_type_reference_lifetimes(
+                            self.syntax,
+                            field.type_reference,
+                            &mut used_lifetimes,
+                        );
+                    }
+                }
+                DataMember::Variant(variant) => {
+                    for field in self.syntax.items.data_payload_fields(variant.payload) {
+                        if field.relevance != language_core::BindingRelevance::Erased {
+                            Self::collect_type_reference_lifetimes(
+                                self.syntax,
+                                field.type_reference,
+                                &mut used_lifetimes,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        definition.lifetime_parameters.iter().any(|param| {
+            let name = param.as_str(self.syntax);
+            !used_lifetimes.iter().any(|used| used == name)
+        })
     }
 
     fn lower_data_shape(

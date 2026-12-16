@@ -1953,16 +1953,13 @@ machine build(builder: @mutable Build) {
         None
     }
 
-    #[test]
-    #[ignore = "full 2,047-file samples/**/build.omg Stage 02->07 sweep; run with -- --ignored --nocapture"]
-    fn side_table_compiles_samples_build_omg_sweep() {
+    fn compile_samples_build_omg_files(
+        repo_root: &std::path::Path,
+        build_files: &[std::path::PathBuf],
+        print_diag: bool,
+    ) -> Vec<(String, Result<(), Vec<crate::Diagnostic>>)> {
         use syntax_trees::item::Item;
-
-        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../..")
-            .canonicalize()
-            .expect("canonical repo root");
-        let prelude_units = load_installed_build_prelude(&repo_root);
+        let prelude_units = load_installed_build_prelude(repo_root);
 
         let mut base_sources = crate::source_inputs::SourceMap::default();
         let mut base_syntax = crate::SourceSyntax::new(source_text::SourceId(0));
@@ -2025,8 +2022,8 @@ machine build(builder: @mutable Build) {
                         .map(|c| c.as_str(syntax_ref).to_owned())
                         .collect();
                     if let Some(found) = resolve_build_import_file(
-                        &repo_root,
-                        &repo_root,
+                        repo_root,
+                        repo_root,
                         SourceOrigin::Toolchain,
                         source_provenance::DependencyScope::Build,
                         root,
@@ -2081,7 +2078,7 @@ machine build(builder: @mutable Build) {
                         .find(|dir| *dir == pkg_root.as_path())
                         .unwrap_or(&pkg_root);
                     if let Some(found) = resolve_build_import_file(
-                        &repo_root,
+                        repo_root,
                         importer_root,
                         origin,
                         scope,
@@ -2100,31 +2097,8 @@ machine build(builder: @mutable Build) {
             base_id_by_path.push((file_path, source_id));
         }
 
-        let mut build_files = Vec::new();
-        collect_build_omg_files(&repo_root.join("samples"), &mut build_files);
-
-        let stride = std::env::var("OMEGA_BUILD_SWEEP_STRIDE")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(1)
-            .max(1);
-        let filter = std::env::var("OMEGA_BUILD_SWEEP_FILTER").ok();
-
-        let mut total = 0usize;
-        let mut passed = 0usize;
-        let mut failed = 0usize;
-        let mut stage_counts: Vec<(String, usize)> = Vec::new();
-        let mut buckets: Vec<(String, usize, String)> = Vec::new();
-
-        for (index, build_path) in build_files.iter().enumerate() {
-            if let Some(ref needle) = filter {
-                let path_str = build_path.to_string_lossy().replace('\\', "/");
-                if !path_str.contains(needle.as_str()) {
-                    continue;
-                }
-            } else if index % stride != 0 {
-                continue;
-            }
+        let mut results = Vec::with_capacity(build_files.len());
+        for build_path in build_files {
             let Ok(build_text) = std::fs::read_to_string(build_path) else {
                 continue;
             };
@@ -2133,7 +2107,7 @@ machine build(builder: @mutable Build) {
             let mut roots = base_roots.clone();
             let mut sample_loaded = loaded_paths.clone();
             let mut id_by_path = base_id_by_path.clone();
-            let sample_dir = build_path.parent().unwrap_or(&repo_root);
+            let sample_dir = build_path.parent().unwrap_or(repo_root);
 
             let build_source_id = sources
                 .add_checked_instance(
@@ -2191,7 +2165,7 @@ machine build(builder: @mutable Build) {
                         .map(|c| c.as_str(&build_trees).to_owned())
                         .collect();
                     if let Some(found) = resolve_build_import_file(
-                        &repo_root,
+                        repo_root,
                         sample_dir,
                         SourceOrigin::User,
                         source_provenance::DependencyScope::Product,
@@ -2274,7 +2248,7 @@ machine build(builder: @mutable Build) {
                                 .map(|c| c.as_str(&parsed_trees).to_owned())
                                 .collect();
                             if let Some(found) = resolve_build_import_file(
-                                &repo_root,
+                                repo_root,
                                 &pkg_root,
                                 origin,
                                 scope,
@@ -2342,26 +2316,121 @@ machine build(builder: @mutable Build) {
                 pending_imports: Vec::new(),
                 entry,
             };
-            total += 1;
             let rel = build_path
-                .strip_prefix(&repo_root)
-                .unwrap_or(build_path)
+                .strip_prefix(repo_root)
+                .unwrap_or(build_path.as_path())
                 .to_string_lossy()
                 .replace('\\', "/");
-            match stage.compile_side_table_with_timings(&mut CompileTimings::default()) {
-                Ok(_) => {
-                    passed += 1;
+            let outcome = stage
+                .compile_side_table_with_timings(&mut CompileTimings::default())
+                .map(|_| ());
+            if print_diag && let Err(ref diagnostics) = outcome {
+                for diag in diagnostics {
+                    eprintln!(
+                        "  DIAG {rel}: stage={:?} span={:?} msg={}",
+                        diag.stage, diag.source_span, diag.message
+                    );
                 }
+            }
+            results.push((rel, outcome));
+        }
+        results
+    }
+
+    #[test]
+    fn build_activation_borrow_and_exp_log_side_table_twins() {
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../..")
+            .canonicalize()
+            .expect("canonical repo root");
+        let cases: &[(&str, bool)] = &[
+            ("samples/programs/verification/exp_log/build.omg", true),
+            (
+                "samples/spec/build/build_activation_borrow/local/build.omg",
+                true,
+            ),
+            (
+                "samples/spec/build/build_activation_borrow/controls/entry_return/build.omg",
+                true,
+            ),
+            (
+                "samples/spec/build/build_activation_borrow/parameter/build.omg",
+                true,
+            ),
+            (
+                "samples/spec/build/build_activation_borrow/controls/invalid_entry_return/build.omg",
+                false,
+            ),
+            (
+                "samples/spec/build/build_activation_borrow/controls/receiver_imported_alias/build.omg",
+                false,
+            ),
+        ];
+        let paths: Vec<std::path::PathBuf> =
+            cases.iter().map(|(rel, _)| repo_root.join(rel)).collect();
+        let outcomes = compile_samples_build_omg_files(&repo_root, &paths, false);
+        assert_eq!(outcomes.len(), cases.len());
+        for ((rel, should_pass), (actual_rel, outcome)) in cases.iter().zip(outcomes) {
+            assert_eq!(actual_rel, *rel);
+            if *should_pass {
+                assert!(
+                    outcome.is_ok(),
+                    "expected {rel} to pass side-table build compilation, got: {:?}",
+                    outcome.err()
+                );
+            } else {
+                assert!(
+                    outcome.is_err(),
+                    "expected negative control {rel} to fail closed on side-table build compilation"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "full 2,047-file samples/**/build.omg Stage 02->07 sweep; run with -- --ignored --nocapture"]
+    fn side_table_compiles_samples_build_omg_sweep() {
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../..")
+            .canonicalize()
+            .expect("canonical repo root");
+        let filter = std::env::var("OMEGA_BUILD_SWEEP_FILTER").ok();
+        let stride: usize = std::env::var("OMEGA_BUILD_SWEEP_STRIDE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(1);
+        let mut build_files = Vec::new();
+        collect_build_omg_files(&repo_root.join("samples"), &mut build_files);
+        build_files.sort();
+        let selected: Vec<std::path::PathBuf> = build_files
+            .into_iter()
+            .enumerate()
+            .filter(|(index, build_path)| {
+                if let Some(ref needle) = filter {
+                    build_path
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .contains(needle.as_str())
+                } else {
+                    index % stride == 0
+                }
+            })
+            .map(|(_, path)| path)
+            .collect();
+
+        let outcomes = compile_samples_build_omg_files(&repo_root, &selected, filter.is_some());
+        let mut total = 0usize;
+        let mut passed = 0usize;
+        let mut failed = 0usize;
+        let mut stage_counts: Vec<(String, usize)> = Vec::new();
+        let mut buckets: Vec<(String, usize, String)> = Vec::new();
+        for (rel, outcome) in outcomes {
+            total += 1;
+            match outcome {
+                Ok(()) => passed += 1,
                 Err(diagnostics) => {
                     failed += 1;
-                    if filter.is_some() {
-                        for diag in &diagnostics {
-                            eprintln!(
-                                "  DIAG {rel}: stage={:?} span={:?} msg={}",
-                                diag.stage, diag.source_span, diag.message
-                            );
-                        }
-                    }
                     let first = &diagnostics[0];
                     let stage_label = format!("{:?}", first.stage);
                     if let Some((_, count)) =
