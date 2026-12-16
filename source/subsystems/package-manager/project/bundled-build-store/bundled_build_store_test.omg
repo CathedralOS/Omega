@@ -3,6 +3,7 @@
 use {wire}/hashes/sha256.omg as sha;
 use bundled_store_and_prep.omg as bs;
 use catalog.omg;
+use member.omg;
 use {wire}/record_views.omg as views;
 
 public data StoreTestBufs {
@@ -417,4 +418,139 @@ machine test_bundled_catalogue_isolation_and_command_capture(
 
     bufs.targets_in[0] = 2u32;
     require_true(bufs.targets_in[0] == 2u32);
+}
+
+// The catalog maps a declared name to a different directory. The sorted
+// capture interleaves a sibling with a common prefix and excluded outputs.
+// Expected digests were computed independently from the Rust framing.
+machine test_bundled_frozen_member(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "liblib.extraZlib/buildlib/build.omgABClib/build/xXlib/sublib/sub/aDEpackages.tsvsystem\tlib\n";
+    mutable rows: [|member|::Entry; 8];
+    rows[0] = row(0, 3, 3);
+    rows[1] = row(3, 12, 13);
+    rows[2] = row(13, 22, 22);
+    rows[3] = row(22, 35, 38);
+    rows[4] = row(38, 49, 50);
+    rows[5] = row(50, 57, 57);
+    rows[6] = row(57, 66, 68);
+    rows[7] = row(68, 80, 91);
+    mutable catalog_rows: [|catalog|::Entry; 2];
+    mutable output: [|member|::Entry; 3];
+    bufs.key = [
+        242,
+        101,
+        191,
+        86,
+        78,
+        18,
+        246,
+        199,
+        20,
+        166,
+        229,
+        109,
+        0,
+        124,
+        36,
+        237,
+        73,
+        166,
+        127,
+        204,
+        136,
+        198,
+        205,
+        203,
+        115,
+        180,
+        211,
+        87,
+        176,
+        167,
+        176,
+        95
+    ];
+    bufs.other_key = [
+        89,
+        168,
+        76,
+        62,
+        100,
+        196,
+        1,
+        164,
+        235,
+        14,
+        132,
+        15,
+        145,
+        238,
+        227,
+        137,
+        226,
+        183,
+        91,
+        216,
+        165,
+        9,
+        25,
+        98,
+        198,
+        88,
+        96,
+        233,
+        137,
+        49,
+        136,
+        224
+    ];
+    mutable limits: |member|::Limits = |member|::Limits { entries: 3, bytes: 5, depth: 2 };
+    let result: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
+    match result {
+        |member|::Result::Acquired { directory, count, byte_count, content } -> {
+            require_true(directory == 0 && count == 3 && byte_count == 5);
+            require_true(|views|::view_bytes_equal(@content[..], |views|::FieldSpan { offset: 0, length: 32 }, @bufs.other_key[..]));
+            require_true(output[0].start == 26 && output[0].body == 35 && output[1].directory && output[2].start == 61);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let unknown: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "lib", limits, @mutable catalog_rows[..], @mutable output[..]);
+    require_true(unknown in |member|::Result::MissingPackage);
+    limits.bytes = 4;
+    let large: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
+    require_true(large in |member|::Result::Capacity);
+    limits.bytes = 5;
+    limits.depth = 1;
+    let deep: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
+    require_true(deep in |member|::Result::Capacity);
+    limits.depth = 2;
+    limits.entries = 2;
+    let many: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
+    require_true(many in |member|::Result::Capacity);
+    limits.entries = 3;
+    rows[3].executable = true;
+    let altered: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
+    require_true(altered in |member|::Result::InvalidLibrary);
+
+    machine row(
+        start: u64,
+        end: u64,
+        limit: u64
+    ) -> |member|::Entry {
+        |member|::Entry {
+            start: start,
+            end: end,
+            body: end,
+            limit: limit,
+            directory: end == limit,
+            executable: false
+        }
+    }
 }
