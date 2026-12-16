@@ -586,10 +586,17 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
 machine OmegaScalarCompiler::resolve_exit_const_word(
     @mutable self, source: @[u8], state_index: i32, expr: i32, kind: i32
 ) -> i32 {
+    return self.resolve_exit_const_word_at(source, state_index, expr, kind, 8);
+}
+
+machine OmegaScalarCompiler::resolve_exit_const_word_at(
+    @mutable self, source: @[u8], state_index: i32, expr: i32, kind: i32, depth: i32
+) -> i32 {
     let node: OmegaExpressionSyntax = self.parser.expressions[expr];
     transition node.kind {
         OmegaExpressionKind::Integer -> lit(node)
         OmegaExpressionKind::Path -> path_kind(node)
+        OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[node.payload0])
         _ -> return 0
     }
     machine lit(node: OmegaExpressionSyntax) {
@@ -631,6 +638,53 @@ machine OmegaScalarCompiler::resolve_exit_const_word(
     machine set_const(const_idx: i32) {
         self.literal_value = self.const_lows[const_idx];
         self.literal_high = self.const_highs[const_idx];
+        return 1;
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        let width: i32 = omega_unsigned_width(kind);
+        transition (depth > 0) && (width > 0) &&
+            (self.resolve_exit_const_word_at(source, state_index, row.left, kind, depth - 1) == 1) {
+            true -> binary_right(row, width, self.literal_value, self.literal_high)
+            _ -> return 0
+        }
+    }
+    machine binary_right(row: OmegaBinaryExpressionSyntax, width: i32, llow: i32, lhigh: i32) {
+        transition self.resolve_exit_const_word_at(source, state_index, row.right, kind, depth - 1) {
+            1 -> binary_op(row.operator, width, llow, lhigh, self.literal_value, self.literal_high)
+            _ -> return 0
+        }
+    }
+    machine binary_op(op: OmegaBinaryOperatorKind, width: i32, llow: i32, lhigh: i32, rlow: i32, rhigh: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::Add -> finish_upper(width, omega_u64_add_upper(
+                OmegaWordUpper::AtMost(llow, lhigh), OmegaWordUpper::AtMost(rlow, rhigh)))
+            OmegaBinaryOperatorKind::Multiply -> finish_upper(width, omega_u64_mul_upper(
+                OmegaWordUpper::AtMost(llow, lhigh), OmegaWordUpper::AtMost(rlow, rhigh)))
+            OmegaBinaryOperatorKind::Subtract -> finish_sub(llow, lhigh, rlow, rhigh)
+            _ -> return 0
+        }
+    }
+    machine finish_upper(width: i32, upper: OmegaWordUpper) {
+        transition upper {
+            OmegaWordUpper::AtMost{low, high} -> finish_checked(width, low, high)
+            _ -> return 0
+        }
+    }
+    machine finish_checked(width: i32, low: i32, high: i32) {
+        transition omega_word_fits_carrier(width, low, high) {
+            1 -> store(low, high)
+            _ -> return 0
+        }
+    }
+    machine finish_sub(llow: i32, lhigh: i32, rlow: i32, rhigh: i32) {
+        transition omega_word_at_most(rlow, rhigh, llow, lhigh) {
+            1 -> store(omega_u32_sub(llow, rlow), omega_word_sub_high(llow, lhigh, rlow, rhigh))
+            _ -> return 0
+        }
+    }
+    machine store(low: i32, high: i32) {
+        self.literal_value = low;
+        self.literal_high = high;
         return 1;
     }
 }

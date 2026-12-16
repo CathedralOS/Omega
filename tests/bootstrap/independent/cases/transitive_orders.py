@@ -21404,6 +21404,256 @@ machine bad(cap: u8) -> u8
     )
 
 
+def call_param_lower_and_const_expr_requires_cases():
+    """PR #115: prove call-result lower bounds from result_param_lower in
+    prove_bound and prove_word_floor, and fold constant unsigned binary
+    expressions (+, -, *) in entry contracts including slice-length equalities."""
+
+    def neg_case(name, src, code, needle):
+        wire, _, _, rows = encode(
+            [("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"]
+        )
+        off = rows[0][1] + src.index(needle)
+        return (name, wire, (code, off))
+
+    pos_src = b"""const MAX_TYPES: u64 = 64u64;
+const BASE: u64 = 8u64;
+const EXTRA: u64 = 3u64;
+const HIGH_FLOOR: u64 = 18446744070709551615u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const CAP: u64 = 3000000000u64;
+
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match b > MAX_U64 - a {
+        true -> MAX_U64,
+        false -> a + b
+    }
+}
+
+machine strict_inc_u64(a: u64) -> u64
+    requires a < MAX_U64
+    ensures result > a
+{
+    a + 1u64
+}
+
+machine need_pos(v: u64) -> u64
+    requires v >= 1u64
+{
+    v - 1u64
+}
+
+machine need_cap(d: u64) -> u64
+    requires d <= CAP
+{
+    d
+}
+
+machine step_pos(x: u64) -> u64
+    requires x >= 1u64
+{
+    need_pos(sat_add_u64(x, 1u64))
+}
+
+machine step_strict(x: u64) -> u64
+    requires x < MAX_U64
+{
+    need_pos(strict_inc_u64(x))
+}
+
+machine high_diff(x: u64) -> u64 {
+    match x >= HIGH_FLOOR {
+        true -> {
+            let y: u64 = sat_add_u64(x, 1u64);
+            need_cap(MAX_U64 - y)
+        },
+        false -> 0u64
+    }
+}
+
+machine check_slice_rhs(buf: @[u8], idx: u64) -> u8
+    requires buf.length == MAX_TYPES + 1u64
+    requires idx <= MAX_TYPES
+{
+    buf[idx]
+}
+
+machine check_slice_lhs(buf: @[u8], idx: u64) -> u8
+    requires MAX_TYPES + 1u64 == buf.length
+    requires idx <= MAX_TYPES
+{
+    buf[idx]
+}
+
+machine check_scalar_expr(v: u64, cap: u64) -> u64
+    requires v == BASE * EXTRA - 4u64
+    requires cap <= BASE + EXTRA
+{
+    v + cap
+}
+
+machine main() -> u8 {
+    let a: u64 = step_pos(5u64);
+    let b: u64 = step_strict(0u64);
+    let d: u64 = high_diff(HIGH_FLOOR);
+    mutable buf: [u8; 65];
+    buf[64] = 9u8;
+    let s1: u8 = check_slice_rhs(@buf[..], 64u64);
+    let s2: u8 = check_slice_lhs(@buf[..], 64u64);
+    let sc: u64 = check_scalar_expr(20u64, 11u64);
+    match a == 5u64 && b == 0u64 && d == 2999999999u64 && s1 == 9u8 && s2 == 9u8 && sc == 31u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "call-param-lower-unguarded-arg-refused",
+            b"""const MAX_U64: u64 = 18446744073709551615u64;
+machine main() -> u8 { 42u8 }
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match b > MAX_U64 - a { true -> MAX_U64, false -> a + b }
+}
+machine need_pos(v: u64) -> u64
+    requires v >= 1u64
+{ v - 1u64 }
+machine bad(x: u64) -> u64 {
+    need_pos(sat_add_u64(x, 1u64))
+}
+""",
+            2,
+            b"need_pos(sat_add_u64",
+        ),
+        neg_case(
+            "call-param-lower-insufficient-floor-refused",
+            b"""const MAX_U64: u64 = 18446744073709551615u64;
+machine main() -> u8 { 42u8 }
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match b > MAX_U64 - a { true -> MAX_U64, false -> a + b }
+}
+machine need_two(v: u64) -> u64
+    requires v >= 2u64
+{ v - 2u64 }
+machine bad(x: u64) -> u64
+    requires x >= 1u64
+{
+    need_two(sat_add_u64(x, 1u64))
+}
+""",
+            2,
+            b"need_two(sat_add_u64",
+        ),
+        neg_case(
+            "call-param-lower-wide-floor-too-low-refused",
+            b"""const LOW_FLOOR: u64 = 18446744070709551614u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const CAP: u64 = 3000000000u64;
+machine main() -> u8 { 42u8 }
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match b > MAX_U64 - a { true -> MAX_U64, false -> a + b }
+}
+machine need_cap(d: u64) -> u64
+    requires d <= CAP
+{ d }
+machine bad(x: u64) -> u64 {
+    match x >= LOW_FLOOR {
+        true -> {
+            let y: u64 = sat_add_u64(x, 1u64);
+            need_cap(MAX_U64 - y)
+        },
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"need_cap(MAX_U64 - y)",
+        ),
+        neg_case(
+            "const-expr-slice-len-rhs-mismatch-refused",
+            b"""const MAX_TYPES: u64 = 64u64;
+machine check_slice(buf: @[u8]) -> u8
+    requires buf.length == MAX_TYPES + 1u64
+{ buf[64] }
+machine main() -> u8 {
+    mutable buf: [u8; 64];
+    check_slice(@buf[..])
+}
+""",
+            2,
+            b"check_slice(@buf[..])",
+        ),
+        neg_case(
+            "const-expr-slice-len-lhs-mismatch-refused",
+            b"""const MAX_TYPES: u64 = 64u64;
+machine check_slice(buf: @[u8]) -> u8
+    requires MAX_TYPES + 1u64 == buf.length
+{ buf[64] }
+machine main() -> u8 {
+    mutable buf: [u8; 64];
+    check_slice(@buf[..])
+}
+""",
+            2,
+            b"check_slice(@buf[..])",
+        ),
+        neg_case(
+            "const-expr-scalar-eq-mismatch-refused",
+            b"""const BASE: u64 = 8u64;
+const EXTRA: u64 = 3u64;
+machine check_val(v: u64) -> u64
+    requires v == BASE * EXTRA - 4u64
+{ v }
+machine main() -> u8 {
+    let _r: u64 = check_val(19u64);
+    42u8
+}
+""",
+            2,
+            b"check_val(19u64)",
+        ),
+        neg_case(
+            "const-expr-requires-overflow-refused",
+            b"""const MAX_U64: u64 = 18446744073709551615u64;
+machine main() -> u8 { 42u8 }
+machine bad(x: u64) -> u64
+    requires x <= MAX_U64 + 1u64
+{ x }
+""",
+            2,
+            b"<= MAX_U64 + 1u64",
+        ),
+        neg_case(
+            "const-expr-requires-underflow-refused",
+            b"""const ONE: u64 = 1u64;
+machine main() -> u8 { 42u8 }
+machine bad(x: u64) -> u64
+    requires x <= ONE - 2u64
+{ x }
+""",
+            2,
+            b"machine bad(x: u64)",
+        ),
+    ]
+
+    return (
+        [
+            ("call-param-lower-and-const-expr-requires",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -21752,6 +22002,9 @@ if __name__ == "__main__":
     ce_pr114_pos, ce_pr114_neg = const_expr_array_lengths_and_subword_varsum_cases()
     programs.extend(ce_pr114_pos)
     refusals.extend(ce_pr114_neg)
+    cl_pr115_pos, cl_pr115_neg = call_param_lower_and_const_expr_requires_cases()
+    programs.extend(cl_pr115_pos)
+    refusals.extend(cl_pr115_neg)
     run_cases(__doc__, programs, refusals)
 
 
