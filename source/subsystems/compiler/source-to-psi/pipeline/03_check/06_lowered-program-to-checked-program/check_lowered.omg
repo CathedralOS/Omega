@@ -330,12 +330,17 @@ machine init_local_states(
             states.ranges[slot] = |cverdict|::Interval { .. };
             match program.locals[slot].entry_range {
                 |lpir|::EntryRange::Unrestricted -> {},
-                |lpir|::EntryRange::Unsigned { minimum, maximum } -> {
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                     let ty: u32 = program.locals[slot].type_id;
-                    match program.locals[slot].is_param && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && !int_type_is_signed(typed, ty)
-                            && width > 0 && width <= 64 && minimum <= maximum && maximum <= |s6_kb|::all_bits_u64(width) {
+                    let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, int_type_is_signed(typed, ty));
+                    let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
+                    match program.locals[slot].is_param && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && carrier.known && |integer_bounds|::within(
+                            range,
+                            carrier.minimum,
+                            carrier.maximum
+                        ) {
                         true -> {
-                            states.ranges[slot] = |cverdict|::unsigned_interval(minimum, maximum);
+                            states.ranges[slot] = range;
                         },
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, program.locals[slot].sym_id)
                     };
@@ -1101,7 +1106,7 @@ machine check_preconditions(
                 };
                 match program.locals[parameter].entry_range {
                     |lpir|::EntryRange::Unrestricted -> {},
-                    |lpir|::EntryRange::Unsigned { minimum, maximum } -> {
+                    |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                         match slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(verdict.ranges[slot], minimum, maximum) {
                             true -> record_discharged_obligation(verdict),
                             false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, actual)
@@ -2660,8 +2665,12 @@ machine check_instruction(
                                     match |cverdict|::is_ok(verdict) && !program.residual_ensures[callee_slot] && callee.return_type == inst.type_id {
                                         true ->
                                             match program.result_ranges[callee_slot] {
-                                                |lpir|::EntryRange::Unsigned { minimum, maximum } ->
-                                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(minimum, maximum)),
+                                                |lpir|::EntryRange::Bounded { minimum, maximum } ->
+                                                    |cverdict|::set_value_range(
+                                                        verdict,
+                                                        inst_id,
+                                                        |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum }
+                                                    ),
                                                 _ -> {}
                                             },
                                         false -> {}
@@ -2908,7 +2917,7 @@ machine proves_result(
         _ ->
             match program.result_ranges[owner - 1] {
                 |lpir|::EntryRange::Unrestricted -> true,
-                |lpir|::EntryRange::Unsigned { minimum, maximum } ->
+                |lpir|::EntryRange::Bounded { minimum, maximum } ->
                     value > 0 && value <= |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(verdict.ranges[value - 1], minimum, maximum)
             }
     }

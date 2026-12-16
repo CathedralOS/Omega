@@ -35,6 +35,34 @@ machine expect(
     }
 }
 
+public machine test_signed_parameter_and_result_intervals()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine bounded(x: i32) -> i32 requires 0 <= x && x < 17 ensures result >= 0 && result <= 16 { x } machine use_bound() -> i32 ensures result <= 16 { bounded(16) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine bounded(x: i32) -> i32 requires 0 <= x && x < 17 { x } machine outside() -> i32 { bounded(-1) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect("machine bounded(x: i32) -> i32 requires x <= 16 ensures result >= 0 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect(
+        "machine negative(x: i64) -> i64 requires -9i64 < x && x < 0i64 ensures result >= -8i64 && result <= -1i64 { let copy: i64 = x; copy } machine caller() -> i64 ensures result < 0i64 { negative(-8i64) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine negative(x: i64) -> i64 requires x < -1i64 { x } machine caller() -> i64 { negative(-1i64) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
 public machine test_copied_parameter_in_exact_arithmetic()
     satisfies ParameterBoundsTests::run
     crashes? Trap
