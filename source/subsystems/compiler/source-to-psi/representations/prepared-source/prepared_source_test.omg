@@ -1,10 +1,12 @@
 use values.omg as val;
 use prepared_source.omg as ps;
 use constant_reads.omg as cr;
+use prepared_syntax_side_table.omg as pst;
 
 public data PreparedTestBufs {
     prepared: |ps|::PreparedTypedTrees;
     resolved: |val|::ResolvedConstants;
+    side_table: |pst|::PreparedSyntaxSideTable;
 }
 
 public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) crashes? Trap;
@@ -29,8 +31,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -287,4 +288,70 @@ public machine test_constant_reads_toolchain_literal_filter(
     mutable zom_const: |cr|::ConstReadDesc = tc_const;
     zom_const.initializer_expr = 4u64;
     require_ok(!|cr|::should_omit_constant_read(@zom_const, @exprs[..], @children[..]));
+}
+
+public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    // 1. ZII side table activates O(1) indexing on first registration without explicit init.
+    let zii_mono: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 11u32, 3u32, false);
+    require_ok(zii_mono == 1u32);
+    require_ok(bufs.side_table.specs.index_epoch == 1u16 && bufs.side_table.specs.indexed_count == 1u32);
+    require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 11u32) == 1u32);
+    require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 99u32) == |pst|::SPEC_NONE);
+
+    // 2. init_prepared_side_table bumps epoch in O(1); stale epoch entries must read empty.
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(bufs.side_table.specs.index_epoch == 2u16 && bufs.side_table.specs.indexed_count == 0u32);
+    require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 11u32) == |pst|::SPEC_NONE);
+
+    // 3. Monomorphic registration, deduplication, and zero-arg set_spec_hash + lookup.
+    let m1: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 21u32, 1u32, false);
+    let m1_dup: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 21u32, 9u32, true);
+    require_ok(m1 == 1u32 && m1_dup == 1u32);
+    |pst|::set_spec_hash(@mutable bufs.side_table, m1, 777u64);
+    let empty_args: [u32; 0] = [];
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 21u32, 777u64, @empty_args[..]) == m1);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 21u32, 778u64, @empty_args[..]) == |pst|::SPEC_NONE);
+
+    // 4. Parameterized applications with forced identical key_hash collisions and structured types.
+    let args_a: [u32; 2] = [10u32, 20u32];
+    let args_b: [u32; 2] = [10u32, 30u32];
+    let args_s: [u32; 2] = [0u32, 20u32];
+    let structs_s1: [u32; 2] = [500u32, 0u32];
+    let structs_s2: [u32; 2] = [600u32, 0u32];
+    let shared_hash: u64 = 123456789u64;
+
+    let p1: u32 = |pst|::register_parameterized_spec(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_a[..]);
+    let p2: u32 = |pst|::register_parameterized_spec(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_b[..]);
+    let p3: u32 = |pst|::register_application(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_s[..], @structs_s1[..]);
+    let p4: u32 = |pst|::register_application(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_s[..], @structs_s2[..]);
+    require_ok(p1 == 2u32 && p2 == 3u32 && p3 == 4u32 && p4 == 5u32);
+
+    // Exact dedup under collision.
+    require_ok(|pst|::register_parameterized_spec(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_b[..]) == p2);
+    require_ok(|pst|::register_application(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_s[..], @structs_s2[..]) == p4);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_a[..]) == p1);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_b[..]) == p2);
+
+    // Changing a parameterized spec's hash via set_spec_hash reindexes app_buckets.
+    |pst|::set_spec_hash(@mutable bufs.side_table, p2, 999999u64);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_b[..]) == |pst|::SPEC_NONE);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, 999999u64, @args_b[..]) == p2);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_a[..]) == p1);
+
+    // 5. Direct mutation breaks freshness -> transparent linear fallback, then rebuild_spec_index restores O(1).
+    require_ok(bufs.side_table.specs.count == 5u32);
+    bufs.side_table.specs.template_sym[5u64] = 88u32;
+    bufs.side_table.specs.arg_count[5u64] = 0u32;
+    bufs.side_table.specs.count = 6u32;
+    require_ok(bufs.side_table.specs.indexed_count != bufs.side_table.specs.count);
+    require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == 6u32);
+    |pst|::rebuild_spec_index(@mutable bufs.side_table);
+    require_ok(bufs.side_table.specs.indexed_count == bufs.side_table.specs.count);
+    require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == 6u32);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, 999999u64, @args_b[..]) == p2);
 }
