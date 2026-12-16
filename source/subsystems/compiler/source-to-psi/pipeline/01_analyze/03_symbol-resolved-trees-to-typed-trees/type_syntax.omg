@@ -95,6 +95,7 @@ data ExprWorkStack {
 
 data LocalTypeContext {
     machine_result: u32;
+    in_const_declaration: bool;
     predicate: |rel|::PageHandle;
     return_type: |rel|::PageHandle;
     table: |local_ty|::LocalTypeTable;
@@ -880,29 +881,106 @@ machine supplied_domain(
     handle: |rel|::PageHandle,
     typed: @|tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let index: u64 = handle.arena_index as u64;
-    transition {
-        index == 0 || index > expressions.count || index > expressions.nodes.length || index > resolved.expr_syms.length || index > typed.membership_domains.length ->
-            0,
-        _ -> {
-            let slot: u64 = index - 1;
-            match expressions.nodes[slot] {
-                |exprs|::ExpressionNode::Name { .. } -> {
-                    let symbol: u32 = resolved.expr_syms[slot];
-                    let row: u64 = (symbol -| 1) as u64;
-                    match symbol != 0 && row < typed.binding_domains.length {
-                        true -> typed.binding_domains[row],
-                        false -> 0
-                    }
-                },
-                |exprs|::ExpressionNode::Cast { expression } ->
-                    match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
-                        true -> typed.membership_domains[slot],
-                        false -> 0
+    supplied_domain_depth(expressions, resolved, handle, typed, 16u64)
+
+    machine supplied_domain_depth(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        typed: @|tside|::TypedSyntaxSideTable,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            remaining == 0 || index == 0 || index > expressions.count || index > expressions.nodes.length || index > resolved.expr_syms.length || index > typed.membership_domains.length ->
+                0,
+            _ -> {
+                let slot: u64 = index - 1;
+                let node: |exprs|::ExpressionNode = expressions.nodes[slot];
+                match node {
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let symbol: u32 = resolved.expr_syms[slot];
+                        let row: u64 = (symbol -| 1) as u64;
+                        match symbol != 0 && row < typed.binding_domains.length {
+                            true -> typed.binding_domains[row],
+                            false -> 0
+                        }
                     },
-                _ -> 0
+                    |exprs|::ExpressionNode::Cast { expression } ->
+                        match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
+                            true -> typed.membership_domains[slot],
+                            false -> 0
+                        },
+                    |exprs|::ExpressionNode::Call { value } -> {
+                        let selected: u32 = typed.call_targets[slot];
+                        let callee_idx: u64 = value.callee.arena_index as u64;
+                        let callee_direct: u32 = match callee_idx > 0 && callee_idx <= resolved.expr_syms.length {
+                            true -> resolved.expr_syms[callee_idx - 1],
+                            false -> 0
+                        };
+                        let callee_sym: u32 = match {
+                            selected != 0 -> selected,
+                            callee_direct != 0 -> callee_direct,
+                            _ -> resolved.expr_syms[slot]
+                        };
+                        let row: u64 = (callee_sym -| 1) as u64;
+                        match callee_sym != 0 && row < typed.binding_domains.length {
+                            true -> typed.binding_domains[row],
+                            false -> 0
+                        }
+                    },
+                    |exprs|::ExpressionNode::Indexed { expression } -> supplied_domain_depth(expressions, resolved, expression.collection, typed, remaining - 1),
+                    _ -> 0
+                }
             }
         }
+    }
+}
+
+machine bind_generic_scalar_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    symbol: u32,
+    carrier: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = reference.arena_index as u64;
+    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    let scalar: bool = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
+    match scalar && symbol > 0 && (symbol as u64) <= typed.binding_domains.length && typed.binding_domains[(symbol - 1) as u64] == 0 && index > 0
+            && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+        true -> {
+            let ref_node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+            match ref_node {
+                |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                    let c_idx: u64 = constraints.start.arena_index as u64;
+                    match constraints.count == 1 && c_idx > 0 && c_idx <= tables.type_references.constraints.length {
+                        true -> {
+                            let constraint: |types|::DomainConstraint = tables.type_references.constraints[c_idx - 1];
+                            match constraint.arguments.count > 0 {
+                                true -> {
+                                    let domain_sym: u32 = resolve_cast_domain_symbol(source, @tables.type_references, resolved, constraint, carrier, typed);
+                                    match |type_declarations|::lookup_symbol_kind(resolved, domain_sym) == |rside|::KIND_DOMAIN {
+                                        true -> {
+                                            typed.binding_domains[(symbol - 1) as u64] = domain_sym;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+        },
+        false -> {}
     }
 }
 
@@ -1709,6 +1787,10 @@ machine integer_literal_type(
             match {
                 landed.kind == |numbers|::LANDED_ADDR -> |tside|::TYPE_ADDRESS,
                 landed.kind == |numbers|::LANDED_FIXED -> |type_declarations|::fixed_integer_type(landed.carrier, typed),
+                landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED ->
+                    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32),
+                landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED ->
+                    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1u32, 0u32, 0u32),
                 _ -> |tside|::TYPE_UNTYPED_INT
             }
         }
@@ -4332,9 +4414,23 @@ machine finish_expression_type(
                                         false -> |tside|::unify_types(@typed.pool, left_ty, right_ty)
                                     };
                                     let selected: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
+                                    let math_arith_ty: u32 = match local_ctx.in_const_declaration && !scoped && |projections|::integer_arithmetic(expression.operator) {
+                                        false -> |tside|::TYPE_NONE,
+                                        true -> {
+                                            let lk: u8 = |tside|::type_kind(@typed.pool, left_ty);
+                                            let rk: u8 = |tside|::type_kind(@typed.pool, right_ty);
+                                            match {
+                                                lk == |tside|::TY_KIND_MATHEMATICAL_INTEGER && (left_ty == right_ty || rk == |tside|::TY_KIND_UNTYPED_INT) ->
+                                                    left_ty,
+                                                rk == |tside|::TY_KIND_MATHEMATICAL_INTEGER && lk == |tside|::TY_KIND_UNTYPED_INT -> right_ty,
+                                                _ -> |tside|::TYPE_NONE
+                                            }
+                                        }
+                                    };
                                     match {
                                         math && |projections|::integer_arithmetic(expression.operator) -> term,
                                         |projections|::sum(typed, expression, left_ty, right_ty) -> left_ty,
+                                        math_arith_ty != |tside|::TYPE_NONE -> math_arith_ty,
                                         selected != 0 -> selected,
                                         |tside|::is_numeric_type(@typed.pool, unified) -> unified,
                                         _ -> {
@@ -4352,7 +4448,9 @@ machine finish_expression_type(
                                 false -> {
                                     let dst_ty: u32 = |type_declarations|::lower_type_reference(tables, resolved, expression.target_type, typed);
                                     let kind: u8 = |tside|::type_kind(@typed.pool, src_ty);
-                                    let invalid_proof: bool = kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER && (typed.projection.machine_symbol == 0
+                                    let const_narrowing_cast: bool = local_ctx.in_const_declaration && expression.form.tag == |semantics|::CAST_FORM_VALUE
+                                        && |tside|::type_kind(@typed.pool, dst_ty) == |tside|::TY_KIND_INT;
+                                    let invalid_proof: bool = kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER && !const_narrowing_cast && (typed.projection.machine_symbol == 0
                                         || expression.form.tag != |semantics|::CAST_FORM_VALUE || !|projections|::is_natural(typed, dst_ty));
                                     let recast: bool = |semantics|::cast_form_is_recast(expression.form);
                                     let recast_access: u32 = match expression.form.recast_access == |semantics|::REF_MUTABLE {
@@ -4859,6 +4957,7 @@ machine drain_expr_worklist(
                                                     };
                                                     let binding: u32 = |rside|::local_symbol(resolved, stmt_slot);
                                                     |type_declarations|::bind_scalar_domain(tables, resolved, value.type_reference, binding, ann_ty, typed);
+                                                    bind_generic_scalar_domain(source, tables, resolved, value.type_reference, binding, ann_ty, typed);
                                                     match value.role == |semantics|::ROLE_VALUE && value.relevance == |semantics|::RELEVANCE_RELEVANT
                                                             && ann_ty != |tside|::TYPE_NONE {
                                                         true ->
@@ -5627,7 +5726,7 @@ machine type_ranking_list(
                 true -> {
                     let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
                     match term.generation == generation {
-                        true -> type_declaration_expression(source, tables, resolved, parameters, term, stack, typed),
+                        true -> type_declaration_expression(source, tables, resolved, parameters, term, false, stack, typed),
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
                     match span.count == 1 {
@@ -5673,11 +5772,13 @@ machine type_declaration_expression(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     term: |rel|::PageHandle,
+    in_const: bool,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     mutable local_ctx: LocalTypeContext;
     init_local_type_context(@mutable local_ctx);
+    local_ctx.in_const_declaration = in_const;
     mutable expr_index_ctx: LoweredExprIndexContext;
     init_lowered_expr_index_context(@mutable expr_index_ctx);
     push_expr_work(stack, WORK_EXPR_EXPAND, term, 0u32, 0u32, typed);
@@ -5731,6 +5832,7 @@ public machine infer_unannotated_types_in_cohort(
                     true -> {
                         let parameters: [|machines|::StateParameterNode; 0] = [];
                         init_local_type_context(locals);
+                        locals.in_const_declaration = true;
                         init_lowered_expr_index_context(expressions);
                         schedule_constant(tables, pending, root, initializer, stack, typed);
                         drain_expr_worklist(
@@ -5779,7 +5881,7 @@ public machine type_const_declaration(
                         true -> push_expr_work(@mutable stack, WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
                         false -> {}
                     };
-                    type_declaration_expression(source, tables, resolved, @parameters[..], initializer, @mutable stack, typed);
+                    type_declaration_expression(source, tables, resolved, @parameters[..], initializer, true, @mutable stack, typed);
                     match infer && |tside|::is_ok(typed) {
                         true -> publish_inferred_type(tables, resolved, initializer, constant_symbol, typed),
                         false -> {}
@@ -5925,7 +6027,7 @@ public machine type_machine_body(
                     bounds.arena_index == 0 || !|tside|::is_ok(typed) -> {},
                     bounds.generation != tables.text.sources[0].generation || bounds.generation == 0 ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                    _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, @mutable stack, typed)
+                    _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, false, @mutable stack, typed)
                 };
                 let owner: u64 = machine_sym as u64;
                 match {
