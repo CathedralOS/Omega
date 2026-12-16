@@ -1824,6 +1824,26 @@ machine expect_projected_length(
     };
 }
 
+public machine test_paired_guarded_borrows()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data Field [copy] { shape: u64; } data Signature [copy] { shapes: [Field; 256]; count: u64; } machine words(a: @Field, b: @Field) -> bool { a.shape == b.shape } machine fields(s: @Signature, a: @Field, b: @Field) -> bool { transition a.shape < 256 && b.shape < 256 && a.shape < s.count && b.shape < s.count { true -> words(@s.shapes[a.shape], @s.shapes[b.shape]), false -> false } }",
+        true
+    );
+}
+
+public machine test_paired_borrows_need_both_bounds()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data Field [copy] { shape: u64; } data Signature [copy] { shapes: [Field; 256]; } machine words(a: @Field, b: @Field) -> bool { a.shape == b.shape } machine fields(s: @Signature, a: @Field, b: @Field) -> bool { transition a.shape < 256 { true -> words(@s.shapes[a.shape], @s.shapes[b.shape]), false -> false } }",
+        false
+    );
+}
+
 public machine test_nested_index_guard()
     satisfies ProjectedLengthTests::run
     crashes? Trap
