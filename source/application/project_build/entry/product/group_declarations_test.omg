@@ -1,0 +1,198 @@
+// Continue the real receiver regression with two checked Product pages.
+// Reuse the symbol and type workspace when moving from trait to fixture.
+use host/installed_requests.omg as installed;
+use product/group_declarations.omg as declarations;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/owner.omg as retained;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data Page {
+    file: |custody|::SourceFile;
+    product: |symbols|::ResolvedSyntaxSideTable;
+    typed: |typing|::TypedSyntaxSideTable;
+    text: |retained|::SyntaxTextOwner;
+    roots: [u32; 2];
+    root: u64;
+    declaration: |declarations|::Root;
+    signatures: |machines|::MachinePage;
+    names: [|ids|::Identifier; 1];
+}
+
+machine name(
+    generation: u32,
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(generation, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start, end: end } })
+}
+
+machine select(
+    session: @|installed|::Session,
+    build: @|custody|::SourceFile,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    page: @Page
+) -> |declarations|::Selection {
+    let pool: @[u8] = "/p/suite.omg/p/data/setup.omguse suite.omg; use data/setup.omg as fx; public machine build(b: @mutable Build) { _ = b.tests.group::<|suite|::Tests::run, |fx|::setup>(); }public trait Tests { machine run(); }public data Body = machine(); public machine setup<const Test: Body>() { Test(); }";
+    |declarations|::select(
+        session,
+        0,
+        build,
+        resolved,
+        |symbols|::ROOT_SYMBOL,
+        1,
+        items,
+        members,
+        pool,
+        @page.file,
+        @page.product,
+        @page.typed,
+        @page.text,
+        @page.roots[..],
+        page.root,
+        page.declaration,
+        @page.signatures,
+        @page.names[..]
+    )
+}
+
+machine setup(
+    page: @mutable Page,
+    generation: u32,
+    length: u32
+) {
+    |symbols|::init_side_table(@mutable page.product);
+    page.product.has_file_selection = true;
+    |typing|::init_typed_side_table(@mutable page.typed);
+    |retained|::owner_init(@mutable page.text);
+    _ = |retained|::owner_retain(@mutable page.text, generation, 0, length);
+}
+
+machine insert(
+    page: @mutable Page,
+    spelling: @[u8],
+    kind: u8,
+    parent: u32,
+    index: u32,
+    start: u64
+) -> u32
+    crashes? Trap
+{
+    let key: u32 = |symbols|::intern_name(@mutable page.product.names, spelling);
+    let symbol: u32 = |symbols|::insert_symbol_raw(@mutable page.product, kind, parent, key, true, index, start, start +| spelling.length);
+    check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && (symbol as u64) <= page.typed.sym_types.length);
+    match kind == |symbols|::KIND_MACHINE || kind == |symbols|::KIND_STATE {
+        true -> {
+            let at: u64 = (symbol - 1) as u64;
+            page.product.machine_name_spans[at] = page.names[0].source_span;
+            page.typed.sym_types[at] = |typing|::intern_type(@mutable page.typed.pool, |typing|::TY_KIND_MACHINE, 0, 0, |typing|::TYPE_UNIT);
+        },
+        false -> {}
+    };
+    symbol
+}
+
+machine verify(
+    session: @|installed|::Session,
+    original: @|custody|::SourceFile,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier]
+)
+    crashes? Trap
+{
+    mutable build: |custody|::SourceFile = $original;
+    build.source.start = 29;
+    build.package_root = |custody|::TextSpan { start: 0, len: 2 };
+    build.has_package_identity = true;
+    build.package_identity.digest[0] = 1;
+    mutable page: Page;
+    setup(@mutable page, 7, 37);
+    page.file = build;
+    page.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    page.file.source_id.index = 4;
+    page.file.path = |custody|::TextSpan { start: 0, len: 12 };
+    page.file.source = |custody|::TextSpan { start: 170, len: 37 };
+    page.names[0] = name(7, 29, 32);
+    let first: |syntax|::PageHandleSpan = |syntax|::page_handle_span(0, 1, 7);
+    page.declaration = |declarations|::Root::Trait {
+        definition: |machines|::TraitDefinition { name: name(7, 13, 18), machines: first, is_public: true, .. }
+    };
+    page.signatures.used = 1;
+    page.signatures.items[0] = |machines|::Machine { path: first, bodyless: true, .. };
+    let owner: u32 = insert(@mutable page, "Tests", |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0, 13);
+    page.roots[0] = owner;
+    let run: u32 = insert(@mutable page, "run", |symbols|::KIND_STATE, owner, 0, 29);
+    check(
+        match select(session, @build, resolved, items, members, @page) {
+            |declarations|::Selection::Requirement { owner as actual, symbol } -> actual == owner && symbol == run,
+            _ -> false
+        }
+    );
+    check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
+    let outer: u64 = (owner - 1) as u64;
+    page.product.symbol_is_boundary_trait[outer] = true;
+    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    page.product.symbol_is_boundary_trait[outer] = false;
+    page.product.type_parameters[outer].count = 1;
+    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    page.product.type_parameters[outer].count = 0;
+    page.file.package_identity.digest[0] = 2;
+    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    page.file.package_identity.digest[0] = 1;
+    page.file.path = |custody|::TextSpan { start: 12, len: 17 };
+    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+
+    setup(@mutable page, 8, 82);
+    page.file.source = |custody|::TextSpan { start: 207, len: 82 };
+    page.names[0] = name(8, 45, 50);
+    mutable body: |machines|::Machine = |machines|::Machine {
+        path: |syntax|::page_handle_span(0, 1, 8),
+        is_public: true,
+        ..
+    };
+    page.declaration = |declarations|::Root::Machine { declaration: body };
+    page.root = 1;
+    let alias: u32 = insert(@mutable page, "Body", |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, 12);
+    page.roots[0] = alias;
+    let fixture: u32 = insert(@mutable page, "setup", |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, 1, 45);
+    page.roots[1] = fixture;
+    check(
+        match select(session, @build, resolved, items, members, @page) {
+            |declarations|::Selection::Fixture { symbol } -> symbol == fixture,
+            _ -> false
+        }
+    );
+    body.bodyless = true;
+    page.declaration = |declarations|::Root::Machine { declaration: body };
+    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    body.bodyless = false;
+    page.declaration = |declarations|::Root::Machine { declaration: body };
+    page.names[0].source_gen = 7;
+    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+    page.names[0].source_gen = 8;
+    check(fixture > 0 && (fixture as u64) <= page.typed.sym_types.length);
+    page.typed.sym_types[(fixture - 1) as u64] = |typing|::TYPE_U64;
+    check(select(session, @build, resolved, items, members, @page) in |declarations|::Selection::Refused);
+}
