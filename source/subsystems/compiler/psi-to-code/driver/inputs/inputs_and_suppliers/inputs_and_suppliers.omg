@@ -104,9 +104,9 @@ public machine validate_installation_assumptions(
                 installed_operations,
                 assumptions,
                 0u64,
-                @mutable bootstrap_keys,
+                @mutable bootstrap_keys[..],
                 @mutable bootstrap_count,
-                @mutable delivery_keys,
+                @mutable delivery_keys[..],
                 @mutable delivery_count
             )
         }
@@ -153,20 +153,20 @@ public machine validate_installation_assumptions(
     }
 
     machine record_unique_key(
-        keys: @mutable [AssumptionKey; 16],
+        keys: @mutable [AssumptionKey],
         count_ref: @mutable u64,
         candidate: AssumptionKey
     ) -> u64
         reaches none
     {
-        match $count_ref > MAX_ASSUMPTIONS {
+        match $count_ref > keys.length {
             true -> ASSUMPTION_ERR_CAPACITY,
             false -> {
                 let count: u64 = $count_ref;
                 match contains_key(keys[0u64..count], candidate, 0u64) {
                     true -> ASSUMPTION_ERR_DUPLICATE,
                     false ->
-                        match count < MAX_ASSUMPTIONS {
+                        match count < keys.length {
                             true -> {
                                 keys[count] = candidate;
                                 $count_ref = count + 1u64;
@@ -187,9 +187,9 @@ public machine validate_installation_assumptions(
         installations: @[u64],
         rows: @[InstallationAssumptionRow],
         row_index: u64,
-        bootstrap_keys: @mutable [AssumptionKey; 16],
+        bootstrap_keys: @mutable [AssumptionKey],
         bootstrap_count: @mutable u64,
-        delivery_keys: @mutable [AssumptionKey; 16],
+        delivery_keys: @mutable [AssumptionKey],
         delivery_count: @mutable u64
     ) -> u64
         reaches none
@@ -272,8 +272,8 @@ public machine verify_supplier_dag_closure(
             output.status = SUPPLIER_VERIFY_ERR_CAPACITY;
         },
         false -> {
-            push_root_frames(roots, 0u64, @mutable stack, @mutable stack_count);
-            step_dfs(catalog, @mutable stack, @mutable stack_count, @mutable open_set, @mutable open_count, output, 128u64);
+            push_root_frames(roots, 0u64, @mutable stack[..], @mutable stack_count);
+            step_dfs(catalog, @mutable stack[..], @mutable stack_count, @mutable open_set[..], @mutable open_count, output, 128u64);
         }
     }
 
@@ -325,13 +325,13 @@ public machine verify_supplier_dag_closure(
 
     machine push_frame(
         frame: SupplierVisitFrame,
-        stack_buf: @mutable [SupplierVisitFrame; 64],
+        stack_buf: @mutable [SupplierVisitFrame],
         count_ref: @mutable u64
     )
         reaches none
     {
         let current: u64 = $count_ref;
-        match current < MAX_VISIT_STACK {
+        match current < stack_buf.length {
             true -> {
                 stack_buf[current] = frame;
                 $count_ref = current + 1u64;
@@ -343,7 +343,7 @@ public machine verify_supplier_dag_closure(
     machine push_root_frames(
         root_ids: @[u64],
         root_index: u64,
-        stack_buf: @mutable [SupplierVisitFrame; 64],
+        stack_buf: @mutable [SupplierVisitFrame],
         count_ref: @mutable u64
     )
         reaches none
@@ -360,14 +360,14 @@ public machine verify_supplier_dag_closure(
     }
 
     machine push_dependency_frames(
-        dep_ids: @[u64; 4],
+        dep_ids: @[u64],
         dep_count: u64,
         dep_index: u64,
-        stack_buf: @mutable [SupplierVisitFrame; 64],
+        stack_buf: @mutable [SupplierVisitFrame],
         count_ref: @mutable u64
     )
         reaches none
-        requires dep_count <= 4u64
+        requires dep_count <= dep_ids.length
         requires dep_index <= dep_count
         terminates by dep_count - dep_index
     {
@@ -381,29 +381,29 @@ public machine verify_supplier_dag_closure(
     }
 
     machine remove_from_open(
-        open_buf: @mutable [u64; 16],
+        open_buf: @mutable [u64],
         open_count_ref: @mutable u64,
         target_id: u64
     )
         reaches none
     {
-        let bounded: u64 = match $open_count_ref <= MAX_SUPPLIERS {
+        let bounded: u64 = match $open_count_ref <= open_buf.length {
             true -> $open_count_ref,
-            false -> MAX_SUPPLIERS
+            false -> open_buf.length
         };
         remove_at(open_buf, bounded, target_id, 0u64, open_count_ref);
 
         machine shift_down(
-            buf: @mutable [u64; 16],
+            buf: @mutable [u64],
             limit: u64,
             cursor: u64
         )
             reaches none
-            requires limit <= MAX_SUPPLIERS
+            requires limit <= buf.length
             requires cursor <= limit
             terminates by limit - cursor
         {
-            match cursor + 1u64 < limit {
+            match limit > 0u64 && cursor < limit - 1u64 {
                 false -> {},
                 true -> {
                     buf[cursor] = buf[cursor + 1u64];
@@ -413,14 +413,14 @@ public machine verify_supplier_dag_closure(
         }
 
         machine remove_at(
-            buf: @mutable [u64; 16],
+            buf: @mutable [u64],
             limit: u64,
             id: u64,
             cursor: u64,
             count_ref: @mutable u64
         )
             reaches none
-            requires limit <= MAX_SUPPLIERS
+            requires limit <= buf.length
             requires cursor <= limit
             terminates by limit - cursor
         {
@@ -440,9 +440,9 @@ public machine verify_supplier_dag_closure(
 
     machine step_dfs(
         nodes: @[SupplierNodeSpec],
-        stack_buf: @mutable [SupplierVisitFrame; 64],
+        stack_buf: @mutable [SupplierVisitFrame],
         stack_count_ref: @mutable u64,
-        open_buf: @mutable [u64; 16],
+        open_buf: @mutable [u64],
         open_count_ref: @mutable u64,
         result: @mutable SupplierVerificationResult,
         remaining_steps: u64
@@ -458,7 +458,7 @@ public machine verify_supplier_dag_closure(
                         result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
                     },
                     false ->
-                        match $stack_count_ref > MAX_VISIT_STACK || result.verified_count > MAX_SUPPLIERS || $open_count_ref > MAX_SUPPLIERS {
+                        match $stack_count_ref > stack_buf.length || result.verified_count > MAX_SUPPLIERS || $open_count_ref > open_buf.length {
                             true -> {
                                 result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
                             },
@@ -516,8 +516,8 @@ public machine verify_supplier_dag_closure(
                                                                                 result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
                                                                             },
                                                                             false ->
-                                                                                match open_count >= MAX_SUPPLIERS || node.dependency_count > 4u64
-                                                                                        || $stack_count_ref >= MAX_VISIT_STACK || node.dependency_count >(MAX_VISIT_STACK - 1u64) - $stack_count_ref {
+                                                                                match open_count >= open_buf.length || node.dependency_count > 4u64
+                                                                                        || $stack_count_ref >= stack_buf.length || node.dependency_count >(stack_buf.length - 1u64) - $stack_count_ref {
                                                                                     true -> {
                                                                                         result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
                                                                                     },
@@ -530,7 +530,7 @@ public machine verify_supplier_dag_closure(
                                                                                             stack_count_ref
                                                                                         );
                                                                                         push_dependency_frames(
-                                                                                            @node.dependency_ids,
+                                                                                            @node.dependency_ids[..],
                                                                                             node.dependency_count,
                                                                                             0u64,
                                                                                             stack_buf,

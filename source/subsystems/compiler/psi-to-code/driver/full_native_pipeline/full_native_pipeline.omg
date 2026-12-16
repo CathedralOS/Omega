@@ -481,12 +481,12 @@ machine fail_full_compile(
 }
 
 machine lookup_domain_index(
-    domain_vreg_ids: @[u64; 32],
+    domain_vreg_ids: @[u64],
     domain_count: u64,
     target_vreg: u64,
     cursor: u64
 ) -> DomainLookupResult
-    requires domain_count <= MAX_BRIDGE_DOMAINS && cursor <= domain_count
+    requires domain_count <= domain_vreg_ids.length && cursor <= domain_count
     terminates by domain_count - cursor
 {
     transition cursor < domain_count {
@@ -508,7 +508,7 @@ machine ensure_domain(
     requires domain_count <= MAX_BRIDGE_DOMAINS
     ensures result.next_domain_count <= MAX_BRIDGE_DOMAINS
 {
-    let existing: DomainLookupResult = lookup_domain_index(@workspace.domain_vreg_ids, domain_count, target_vreg, 0u64);
+    let existing: DomainLookupResult = lookup_domain_index(@workspace.domain_vreg_ids[..], domain_count, target_vreg, 0u64);
     match existing.found && existing.domain_index < MAX_BRIDGE_DOMAINS {
         true -> {
             match event_position < workspace.domain_first_def[existing.domain_index] {
@@ -626,8 +626,8 @@ machine evaluate_selected_constant_step(
     requires destination_domain < MAX_BRIDGE_DOMAINS && domain_count <= MAX_BRIDGE_DOMAINS
 {
     let opcode: u8 = instruction.opcode;
-    let left_lookup: DomainLookupResult = lookup_domain_index(@workspace.domain_vreg_ids, domain_count, instruction.source_left_vreg, 0u64);
-    let right_lookup: DomainLookupResult = lookup_domain_index(@workspace.domain_vreg_ids, domain_count, instruction.source_right_vreg, 0u64);
+    let left_lookup: DomainLookupResult = lookup_domain_index(@workspace.domain_vreg_ids[..], domain_count, instruction.source_left_vreg, 0u64);
+    let right_lookup: DomainLookupResult = lookup_domain_index(@workspace.domain_vreg_ids[..], domain_count, instruction.source_right_vreg, 0u64);
     let left_known: bool = left_lookup.found && left_lookup.domain_index < MAX_BRIDGE_DOMAINS && workspace.domain_known_const[left_lookup.domain_index];
     let left_value: u64 = match left_known && left_lookup.domain_index < MAX_BRIDGE_DOMAINS {
         true -> workspace.domain_const_value[left_lookup.domain_index],
@@ -1555,7 +1555,7 @@ machine prepare_back_half_from_selected_program(
                                                                     false -> true,
                                                                     true -> {
                                                                         let src_lookup: DomainLookupResult = lookup_domain_index(
-                                                                            @workspace.domain_vreg_ids,
+                                                                            @workspace.domain_vreg_ids[..],
                                                                             next_domains,
                                                                             instruction.source_left_vreg,
                                                                             0u64
@@ -2399,13 +2399,13 @@ machine map_psi_scalar_type(
 }
 
 machine lookup_value_remap(
-    source_ids: @[u64; 64],
-    target_ids: @[u64; 64],
+    source_ids: @[u64],
+    target_ids: @[u64],
     remap_count: u64,
     wanted_id: u64,
     cursor: u64
 ) -> ValueRemapLookup
-    requires remap_count <= MAX_VALUE_REMAP_ENTRIES && cursor <= remap_count
+    requires remap_count <= source_ids.length && remap_count <= target_ids.length && cursor <= remap_count
     terminates by remap_count - cursor
 {
     transition cursor < remap_count {
@@ -2449,10 +2449,16 @@ machine lower_psi_operation_to_admitted(
 {
     let kind: u8 = psi_op.kind;
     let result_scalar_type: u8 = map_psi_scalar_type(psi_op.result.scalar_type);
-    let left_lookup: ValueRemapLookup = lookup_value_remap(@workspace.value_remap_source_ids, @workspace.value_remap_target_ids, remap_count, psi_op.left, 0u64);
+    let left_lookup: ValueRemapLookup = lookup_value_remap(
+        @workspace.value_remap_source_ids[..],
+        @workspace.value_remap_target_ids[..],
+        remap_count,
+        psi_op.left,
+        0u64
+    );
     let right_lookup: ValueRemapLookup = lookup_value_remap(
-        @workspace.value_remap_source_ids,
-        @workspace.value_remap_target_ids,
+        @workspace.value_remap_source_ids[..],
+        @workspace.value_remap_target_ids[..],
         remap_count,
         psi_op.right,
         0u64
@@ -2647,8 +2653,8 @@ machine lower_psi_operation_to_admitted(
                     let arg_zero: ValueRemapLookup = match arg_count > 0u64 {
                         true ->
                             lookup_value_remap(
-                                @workspace.value_remap_source_ids,
-                                @workspace.value_remap_target_ids,
+                                @workspace.value_remap_source_ids[..],
+                                @workspace.value_remap_target_ids[..],
                                 remap_count,
                                 workspace.psi_arguments[arg_start],
                                 0u64
@@ -2658,8 +2664,8 @@ machine lower_psi_operation_to_admitted(
                     let arg_one: ValueRemapLookup = match arg_count > 1u64 {
                         true ->
                             lookup_value_remap(
-                                @workspace.value_remap_source_ids,
-                                @workspace.value_remap_target_ids,
+                                @workspace.value_remap_source_ids[..],
+                                @workspace.value_remap_target_ids[..],
                                 remap_count,
                                 workspace.psi_arguments[arg_start + 1u64],
                                 0u64
@@ -2669,8 +2675,8 @@ machine lower_psi_operation_to_admitted(
                     let arg_two: ValueRemapLookup = match arg_count > 2u64 {
                         true ->
                             lookup_value_remap(
-                                @workspace.value_remap_source_ids,
-                                @workspace.value_remap_target_ids,
+                                @workspace.value_remap_source_ids[..],
+                                @workspace.value_remap_target_ids[..],
                                 remap_count,
                                 workspace.psi_arguments[arg_start + 2u64],
                                 0u64
@@ -2680,8 +2686,8 @@ machine lower_psi_operation_to_admitted(
                     let arg_three: ValueRemapLookup = match arg_count > 3u64 {
                         true ->
                             lookup_value_remap(
-                                @workspace.value_remap_source_ids,
-                                @workspace.value_remap_target_ids,
+                                @workspace.value_remap_source_ids[..],
+                                @workspace.value_remap_target_ids[..],
                                 remap_count,
                                 workspace.psi_arguments[arg_start + 3u64],
                                 0u64
@@ -2914,8 +2920,8 @@ machine lower_psi_program_to_admitted_input(
                                                 match psi_block.exit {
                                                     |scalar_body|::ScalarExit::Return { edge as _, value } -> {
                                                         let ret_lookup: ValueRemapLookup = lookup_value_remap(
-                                                            @workspace.value_remap_source_ids,
-                                                            @workspace.value_remap_target_ids,
+                                                            @workspace.value_remap_source_ids[..],
+                                                            @workspace.value_remap_target_ids[..],
                                                             current_remap,
                                                             value,
                                                             0u64
@@ -3014,8 +3020,8 @@ machine lower_psi_program_to_admitted_input(
                                                     },
                                                     |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
                                                         let cond_lookup: ValueRemapLookup = lookup_value_remap(
-                                                            @workspace.value_remap_source_ids,
-                                                            @workspace.value_remap_target_ids,
+                                                            @workspace.value_remap_source_ids[..],
+                                                            @workspace.value_remap_target_ids[..],
                                                             current_remap,
                                                             condition,
                                                             0u64

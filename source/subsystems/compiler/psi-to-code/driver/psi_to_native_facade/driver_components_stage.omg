@@ -73,23 +73,23 @@ data CsrBuildOutcome [copy] {
 }
 
 machine copy_supplier_dependencies(
-    dependency_ids: @[u64; 4],
+    dependency_ids: @[u64],
     dependency_count: u64,
     dependency_index: u64,
-    target_buffer: @mutable [u64; 64],
+    target_buffer: @mutable [u64],
     edge_cursor: u64
 ) -> u64
-    requires dependency_count <= 4u64
+    requires dependency_count <= dependency_ids.length
     requires dependency_index <= dependency_count
-    requires edge_cursor <= MAX_DRIVER_SUPPLIER_EDGES
+    requires edge_cursor <= target_buffer.length
     reaches none
-    ensures result <= MAX_DRIVER_SUPPLIER_EDGES
+    ensures result <= target_buffer.length
     terminates by dependency_count - dependency_index
 {
     transition dependency_index < dependency_count {
         false -> edge_cursor,
         true ->
-            match edge_cursor < MAX_DRIVER_SUPPLIER_EDGES {
+            match edge_cursor < target_buffer.length {
                 false -> edge_cursor,
                 true -> {
                     target_buffer[edge_cursor] = dependency_ids[dependency_index];
@@ -103,14 +103,16 @@ machine build_supplier_csr(
     catalog: @[|inputs_and_suppliers|::SupplierNodeSpec],
     node_index: u64,
     edge_cursor: u64,
-    requested_keys: @mutable [u64; 16],
-    owner_keys: @mutable [u64; 16],
-    dependency_offsets: @mutable [u64; 17],
-    dependency_targets: @mutable [u64; 64]
+    requested_keys: @mutable [u64],
+    owner_keys: @mutable [u64],
+    dependency_offsets: @mutable [u64],
+    dependency_targets: @mutable [u64]
 ) -> CsrBuildOutcome
-    requires catalog.length <= MAX_DRIVER_SUPPLIERS
+    requires catalog.length <= requested_keys.length
+    requires catalog.length <= owner_keys.length
+    requires catalog.length < dependency_offsets.length
     requires node_index <= catalog.length
-    requires edge_cursor <= MAX_DRIVER_SUPPLIER_EDGES
+    requires edge_cursor <= dependency_targets.length
     reaches none
     terminates by catalog.length - node_index
 {
@@ -121,14 +123,14 @@ machine build_supplier_csr(
         },
         true -> {
             let supplier_node: |inputs_and_suppliers|::SupplierNodeSpec = catalog[node_index];
-            match supplier_node.dependency_count > 4u64 || supplier_node.dependency_count > MAX_DRIVER_SUPPLIER_EDGES - edge_cursor {
+            match supplier_node.dependency_count > 4u64 || supplier_node.dependency_count > dependency_targets.length - edge_cursor {
                 true -> CsrBuildOutcome { ok: false, edge_count: edge_cursor },
                 false -> {
                     requested_keys[node_index] = supplier_node.package_id;
                     owner_keys[node_index] = supplier_node.published_owner_id;
                     dependency_offsets[node_index] = edge_cursor;
                     let next_edge_cursor: u64 = copy_supplier_dependencies(
-                        @supplier_node.dependency_ids,
+                        @supplier_node.dependency_ids[..],
                         supplier_node.dependency_count,
                         0u64,
                         dependency_targets,
@@ -183,13 +185,14 @@ machine emit_or_rejoin_products(
     candidate_products: @[|component_settlement|::ComponentProductRow],
     candidate_index: u64,
     required_exclusion_mask: u64,
-    emitted_products: @mutable [|component_settlement|::ComponentProductRow; 16],
+    emitted_products: @mutable [|component_settlement|::ComponentProductRow],
     emitted_count: u64,
     rejoined_count: u64
 ) -> ProductEmitOutcome
     requires candidate_products.length <= MAX_DRIVER_COMPONENT_PRODUCTS
     requires candidate_index <= candidate_products.length
-    requires emitted_count <= MAX_DRIVER_COMPONENT_PRODUCTS
+    requires emitted_count <= emitted_products.length
+    requires emitted_products.length <= MAX_DRIVER_COMPONENT_PRODUCTS
     requires rejoined_count <= MAX_DRIVER_COMPONENT_PRODUCTS
     reaches none
     terminates by candidate_products.length - candidate_index
@@ -233,7 +236,7 @@ machine emit_or_rejoin_products(
                     },
                 false -> {
                     let recorded: |component_settlement|::RecordResult = |component_settlement|::record_emitted_product(
-                        @mutable emitted_products[..],
+                        emitted_products,
                         emitted_count,
                         product
                     );
@@ -245,7 +248,7 @@ machine emit_or_rejoin_products(
                                 rejoined_count: rejoined_count
                             },
                         false ->
-                            match recorded.new_len <= MAX_DRIVER_COMPONENT_PRODUCTS {
+                            match recorded.new_len <= emitted_products.length {
                                 false ->
                                     ProductEmitOutcome {
                                         ok: false,
@@ -368,10 +371,10 @@ public machine verify_and_settle_components_stage(
                         supplier_catalog,
                         0u64,
                         0u64,
-                        @mutable requested_keys,
-                        @mutable owner_keys,
-                        @mutable dependency_offsets,
-                        @mutable dependency_targets
+                        @mutable requested_keys[..],
+                        @mutable owner_keys[..],
+                        @mutable dependency_offsets[..],
+                        @mutable dependency_targets[..]
                     );
                     match !csr_outcome.ok || csr_outcome.edge_count > MAX_DRIVER_SUPPLIER_EDGES {
                         true -> failed_components_result(COMPONENTS_STAGE_ERR_CAPACITY, 2u64),
@@ -425,7 +428,7 @@ public machine verify_and_settle_components_stage(
                                                         candidate_products,
                                                         0u64,
                                                         required_exclusion_mask,
-                                                        @mutable emitted_products,
+                                                        @mutable emitted_products[..],
                                                         0u64,
                                                         0u64
                                                     );
