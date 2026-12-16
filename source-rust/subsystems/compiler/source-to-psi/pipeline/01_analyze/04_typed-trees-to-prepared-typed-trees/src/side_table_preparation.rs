@@ -4168,12 +4168,17 @@ fn collect_static_call_args(
             let concrete_arg = substitute_type_id(arg_type, typed, active_spec_args);
             out.push(concrete_arg);
         } else if let Some(const_literal) = &static_arg.const_literal {
-            // Encode constant integer static arguments stably in the specialization key.
-            let encoded = const_literal
-                .value_u64()
-                .map(|value| (value as u32).max(1))
-                .unwrap_or(1);
-            out.push(encoded);
+            // Encode constant integer static arguments via `encode_spec_const_value` so
+            // they never collide with `TypeId` slots and decode cleanly in Stage 05.
+            if let Some(unsigned_val) = const_literal.value_u64() {
+                let const_id = prepared.push_const_value(PreparedConstValue::Uint(unsigned_val));
+                out.push(encode_spec_const_value(const_id));
+            } else if let Some(signed_val) = const_literal.value_i64() {
+                let const_id = prepared.push_const_value(PreparedConstValue::Int(signed_val));
+                out.push(encode_spec_const_value(const_id));
+            } else {
+                out.push(1);
+            }
         } else if let Some(last_ident) = static_arg.path.last() {
             let name = last_ident.as_str(syntax);
             if let Some(resolved_arg) = resolve_static_type_argument_name(

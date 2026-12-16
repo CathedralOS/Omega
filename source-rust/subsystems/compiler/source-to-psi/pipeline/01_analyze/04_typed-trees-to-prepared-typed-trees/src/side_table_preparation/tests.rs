@@ -3232,3 +3232,95 @@ fn pure_machine_const_init_defers_while_effectful_machine_refuses_fail_closed() 
         "effectful machine call in const initializer must fail closed with NonConstExpression"
     );
 }
+
+#[test]
+fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collision() {
+    use syntax_trees::item::{TypeParameter, TypeParameterKind};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_ref = syntax
+        .type_references
+        .insert_named(Identifier::generated("u64"));
+    let count_tp = syntax.items.append_type_parameter(TypeParameter {
+        name: Identifier::generated("Count"),
+        kind: TypeParameterKind::Const {
+            type_reference: u64_ref,
+        },
+        ..Default::default()
+    });
+    let kernel_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("kernel"),
+        ..Default::default()
+    });
+    let kernel_state_h = syntax.items.append_state_handle(kernel_state);
+    let kernel_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("kernel"),
+        type_parameters: HandleSpan::from_parts(count_tp, 1),
+        states: HandleSpan::from_parts(kernel_state_h, 1),
+        ..Default::default()
+    }));
+
+    // Call `kernel::<5>()` where raw `5` would collide with `TypeId::U8` if not encoded.
+    let call_expr =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: Identifier::generated("kernel"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([StaticMachineArgument {
+                    const_literal: Some(IntegerLiteral::from_value(5)),
+                    ..Default::default()
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let main_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(call_expr));
+    let main_stmt_h = syntax.items.append_statement_handle(main_stmt);
+    let main_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("main"),
+        statements: HandleSpan::from_parts(main_stmt_h, 1),
+        ..Default::default()
+    });
+    let main_state_h = syntax.items.append_state_handle(main_state);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("main"),
+        states: HandleSpan::from_parts(main_state_h, 1),
+        ..Default::default()
+    }));
+
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let sym_kernel = SymbolId::from_zero_based(1);
+    let sym_main = SymbolId::from_zero_based(2);
+    resolved.bind_item_symbol(&dense, kernel_item, sym_kernel);
+    resolved.bind_item_symbol(&dense, main_item, sym_main);
+    resolved.bind_expression_symbol(&dense, call_expr, sym_kernel);
+
+    let typed = build_typed_side_table(&syntax, 4);
+    let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+    assert!(
+        prepared.is_ok(),
+        "const literal static arg `5` must prepare cleanly, got: {:?}",
+        prepared.refusals()
+    );
+    let kernel_spec = prepared
+        .specs
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.declaration_symbol_id == sym_kernel.raw())
+        .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
+        .expect("specialized kernel");
+    let spec_args = prepared.specialization_type_args(kernel_spec);
+    let const_id = prepared_source::side_table::decode_spec_const_value(spec_args[0])
+        .expect("const literal `5` must encode via encode_spec_const_value, not raw TypeId");
+    assert_eq!(
+        prepared.const_value(const_id),
+        Some(PreparedConstValue::Uint(5))
+    );
+}
