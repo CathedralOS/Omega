@@ -572,34 +572,60 @@ impl<'a> Storage<'a> {
             }
         }
         let used = if captured.is_empty() { used } else { &captured };
-        let initialized = |references: &mut DescriptorAnalysis<'a>, leaf: &Lineage, mode| {
-            let mut budget = self.initialization_budget();
+        let mut reaching_pool = ReachingPool::default();
+        let initialized = |references: &mut DescriptorAnalysis<'a>,
+                           reaching_pool: &mut ReachingPool,
+                           leaf: &Lineage,
+                           mode| {
+            let mut budget =
+                reaching_pool.checkout(self.graph.block_count(), self.boundaries.reaching_budget);
             budget.initialization = mode;
             budget.used = Some(point);
-            self.reaching(
-                references,
-                tables,
-                Asked::Contents(leaf),
-                (block, up_to),
-                &mut budget,
-                concerns,
-            )
-            .map(|reached| reached != Reached::Unestablished)
+            let result = self
+                .reaching(
+                    references,
+                    tables,
+                    Asked::Contents(leaf),
+                    (block, up_to),
+                    &mut budget,
+                    concerns,
+                )
+                .map(|reached| reached != Reached::Unestablished);
+            reaching_pool.recycle(budget);
+            result
         };
         for (index, place) in used.iter().enumerate() {
             let missing = if index == 0 && matches!(how, Touching::Dispatch(_)) {
-                !initialized(references, place, Initialization::Discriminant)?
+                !initialized(
+                    references,
+                    &mut reaching_pool,
+                    place,
+                    Initialization::Discriminant,
+                )?
             } else {
+                let mut state = (&mut *references, &mut reaching_pool);
                 self.any_leaf(
                     place,
                     concerns,
-                    references,
-                    |references, array| {
+                    &mut state,
+                    |(references, reaching_pool), array| {
                         self.cleanup_writes.is_empty()
-                            && initialized(references, array, Initialization::WholeArray)
-                                .unwrap_or(false)
+                            && initialized(
+                                references,
+                                reaching_pool,
+                                array,
+                                Initialization::WholeArray,
+                            )
+                            .unwrap_or(false)
                     },
-                    |references, leaf| Ok(!initialized(references, leaf, Initialization::Leaf)?),
+                    |(references, reaching_pool), leaf| {
+                        Ok(!initialized(
+                            references,
+                            reaching_pool,
+                            leaf,
+                            Initialization::Leaf,
+                        )?)
+                    },
                 )?
             };
             if missing {

@@ -97,6 +97,7 @@ use crate::{CaseAnswer, StorageUse, refusal};
 
 #[path = "bindings/bindings.rs"]
 mod bindings;
+mod bitset;
 mod establishment;
 mod lifecycle;
 mod lineage;
@@ -116,6 +117,7 @@ use views::Backing;
 
 pub(crate) use bindings::{AtCall, InputPlaces, clause_input};
 use bindings::{Held, Observed, extended, position_of};
+use bitset::{CrossedEntries, InlineBitset};
 pub(crate) use lineage::overlap;
 use lineage::{
     CallWriteAccess, StorageEffect, asked_root, is_shared_view, is_stored_view,
@@ -128,11 +130,11 @@ pub(crate) use loans::reference_graph_with_generic_calls;
 pub use loans::{ConflictingLoan, LoanConflict};
 pub(crate) use loans::{IndexOracle, IndexRelation};
 use log::{Logged, MutationSource, Stored};
-pub(crate) use reaching::Reaching;
 use reaching::{
     Asked, BlockObservations, BoundaryDepth, BytePredicateState, EntryFallback, Initialization,
     Observations, ObservedRead, QueryKind, Reached, ReachingKey, Shape, Supply, case_selection,
 };
+pub(crate) use reaching::{Reaching, ReachingPool};
 use terminal_semantics::descriptor_results::DescriptorAnalysis;
 
 fn index(raw: u64) -> usize {
@@ -424,7 +426,51 @@ pub(crate) struct Storage<'a> {
     arrivals: Vec<Vec<structure::arrivals::Arrival>>,
 }
 
-type LastRootWrites = std::collections::BTreeMap<(BlockId, PlaceId), usize>;
+/// Flat sorted table mapping `(BlockId, PlaceId)` to the last whole-root
+/// replacing write position in `StoragePlan::log` (replaces `BTreeMap`).
+struct LastRootWrites {
+    entries: Vec<((BlockId, PlaceId), usize)>,
+}
+
+impl LastRootWrites {
+    fn build(log: &[Logged]) -> Self {
+        let mut entries: Vec<((BlockId, PlaceId), usize)> = Vec::new();
+        for row in log {
+            if row.destination.segments.is_empty() && !matches!(row.stored, Stored::Vacated) {
+                entries.push(((row.block, row.destination.root), row.position));
+            }
+        }
+        if entries.len() > 1 {
+            // Stable sort preserves log order within identical `(block, root)` keys;
+            // keeping the last entry yields the maximum write position.
+            entries.sort_by_key(|&(key, _)| key);
+            let mut write = 0usize;
+            for read in 0..entries.len() {
+                if read + 1 == entries.len() || entries[read].0 != entries[read + 1].0 {
+                    entries[write] = entries[read];
+                    write += 1;
+                }
+            }
+            entries.truncate(write);
+        }
+        Self { entries }
+    }
+
+    #[inline]
+    fn get(&self, key: &(BlockId, PlaceId)) -> Option<&usize> {
+        if self.entries.len() <= 8 {
+            self.entries
+                .iter()
+                .find(|(entry_key, _)| entry_key == key)
+                .map(|(_, position)| position)
+        } else {
+            self.entries
+                .binary_search_by_key(key, |&(entry_key, _)| entry_key)
+                .ok()
+                .map(|index| &self.entries[index].1)
+        }
+    }
+}
 
 /// All indices depend on instructions, places, write frames and layout.
 /// Scalar entry requirements and result guarantees can change between phases.

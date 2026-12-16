@@ -25,7 +25,7 @@ impl<'a> Storage<'a> {
             // from an earlier iteration, even if we saw the read first.
             if let Reached::Value(value) = equation.seed
                 && let Some(owner) = self.observation_block(tables, value, concerns)?
-                && trace.crossed_entries[index(owner.get())]
+                && trace.crossed_entries.is_crossed(index(owner.get()))
             {
                 equation.seed = Reached::Unknown;
                 equation.seed_boundary = BoundaryDepth::Local;
@@ -56,7 +56,7 @@ impl<'a> Storage<'a> {
         if trace
             .selector_entries
             .iter()
-            .any(|owner| trace.crossed_entries.get(index(owner.get())) != Some(&false))
+            .any(|owner| !trace.crossed_entries.is_uncrossed(index(owner.get())))
         {
             solved = solved.without_identity();
             trace.boundary = BoundaryDepth::Local;
@@ -108,7 +108,9 @@ impl<'a> Storage<'a> {
                 && cell.bounds().is_none()
                 && provider_value_scalar(cell.scalar_type())),
             Some(Shape::Typed(owner)) => {
-                self.provider_value_type(owner, concerns, whole_record, &mut Vec::new())
+                let mut visited = InlineBitset::new();
+                let mut plain = InlineBitset::new();
+                self.provider_value_type(owner, concerns, whole_record, &mut visited, &mut plain)
             }
             _ => Ok(false),
         }
@@ -119,7 +121,8 @@ impl<'a> Storage<'a> {
         owner: StructuralTypeId,
         concerns: Construct,
         whole_record: bool,
-        known: &mut Vec<Option<bool>>,
+        visited: &mut InlineBitset,
+        plain: &mut InlineBitset,
     ) -> Checked<bool> {
         let declaration = self.declaration(owner, concerns)?;
         if declaration.quotient_carrier.is_some() {
@@ -150,14 +153,10 @@ impl<'a> Storage<'a> {
             return Ok(false);
         }
         let slot = index(owner.get());
-        if known.len() <= slot {
-            known.resize(slot + 1, None);
+        if !visited.insert(slot) {
+            return Ok(plain.contains(slot));
         }
-        if let Some(plain) = known[slot] {
-            return Ok(plain);
-        }
-        // An inline cycle has no finite set of scalar fields.
-        known[slot] = Some(false);
+        // An inline cycle has no finite set of scalar fields (plain bit stays 0).
         match &declaration.shape {
             StructuralTypeShape::Record { fields, .. } => {
                 for field in fields {
@@ -169,19 +168,20 @@ impl<'a> Storage<'a> {
                         StructuralFieldType::IeeeFloat(format)
                             if provider_value_scalar(ScalarType::IeeeFloat(format)) => {}
                         StructuralFieldType::Structural(nested)
-                            if self.provider_value_type(nested, concerns, true, known)? => {}
+                            if self
+                                .provider_value_type(nested, concerns, true, visited, plain)? => {}
                         _ => return Ok(false),
                     }
                 }
             }
             StructuralTypeShape::FixedArray { element, .. } => {
-                if !self.provider_value_type(*element, concerns, true, known)? {
+                if !self.provider_value_type(*element, concerns, true, visited, plain)? {
                     return Ok(false);
                 }
             }
             _ => return Ok(false),
         }
-        known[slot] = Some(true);
+        plain.insert(slot);
         Ok(true)
     }
 
@@ -292,7 +292,15 @@ impl<'a> Storage<'a> {
                             StructuralTypeShape::FixedArray { .. }
                                 if matches!(budget.initialization, Initialization::WholeArray) =>
                             {
-                                self.provider_value_type(referent, concerns, true, &mut Vec::new())?
+                                let mut visited = InlineBitset::new();
+                                let mut plain = InlineBitset::new();
+                                self.provider_value_type(
+                                    referent,
+                                    concerns,
+                                    true,
+                                    &mut visited,
+                                    &mut plain,
+                                )?
                             }
                             _ => false,
                         }
@@ -582,9 +590,10 @@ impl<'a> Storage<'a> {
                 budget.origin_point = Some((block, up_to));
             }
             // Each block is walked whole at most once, so a cycle ends the walk.
-            // Allocate `walked` and `pending` only when the query leaves its
-            // starting block, so same-block hits allocate nothing.
-            let mut walked: Option<Vec<bool>> = None;
+            // Inline 64-bit fast path allocates nothing for <=64 blocks and
+            // spills transparently for larger CFGs.
+            let mut walked = InlineBitset::new();
+            let block_count = self.graph.block_count();
             let mut pending: Vec<(BlockId, usize, usize)> = Vec::new();
             let mut next = Some((block, address, up_to));
             while let Some((block, mut destination, up_to)) = next.take().or_else(|| pending.pop())
@@ -642,7 +651,7 @@ impl<'a> Storage<'a> {
                         observations.partition_point(|observation| observation.position <= up_to);
                     if let Some(observation) = end.checked_sub(1).map(|last| &observations[last])
                         && last.is_none_or(|(_, row)| row.position < observation.position)
-                        && !budget.crossed_entries[index(block.get())]
+                        && !budget.crossed_entries.is_crossed(index(block.get()))
                         && self.read_is_current(observation, block, budget.used, concerns)?
                     {
                         budget.add_supply(
@@ -676,7 +685,7 @@ impl<'a> Storage<'a> {
                 if budget.initialization == Initialization::NotAsked
                     && budget.observations == Observations::All
                     && let Asked::Contents(leaf) = asked
-                    && !budget.crossed_entries[index(block.get())]
+                    && !budget.crossed_entries.is_crossed(index(block.get()))
                     && let Some(entry) = self.observations[index(block.get())].entry_value(leaf)
                     && self.graph.dominates(
                         ProgramPoint::BlockEntry(block),
@@ -786,7 +795,7 @@ impl<'a> Storage<'a> {
                             budget.add_supply(destination, Supply::Direct(Reached::Closed));
                             continue;
                         }
-                        budget.crossed_entries[index(block.get())] = true;
+                        budget.crossed_entries.mark_crossed(index(block.get()));
                         self.visit_incoming_storage(
                             target,
                             position,
@@ -873,7 +882,7 @@ impl<'a> Storage<'a> {
                         budget.add_supply(destination, supply);
                     }
                 }
-                budget.crossed_entries[index(block.get())] = true;
+                budget.crossed_entries.mark_crossed(index(block.get()));
                 let predecessors = self.graph.predecessors(block)?;
                 for (position, predecessor) in predecessors.iter().enumerate() {
                     // A block that enters by two edges is listed twice; ask
@@ -905,15 +914,14 @@ impl<'a> Storage<'a> {
                         budget.add_supply(destination, Supply::Direct(selected));
                         continue;
                     }
-                    let walked =
-                        walked.get_or_insert_with(|| vec![false; self.graph.block_count()]);
-                    let slot = walked.get_mut(index(predecessor.get())).ok_or_else(|| {
-                        self.foreign(
+                    let pred_slot = index(predecessor.get());
+                    if pred_slot >= block_count {
+                        return Err(self.foreign(
                             Construct::Block(*predecessor),
                             "an edge leaves a block past the end",
-                        )
-                    })?;
-                    if !std::mem::replace(slot, true) {
+                        ));
+                    }
+                    if walked.insert(pred_slot) {
                         pending.push((*predecessor, destination, usize::MAX));
                     }
                 }

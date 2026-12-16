@@ -97,6 +97,12 @@ pub(super) struct ActiveLoanIndex {
 
 impl ActiveLoanIndex {
     pub(super) fn build(formed: &[Formed], obligation_count: usize) -> Self {
+        if formed.is_empty() {
+            return Self {
+                buckets: PositionBucketCsr::default(),
+                by_obligation: Vec::new(),
+            };
+        }
         let mut entries = Vec::new();
         let mut by_obligation = vec![None; obligation_count];
         for (idx, loan) in formed.iter().enumerate() {
@@ -190,8 +196,17 @@ impl<'a> PostRetentionLoanIndex<'a> {
         self.formed.indices_at(pos)
     }
 
-    pub(super) fn concurrent_earlier(&self, at: usize, loan: &Formed, out: &mut Vec<usize>) {
-        out.clear();
+    /// Populates `loan_bits` with the set of earlier loan indices (`< at`) that
+    /// may run concurrently with `loan`. Uses an inline `u64` bitmask fast path
+    /// for `<= 64` loans (single-instruction `|=`, no sort/dedup) with
+    /// transparent growable spill for `> 64` loans.
+    pub(super) fn concurrent_earlier(
+        &self,
+        at: usize,
+        loan: &Formed,
+        loan_bits: &mut super::super::InlineBitset,
+    ) {
+        loan_bits.clear_dirty();
         if let Some(invocation) = loan.invocation {
             let start = self
                 .by_invocation
@@ -200,14 +215,14 @@ impl<'a> PostRetentionLoanIndex<'a> {
                 if inv != invocation || idx >= at {
                     break;
                 }
-                out.push(idx);
+                loan_bits.insert(idx);
             }
         }
         for &idx in self.holding_at(loan.at) {
             if idx >= at {
                 break;
             }
-            out.push(idx);
+            loan_bits.insert(idx);
         }
         if let Some(life) = &loan.lifetime {
             for &pos in &life.live {
@@ -215,7 +230,7 @@ impl<'a> PostRetentionLoanIndex<'a> {
                     if idx >= at {
                         break;
                     }
-                    out.push(idx);
+                    loan_bits.insert(idx);
                 }
             }
             for (&pos, names) in &life.surviving {
@@ -224,16 +239,10 @@ impl<'a> PostRetentionLoanIndex<'a> {
                         if idx >= at {
                             break;
                         }
-                        out.push(idx);
+                        loan_bits.insert(idx);
                     }
                 }
             }
-        }
-        if out.len() > 1 {
-            if !out.is_sorted() {
-                out.sort_unstable();
-            }
-            out.dedup();
         }
     }
 }
@@ -365,6 +374,16 @@ impl PreparedSiteEffects {
         storage: &super::super::Storage<'_>,
         has_retained_loans: bool,
     ) -> Checked<Self> {
+        if !has_retained_loans {
+            return Ok(Self {
+                block_slot: Vec::new(),
+                block_op_offsets: Vec::new(),
+                release_ops: Vec::new(),
+                op_effects: Vec::new(),
+                term_effects: Vec::new(),
+                cleanup_effects: CleanupEffectTable::default(),
+            });
+        }
         let mut max_block_slot = 0usize;
         for block in &storage.lowered.blocks {
             max_block_slot = max_block_slot.max(index(block.id.get()) + 1);

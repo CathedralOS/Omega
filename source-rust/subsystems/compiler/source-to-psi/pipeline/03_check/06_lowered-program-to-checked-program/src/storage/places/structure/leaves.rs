@@ -2,6 +2,23 @@
 
 use super::super::*;
 
+/// Per-walk memoization of `inline_array_element` backed by two inline `u64`
+/// bitmasks (zero heap allocation for `<= 64` structural types, transparent
+/// growable spill for `> 64`).
+struct InlineTypeState {
+    visited: InlineBitset,
+    inline: InlineBitset,
+}
+
+impl InlineTypeState {
+    const fn new() -> Self {
+        Self {
+            visited: InlineBitset::new(),
+            inline: InlineBitset::new(),
+        }
+    }
+}
+
 impl Storage<'_> {
     /// Does any leaf under this place match? A whole-array proof can cover an
     /// array without visiting its elements. Keep one path while walking; even
@@ -21,7 +38,7 @@ impl Storage<'_> {
             }
         };
         let mut at = place.clone();
-        let mut known = Vec::new();
+        let mut known = InlineTypeState::new();
         match self.shape(place, concerns)? {
             Shape::Atomic(_) | Shape::Scalar(_) | Shape::View => visit(state, &at),
             Shape::ArrayWindow {
@@ -70,7 +87,7 @@ impl Storage<'_> {
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
-        known: &mut Vec<Option<bool>>,
+        known: &mut InlineTypeState,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
         visit: &mut impl FnMut(&mut S, &Lineage),
     ) -> Checked<()> {
@@ -127,7 +144,7 @@ impl Storage<'_> {
         &self,
         element: StructuralTypeId,
         concerns: Construct,
-        known: &mut Vec<Option<bool>>,
+        known: &mut InlineTypeState,
     ) -> Checked<bool> {
         let declaration = self.declaration(element, concerns)?;
         if declaration.owns_linear_claim
@@ -142,15 +159,11 @@ impl Storage<'_> {
             return Ok(true);
         }
         let slot = index(element.get());
-        if slot >= known.len() {
-            known.resize(slot + 1, None);
+        if !known.visited.insert(slot) {
+            return Ok(known.inline.contains(slot));
         }
-        if let Some(inline) = known[slot] {
-            return Ok(inline);
-        }
-        // An inline cycle cannot supply a finite element. Shared subtypes
-        // reuse the completed answer when another field names them.
-        known[slot] = Some(false);
+        // An inline cycle cannot supply a finite element (inline bit stays 0).
+        // Shared subtypes reuse the completed answer when another field names them.
         let inline = match &declaration.shape {
             StructuralTypeShape::Record {
                 storage: terminal_psi::StructuralRecordStorage::Packed,
@@ -182,7 +195,9 @@ impl Storage<'_> {
             } => self.inline_array_element(*nested, concerns, known)?,
             _ => false,
         };
-        known[slot] = Some(inline);
+        if inline {
+            known.inline.insert(slot);
+        }
         Ok(inline)
     }
 
@@ -194,7 +209,7 @@ impl Storage<'_> {
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
-        known: &mut Vec<Option<bool>>,
+        known: &mut InlineTypeState,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
         visit: &mut impl FnMut(&mut S, &Lineage),
     ) -> Checked<()> {
@@ -228,7 +243,7 @@ impl Storage<'_> {
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
-        known: &mut Vec<Option<bool>>,
+        known: &mut InlineTypeState,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
         visit: &mut impl FnMut(&mut S, &Lineage),
     ) -> Checked<()> {

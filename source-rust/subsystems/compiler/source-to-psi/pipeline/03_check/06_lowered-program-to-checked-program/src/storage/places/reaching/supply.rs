@@ -627,7 +627,7 @@ impl<'a> Storage<'a> {
                         && budget.observations == Observations::Boundary
                         && matches!(asked, Asked::Contents(_))
                         && !matches!(budget.used, Some(ProgramPoint::BeforeCleanup { .. }))
-                        && budget.crossed_entries.get(index(row.block.get())) == Some(&false)
+                        && budget.crossed_entries.is_uncrossed(index(row.block.get()))
                         && !beneath.is_empty()
                         && beneath.iter().all(|step| {
                             matches!(
@@ -764,7 +764,7 @@ impl<'a> Storage<'a> {
         watched: &Backing,
         excluded: Option<StructuralCaseId>,
         (from, into): (BlockId, BlockId),
-        crossed: &[bool],
+        crossed: &CrossedEntries,
         concerns: Construct,
     ) -> Checked<Option<Reached>> {
         let sum = &watched.place;
@@ -933,14 +933,15 @@ impl<'a> Storage<'a> {
             }
             // Replacing one element leaves its enclosing sequence's length
             // intact. A deeper projection can traverse an embedded descriptor.
+            let empty_crossed = CrossedEntries::new(0);
             if matches!(
-                watched.relative_suffix(&actual, &[]),
+                watched.relative_suffix(&actual, &empty_crossed),
                 Some([Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }])
             ) {
                 covered = true;
                 continue;
             }
-            let Some(suffix) = actual.relative_suffix(&watched, &[]) else {
+            let Some(suffix) = actual.relative_suffix(&watched, &empty_crossed) else {
                 return Ok(false);
             };
             let relative = Lineage {

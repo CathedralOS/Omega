@@ -445,7 +445,7 @@ impl Backing {
     pub(in crate::storage::places) fn current_subject_contains(
         &self,
         other: &Self,
-        crossed_entries: &[bool],
+        crossed_entries: &CrossedEntries,
     ) -> bool {
         let (Some((owner, parent)), Some((other_owner, child))) = (&self.subject, &other.subject)
         else {
@@ -460,7 +460,7 @@ impl Backing {
             .strip_prefix(&[Segment::Referent])
             .unwrap_or(&child.segments);
         owner == other_owner
-            && crossed_entries.get(index(owner.get())) == Some(&false)
+            && crossed_entries.is_uncrossed(index(owner.get()))
             && parent.root == child.root
             && child.segments.starts_with(&parent.segments)
             && parent_rest
@@ -871,7 +871,7 @@ impl Backing {
     pub(in crate::storage::places) fn current_subject_strictly_contains(
         &self,
         selected: &Self,
-        crossed: &[bool],
+        crossed: &CrossedEntries,
     ) -> bool {
         self.current_subject_contains(selected, crossed)
             && matches!((&self.subject, &selected.subject), (Some((_, a)), Some((_, b)))
@@ -881,7 +881,7 @@ impl Backing {
     pub(in crate::storage::places) fn relative_suffix<'s>(
         &'s self,
         selected: &'s Self,
-        crossed: &[bool],
+        crossed: &CrossedEntries,
     ) -> Option<&'s [Segment]> {
         if self.current_subject_contains(selected, crossed) {
             let (Some((_, parent)), Some((_, child))) = (&self.subject, &selected.subject) else {
@@ -1372,7 +1372,7 @@ impl<'a> Storage<'a> {
             // and selectors each have one evaluation per invocation.
             let compares_capture_to_direct = parent.origin.is_some() != child.origin.is_some();
             for owner in &entries {
-                if trace.crossed_entries.get(index(owner.get())) != Some(&false)
+                if !trace.crossed_entries.is_uncrossed(index(owner.get()))
                     || (compares_capture_to_direct && self.graph.in_cycle(*owner)?)
                 {
                     return Ok(None);
@@ -1777,16 +1777,7 @@ impl<'a> Storage<'a> {
                     && replaces(row)
             });
         };
-        let last = index.get_or_init(|| {
-            let mut positions = std::collections::BTreeMap::new();
-            // The completed log is ordered by block and position.
-            for row in &self.log {
-                if replaces(row) {
-                    positions.insert((row.block, row.destination.root), row.position);
-                }
-            }
-            positions
-        });
+        let last = index.get_or_init(|| LastRootWrites::build(&self.log));
         last.get(&(block, root))
             .is_some_and(|&position| position > after)
     }
@@ -2169,7 +2160,10 @@ mod address_comparison_tests {
         assert!(!window.definitely_contains(&whole));
         assert!(!whole.definitely_contains(&window));
         assert!(whole.contains_reborrow(&window));
-        assert_eq!(window.relative_suffix(&whole, &[]), None);
+        assert_eq!(
+            window.relative_suffix(&whole, &CrossedEntries::new(0)),
+            None
+        );
     }
 
     #[test]

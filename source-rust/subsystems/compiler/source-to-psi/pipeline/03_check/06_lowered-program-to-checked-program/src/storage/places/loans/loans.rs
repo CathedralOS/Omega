@@ -955,7 +955,7 @@ impl<'a> super::Storage<'a> {
         let cleanup_cohorts = self.cleanup_cohorts(&formed, &cleanup_flow, &header_ends)?;
         let mut prepared = PreparedSiteEffects::new(self, has_retained_loans)?;
         let mut events = Vec::new();
-        let mut earlier_candidates = Vec::new();
+        let mut earlier_candidates = super::InlineBitset::new();
         let mut verdicts = Vec::with_capacity(formed.len());
         let mut conflicts = Vec::new();
         for (at, loan) in formed.iter().enumerate() {
@@ -999,7 +999,7 @@ impl<'a> super::Storage<'a> {
                 // lifetimes determine overlap across calls and block order;
                 // arena ordering is not lifetime ordering.
                 post_loans.concurrent_earlier(at, loan, &mut earlier_candidates);
-                for &earlier_idx in &earlier_candidates {
+                for earlier_idx in earlier_candidates.iter_ones() {
                     let earlier = &formed[earlier_idx];
                     // A retained region and the loans of the call that
                     // returned it: those loans end as the region begins.
