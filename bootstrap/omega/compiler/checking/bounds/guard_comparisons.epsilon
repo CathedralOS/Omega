@@ -39,6 +39,8 @@ data OmegaGuardGoal {
     case PlaceBool(root: i32, offset: i32, want: i32);
     case IndexedOrder(state: i32, left: i32, right: i32, strictness: i32);
     case WeightedPairStrict(state: i32, weight: i32, next_a: i32, next_b: i32, caller_a: i32, caller_b: i32);
+    case WeightedPairFieldStrict(state: i32, weight: i32, next_a: i32, next_b_root: i32, caller_a: i32, caller_b: i32, b_off: i32, b_field: i32);
+    case DiffSlotAtConst(state: i32, minuend: i32, sub_slot: i32, cap: i32);
 }
 
 machine OmegaScalarCompiler::guard_goal_depth(@mutable self, goal: OmegaGuardGoal) -> i32 {
@@ -648,6 +650,12 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 return (strict == 1) &&
                     (self.guard_weighted_pair_expr(state, weight, next_a, next_b, 0, subject) == 1) &&
                     (self.guard_weighted_pair_expr(state, weight, caller_a, caller_b, 1, other) == 1)
+            OmegaGuardGoal::WeightedPairFieldStrict{state, weight, next_a, next_b_root, caller_a, caller_b, b_off, b_field} ->
+                return (strict == 1) &&
+                    (self.guard_weighted_pair_field_expr(state, weight, next_a, next_b_root, b_off, b_field, 0, subject) == 1) &&
+                    (self.guard_weighted_pair_field_expr(state, weight, caller_a, caller_b, b_off, b_field, 1, other) == 1)
+            OmegaGuardGoal::DiffSlotAtConst{state, minuend, sub_slot, cap} ->
+                return self.guard_diff_slot_at_const(state, minuend, sub_slot, cap, subject, other, strict)
             _ -> return 0
         }
     }
@@ -2922,5 +2930,56 @@ machine OmegaScalarCompiler::guard_weighted_pair_term(
         _ -> return self.same_sum_operand(state, expr, target)
     }
 }
+
+machine OmegaScalarCompiler::guard_weighted_pair_field_expr(
+    @mutable self, state: i32, weight: i32, a_target: i32, b_root: i32, b_off: i32, b_field: i32,
+    a_is_slot: i32, expr: i32
+) -> i32 {
+    let add_idx: i32 = self.exact_sum_binary_row(state, expr, 0);
+    transition add_idx >= 0 {
+        true -> check_add(self.parser.binary_expressions[add_idx])
+        _ -> return 0
+    }
+    machine check_add(arow: OmegaBinaryExpressionSyntax) {
+        return ((self.guard_scalar_field(arow.right, b_root, b_off, b_field) == 1) &&
+                (self.guard_weighted_pair_mul(state, arow.left, weight, a_target, a_is_slot) == 1)) ||
+            ((self.guard_scalar_field(arow.left, b_root, b_off, b_field) == 1) &&
+             (self.guard_weighted_pair_mul(state, arow.right, weight, a_target, a_is_slot) == 1));
+    }
+}
+
+// Match a checked comparison `(expr - slot) <= cap` (or `< cap + 1`),
+// including through an immutable local initialized to `expr - slot`.
+machine OmegaScalarCompiler::guard_diff_slot_at_const(
+    @mutable self, state: i32, minuend: i32, sub_slot: i32, cap: i32,
+    subject: i32, other: i32, strict: i32
+) -> i32 {
+    transition (cap >= 0) && (self.literal_below_ceiling(other, cap, 0, strict) == 1) {
+        true -> unwrap(self.immutable_value_source(subject))
+        _ -> return 0
+    }
+    machine unwrap(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine check_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(origin, row)
+            _ -> return 0
+        }
+    }
+    machine check_sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        return ((origin == subject) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+            (self.stable_predicate(state, minuend) == 1) &&
+            ((self.same_unsigned_value(row.left, minuend) == 1) || (self.same_scalar_place(row.left, minuend) == 1)) &&
+            (self.entry_rank_operand(self.immutable_value_source(row.right), sub_slot) == 1);
+    }
+}
+
 
 

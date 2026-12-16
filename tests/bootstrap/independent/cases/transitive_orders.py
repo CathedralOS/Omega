@@ -17053,18 +17053,18 @@ machine bad(len: u64, start: u64) -> Span
         neg_case(
             "weighted-triple-entry-sum-overflow-refused",
             b"""machine main() -> u8 { 42u8 }
-machine bad(rem: u64, p: u64, d: u64) -> u64
-    requires rem <= 64u64 && p <= 129u64 && d <= 128u64
-    terminates by 257u64 * rem + p + d
+machine bad(rem: u16, p: u16, d: u16) -> u16
+    requires rem <= 255u16 && p <= 129u16 && d <= 128u16
+    terminates by 257u16 * rem + p + d
 {
-    match p > 0u64 {
-        true -> bad(rem, p - 1u64, d),
-        false -> 0u64
+    match p > 0u16 {
+        true -> bad(rem, p - 1u16, d),
+        false -> 0u16
     }
 }
 """,
             1,
-            b"machine bad(rem: u64",
+            b"machine bad(rem: u16",
         ),
         neg_case(
             "weighted-triple-call-bc-exceeds-weight-refused",
@@ -18938,6 +18938,374 @@ machine bad(table: @mutable Table, flag: bool) {
     )
 
 
+def weighted_pair_field_and_triple_delta_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = rb"""
+data Stack8 [copy] {
+    len: u64;
+    top: u64;
+}
+
+machine stack_pop(st: Stack8) -> Stack8
+    requires st.len >= 1u64 && st.len <= 8u64
+    ensures result.len <= 8u64
+{
+    Stack8 { len: st.len - 1u64, top: st.top }
+}
+
+machine stack_push2(st: Stack8, v: u64) -> Stack8
+    requires st.len <= 6u64
+    ensures result.len <= 8u64
+{
+    Stack8 { len: st.len + 2u64, top: v }
+}
+
+machine dfs_guarded(st: Stack8, rem: u64, acc: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len
+{
+    transition st.len == 0u64 || acc >= 1000u64 {
+        true -> acc,
+        false -> {
+            let popped: Stack8 = stack_pop(st);
+            transition rem > 0u64 && popped.len <= 6u64 {
+                true -> {
+                    let pushed: Stack8 = stack_push2(popped, st.top);
+                    transition pushed.len <= 8u64 && 9u64 * (rem - 1u64) + pushed.len < 9u64 * rem + st.len {
+                        true -> dfs_guarded(pushed, rem - 1u64, acc + 1u64),
+                        false -> acc
+                    }
+                },
+                false -> {
+                    transition popped.len < st.len && 9u64 * rem + popped.len < 9u64 * rem + st.len {
+                        true -> dfs_guarded(popped, rem, acc + 1u64),
+                        false -> acc
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dfs_structural(st: Stack8, rem: u64, acc: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len
+{
+    transition st.len == 0u64 || acc >= 1000u64 {
+        true -> acc,
+        false -> {
+            let popped: Stack8 = stack_pop(st);
+            transition rem > 0u64 && popped.len <= 6u64 {
+                true -> {
+                    let pushed: Stack8 = stack_push2(popped, st.top);
+                    dfs_structural(pushed, rem - 1u64, acc + 1u64)
+                },
+                false -> {
+                    transition popped.len < st.len {
+                        true -> dfs_structural(popped, rem, acc + 1u64),
+                        false -> acc
+                    }
+                }
+            }
+        }
+    }
+}
+
+data StepRes [copy] {
+    pushed: bool;
+    sp: u64;
+}
+
+machine try_push(buf: @mutable [u64], sp: u64, do_push: bool) -> StepRes
+    requires sp <= buf.length
+    ensures result.sp >= sp && result.sp <= buf.length
+{
+    transition do_push && sp < buf.length {
+        true -> {
+            buf[sp] = sp;
+            StepRes { pushed: true, sp: sp + 1u64 }
+        },
+        false -> StepRes { pushed: false, sp: sp }
+    }
+}
+
+machine topo_walk(buf: @mutable [u64], sp: u64, rem_u: u64, rem_e: u64, acc: u64) -> u64
+    requires sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64 && acc <= 1000u64
+    terminates by 2u64 * rem_u + rem_e + sp
+{
+    transition sp == 0u64 || acc >= 1000u64 {
+        true -> acc,
+        false -> {
+            let top: u64 = sp - 1u64;
+            transition rem_e == 0u64 {
+                true -> topo_walk(buf, top, rem_u, rem_e, acc + 1u64),
+                false -> {
+                    let step: StepRes = try_push(buf, sp, rem_u > 0u64);
+                    transition step.pushed {
+                        true -> {
+                            let added: u64 = step.sp - sp;
+                            transition added == 1u64 && rem_u > 0u64 {
+                                true -> topo_walk(buf, step.sp, rem_u - 1u64, rem_e, acc + 1u64),
+                                false -> acc
+                            }
+                        },
+                        false -> topo_walk(buf, sp, rem_u, rem_e - 1u64, acc + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine triple_add_b(a: u64, b: u64, c: u64, acc: u64) -> u64
+    requires a <= 100u64 && b <= 100u64 && c <= 100u64 && acc <= 1000u64
+    terminates by 2u64 * a + b + c
+{
+    transition a > 0u64 && b < 100u64 && acc < 1000u64 {
+        true -> triple_add_b(a - 1u64, b + 1u64, c, acc + 1u64),
+        false -> acc
+    }
+}
+
+machine main() -> u8 {
+    let s0: Stack8 = Stack8 { len: 1u64, top: 7u64 };
+    let r1: u64 = dfs_guarded(s0, 2u64, 0u64);
+    let r2: u64 = dfs_structural(s0, 2u64, 0u64);
+    mutable buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let r3: u64 = topo_walk(@mutable buf[..], 1u64, 2u64, 2u64, 0u64);
+    let r4: u64 = triple_add_b(3u64, 1u64, 2u64, 0u64);
+    match r1 == 5u64 && r2 == 5u64 && r3 == 7u64 && r4 == 3u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "weighted-pair-field-missing-entry-bound-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8, rem: u64) -> u64
+    requires rem <= 16u64
+    terminates by 9u64 * rem + st.len
+{
+    transition rem == 0u64 {
+        true -> 0u64,
+        false -> bad(st, rem - 1u64)
+    }
+}
+""",
+            1,
+            b"machine bad(",
+        ),
+        neg_case(
+            "weighted-pair-field-overshoot-field-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8, rem: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64
+    terminates by 9u64 * rem + st.len
+{
+    transition rem == 0u64 {
+        true -> 0u64,
+        false -> {
+            let big: Stack8 = Stack8 { len: 9u64 };
+            transition big.len <= 9u64 {
+                true -> bad(big, rem - 1u64),
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(big, rem - 1u64)",
+        ),
+        neg_case(
+            "weighted-pair-field-mutable-local-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8, rem: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64
+    terminates by 9u64 * rem + st.len
+{
+    transition st.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            mutable popped: Stack8 = Stack8 { len: st.len - 1u64 };
+            transition popped.len < st.len && 9u64 * rem + popped.len < 9u64 * rem + st.len {
+                true -> {
+                    popped.len = 8u64;
+                    bad(popped, rem)
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(popped, rem)",
+        ),
+        neg_case(
+            "weighted-pair-field-wrong-field-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; other: u64; }
+machine bad(st: Stack8, rem: u64) -> u64
+    requires st.len <= 8u64 && st.other <= 8u64 && rem <= 16u64
+    terminates by 9u64 * rem + st.len
+{
+    transition st.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let nxt: Stack8 = Stack8 { len: st.len, other: 0u64 };
+            transition nxt.other < st.len && 9u64 * rem + nxt.other < 9u64 * rem + st.len {
+                true -> bad(nxt, rem),
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(nxt, rem)",
+        ),
+        neg_case(
+            "weighted-triple-unbounded-c-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(buf: @[u64], sp: u64, rem_u: u64, rem_e: u64) -> u64
+    requires sp <= buf.length && rem_u <= 1048576u64 && rem_e <= 1048576u64
+    terminates by 2u64 * rem_u + rem_e + sp
+{
+    transition sp == 0u64 {
+        true -> 0u64,
+        false -> bad(buf, sp - 1u64, rem_u, rem_e)
+    }
+}
+""",
+            1,
+            b"machine bad(",
+        ),
+        neg_case(
+            "weighted-triple-delta-exceeds-weight-refused",
+            b"""machine main() -> u8 { 42u8 }
+data StepRes [copy] { sp: u64; }
+machine push2(buf: @[u64], sp: u64) -> StepRes
+    requires sp <= buf.length
+    ensures result.sp >= sp && result.sp <= buf.length
+{
+    StepRes { sp: sp }
+}
+machine bad(buf: @[u64], sp: u64, rem_u: u64, rem_e: u64) -> u64
+    requires sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64
+    terminates by 2u64 * rem_u + rem_e + sp
+{
+    transition rem_u == 0u64 {
+        true -> 0u64,
+        false -> {
+            let step: StepRes = push2(buf, sp);
+            let added: u64 = step.sp - sp;
+            transition added == 2u64 {
+                true -> bad(buf, step.sp, rem_u - 1u64, rem_e),
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(buf, step.sp, rem_u - 1u64, rem_e)",
+        ),
+        neg_case(
+            "weighted-triple-delta-reversed-sub-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(buf: @[u64], sp: u64, next_sp: u64, rem_u: u64, rem_e: u64) -> u64
+    requires sp <= buf.length && next_sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64
+    terminates by 2u64 * rem_u + rem_e + sp
+{
+    transition rem_u == 0u64 || next_sp > sp {
+        true -> 0u64,
+        false -> {
+            let diff: u64 = sp - next_sp;
+            transition diff == 1u64 && sp + 2u64 <= buf.length {
+                true -> bad(buf, sp + 2u64, next_sp, rem_u - 1u64, rem_e),
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(buf, sp + 2u64, next_sp, rem_u - 1u64, rem_e)",
+        ),
+        neg_case(
+            "weighted-triple-delta-both-grow-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(a: u64, b: u64, c: u64) -> u64
+    requires a <= 100u64 && b <= 100u64 && c <= 100u64
+    terminates by 2u64 * a + b + c
+{
+    transition a > 0u64 && b < 100u64 && c < 100u64 {
+        true -> bad(a - 1u64, b + 1u64, c + 1u64),
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"bad(a - 1u64, b + 1u64, c + 1u64)",
+        ),
+        neg_case(
+            "weighted-triple-delta-mutable-step-refused",
+            b"""machine main() -> u8 { 42u8 }
+data StepRes [copy] { sp: u64; }
+machine bad(buf: @[u64], sp: u64, rem_u: u64, rem_e: u64) -> u64
+    requires sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64
+    terminates by 2u64 * rem_u + rem_e + sp
+{
+    transition rem_u == 0u64 || sp + 3u64 > buf.length {
+        true -> 0u64,
+        false -> {
+            mutable step: StepRes = StepRes { sp: sp + 1u64 };
+            transition step.sp >= sp {
+                true -> {
+                    let added: u64 = step.sp - sp;
+                    transition added == 1u64 {
+                        true -> {
+                            step.sp = sp + 3u64;
+                            transition step.sp <= buf.length {
+                                true -> bad(buf, step.sp, rem_u - 1u64, rem_e),
+                                false -> 0u64
+                            }
+                        },
+                        false -> 0u64
+                    }
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(buf, step.sp, rem_u - 1u64, rem_e)",
+        ),
+    ]
+
+    return (
+        [
+            ("weighted-pair-field-and-triple-delta",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -19256,6 +19624,9 @@ if __name__ == "__main__":
     cs_pr105_pos, cs_pr105_neg = cast_sum_mut_rec_rank_and_assigned_bound_cases()
     programs.extend(cs_pr105_pos)
     refusals.extend(cs_pr105_neg)
+    wp_pr106_pos, wp_pr106_neg = weighted_pair_field_and_triple_delta_cases()
+    programs.extend(wp_pr106_pos)
+    refusals.extend(wp_pr106_neg)
     run_cases(__doc__, programs, refusals)
 
 
