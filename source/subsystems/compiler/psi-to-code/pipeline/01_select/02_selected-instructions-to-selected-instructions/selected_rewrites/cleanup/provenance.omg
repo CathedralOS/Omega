@@ -1,0 +1,995 @@
+// 1:1 Omega port of `selected_rewrites/vector_promotion/cleanup/provenance.rs` (`#18416`).
+// Groups provenance transfers to a surviving instruction in reverse transfer order,
+// preserving the newest non-empty source verbatim (including duplicate claims visible
+// to validation), coalescing older operations and work settlements in O(n log n)
+// using position-sorted order with zero heap allocation, and maintaining sorted unique
+// edge and obligation sets.
+
+const U64_MAX: u64 = 18446744073709551615u64;
+const MAX_HEAP_LEN: u64 = 1073741824u64;
+
+public const WORK_SITE_OPERATION: u8 = 0u8;
+public const WORK_SITE_EDGE: u8 = 1u8;
+
+public data SpanRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data WorkSettlementEntry [copy] {
+    site_kind: u8;
+    site_id: u64;
+    units: u64;
+}
+
+public data MergeResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    let room: u64 = U64_MAX - a;
+    match b > room {
+        true -> U64_MAX,
+        false -> a + b
+    }
+}
+
+machine copy_u64_slice(
+    src: @[u64],
+    src_start: u64,
+    len: u64,
+    dst: @mutable [u64],
+    dst_start: u64,
+    offset: u64
+)
+    requires src_start <= src.length && len <= src.length - src_start
+    requires dst_start <= dst.length && len <= dst.length - dst_start
+    requires offset <= len
+    terminates by len - offset
+    reaches none
+{
+    match offset >= len {
+        true -> {},
+        false -> {
+            dst[dst_start + offset] = src[src_start + offset];
+            copy_u64_slice(src, src_start, len, dst, dst_start, offset + 1u64)
+        }
+    }
+}
+
+machine copy_work_slice(
+    src: @[WorkSettlementEntry],
+    src_start: u64,
+    len: u64,
+    dst: @mutable [WorkSettlementEntry],
+    dst_start: u64,
+    offset: u64
+)
+    requires src_start <= src.length && len <= src.length - src_start
+    requires dst_start <= dst.length && len <= dst.length - dst_start
+    requires offset <= len
+    terminates by len - offset
+    reaches none
+{
+    match offset >= len {
+        true -> {},
+        false -> {
+            dst[dst_start + offset] = src[src_start + offset];
+            copy_work_slice(src, src_start, len, dst, dst_start, offset + 1u64)
+        }
+    }
+}
+
+// =========================================================================
+// 1. Operations coalescing (`merge_transfers` for `operations`)
+// =========================================================================
+
+machine op_pos_lt(
+    ops: @[u64],
+    a_pos: u64,
+    b_pos: u64
+) -> bool
+    requires a_pos < ops.length && b_pos < ops.length
+    reaches none
+{
+    let ka: u64 = ops[a_pos];
+    let kb: u64 = ops[b_pos];
+    ka < kb || (ka == kb && a_pos < b_pos)
+}
+
+machine sift_down_op_pos(
+    ops: @[u64],
+    pos: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= ops.length && root < heap_len
+    terminates by fuel
+    reaches none
+{
+    match fuel == 0u64 {
+        true -> {},
+        false -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < pos.length {
+                false -> {},
+                true -> {
+                    let p_root: u64 = pos[root];
+                    let p_left: u64 = pos[left];
+                    let best0: u64 = match p_root < ops.length && p_left < ops.length && op_pos_lt(ops, p_root, p_left) {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && right < pos.length && best0 < pos.length {
+                        true -> {
+                            let p_best0: u64 = pos[best0];
+                            let p_right: u64 = pos[right];
+                            match p_best0 < ops.length && p_right < ops.length && op_pos_lt(ops, p_best0, p_right) {
+                                true -> right,
+                                false -> best0
+                            }
+                        },
+                        false -> best0
+                    };
+                    match best < heap_len && best != root {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = pos[root];
+                            pos[root] = pos[best];
+                            pos[best] = tmp;
+                            sift_down_op_pos(ops, pos, best, heap_len, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_op_heap(
+    ops: @[u64],
+    pos: @mutable [u64],
+    n: u64,
+    rem: u64
+)
+    requires n <= MAX_HEAP_LEN && n <= pos.length && n <= ops.length && rem <= n
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_op_pos(ops, pos, idx, n, 64u64);
+            build_op_heap(ops, pos, n, idx)
+        }
+    }
+}
+
+machine drain_op_heap(
+    ops: @[u64],
+    pos: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= ops.length
+    terminates by heap_len
+    reaches none
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: u64 = pos[0u64];
+            pos[0u64] = pos[last];
+            pos[last] = tmp;
+            sift_down_op_pos(ops, pos, 0u64, last, 64u64);
+            drain_op_heap(ops, pos, last)
+        }
+    }
+}
+
+machine init_positions_and_removed(
+    pos: @mutable [u64],
+    removed: @mutable [bool],
+    n: u64,
+    idx: u64
+)
+    requires n <= pos.length && n <= removed.length && idx <= n
+    terminates by n - idx
+    reaches none
+{
+    match idx >= n {
+        true -> {},
+        false -> {
+            pos[idx] = idx;
+            removed[idx] = false;
+            init_positions_and_removed(pos, removed, n, idx + 1u64)
+        }
+    }
+}
+
+machine ops_contains_before(
+    ops: @[u64],
+    limit: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires limit <= ops.length && idx <= limit
+    terminates by limit - idx
+    reaches none
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match ops[idx] == needle {
+                true -> true,
+                false -> ops_contains_before(ops, limit, needle, idx + 1u64)
+            }
+    }
+}
+
+machine coalesce_ops_small(
+    ops: @mutable [u64],
+    total: u64,
+    cursor: u64,
+    kept: u64
+) -> u64
+    requires total <= ops.length && kept <= cursor && cursor <= total
+    ensures result <= total
+    terminates by total - cursor
+    reaches none
+{
+    match cursor >= total {
+        true -> kept,
+        false -> {
+            let item: u64 = ops[cursor];
+            match ops_contains_before(@ops[..], kept, item, 0u64) {
+                true -> coalesce_ops_small(ops, total, cursor + 1u64, kept),
+                false -> {
+                    ops[kept] = item;
+                    coalesce_ops_small(ops, total, cursor + 1u64, kept + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine mark_dup_ops_sorted(
+    ops: @[u64],
+    pos: @[u64],
+    total: u64,
+    prefix: u64,
+    idx: u64,
+    first_pos: u64,
+    removed: @mutable [bool]
+)
+    requires total <= ops.length && total <= pos.length && total <= removed.length
+    requires idx <= total && first_pos < total
+    terminates by total - idx
+    reaches none
+{
+    match idx >= total {
+        true -> {},
+        false -> {
+            let p: u64 = pos[idx];
+            match p < total && p < ops.length && first_pos < ops.length && p < removed.length {
+                false -> mark_dup_ops_sorted(ops, pos, total, prefix, idx + 1u64, first_pos, removed),
+                true ->
+                    match ops[p] != ops[first_pos] {
+                        true -> mark_dup_ops_sorted(ops, pos, total, prefix, idx + 1u64, p, removed),
+                        false -> {
+                            match p >= prefix {
+                                true -> {
+                                    removed[p] = true;
+                                },
+                                false -> {}
+                            };
+                            mark_dup_ops_sorted(ops, pos, total, prefix, idx + 1u64, first_pos, removed)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine compact_ops_removed(
+    ops: @mutable [u64],
+    removed: @[bool],
+    total: u64,
+    cursor: u64,
+    kept: u64
+) -> u64
+    requires total <= ops.length && total <= removed.length && kept <= cursor && cursor <= total
+    ensures result <= total
+    terminates by total - cursor
+    reaches none
+{
+    match cursor >= total {
+        true -> kept,
+        false ->
+            match removed[cursor] {
+                true -> compact_ops_removed(ops, removed, total, cursor + 1u64, kept),
+                false -> {
+                    ops[kept] = ops[cursor];
+                    compact_ops_removed(ops, removed, total, cursor + 1u64, kept + 1u64)
+                }
+            }
+    }
+}
+
+data GatherPrefix [copy] {
+    ok: bool;
+    written: u64;
+    prefix: u64;
+}
+
+machine gather_ops_rev(
+    pool: @[u64],
+    spans: @[SpanRange],
+    rem: u64,
+    out: @mutable [u64],
+    written: u64,
+    prefix: u64
+) -> GatherPrefix
+    requires rem <= spans.length && written <= out.length && prefix <= written
+    ensures result.written <= out.length && result.prefix <= result.written
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> GatherPrefix { ok: true, written: written, prefix: prefix },
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let sp: SpanRange = spans[idx];
+            match sp.start > pool.length || sp.len > pool.length - sp.start || sp.len > out.length - written {
+                true -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                false -> {
+                    copy_u64_slice(pool, sp.start, sp.len, out, written, 0u64);
+                    let next_written: u64 = written + sp.len;
+                    let next_prefix: u64 = match prefix == 0u64 && sp.len > 0u64 {
+                        true -> sp.len,
+                        false -> prefix
+                    };
+                    gather_ops_rev(pool, spans, idx, out, next_written, next_prefix)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `provenance.rs::merge_transfers` for `operations`:
+// visits `source_spans` newest-first, preserves the newest non-empty source verbatim,
+// and coalesces older duplicates against the earliest occurrence.
+public machine merge_operations_transfers(
+    target_ops: @[u64],
+    source_pool: @[u64],
+    source_spans: @[SpanRange],
+    out_ops: @mutable [u64],
+    pos_scratch: @mutable [u64],
+    removed_scratch: @mutable [bool]
+) -> MergeResult
+    reaches none
+{
+    let gathered: GatherPrefix = gather_ops_rev(source_pool, source_spans, source_spans.length, out_ops, 0u64, 0u64);
+    match !gathered.ok || target_ops.length > out_ops.length - gathered.written {
+        true -> MergeResult { ok: false, len: 0u64 },
+        false ->
+            match gathered.prefix == 0u64 {
+                true -> {
+                    copy_u64_slice(target_ops, 0u64, target_ops.length, out_ops, 0u64, 0u64);
+                    MergeResult { ok: true, len: target_ops.length }
+                },
+                false -> {
+                    copy_u64_slice(target_ops, 0u64, target_ops.length, out_ops, gathered.written, 0u64);
+                    let total: u64 = gathered.written + target_ops.length;
+                    match total == gathered.prefix {
+                        true -> MergeResult { ok: true, len: total },
+                        false ->
+                            match total <= 16u64 {
+                                true -> {
+                                    let final_len: u64 = coalesce_ops_small(out_ops, total, gathered.prefix, gathered.prefix);
+                                    MergeResult { ok: true, len: final_len }
+                                },
+                                false ->
+                                    match total > MAX_HEAP_LEN || total > pos_scratch.length || total > removed_scratch.length {
+                                        true -> MergeResult { ok: false, len: 0u64 },
+                                        false -> {
+                                            init_positions_and_removed(pos_scratch, removed_scratch, total, 0u64);
+                                            build_op_heap(@out_ops[..], pos_scratch, total, total / 2u64);
+                                            drain_op_heap(@out_ops[..], pos_scratch, total);
+                                            let first_pos: u64 = pos_scratch[0u64];
+                                            match first_pos < total {
+                                                false -> MergeResult { ok: false, len: 0u64 },
+                                                true -> {
+                                                    mark_dup_ops_sorted(
+                                                        @out_ops[..],
+                                                        @pos_scratch[..],
+                                                        total,
+                                                        gathered.prefix,
+                                                        1u64,
+                                                        first_pos,
+                                                        removed_scratch
+                                                    );
+                                                    let final_len: u64 = compact_ops_removed(out_ops, @removed_scratch[..], total, 0u64, 0u64);
+                                                    MergeResult { ok: true, len: final_len }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// 2. Work settlements coalescing (`merge_transfers` for `work`)
+// =========================================================================
+
+machine work_key_eq(
+    a: WorkSettlementEntry,
+    b: WorkSettlementEntry
+) -> bool
+    reaches none
+{
+    a.site_kind == b.site_kind && a.site_id == b.site_id
+}
+
+machine work_pos_lt(
+    work: @[WorkSettlementEntry],
+    a_pos: u64,
+    b_pos: u64
+) -> bool
+    requires a_pos < work.length && b_pos < work.length
+    reaches none
+{
+    let a: WorkSettlementEntry = work[a_pos];
+    let b: WorkSettlementEntry = work[b_pos];
+    a.site_kind < b.site_kind || (a.site_kind == b.site_kind && (a.site_id < b.site_id || (a.site_id == b.site_id && a_pos < b_pos)))
+}
+
+machine sift_down_work_pos(
+    work: @[WorkSettlementEntry],
+    pos: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= work.length && root < heap_len
+    terminates by fuel
+    reaches none
+{
+    match fuel == 0u64 {
+        true -> {},
+        false -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < pos.length {
+                false -> {},
+                true -> {
+                    let p_root: u64 = pos[root];
+                    let p_left: u64 = pos[left];
+                    let best0: u64 = match p_root < work.length && p_left < work.length && work_pos_lt(work, p_root, p_left) {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && right < pos.length && best0 < pos.length {
+                        true -> {
+                            let p_best0: u64 = pos[best0];
+                            let p_right: u64 = pos[right];
+                            match p_best0 < work.length && p_right < work.length && work_pos_lt(work, p_best0, p_right) {
+                                true -> right,
+                                false -> best0
+                            }
+                        },
+                        false -> best0
+                    };
+                    match best < heap_len && best != root {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = pos[root];
+                            pos[root] = pos[best];
+                            pos[best] = tmp;
+                            sift_down_work_pos(work, pos, best, heap_len, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_work_heap(
+    work: @[WorkSettlementEntry],
+    pos: @mutable [u64],
+    n: u64,
+    rem: u64
+)
+    requires n <= MAX_HEAP_LEN && n <= pos.length && n <= work.length && rem <= n
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_work_pos(work, pos, idx, n, 64u64);
+            build_work_heap(work, pos, n, idx)
+        }
+    }
+}
+
+machine drain_work_heap(
+    work: @[WorkSettlementEntry],
+    pos: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= work.length
+    terminates by heap_len
+    reaches none
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: u64 = pos[0u64];
+            pos[0u64] = pos[last];
+            pos[last] = tmp;
+            sift_down_work_pos(work, pos, 0u64, last, 64u64);
+            drain_work_heap(work, pos, last)
+        }
+    }
+}
+
+machine work_find_before(
+    work: @[WorkSettlementEntry],
+    limit: u64,
+    needle: WorkSettlementEntry,
+    idx: u64
+) -> u64
+    requires limit <= work.length && idx <= limit
+    ensures result <= limit
+    terminates by limit - idx
+    reaches none
+{
+    match idx >= limit {
+        true -> limit,
+        false ->
+            match work_key_eq(work[idx], needle) {
+                true -> idx,
+                false -> work_find_before(work, limit, needle, idx + 1u64)
+            }
+    }
+}
+
+machine coalesce_work_small(
+    work: @mutable [WorkSettlementEntry],
+    total: u64,
+    cursor: u64,
+    kept: u64
+) -> u64
+    requires total <= work.length && kept <= cursor && cursor <= total
+    ensures result <= total
+    terminates by total - cursor
+    reaches none
+{
+    match cursor >= total {
+        true -> kept,
+        false -> {
+            let item: WorkSettlementEntry = work[cursor];
+            let found: u64 = work_find_before(@work[..], kept, item, 0u64);
+            match found < kept {
+                true -> {
+                    let prev: WorkSettlementEntry = work[found];
+                    work[found] = WorkSettlementEntry {
+                        site_kind: prev.site_kind,
+                        site_id: prev.site_id,
+                        units: sat_add_u64(prev.units, item.units)
+                    };
+                    coalesce_work_small(work, total, cursor + 1u64, kept)
+                },
+                false -> {
+                    work[kept] = item;
+                    coalesce_work_small(work, total, cursor + 1u64, kept + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine mark_dup_work_sorted(
+    work: @mutable [WorkSettlementEntry],
+    pos: @[u64],
+    total: u64,
+    prefix: u64,
+    idx: u64,
+    first_pos: u64,
+    removed: @mutable [bool]
+)
+    requires total <= work.length && total <= pos.length && total <= removed.length
+    requires idx <= total && first_pos < total
+    terminates by total - idx
+    reaches none
+{
+    match idx >= total {
+        true -> {},
+        false -> {
+            let p: u64 = pos[idx];
+            match p < total && p < work.length && first_pos < work.length && p < removed.length {
+                false -> mark_dup_work_sorted(work, pos, total, prefix, idx + 1u64, first_pos, removed),
+                true -> {
+                    let item: WorkSettlementEntry = work[p];
+                    let rep: WorkSettlementEntry = work[first_pos];
+                    match !work_key_eq(item, rep) {
+                        true -> mark_dup_work_sorted(work, pos, total, prefix, idx + 1u64, p, removed),
+                        false -> {
+                            match p >= prefix {
+                                true -> {
+                                    work[first_pos] = WorkSettlementEntry {
+                                        site_kind: rep.site_kind,
+                                        site_id: rep.site_id,
+                                        units: sat_add_u64(rep.units, item.units)
+                                    };
+                                    removed[p] = true;
+                                },
+                                false -> {}
+                            };
+                            mark_dup_work_sorted(work, pos, total, prefix, idx + 1u64, first_pos, removed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compact_work_removed(
+    work: @mutable [WorkSettlementEntry],
+    removed: @[bool],
+    total: u64,
+    cursor: u64,
+    kept: u64
+) -> u64
+    requires total <= work.length && total <= removed.length && kept <= cursor && cursor <= total
+    ensures result <= total
+    terminates by total - cursor
+    reaches none
+{
+    match cursor >= total {
+        true -> kept,
+        false ->
+            match removed[cursor] {
+                true -> compact_work_removed(work, removed, total, cursor + 1u64, kept),
+                false -> {
+                    work[kept] = work[cursor];
+                    compact_work_removed(work, removed, total, cursor + 1u64, kept + 1u64)
+                }
+            }
+    }
+}
+
+machine gather_work_rev(
+    pool: @[WorkSettlementEntry],
+    spans: @[SpanRange],
+    rem: u64,
+    out: @mutable [WorkSettlementEntry],
+    written: u64,
+    prefix: u64
+) -> GatherPrefix
+    requires rem <= spans.length && written <= out.length && prefix <= written
+    ensures result.written <= out.length && result.prefix <= result.written
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> GatherPrefix { ok: true, written: written, prefix: prefix },
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let sp: SpanRange = spans[idx];
+            match sp.start > pool.length || sp.len > pool.length - sp.start || sp.len > out.length - written {
+                true -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                false -> {
+                    copy_work_slice(pool, sp.start, sp.len, out, written, 0u64);
+                    let next_written: u64 = written + sp.len;
+                    let next_prefix: u64 = match prefix == 0u64 && sp.len > 0u64 {
+                        true -> sp.len,
+                        false -> prefix
+                    };
+                    gather_work_rev(pool, spans, idx, out, next_written, next_prefix)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `provenance.rs::merge_transfers` for `work`:
+// preserves the newest non-empty work prefix verbatim and saturating-adds older
+// matching sites into the earliest occurrence.
+public machine merge_work_transfers(
+    target_work: @[WorkSettlementEntry],
+    source_pool: @[WorkSettlementEntry],
+    source_spans: @[SpanRange],
+    out_work: @mutable [WorkSettlementEntry],
+    pos_scratch: @mutable [u64],
+    removed_scratch: @mutable [bool]
+) -> MergeResult
+    reaches none
+{
+    let gathered: GatherPrefix = gather_work_rev(source_pool, source_spans, source_spans.length, out_work, 0u64, 0u64);
+    match !gathered.ok || target_work.length > out_work.length - gathered.written {
+        true -> MergeResult { ok: false, len: 0u64 },
+        false ->
+            match gathered.prefix == 0u64 {
+                true -> {
+                    copy_work_slice(target_work, 0u64, target_work.length, out_work, 0u64, 0u64);
+                    MergeResult { ok: true, len: target_work.length }
+                },
+                false -> {
+                    copy_work_slice(target_work, 0u64, target_work.length, out_work, gathered.written, 0u64);
+                    let total: u64 = gathered.written + target_work.length;
+                    match total == gathered.prefix {
+                        true -> MergeResult { ok: true, len: total },
+                        false ->
+                            match total <= 16u64 {
+                                true -> {
+                                    let final_len: u64 = coalesce_work_small(out_work, total, gathered.prefix, gathered.prefix);
+                                    MergeResult { ok: true, len: final_len }
+                                },
+                                false ->
+                                    match total > MAX_HEAP_LEN || total > pos_scratch.length || total > removed_scratch.length {
+                                        true -> MergeResult { ok: false, len: 0u64 },
+                                        false -> {
+                                            init_positions_and_removed(pos_scratch, removed_scratch, total, 0u64);
+                                            build_work_heap(@out_work[..], pos_scratch, total, total / 2u64);
+                                            drain_work_heap(@out_work[..], pos_scratch, total);
+                                            let first_pos: u64 = pos_scratch[0u64];
+                                            match first_pos < total {
+                                                false -> MergeResult { ok: false, len: 0u64 },
+                                                true -> {
+                                                    mark_dup_work_sorted(out_work, @pos_scratch[..], total, gathered.prefix, 1u64, first_pos, removed_scratch);
+                                                    let final_len: u64 = compact_work_removed(out_work, @removed_scratch[..], total, 0u64, 0u64);
+                                                    MergeResult { ok: true, len: final_len }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// 3. Sorted unique set merge (`merge_set` for `edges` and `obligations`)
+// =========================================================================
+
+machine is_sorted_u64(
+    vals: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= vals.length && idx <= n
+    terminates by n - idx
+    reaches none
+{
+    match idx < n {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            match next < n {
+                false -> true,
+                true ->
+                    match vals[idx] > vals[next] {
+                        true -> false,
+                        false -> is_sorted_u64(vals, n, next)
+                    }
+            }
+        }
+    }
+}
+
+machine sift_down_u64(
+    vals: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= vals.length && root < heap_len
+    terminates by fuel
+    reaches none
+{
+    match fuel == 0u64 {
+        true -> {},
+        false -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < vals.length {
+                false -> {},
+                true -> {
+                    let best0: u64 = match vals[root] < vals[left] {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && right < vals.length && best0 < vals.length && vals[best0] < vals[right] {
+                        true -> right,
+                        false -> best0
+                    };
+                    match best < heap_len && best != root {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = vals[root];
+                            vals[root] = vals[best];
+                            vals[best] = tmp;
+                            sift_down_u64(vals, best, heap_len, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_u64_heap(
+    vals: @mutable [u64],
+    n: u64,
+    rem: u64
+)
+    requires n <= MAX_HEAP_LEN && n <= vals.length && rem <= n
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_u64(vals, idx, n, 64u64);
+            build_u64_heap(vals, n, idx)
+        }
+    }
+}
+
+machine drain_u64_heap(
+    vals: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= MAX_HEAP_LEN && heap_len <= vals.length
+    terminates by heap_len
+    reaches none
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: u64 = vals[0u64];
+            vals[0u64] = vals[last];
+            vals[last] = tmp;
+            sift_down_u64(vals, 0u64, last, 64u64);
+            drain_u64_heap(vals, last)
+        }
+    }
+}
+
+machine dedup_sorted_u64(
+    vals: @mutable [u64],
+    n: u64,
+    cursor: u64,
+    kept: u64
+) -> u64
+    requires n <= vals.length && kept >= 1u64 && kept <= cursor && cursor <= n
+    ensures result <= n
+    terminates by n - cursor
+    reaches none
+{
+    match cursor >= n {
+        true -> kept,
+        false -> {
+            let v: u64 = vals[cursor];
+            match v == vals[kept - 1u64] {
+                true -> dedup_sorted_u64(vals, n, cursor + 1u64, kept),
+                false -> {
+                    vals[kept] = v;
+                    dedup_sorted_u64(vals, n, cursor + 1u64, kept + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `provenance.rs::merge_set` for `edges` and `obligations`:
+// merges source transfers and target into a sorted, deduplicated set.
+public machine merge_u64_set_transfers(
+    target_set: @[u64],
+    source_pool: @[u64],
+    source_spans: @[SpanRange],
+    out_set: @mutable [u64]
+) -> MergeResult
+    reaches none
+{
+    let gathered: GatherPrefix = gather_ops_rev(source_pool, source_spans, source_spans.length, out_set, 0u64, 0u64);
+    match !gathered.ok || target_set.length > out_set.length - gathered.written {
+        true -> MergeResult { ok: false, len: 0u64 },
+        false ->
+            match gathered.written == 0u64 {
+                true -> {
+                    copy_u64_slice(target_set, 0u64, target_set.length, out_set, 0u64, 0u64);
+                    MergeResult { ok: true, len: target_set.length }
+                },
+                false -> {
+                    copy_u64_slice(target_set, 0u64, target_set.length, out_set, gathered.written, 0u64);
+                    let total: u64 = gathered.written + target_set.length;
+                    match total > MAX_HEAP_LEN {
+                        true -> MergeResult { ok: false, len: 0u64 },
+                        false -> {
+                            match !is_sorted_u64(@out_set[..], total, 0u64) {
+                                true -> {
+                                    build_u64_heap(out_set, total, total / 2u64);
+                                    drain_u64_heap(out_set, total);
+                                },
+                                false -> {}
+                            };
+                            match total <= 1u64 {
+                                true -> MergeResult { ok: true, len: total },
+                                false -> {
+                                    let deduped: u64 = dedup_sorted_u64(out_set, total, 1u64, 1u64);
+                                    MergeResult { ok: true, len: deduped }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `SelectedInstructionProvenance::work_settles_only_claimed_sites`:
+// every work entry must have a unique site that is claimed by `ops` or `edges`.
+public machine work_settles_only_claimed_sites(
+    ops: @[u64],
+    edges: @[u64],
+    work: @[WorkSettlementEntry]
+) -> bool
+    reaches none
+{
+    check_loop(ops, edges, work, 0u64)
+
+    machine check_loop(
+        op_list: @[u64],
+        edge_list: @[u64],
+        work_list: @[WorkSettlementEntry],
+        idx: u64
+    ) -> bool
+        requires idx <= work_list.length
+        terminates by work_list.length - idx
+        reaches none
+    {
+        match idx >= work_list.length {
+            true -> true,
+            false -> {
+                let item: WorkSettlementEntry = work_list[idx];
+                let dup: bool = work_find_before(work_list, idx, item, 0u64) < idx;
+                let claimed: bool = match item.site_kind == WORK_SITE_OPERATION {
+                    true -> ops_contains_before(op_list, op_list.length, item.site_id, 0u64),
+                    false ->
+                        match item.site_kind == WORK_SITE_EDGE {
+                            true -> ops_contains_before(edge_list, edge_list.length, item.site_id, 0u64),
+                            false -> false
+                        }
+                };
+                match dup || !claimed {
+                    true -> false,
+                    false -> check_loop(op_list, edge_list, work_list, idx + 1u64)
+                }
+            }
+        }
+    }
+}
