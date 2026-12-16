@@ -525,6 +525,24 @@ machine test_bundled_frozen_member(
             };
             require_true(|views|::view_bytes_equal(@content[..], |views|::FieldSpan { offset: 0, length: 32 }, @bufs.other_key[..]));
             require_true(output[0].start == 26 && output[0].body == 35 && output[1].directory && output[2].start == 61);
+            match |member|::file(bytes, @output[..], "sub/a") {
+                |member|::FileLookup::Found { file } -> {
+                    require_true(file.body == 66 && file.limit == 68);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            require_true(|member|::file(bytes, @output[..], "build.omg") in |member|::FileLookup::Found);
+            require_true(|member|::file(bytes, @output[..], "sub") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "sub/aa") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "lib/build.omg") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "build/x") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "../lib.extra") in |member|::FileLookup::Invalid);
+            require_true(|member|::file(bytes, @output[..2], "sub/a") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..0], "build.omg") in |member|::FileLookup::Missing);
+            output[2].limit = bytes.length +| 1;
+            require_true(|member|::file(bytes, @output[..], "sub/a") in |member|::FileLookup::Invalid);
         },
         _ -> {
             crash Trap;

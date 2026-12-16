@@ -265,6 +265,58 @@ machine finish(
     }
 }
 
+// Read only the rows of one acquired member. Filtering the inventory and
+// removing one common directory prefix preserve its strict byte ordering.
+// A returned file borrows its original body range in the library pool.
+public data FileLookup [copy] {
+    case Missing;
+    case Invalid;
+    case Found(file: Entry);
+}
+
+public machine file(
+    bytes: @[u8],
+    entries: @[Entry],
+    path: @[u8]
+) -> FileLookup {
+    transition |paths|::valid_source_relative_path(path) {
+        false -> FileLookup::Invalid,
+        true -> search(bytes, entries, path, 0, entries.length)
+    }
+
+    machine search(
+        bytes: @[u8],
+        entries: @[Entry],
+        path: @[u8],
+        first: u64,
+        count: u64
+    ) -> FileLookup
+        terminates by count
+    {
+        let half: u64 = count / 2;
+        let mid: u64 = first +| half;
+        transition {
+            count == 0 -> FileLookup::Missing,
+            half >= count || mid >= entries.length -> FileLookup::Invalid,
+            _ -> {
+                let row: Entry = entries[mid];
+                transition {
+                    row.start >= row.end || row.end > bytes.length || row.body > row.limit || row.limit > bytes.length -> FileLookup::Invalid,
+                    _ -> {
+                        let candidate: @[u8] = @bytes[row.start..row.end];
+                        transition {
+                            before(candidate, path, 0) -> search(bytes, entries, path, mid +| 1, count - half - 1),
+                            before(path, candidate, 0) -> search(bytes, entries, path, first, half),
+                            row.directory -> FileLookup::Missing,
+                            _ -> FileLookup::Found { file: row }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine acquire(
     library: @[u8; 32],
     bytes: @[u8],
