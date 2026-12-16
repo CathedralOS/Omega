@@ -508,8 +508,39 @@ machine OmegaScalarCompiler::prove_word_floor(
             OmegaCheckedValueKind::Literal -> return self.literal_above_word_floor(expression, minimum, floor_high, 0)
             OmegaCheckedValueKind::WideLiteral -> return self.literal_above_word_floor(expression, minimum, floor_high, 0)
             OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
+            OmegaCheckedValueKind::Call -> call_floor(self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place()
             _ -> return 0
+        }
+    }
+    machine call_floor(callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            ((self.result_bound_flags[callee] & 1) != 0) &&
+            (floor_high == 0) && (minimum >= 0) &&
+            (self.result_bound_min[callee] >= minimum) {
+            true -> return 1
+            _ -> call_param_lower(callee, self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        }
+    }
+    machine call_param_lower(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) &&
+            (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
+            true -> call_param_arg(callee, self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])
+            _ -> return 0
+        }
+    }
+    machine call_param_arg(callee: i32, arg: i32) {
+        transition self.result_param_lower_strict[callee] {
+            0 -> return self.prove_word_floor(source, state_index, before, arg, minimum, floor_high, guard, truth)
+            _ -> call_param_strict(arg)
+        }
+    }
+    machine call_param_strict(arg: i32) {
+        transition (minimum == 0) && (floor_high == 0) {
+            true -> return omega_unsigned_width(self.cell_types[98304 + arg]) > 0
+            _ -> return self.prove_word_floor(source, state_index, before, arg,
+                omega_previous_limb(minimum), omega_previous_high(minimum, floor_high), guard, truth)
         }
     }
     machine cast(inner: i32) {
@@ -551,6 +582,14 @@ machine omega_carrier_fits_ceiling(width: i32, low: i32, high: i32) -> i32 {
         64 -> return (low == -1) && (high == -1)
         32 -> return omega_word_at_most(-1, 0, low, high)
         _ -> return (width > 0) && (width <= 31) && (omega_word_at_most(omega_subword_ceiling(width), 0, low, high) == 1)
+    }
+}
+
+machine omega_word_fits_carrier(width: i32, low: i32, high: i32) -> i32 {
+    transition width {
+        64 -> return 1
+        32 -> return high == 0
+        _ -> return (width > 0) && (width <= 31) && (high == 0) && (low >= 0) && (low <= omega_subword_ceiling(width))
     }
 }
 
