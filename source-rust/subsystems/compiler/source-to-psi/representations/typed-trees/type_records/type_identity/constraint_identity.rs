@@ -58,9 +58,6 @@ fn extend_normalized_constraints(
 ) {
     for constraint in program.type_reference_table.constraints(constraints) {
         let normalized = match constraint {
-            TypeConstraintNode::Named(name) => {
-                NormalizedConstraint::Named(name.as_str().to_owned())
-            }
             TypeConstraintNode::ArithmeticDomain(domain) => {
                 NormalizedConstraint::Arithmetic(domain.name().to_owned())
             }
@@ -195,7 +192,6 @@ pub(crate) enum NormalizedConstraint {
     Arithmetic(String),
     CompilerDomain(String),
     DeclaredDomain(String),
-    Named(String),
 }
 
 impl NormalizedConstraint {
@@ -207,9 +203,6 @@ impl NormalizedConstraint {
             Self::CompilerDomain(identity) => identity,
             Self::DeclaredDomain(name) => {
                 compound(ConstraintForm::DeclaredDomain, [atom(Label::Name, &name)])
-            }
-            Self::Named(name) => {
-                compound(ConstraintForm::NamedConstraint, [atom(Label::Name, &name)])
             }
         }
     }

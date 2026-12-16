@@ -718,8 +718,7 @@ impl Program<'_> {
                     written.source_selection
                 }
                 crate::source_state::types::TypeConstraintNode::Domain(_)
-                | crate::source_state::types::TypeConstraintNode::ArithmeticDomain(_)
-                | crate::source_state::types::TypeConstraintNode::Named(_) => None,
+                | crate::source_state::types::TypeConstraintNode::ArithmeticDomain(_) => None,
             })
             .map_or(
                 crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),

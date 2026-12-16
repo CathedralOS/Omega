@@ -757,13 +757,6 @@ impl Program<'_> {
                         ));
                     }
                 },
-                TypeConstraintNode::Named(_) => {
-                    return Err(crate::reject(
-                        id,
-                        no_span,
-                        "this type constraint names no visible domain declaration",
-                    ));
-                }
             }
         }
         Ok(qualification)

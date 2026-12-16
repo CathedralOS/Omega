@@ -93,8 +93,7 @@ pub(super) fn visit_type_reference_children<R: TypedReferences>(
                             visit_type_reference(program, retained, *argument);
                         }
                     }
-                    crate::source_state::types::TypeConstraintNode::Named(_)
-                    | crate::source_state::types::TypeConstraintNode::ArithmeticDomain(_) => {}
+                    crate::source_state::types::TypeConstraintNode::ArithmeticDomain(_) => {}
                 }
             }
         }

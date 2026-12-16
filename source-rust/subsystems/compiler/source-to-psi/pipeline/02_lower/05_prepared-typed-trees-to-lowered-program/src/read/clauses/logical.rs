@@ -1062,13 +1062,6 @@ fn scalar_type_inner(
                             has_non_exact = true;
                         }
                     }
-                    TypeConstraintNode::Named(_) => {
-                        return Err(crate::reject(
-                            machine,
-                            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                            "this type constraint names no visible domain declaration",
-                        ));
-                    }
                     TypeConstraintNode::Domain(_) => {
                         return Err(refuse_at(
                             machine,

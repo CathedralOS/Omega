@@ -1191,9 +1191,6 @@ fn qualification_identity(
             let nodes = program.type_reference_table.constraint_span(*constraints)?;
             for node in nodes {
                 match node {
-                    crate::source_state::types::TypeConstraintNode::Named(_) => {
-                        return None;
-                    }
                     crate::source_state::types::TypeConstraintNode::Domain(domain)
                         if domain.subject
                             == crate::source_state::types::DomainConstraintSubject::Declared

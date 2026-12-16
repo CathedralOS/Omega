@@ -352,10 +352,6 @@ impl TypedReferences for TypeResolution<'_> {
                                 self.child(*argument);
                             }
                         }
-                        crate::source_state::types::TypeConstraintNode::Named(_) => {
-                            self.error =
-                                Some("callable type constraint has no resolved domain identity")
-                        }
                         crate::source_state::types::TypeConstraintNode::ArithmeticDomain(_) => {}
                     }
                 }

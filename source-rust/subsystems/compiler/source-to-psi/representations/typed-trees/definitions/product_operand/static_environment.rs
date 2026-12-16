@@ -514,9 +514,6 @@ impl Capture<'_> {
         value: &types::TypeConstraintNode,
     ) -> Result<ProductOperandConstraint, String> {
         Ok(match value {
-            types::TypeConstraintNode::Named(name) => {
-                ProductOperandConstraint::Named(self.name(name.as_str(), SymbolHandle::invalid()))
-            }
             types::TypeConstraintNode::ArithmeticDomain(policy) => {
                 ProductOperandConstraint::Arithmetic(*policy)
             }
