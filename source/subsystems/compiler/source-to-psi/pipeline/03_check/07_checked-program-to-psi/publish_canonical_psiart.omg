@@ -746,6 +746,53 @@ machine fixed_scalar_element(
     |storage|::fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, array))
 }
 
+// A fixed byte array owns its elements. Materialize one scalar per byte
+// and use the same array constructor as an explicit list of u8 values.
+// Only borrowed literals consume byte-sequence destination ordinals.
+machine emit_byte_array(
+    bytes: @[u8],
+    storage: u64,
+    state: MachineBlockState,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> u64 {
+    let first: u64 = input.struct_id_count;
+    let target: u64 = input.op_count;
+    transition {
+        target >= input.ops.length || bytes.length >= input.ops.length - target -> 0,
+        first > input.struct_ids.length || bytes.length > input.struct_ids.length - first -> 0,
+        !append_bytes(bytes, 0, state, input) -> 0,
+        _ -> |canonical_publish|::push_fixed_array(input, state.next_op_id +| bytes.length, storage, first, bytes.length)
+    }
+
+    machine append_bytes(
+        data_bytes: @[u8],
+        index: u64,
+        base: MachineBlockState,
+        output: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> bool
+        requires index <= data_bytes.length
+        terminates by data_bytes.length - index
+    {
+        let op: u64 = output.op_count;
+        let arg: u64 = output.struct_id_count;
+        transition {
+            index == data_bytes.length -> true,
+            op >= output.ops.length || arg >= output.struct_ids.length -> false,
+            _ -> {
+                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                    id: base.next_value_id +| index,
+                    scalar_type: |scalar_body|::unsigned_type(8)
+                };
+                output.ops[op] = |scalar_body|::integer_constant(base.next_op_id +| index, value, data_bytes[index] as u64, 0);
+                output.op_count = op + 1;
+                output.struct_ids[arg] = value.id;
+                output.struct_id_count = arg + 1;
+                append_bytes(data_bytes, index + 1, base, output)
+            }
+        }
+    }
+}
+
 // The same declared array backs a parameter, a local and a constructor.
 // Only copy elements can be reused without a checked ownership transfer.
 machine emit_array(
@@ -1536,9 +1583,29 @@ machine emit_place(
             let ty: u32 = inst.type_id;
             let ordinal: u32 = workspace.byte_literal_count;
             transition {
-                end > program.literal_count || end > program.literal_bytes.length || inst.imm_u64 != 0 || ordinal == 4294967295u32 -> invalid,
-                |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_REFERENCE || !|typed_table|::accepts_byte_literal(@typed.pool, ty, b) ->
+                a > end || end > program.literal_count || end > program.literal_bytes.length || inst.imm_u64 != 0 || !|typed_table|::accepts_byte_literal(@typed.pool, ty, b) ->
                     invalid,
+                |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY ->
+                    match |storage|::declare(resolved, typed, program, ty, false, @mutable workspace.storage_types, @mutable workspace.input) {
+                        |storage|::Declaration::Unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                        |storage|::Declaration::Full -> block_state_error(CANONICAL_PUB_CAPACITY),
+                        |storage|::Declaration::Ready { id } -> {
+                            let place: u64 = emit_byte_array(@program.literal_bytes[a..end], id, state, @mutable workspace.input);
+                            transition place > 0 {
+                                false -> block_state_error(CANONICAL_PUB_CAPACITY),
+                                true -> {
+                                    workspace.value_places[slot] = |projection|::Place {
+                                        id: place,
+                                        storage: id,
+                                        access: |declaration|::ACCESS_OWNED,
+                                        ..
+                                    };
+                                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id +| b), state.next_value_id +| b)
+                                }
+                            }
+                        }
+                    },
+                |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_REFERENCE || ordinal == 4294967295u32 -> invalid,
                 _ -> {
                     let storage: u64 = |views|::declare(@typed.pool, ty, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
                     let place: u64 = |canonical_publish|::push_byte_literal(
