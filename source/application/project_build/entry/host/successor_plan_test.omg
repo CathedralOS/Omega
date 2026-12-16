@@ -5,6 +5,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use host/successor_libraries.omg as libraries;
+use host/successor_supply.omg as supply;
 use host/successor_pages.omg as pages;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use host/bundled_requests.omg as bundled;
@@ -328,6 +329,29 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
                 content: content
             };
             check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            let declared: |planner|::ManifestTextSpan = plan.resolved_dependencies[0].normalized_locator;
+            let explicit: |planner|::ManifestTextSpan = plan.resolved_dependencies[0].alias;
+            plan.resolved_dependencies[0].alias = declared;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].alias.length = 0;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].alias.length = 5;
+            plan.resolved_dependencies[0].alias = explicit;
+            buffers.host.dependencies[0].deferred_count = 1;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].deferred_count = 0;
+            plan.resolved_dependencies[0].service_count = 1;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            plan.resolved_dependencies[0].service_count = 0;
+            buffers.work.pending = 2;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.work.pending = 1;
+            mutable other_snapshot: [u8; 32] = digest;
+            other_snapshot[0] = 0;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, other_snapshot, bytes, @inventory[..]));
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..0]));
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
             members = [
                 |member|::Entry { .. },
                 |member|::Entry { .. },
@@ -370,6 +394,10 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(plan_next(buffers, 3, "absent", @mutable plan) in |successor|::Result::InvalidPlan);
             check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].alias.length = 0;
+            check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
         },
         _ -> {
             crash Trap;
