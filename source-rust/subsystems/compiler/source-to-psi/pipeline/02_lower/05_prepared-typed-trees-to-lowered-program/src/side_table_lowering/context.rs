@@ -576,8 +576,7 @@ impl<'a> SideTableContext<'a> {
             blocks,
             termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
         };
-        let mut declaration = BoundaryDeclarationSource::empty();
-        declaration.callable = name.clone();
+        let declaration = BoundaryDeclarationSource::for_side_table_boundary(&name, &signature);
         let boundary_id = self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,
@@ -816,8 +815,7 @@ impl<'a> SideTableContext<'a> {
                 premises: Vec::new(),
             },
         };
-        let mut declaration = BoundaryDeclarationSource::empty();
-        declaration.callable = name.to_owned();
+        let declaration = BoundaryDeclarationSource::for_side_table_boundary(name, &signature);
         let boundary_id = self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,

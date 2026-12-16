@@ -20,6 +20,51 @@ impl BoundaryDeclarationSource {
     pub(crate) fn empty() -> Self {
         Self::default()
     }
+
+    /// Builds a valid, non-empty declaration identity record for a side-table-lowered
+    /// boundary machine so canonical Psi roundtrip admission validates every coordinate.
+    pub(crate) fn for_side_table_boundary(name: &str, signature: &Signature) -> Self {
+        let machine = name.to_owned();
+        let state = format!("{name}::entry");
+        let semantic = format!("side_table::boundary::{name}");
+        let parameter_types = signature
+            .parameters
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !signature.is_erased(*position))
+            .enumerate()
+            .map(|(index, (position, &ty))| {
+                if signature.borrowed(position).is_none()
+                    && let crate::body::ValueType::Scalar(scalar, _) = ty
+                    && let Some(identity) =
+                        terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+                {
+                    return identity;
+                }
+                format!("param_{index}")
+            })
+            .collect();
+        let result_type = match signature.result {
+            None => String::from("unit"),
+            Some(crate::body::ValueType::Scalar(scalar, _)) => {
+                terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+                    .unwrap_or_else(|| String::from("result"))
+            }
+            Some(_) => String::from("result"),
+        };
+        Self {
+            callable: name.to_owned(),
+            machine,
+            state,
+            semantic,
+            parameter_types,
+            parameter_modes: Vec::new(),
+            result_type,
+            may_suspend: signature.operational.suspension.unwrap_or(false),
+            may_block: signature.operational.blocking.unwrap_or(false),
+            application: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

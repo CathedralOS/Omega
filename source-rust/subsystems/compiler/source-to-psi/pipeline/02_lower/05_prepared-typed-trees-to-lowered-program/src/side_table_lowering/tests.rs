@@ -2468,6 +2468,36 @@ fn lowers_boundary_declaration_and_boundary_call() {
 
     assert_eq!(elaboration.module.machines.len(), 1);
     assert_eq!(elaboration.module.interfaces.boundary_machines.len(), 1);
+    let boundary = &elaboration.module.interfaces.boundary_machines[0];
+    let checked = boundary
+        .declaration
+        .as_ref()
+        .expect("boundary machine must carry CheckedBoundaryCallable");
+    for coordinate in [
+        checked.source.machine.identity(),
+        checked.source.state.identity(),
+        checked.source.semantic_declaration,
+        checked.source.callable,
+        checked.source.result_type,
+    ]
+    .into_iter()
+    .chain(checked.source.parameter_types.iter().copied())
+    {
+        let text = elaboration
+            .module
+            .identities
+            .text(coordinate)
+            .expect("boundary declaration coordinate must be interned");
+        assert!(
+            !text.is_empty(),
+            "boundary declaration coordinate {coordinate:?} must not be empty"
+        );
+    }
+    assert!(checked.source.machine.same_identity_as(
+        &elaboration.module.identities,
+        &boundary.owner,
+        &elaboration.module.identities,
+    ));
     assert_ne!(
         elaboration.module.machines[0]
             .declaration
@@ -5385,4 +5415,24 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
     })
     .expect("combined width+policy cast and integer-literal scalar dispatch must lower cleanly");
     assert_eq!(lowered.module.machines.len(), 1);
+}
+
+#[test]
+fn side_table_boundary_declaration_populates_non_empty_coordinates_and_empty_stays_empty() {
+    let mut signature = crate::body::Signature::unread();
+    signature.parameters.push(crate::body::ValueType::from(
+        semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        ),
+    ));
+    signature.operational.suspension = Some(false);
+    signature.operational.blocking = Some(false);
+    let source = crate::declare::BoundaryDeclarationSource::for_side_table_boundary(
+        "Output::write_code",
+        &signature,
+    );
+    assert_eq!(source.callable, "Output::write_code");
+    let empty = crate::declare::BoundaryDeclarationSource::empty();
+    assert!(empty.callable.is_empty());
 }
