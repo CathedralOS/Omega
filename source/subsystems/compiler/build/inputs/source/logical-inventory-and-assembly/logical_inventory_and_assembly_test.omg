@@ -273,6 +273,129 @@ public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
     require_true(p_bad.status == |asm|::ASM_ERR_UNRESOLVED_PROVIDER_IMPORT);
 }
 
+// Mirrors Rust `#19565`: `find_exclusive_captured_mount` (deepest mount vs
+// physical vs nested override), `SharedLogicalInventoryEntry` lookup/insert
+// across distinct sibling filesystems, and generalized `can_defer_retained_parse`.
+public machine test_exclusive_captured_mount_and_shared_logical_inventory()
+    satisfies LogicalInventoryAndAssemblyTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 512];
+    let w_root: PoolWrite = push_str(@mutable pool[..], 0u64, "/ws");
+    let w_dep: PoolWrite = push_str(@mutable pool[..], w_root.next_offset, "/ws/dep");
+    let w_nested: PoolWrite = push_str(@mutable pool[..], w_dep.next_offset, "/ws/dep/override");
+    let w_phys: PoolWrite = push_str(@mutable pool[..], w_nested.next_offset, "/other/pkg");
+    let w_excl_a: PoolWrite = push_str(@mutable pool[..], w_phys.next_offset, "/ws/dep/tests");
+    let w_excl_b: PoolWrite = push_str(@mutable pool[..], w_excl_a.next_offset, "/ws/dep/benches");
+
+    // 1. Exclusive captured mount: single mount covering `/ws/dep` succeeds.
+    let single_caps: [|inv|::CapturedMountEntry; 1] = [|inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 77u64 }];
+    let m_ok: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @single_caps[..], 1u64, w_dep.span);
+    require_true(m_ok.found && m_ok.tree_id == 77u64 && |inv|::spans_equal(@pool[..], m_ok.mount_root, w_root.span));
+
+    // Negative twin A: physical path outside any capture returns found = false.
+    let m_phys: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @single_caps[..], 1u64, w_phys.span);
+    require_true(!m_phys.found);
+
+    // Negative twin B: nested override mount beneath `/ws/dep` disables exclusive sharing for `/ws/dep`,
+    // while querying `/ws/dep/override` itself resolves exclusively to the deeper child mount (tree 88).
+    let nested_caps: [|inv|::CapturedMountEntry; 2] = [
+        |inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 77u64 },
+        |inv|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 88u64 }
+    ];
+    let m_blocked: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @nested_caps[..], 2u64, w_dep.span);
+    require_true(!m_blocked.found);
+    let m_child: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @nested_caps[..], 2u64, w_nested.span);
+    require_true(m_child.found && m_child.tree_id == 88u64 && |inv|::spans_equal(@pool[..], m_child.mount_root, w_nested.span));
+
+    // 2. Shared logical inventory cache keyed by (root, mount_root, tree_id, excluded_paths).
+    let stored_excl: [|inv|::TextSpan; 2] = [w_excl_a.span, w_excl_b.span];
+    let q_excl_a: [|inv|::TextSpan; 1] = [w_excl_a.span];
+    let q_excl_b: [|inv|::TextSpan; 1] = [w_excl_b.span];
+    mutable entries: [|inv|::SharedLogicalInventoryEntry; 4];
+    let entry0: |inv|::SharedLogicalInventoryEntry = |inv|::SharedLogicalInventoryEntry {
+        root: w_dep.span,
+        mount_root: w_root.span,
+        tree_id: 77u64,
+        excluded_start: 0u64,
+        excluded_len: 1u64,
+        units_start: 10u64,
+        units_len: 3u64,
+        by_name_start: 10u64,
+        by_name_len: 3u64
+    };
+    let ins0: |inv|::SharedInventoryInsertResult = |inv|::insert_shared_logical_inventory(
+        @pool[..],
+        @mutable entries[..],
+        0u64,
+        @stored_excl[..],
+        entry0,
+        @q_excl_a[..],
+        1u64
+    );
+    require_true(ins0.status == |inv|::INV_OK && ins0.entry_index == 0u64 && ins0.entry_count == 1u64);
+
+    // Duplicate insert returns existing index without growing entry_count.
+    let ins_dup: |inv|::SharedInventoryInsertResult = |inv|::insert_shared_logical_inventory(
+        @pool[..],
+        @mutable entries[..],
+        ins0.entry_count,
+        @stored_excl[..],
+        entry0,
+        @q_excl_a[..],
+        1u64
+    );
+    require_true(ins_dup.status == |inv|::INV_OK && ins_dup.entry_index == 0u64 && ins_dup.entry_count == 1u64);
+
+    // Positive lookup hit for sibling filesystem sharing the same exclusive mount & excluded list.
+    let hit: |inv|::LookupIndexResult = |inv|::lookup_shared_logical_inventory(
+        @pool[..],
+        @entries[..],
+        ins_dup.entry_count,
+        @stored_excl[..],
+        w_dep.span,
+        w_root.span,
+        77u64,
+        @q_excl_a[..],
+        1u64
+    );
+    require_true(hit.found && hit.index == 0u64);
+
+    // Negative twin A: different tree_id misses.
+    let miss_tree: |inv|::LookupIndexResult = |inv|::lookup_shared_logical_inventory(
+        @pool[..],
+        @entries[..],
+        ins_dup.entry_count,
+        @stored_excl[..],
+        w_dep.span,
+        w_root.span,
+        99u64,
+        @q_excl_a[..],
+        1u64
+    );
+    require_true(!miss_tree.found);
+
+    // Negative twin B: different excluded_paths misses.
+    let miss_excl: |inv|::LookupIndexResult = |inv|::lookup_shared_logical_inventory(
+        @pool[..],
+        @entries[..],
+        ins_dup.entry_count,
+        @stored_excl[..],
+        w_dep.span,
+        w_root.span,
+        77u64,
+        @q_excl_b[..],
+        1u64
+    );
+    require_true(!miss_excl.found);
+
+    // 3. Generalized retained parse deferral (user and toolchain parses alike).
+    require_true(|inv|::can_defer_retained_parse(true, true, true));
+    require_true(!|inv|::can_defer_retained_parse(false, true, true));
+    require_true(!|inv|::can_defer_retained_parse(true, false, true));
+    require_true(!|inv|::can_defer_retained_parse(true, true, false));
+}
+
 data PoolWrite [copy] {
     span: |inv|::TextSpan;
     next_offset: u64;
