@@ -124,7 +124,17 @@ machine visit(
                             match slot < typed.fact_targets.length && slot < resolved.fact_syms.length && value.arena_index == test.value.arena_index
                                     && value.generation == test.value.generation && typed.fact_targets[slot] == resolved.fact_syms[slot] {
                                 true ->
-                                    retain_machine_domain(tables, resolved, typed, test.value, typed.fact_targets[slot], machine_index, postcondition, program),
+                                    retain_machine_domain(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        test.value,
+                                        typed.fact_targets[slot],
+                                        machine_index,
+                                        postcondition,
+                                        program
+                                    ),
                                 false -> false
                             }
                         },
@@ -638,7 +648,7 @@ machine collect(
                                 true -> typed.membership_domains[id - 1],
                                 false -> resolved.expr_syms[id - 1]
                             };
-                            retain_machine_domain(tables, resolved, typed, expression.value, domain_sym, machine_index, postcondition, program)
+                            retain_machine_domain(tables, resolved, typed, prepared, expression.value, domain_sym, machine_index, postcondition, program)
                         },
                         _ -> false
                     },
@@ -1288,6 +1298,7 @@ machine retain_machine_domain(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     value_handle: |rel|::PageHandle,
     domain_sym: u32,
     machine_index: u64,
@@ -1301,58 +1312,173 @@ machine retain_machine_domain(
             false,
         drow == 0u64 || drow > program.domain_bounds.length || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length ->
             false,
-        !(tables.expressions.nodes[idx - 1u64] in |exprs|::ExpressionNode::Name) -> false,
         _ -> {
             let dbounds: |ir|::DomainBounds = program.domain_bounds[drow - 1u64];
+            let subject: u64 = idx - 1u64;
+            let carrier_kind: u8 = |tside|::type_kind(@typed.pool, dbounds.carrier);
             transition dbounds.complete {
                 false -> false,
                 true ->
                     match dbounds.interval {
-                        |ir|::EntryRange::Unrestricted -> false,
+                        |ir|::EntryRange::Unrestricted ->
+                            match !postcondition && (carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE)
+                                    && subject < typed.expr_types.length && |tside|::reference_carrier(@typed.pool, typed.expr_types[subject]) == dbounds.carrier {
+                                false -> false,
+                                true -> retain_record_domain_on_param(tables, resolved, typed, prepared, subject, domain_sym, machine_index, program)
+                            },
                         |ir|::EntryRange::Bounded { minimum, maximum } -> {
-                            let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
-                            let subject: u64 = idx - 1u64;
-                            let ok_lo: bool = narrow(
-                                resolved,
-                                typed,
-                                machine_row,
-                                machine_index,
-                                postcondition,
-                                subject,
-                                false,
-                                false,
-                                false,
-                                true,
-                                false,
-                                false,
-                                minimum,
-                                program
-                            );
-                            let ok_hi: bool = ok_lo && narrow(
-                                resolved,
-                                typed,
-                                machine_row,
-                                machine_index,
-                                postcondition,
-                                subject,
-                                false,
-                                false,
-                                false,
-                                false,
-                                true,
-                                false,
-                                maximum,
-                                program
-                            );
-                            match ok_hi && postcondition && machine_index < program.guarantees.length {
+                            transition tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Name {
+                                false -> false,
                                 true -> {
-                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
-                                },
-                                false -> {}
-                            };
-                            ok_hi
+                                    let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                                    let ok_lo: bool = narrow(
+                                        resolved,
+                                        typed,
+                                        machine_row,
+                                        machine_index,
+                                        postcondition,
+                                        subject,
+                                        false,
+                                        false,
+                                        false,
+                                        true,
+                                        false,
+                                        false,
+                                        minimum,
+                                        program
+                                    );
+                                    let ok_hi: bool = ok_lo && narrow(
+                                        resolved,
+                                        typed,
+                                        machine_row,
+                                        machine_index,
+                                        postcondition,
+                                        subject,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        true,
+                                        false,
+                                        maximum,
+                                        program
+                                    );
+                                    match ok_hi && postcondition && machine_index < program.guarantees.length {
+                                        true -> {
+                                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                        },
+                                        false -> {}
+                                    };
+                                    ok_hi
+                                }
+                            }
                         }
                     }
+            }
+        }
+    }
+}
+
+machine retain_record_domain_on_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    subject: u64,
+    domain_sym: u32,
+    machine_index: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition machine_index >= program.machines.length || subject >= tables.expressions.nodes.length || subject >= resolved.expr_syms.length
+            || program.field_bound_count > program.field_bounds.length {
+        true -> false,
+        false -> {
+            let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+            mutable prefix: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { owner: machine_index, .. };
+            let resolved_prefix: bool = match tables.expressions.nodes[subject] {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let local_id: u32 = |ir|::find_local_by_sym(program, machine_row.param_start, machine_row.param_count, resolved.expr_syms[subject]);
+                    match local_id != 0u32 {
+                        true -> {
+                            prefix.param_local = local_id;
+                            prefix.depth = 0u64;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                |exprs|::ExpressionNode::Member { .. } ->
+                    |data_bounds|::param_projection(tables, resolved, typed, prepared, subject, machine_row, program, @mutable prefix),
+                _ -> false
+            };
+            transition resolved_prefix {
+                false -> false,
+                true -> {
+                    let bound_count: u64 = program.field_bound_count;
+                    expand_domain_bounds(program, domain_sym, machine_index, prefix, 0u64, bound_count, 0u64)
+                }
+            }
+        }
+    }
+
+    machine copy_offsets(
+        src: @[u32; 16],
+        dst: @mutable [u32; 16],
+        src_idx: u64,
+        dst_idx: u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition remaining == 0u64 || src_idx >= 16u64 || dst_idx >= 16u64 {
+            true -> {},
+            false -> {
+                dst[dst_idx] = src[src_idx];
+                copy_offsets(src, dst, src_idx + 1u64, dst_idx + 1u64, remaining - 1u64)
+            }
+        }
+    }
+
+    machine expand_domain_bounds(
+        program: @mutable |ir|::LoweredProgram,
+        domain_sym: u32,
+        machine_index: u64,
+        prefix: |ir|::ParameterFieldBound,
+        index: u64,
+        limit: u64,
+        matched: u64
+    ) -> bool
+        requires index <= limit && limit <= program.field_bounds.length
+        terminates by limit - index
+    {
+        transition index >= limit {
+            true -> matched > 0u64,
+            false -> {
+                let fb: |ir|::FieldBound = program.field_bounds[index];
+                transition fb.owner == domain_sym && fb.sufficient_case == 0u32 && fb.depth > 0u64 && fb.depth <= 16u64 {
+                    false -> expand_domain_bounds(program, domain_sym, machine_index, prefix, index + 1u64, limit, matched),
+                    true -> {
+                        transition prefix.depth <= 16u64 - fb.depth {
+                            false -> false,
+                            true -> {
+                                mutable combined: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                                    owner: machine_index,
+                                    param_local: prefix.param_local,
+                                    depth: fb.depth + prefix.depth,
+                                    lower: fb.lower,
+                                    upper: fb.upper,
+                                    strict: fb.strict,
+                                    endpoint: fb.endpoint,
+                                    ..
+                                };
+                                copy_offsets(@fb.offsets, @mutable combined.offsets, 0u64, 0u64, fb.depth);
+                                copy_offsets(@prefix.offsets, @mutable combined.offsets, 0u64, fb.depth, prefix.depth);
+                                |data_bounds|::retain_param_field(program, combined);
+                                expand_domain_bounds(program, domain_sym, machine_index, prefix, index + 1u64, limit, matched +| 1u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1515,7 +1641,13 @@ machine compare(
                 false -> {
                     transition target {
                         Target::Record { symbol, subject } -> {
-                            transition scalar_ne {
+                            let nonneg_const: bool = prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT
+                                && prepared.expr_const[constant].i64_val >= 0i64);
+                            let nonneg_ep: u64 = match prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64 {
+                                true -> prepared.expr_const[constant].i64_val as u64,
+                                false -> prepared.expr_const[constant].u64_val
+                            };
+                            transition scalar_ne || !nonneg_const {
                                 true -> false,
                                 false -> {
                                     mutable bound: |ir|::FieldBound = |ir|::FieldBound {
@@ -1524,18 +1656,10 @@ machine compare(
                                         lower: lower,
                                         upper: upper,
                                         strict: strict,
-                                        endpoint: prepared.expr_const[constant].u64_val,
+                                        endpoint: nonneg_ep,
                                         ..
                                     };
-                                    transition prepared.expr_const[constant].kind == |pside|::CONST_UINT && |data_bounds|::projection(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            variable,
-                                            subject,
-                                            @mutable bound
-                                        ) {
+                                    transition |data_bounds|::projection(tables, resolved, typed, prepared, variable, subject, @mutable bound) {
                                         true -> {
                                             |data_bounds|::retain(program, bound);
                                             true
@@ -1546,10 +1670,8 @@ machine compare(
                             }
                         },
                         Target::Domain { symbol, subject } -> {
-                            transition symbol > 0 && (symbol as u64) <= program.domain_bounds.length && resolved.expr_syms[variable] == subject
-                                    && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name {
-                                false -> false,
-                                true -> {
+                            transition {
+                                symbol > 0 && (symbol as u64) <= program.domain_bounds.length && resolved.expr_syms[variable] == subject && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name -> {
                                     let row: u64 = (symbol - 1) as u64;
                                     let prior: |ir|::DomainBounds = program.domain_bounds[row];
                                     let range: |ir|::EntryRange = match scalar_ne {
@@ -1558,7 +1680,30 @@ machine compare(
                                     };
                                     program.domain_bounds[row].interval = range;
                                     range in |ir|::EntryRange::Bounded
-                                }
+                                },
+                                !scalar_ne && symbol > 0 && (symbol as u64) <= program.domain_bounds.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && (prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64)) -> {
+                                    let nonneg_ep: u64 = match prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64 {
+                                        true -> prepared.expr_const[constant].i64_val as u64,
+                                        false -> prepared.expr_const[constant].u64_val
+                                    };
+                                    mutable bound: |ir|::FieldBound = |ir|::FieldBound {
+                                        owner: symbol,
+                                        sufficient_case: 0u32,
+                                        lower: lower,
+                                        upper: upper,
+                                        strict: strict,
+                                        endpoint: nonneg_ep,
+                                        ..
+                                    };
+                                    transition |data_bounds|::projection(tables, resolved, typed, prepared, variable, subject, @mutable bound) {
+                                        true -> {
+                                            |data_bounds|::retain(program, bound);
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                _ -> false
                             }
                         },
                         Target::Machine { machine_index, postcondition } -> {
@@ -1615,9 +1760,15 @@ machine compare(
                                     narrowed
                                 },
                                 false -> {
+                                    let nonneg_const: bool = prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT
+                                        && prepared.expr_const[constant].i64_val >= 0i64);
+                                    let nonneg_ep: u64 = match prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64 {
+                                        true -> prepared.expr_const[constant].i64_val as u64,
+                                        false -> prepared.expr_const[constant].u64_val
+                                    };
                                     transition !scalar_ne && !postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
-                                            && machine_index < program.machines.length && prepared.expr_const[constant].kind == |pside|::CONST_UINT
-                                            && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
+                                            && machine_index < program.machines.length && nonneg_const && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member
+                                            || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
                                         true -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
                                             mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
@@ -1625,7 +1776,7 @@ machine compare(
                                                 lower: lower,
                                                 upper: upper,
                                                 strict: strict,
-                                                endpoint: prepared.expr_const[constant].u64_val,
+                                                endpoint: nonneg_ep,
                                                 ..
                                             };
                                             transition |data_bounds|::param_projection(
