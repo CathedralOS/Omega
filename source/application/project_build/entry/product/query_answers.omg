@@ -327,6 +327,28 @@ machine construct(
     }
 }
 
+// Locate the declaration before preparing its typed identity. This is a
+// lookup on the admitted local page. Only describe can issue the answer.
+public machine selected(
+    query: @|queries|::Query,
+    names: @|symbols|::NamePool,
+    alias: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable
+) -> u32 {
+    let path: @[u8] = |executed|::path(names, query.operand.subject.name);
+    let local: @[u8] = |imports|::member(path, alias);
+    let kind: u8 = match query.operation {
+        |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
+        |ops|::BUILD_OP_FIELD_DESCRIPTION -> |symbols|::KIND_FIELD,
+        |ops|::BUILD_OP_CASE_DESCRIPTION -> |symbols|::KIND_VARIANT,
+        _ -> 0
+    };
+    transition {
+        !|symbols|::is_ok(product) || kind == 0 || local.length == 0 || query.operand.subject.applied || query.operand.provider.name != 0 -> 0,
+        _ -> candidate(product, local, kind, product.symbol_count as u64, 0)
+    }
+}
+
 public machine describe(
     query: @|queries|::Query,
     names: @|symbols|::NamePool,
@@ -344,15 +366,8 @@ public machine describe(
     let author: |syntax|::SyntaxSourceSpan = query.selecting_machine;
     let written: |syntax|::SyntaxSpan = query.operand.subject.written;
     let path: @[u8] = |executed|::path(names, query.operand.subject.name);
-    let local: @[u8] = |imports|::member(path, alias);
-    let kind: u8 = match query.operation {
-        |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
-        |ops|::BUILD_OP_FIELD_DESCRIPTION -> |symbols|::KIND_FIELD,
-        |ops|::BUILD_OP_CASE_DESCRIPTION -> |symbols|::KIND_VARIANT,
-        _ -> 0
-    };
     transition {
-        kind == 0 || query.occurrence == 0 || query.result_type == 0 || query.operand.subject.applied || query.operand.provider.name != 0 -> Answer::Refused,
+        query.occurrence == 0 || query.result_type == 0 -> Answer::Refused,
         build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || member.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Answer::Refused,
         build.origin != |custody|::SOURCE_ORIGIN_USER || member.origin != |custody|::SOURCE_ORIGIN_USER -> Answer::Refused,
         !build.has_package_identity || !member.has_package_identity || !|provenance|::package_key_is_valid(build.package_identity) || !|provenance|::package_key_eq(build.package_identity, member.package_identity) ->
@@ -361,13 +376,13 @@ public machine describe(
             Answer::Refused,
         target.span.start >= target.span.end || target.span.end >= written.start || written.start >= written.end || written.end > source.length ->
             Answer::Refused,
-        local.length == 0 || !|bytes|::bytes_equal(path, @source[written.start..written.end]) -> Answer::Refused,
-        !|symbols|::is_ok(product) || declarations.length > |symbols|::MAX_SYMBOLS -> Answer::Refused,
+        !|bytes|::bytes_equal(path, @source[written.start..written.end]) -> Answer::Refused,
+        declarations.length > |symbols|::MAX_SYMBOLS -> Answer::Refused,
         _ -> {
-            let id: u32 = candidate(product, local, kind, product.symbol_count as u64, 0);
-            let selected: Member = resolve(product, declarations, id, member, text(source_pool, member.source));
-            transition selected.owner.symbol != 0 {
-                true -> construct(query.operation, selected, member, identities, source_pool, payload),
+            let id: u32 = selected(query, names, alias, product);
+            let selection: Member = resolve(product, declarations, id, member, text(source_pool, member.source));
+            transition selection.owner.symbol != 0 {
+                true -> construct(query.operation, selection, member, identities, source_pool, payload),
                 false -> Answer::Refused
             }
         }
