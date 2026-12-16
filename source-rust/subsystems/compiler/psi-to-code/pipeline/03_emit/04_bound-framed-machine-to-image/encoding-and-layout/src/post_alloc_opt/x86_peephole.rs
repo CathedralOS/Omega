@@ -1847,7 +1847,8 @@ fn vex_simd_mem_op_imm_len(map: u8, pp: u8, opcode: u8) -> Option<u8> {
             | 0xd8..=0xe0
             | 0xe3..=0xeb
             | 0xec..=0xef
-            | 0xf4..=0xfe
+            | 0xf4..=0xf6
+            | 0xf8..=0xfe
                 if pp == 1 =>
             {
                 Some(0)
@@ -2458,7 +2459,8 @@ fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u16, u16)> {
     }
     match (vex.map, vex.opcode) {
         // Pure stores to memory: read `reg`, write nothing.
-        (1, 0x11 | 0x29 | 0x7f | 0xd6) if !is_reg => Some((1u16 << reg, 0)),
+        (1, 0x11 | 0x13 | 0x17 | 0x29 | 0x7f | 0xd6) if !is_reg => Some((1u16 << reg, 0)),
+        (1, 0xe7) if !is_reg && vex.pp == 1 => Some((1u16 << reg, 0)),
         // `vmovd`/`vmovq` store (`map 1, pp=1, 0x7e`) or `vextracti128`/`vextractf128` (`map 3, 0x19|0x39`):
         (1, 0x7e) if vex.pp == 1 => Some((1u16 << reg, 0)),
         (3, 0x19 | 0x39) => {
@@ -2515,8 +2517,10 @@ fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u16, u16)> {
             | 0xd4
             | 0xd5
             | 0xd8..=0xe0
-            | 0xe3..=0xef
-            | 0xf4..=0xfe,
+            | 0xe3..=0xe6
+            | 0xe8..=0xef
+            | 0xf4..=0xf6
+            | 0xf8..=0xfe,
         )
         | (2, 0x00 | 0x04 | 0x0b | 0x16 | 0x29 | 0x2b | 0x36 | 0x37..=0x40)
         | (3, 0x0e | 0x0f | 0x18 | 0x38 | 0x46) => {
