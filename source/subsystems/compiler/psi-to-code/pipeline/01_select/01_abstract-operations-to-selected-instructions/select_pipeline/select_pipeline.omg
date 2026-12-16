@@ -323,7 +323,7 @@ machine select_trapping_integer(
     transition {
         target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-        !|abstract_ir|::valid_trapping_integer(form, ty, operation.right_value_id) || !value.some || !operand.some || form.primitive == 0 || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
+        !|abstract_ir|::valid_trapping_integer(operation.psi_operation, form, ty, operation.right_value_id) || !value.some || !operand.some || form.primitive == 0 || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         operation.result_value_id == 0 || operation.left_value_id == 0 || !note_vreg_use(state, operation.left_value_id, block_id, pos) || (operation.right_value_id != 0 && !note_vreg_use(state, operation.right_value_id, block_id, pos)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
@@ -345,7 +345,7 @@ machine select_trapping_integer(
                     destination_vreg: operation.result_value_id,
                     writes_flags: true,
                     trapping: |selected_ir|::TrappingInteger {
-                        psi_operation: form.psi_operation,
+                        psi_operation: operation.psi_operation,
                         form: |arithmetic|::TrappingForm { operation: opcode, carrier: value.carrier },
                         operand_carrier: operand.carrier
                     },
@@ -369,11 +369,11 @@ machine valid_integer_operands(
     let shift: |integer|::IntegerShiftPolicy = operation.shift;
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
     let arithmetic_valid: bool = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
-        true -> |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
+        true -> operation.psi_operation != 0 && |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
         false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
     };
     let site_valid: bool = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
-        true -> site.psi_operation != 0 && |abstract_ir|::is_integer(operation.result_scalar_type) && |abstract_ir|::is_integer(site.count_type),
+        true -> operation.psi_operation != 0 && |abstract_ir|::is_integer(operation.result_scalar_type) && |abstract_ir|::is_integer(site.count_type),
         false -> |abstract_ir|::empty_shift_site(site) && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
     };
     arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid

@@ -150,6 +150,7 @@ machine seed_constant_add_input(
     };
     input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: 3,
         result_value_id: 3u64,
         left_value_id: 1u64,
         right_value_id: 2u64,
@@ -367,11 +368,7 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs.bridge_workspace.input_program.operations[1].immediate_magnitude = 1u64;
     bufs.bridge_workspace.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
-    bufs.bridge_workspace.input_program.operations[2].shift_site = |abstract_ir|::IntegerShiftSite {
-        psi_operation: 3,
-        count_type: |abstract_ir|::SCALAR_TYPE_I64,
-        right: true
-    };
+    bufs.bridge_workspace.input_program.operations[2].shift_site = |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_I64, right: true };
     bufs.bridge_workspace.input_program.operations[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     let plain: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,

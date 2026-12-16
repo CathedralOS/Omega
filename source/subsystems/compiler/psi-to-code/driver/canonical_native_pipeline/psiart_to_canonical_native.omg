@@ -410,6 +410,7 @@ machine lower_arith_scalar_op(
         _ -> {
             out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                 operation_kind: admit_kind,
+                psi_operation: op.id,
                 result_value_id: match normalize {
                     true -> next_temp_vreg,
                     false -> op.result.id
@@ -549,11 +550,8 @@ machine lower_shift_scalar_op(
     let right: bool = op.kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT;
     mutable shift: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
-        shift_site: |abstract_ir|::IntegerShiftSite {
-            psi_operation: op.id,
-            count_type: map_scalar_type(count_type),
-            right: right
-        },
+        psi_operation: op.id,
+        shift_site: |abstract_ir|::IntegerShiftSite { count_type: map_scalar_type(count_type), right: right },
         result_value_id: op.result.id,
         left_value_id: op.left,
         right_value_id: op.right,
@@ -1054,13 +1052,13 @@ machine lower_one_scalar_op(
                         false -> {
                             out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+                                psi_operation: op.id,
                                 result_value_id: op.result.id,
                                 left_value_id: op.left,
                                 right_value_id: op.right,
                                 result_scalar_type: mapped_result_type,
                                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                                 trapping: |abstract_ir|::TrappingInteger {
-                                    psi_operation: op.id,
                                     primitive: op.constant as u8,
                                     operand_type: map_scalar_type(operand.scalar_type)
                                 },

@@ -1322,12 +1322,9 @@ machine test_integer_result_types(
         let u: u8 = |ir|::integer_type(bits, false);
         require_ok(|ir|::integer_bits(i) == bits && |ir|::signed_integer(i));
         require_ok(|ir|::integer_bits(u) == bits && !|ir|::signed_integer(u));
-        let add: |ir|::TrappingInteger = |ir|::TrappingInteger {
-            psi_operation: 1,
-            primitive: |ir|::TRAPPING_ADD,
-            operand_type: i
-        };
-        require_ok(|ir|::valid_trapping_integer(add, i, 2));
-        require_ok(!|ir|::valid_trapping_integer(add, u, 2));
+        let add: |ir|::TrappingInteger = |ir|::TrappingInteger { primitive: |ir|::TRAPPING_ADD, operand_type: i };
+        require_ok(|ir|::valid_trapping_integer(1, add, i, 2));
+        require_ok(!|ir|::valid_trapping_integer(0, add, i, 2));
+        require_ok(!|ir|::valid_trapping_integer(1, add, u, 2));
     }
 }

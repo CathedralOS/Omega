@@ -3462,11 +3462,11 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[8].immediate_magnitude == 8u64); // ZEXT 8 after u8 bitwise NOT
     require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == 7u8 && bufs.bridge_workspace.input_program.operations[9].has_immediate
         && bufs.bridge_workspace.input_program.operations[9].immediate_magnitude == 7u64); // AND 7 for u8 SHL count
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.psi_operation == 3);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].psi_operation == 3);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.count_type == |abstract_ir|::SCALAR_TYPE_U64);
     require_ok(!bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.right);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.psi_operation == 4);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].psi_operation == 4);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.count_type == |abstract_ir|::SCALAR_TYPE_U8);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.right);
     require_ok(bufs.bridge_workspace.input_program.operations[11].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[11].immediate_magnitude == 8u64); // ZEXT 8 after u8 SHL
@@ -3764,6 +3764,10 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 8);
+    // The helper starts numbering again at one. Its result IDs start at five.
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[5].psi_operation == 1);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[6].psi_operation == 2);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[7].psi_operation == 3);
     require_ok(bufs.bridge_workspace.input_program.operations[5].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
     require_ok(bufs.bridge_workspace.input_program.operations[5].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8 && bufs.bridge_workspace.input_program.operations[5].overflow_policy == 2);
     require_ok(bufs.bridge_workspace.input_program.operations[6].operation_kind == |abstract_ir|::ADMIT_OP_SUB);
