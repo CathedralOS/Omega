@@ -1662,3 +1662,93 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE);
 }
+
+public machine test_predicate_reads_only_a_guarded_unique_payload()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let choice: u32 = |rside|::intern_name(@mutable resolved.names, "Choice");
+    let first: u32 = |rside|::intern_name(@mutable resolved.names, "First");
+    let last: u32 = |rside|::intern_name(@mutable resolved.names, "Last");
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "ready");
+    let receiver: u32 = |rside|::intern_name(@mutable resolved.names, "self");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, choice, true, 0, 0, 0);
+    let a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, first, true, 0, 0, 0);
+    let b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, last, true, 1, 0, 0);
+    let field: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, b, name, true, 0, 0, 0);
+    let subject: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, receiver, false, 0, 0, 0);
+    resolved.expr_syms[0] = subject;
+    resolved.expr_syms[1] = b;
+    resolved.expr_syms[2] = subject;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.count = 5;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, 4), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
+        expression: |exprs|::TableMembershipExpression { value: make_handle(0), .. }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(24, 28), .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression { receiver: make_handle(2), member: make_ident(29, 34), .. }
+    };
+    mutable clauses: |machines|::ClausePage;
+    clauses.fact_count = 1;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(4) };
+    let guard: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(1),
+        right: make_handle(3),
+        operator: |exprs|::BinaryOperator::And,
+        ..
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: guard };
+    check(@tables, @resolved, @clauses, owner, a, b, subject, field, true);
+    resolved.expr_syms[1] = a;
+    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
+    resolved.expr_syms[1] = b;
+    mutable disjunction: |exprs|::TableBinaryExpression = guard;
+    disjunction.operator = |exprs|::BinaryOperator::Or;
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: disjunction };
+    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: guard };
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, a, name, true, 1, 0, 0);
+    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
+
+    machine check(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        owner: u32,
+        a: u32,
+        b: u32,
+        subject: u32,
+        field: u32,
+        accepted: bool
+    )
+        crashes? Trap
+    {
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+        let ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0, 0);
+        |type_declarations|::set_sym_type(@mutable typed, a, ty);
+        |type_declarations|::set_sym_type(@mutable typed, b, ty);
+        |type_declarations|::set_sym_type(@mutable typed, subject, ty);
+        |type_declarations|::set_sym_type(@mutable typed, field, |tside|::TYPE_BOOL);
+        match a > 0 && b > 0 && a as u64 <= typed.variant_owner.length && b as u64 <= typed.variant_owner.length {
+            true -> {
+                typed.variant_owner[(a - 1) as u64] = owner;
+                typed.variant_owner[(b - 1) as u64] = owner;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        |typer|::type_domain_predicates("self in Choice::Last && self.ready", tables, resolved, clauses, make_span(0, 1), @mutable typed);
+        transition accepted {
+            true -> require_ok(|tside|::is_ok(@typed) && typed.member_fields[3] == field && typed.expr_types[4] == |tside|::TYPE_BOOL),
+            false -> require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD)
+        }
+    }
+}

@@ -140,3 +140,156 @@ public machine select_field(
         }
     }
 }
+
+// member_binding.rs::sole_payload_field permits an unqualified name with
+// one declaring case. A data predicate must also establish that case for
+// its own implicit subject before reading the field.
+public machine predicate_field(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    predicate: |rel|::PageHandle,
+    read: |rel|::PageHandle,
+    member: |exprs|::TableMemberExpression,
+    owner: u32,
+    name: u32
+) -> u32 {
+    let limit: u64 = resolved.symbol_count as u64;
+    let index: u64 = slot(member.receiver, 0);
+    transition {
+        predicate.arena_index == 0 || predicate.generation == 0 || member.receiver.generation != predicate.generation || read.generation != predicate.generation ->
+            0,
+        member.selector.tag != |semantics|::PATTERN_SELECTOR_NAME || name == 0 || member.qualifier.end != 0 || member.file_qualifier.end != 0 -> 0,
+        owner == 0 || owner > resolved.symbol_count || limit > |symbols|::MAX_SYMBOLS -> 0,
+        index >= table.count || index >= table.nodes.length || index >= resolved.expr_syms.length -> 0,
+        !(table.nodes[index] in |exprs|::ExpressionNode::Name) -> 0,
+        _ -> {
+            let subject: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, 0, |symbols|::KIND_PARAMETER);
+            transition subject != 0 && resolved.expr_syms[index] == subject {
+                false -> 0,
+                true -> {
+                    let field: u32 = sole_payload_field(resolved, owner, name, 0, limit, 0);
+                    let id: u64 = field as u64;
+                    transition id > 0 && id <= resolved.symbol_parent.length {
+                        false -> 0,
+                        true -> {
+                            let variant: u32 = resolved.symbol_parent[id - 1];
+                            match guarded_read(table, resolved, typed, predicate, read, subject, variant) {
+                                true -> field,
+                                false -> 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sole_payload_field(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    name: u32,
+    index: u64,
+    limit: u64,
+    found: u32
+) -> u32
+    requires index <= limit && limit <= |symbols|::MAX_SYMBOLS
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> found,
+        true -> {
+            let parent: u64 = resolved.symbol_parent[index] as u64;
+            let field: bool = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0 && parent <= limit
+                && resolved.symbol_kind[parent - 1] == |symbols|::KIND_VARIANT && resolved.symbol_parent[parent - 1] == owner;
+            transition {
+                field && found != 0 -> 0,
+                field -> sole_payload_field(resolved, owner, name, index + 1, limit, (index + 1) as u32),
+                _ -> sole_payload_field(resolved, owner, name, index + 1, limit, found)
+            }
+        }
+    }
+}
+
+data Guard [copy] {
+    proves_case: bool;
+    unguarded: bool;
+    guarded: bool;
+}
+
+// Syntax indices place both operands before the binary expression.
+// A true built-in conjunction carries its left case test into the right
+// operand. Disjunctions preserve only the guards inside each arm.
+machine guarded_read(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    root: |rel|::PageHandle,
+    read: |rel|::PageHandle,
+    subject: u32,
+    variant: u32
+) -> bool {
+    let last: u64 = slot(root, 0);
+    transition last < table.count && last < |exprs|::EXPRESSION_CAPACITY {
+        false -> false,
+        true -> {
+            mutable rows: [Guard; |exprs|::EXPRESSION_CAPACITY];
+            collect(table, resolved, typed, read, subject, variant, @mutable rows, 0, last);
+            rows[last].guarded && !rows[last].unguarded
+        }
+    }
+
+    machine collect(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        read: |rel|::PageHandle,
+        subject: u32,
+        variant: u32,
+        rows: @mutable [Guard; |exprs|::EXPRESSION_CAPACITY],
+        index: u64,
+        last: u64
+    )
+        requires index <= last && last < |exprs|::EXPRESSION_CAPACITY
+        terminates by last - index
+    {
+        let empty: Guard = Guard { .. };
+        let node: |exprs|::ExpressionNode = table.nodes[index];
+        rows[index] = match {
+            index == slot(read, 0) -> Guard { unguarded: true, .. },
+            _ ->
+                match node {
+                    |exprs|::ExpressionNode::Membership { expression } -> {
+                        let operand: u64 = slot(expression.value, 0);
+                        let same: bool = resolved.expr_syms[index] == variant && typed.expr_types[index] == |types|::TYPE_BOOL && expression.value.generation == read.generation
+                            && operand < index && operand < resolved.expr_syms.length && resolved.expr_syms[operand] == subject && table.nodes[operand] in |exprs|::ExpressionNode::Name;
+                        Guard { proves_case: same, .. }
+                    },
+                    |exprs|::ExpressionNode::Binary { expression } -> {
+                        let a: u64 = slot(expression.left, 0);
+                        let b: u64 = slot(expression.right, 0);
+                        match a < index && b < index && expression.left.generation == read.generation && expression.right.generation == read.generation {
+                            false -> empty,
+                            true -> {
+                                let conjunction: bool = expression.operator in |exprs|::BinaryOperator::And && !expression.negation && resolved.expr_syms[index] == 0;
+                                let left: Guard = rows[a];
+                                let right: Guard = rows[b];
+                                let active: bool = conjunction && left.proves_case;
+                                Guard {
+                                    proves_case: conjunction && (left.proves_case || right.proves_case),
+                                    unguarded: left.unguarded || (right.unguarded && !active),
+                                    guarded: left.guarded || right.guarded || (right.unguarded && active)
+                                }
+                            }
+                        }
+                    },
+                    _ -> empty
+                }
+        };
+        transition index < last {
+            true -> collect(table, resolved, typed, read, subject, variant, rows, index + 1, last),
+            false -> {}
+        }
+    }
+}
