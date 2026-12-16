@@ -17,6 +17,7 @@ use {backend_target}/target_profile.omg as targets;
 public data Source [copy] {
     // Original receiver ordinal, independent of this batch's storage index.
     slot: u64;
+    package_key: [u8; 32];
     directory: u64;
     first: u64;
     count: u64;
@@ -219,7 +220,7 @@ machine stage(
                 @mutable batch.members[start..]
             );
             transition acquired {
-                |bundled|::Acquisition::Acquired { slot, directory, count, byte_count, content, entry,.. } -> {
+                |bundled|::Acquisition::Acquired { slot, package_key, directory, count, byte_count, content, entry,.. } -> {
                     transition {
                         slot != request || directory >= entries.length -> Result::InvalidRequest,
                         count > batch.members.length - start -> Result::Capacity,
@@ -227,6 +228,7 @@ machine stage(
                         _ -> {
                             batch.sources[index] = Source {
                                 slot: slot,
+                                package_key: package_key,
                                 directory: directory,
                                 first: start,
                                 count: count,

@@ -393,7 +393,7 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
     mutable output: [|member|::Entry; 1];
     let result: |bundled|::Acquisition = acquire(@host, issued, 3, @mutable output[..]);
     match result {
-        |bundled|::Acquisition::Acquired { slot, alias, name, directory, count, byte_count, content, entry,.. } -> {
+        |bundled|::Acquisition::Acquired { slot, alias, name, package_key, directory, count, byte_count, content, entry,.. } -> {
             let expected: [u8; 32] = [
                 71,
                 38,
@@ -428,6 +428,42 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
                 171,
                 239
             ];
+            // Independent BLAKE3 vector for system, this library digest and lib.
+            let expected_key: [u8; 32] = [
+                43,
+                250,
+                231,
+                156,
+                75,
+                84,
+                128,
+                175,
+                150,
+                236,
+                65,
+                170,
+                47,
+                121,
+                57,
+                239,
+                199,
+                192,
+                173,
+                162,
+                12,
+                237,
+                183,
+                180,
+                202,
+                41,
+                13,
+                93,
+                228,
+                240,
+                11,
+                206
+            ];
+            check(|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected_key[..]));
             check(slot == 0 && directory == 0 && count == 1 && byte_count == 3);
             check(output[0].start == 7 && output[0].end == 16 && output[0].body == 16);
             match entry {

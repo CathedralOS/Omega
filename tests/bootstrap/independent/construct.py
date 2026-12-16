@@ -2004,7 +2004,7 @@ CLI_DEPENDENCIES = {
     'package_manager_transaction_review_and_state': (),
     'package_review_decision': (),
     'pm_bundled_build_store': ('build_inputs_declarations_and_library',
-        'package_manager_local_capture_policy_and_identity', 'package_manager_source_acquisition_local', 'wire',),
+        'package_manager_local_capture_policy_and_identity', 'package_manager_source_acquisition_local', 'pm_dependency_declarations_edit', 'wire',),
     'pm_dependency_declarations_edit': ('wire',),
     'pm_dependency_graph_reconcile': (),
     'pm_project_services_and_command_state': (),

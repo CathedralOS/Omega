@@ -513,7 +513,43 @@ machine test_bundled_frozen_member(
     mutable limits: |member|::Limits = |member|::Limits { entries: 3, bytes: 5, depth: 2 };
     let result: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
     match result {
-        |member|::Result::Acquired { directory, count, byte_count, content, entry } -> {
+        |member|::Result::Acquired { package_key, directory, count, byte_count, content, entry } -> {
+            // Independent BLAKE3 vector for system, this library digest and lib.
+            let expected_key: [u8; 32] = [
+                52,
+                136,
+                230,
+                135,
+                60,
+                201,
+                136,
+                91,
+                183,
+                227,
+                122,
+                103,
+                178,
+                22,
+                240,
+                174,
+                240,
+                82,
+                71,
+                87,
+                161,
+                64,
+                51,
+                19,
+                41,
+                160,
+                45,
+                103,
+                204,
+                207,
+                163,
+                87
+            ];
+            require_true(|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected_key[..]));
             require_true(directory == 0 && count == 3 && byte_count == 5);
             match entry {
                 |member|::EntryPath::Build { file } -> {

@@ -2,6 +2,8 @@
 // The catalog, filenames, executable bits and payload bytes all come from
 // the same complete, symlink-free toolchain capture. Never reopen a member.
 use catalog.omg;
+use {pm_dependency_declarations_edit}/identity.omg as keys;
+use {omega}/language/core/cryptography/blake3.omg;
 use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as tree;
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as policy;
 use {package_manager_source_acquisition_local}/local_lineage_and_digests.omg as paths;
@@ -39,7 +41,7 @@ public data Result [copy] {
     case MissingPackage;
     case MissingDirectory;
     case Capacity;
-    case Acquired(directory: u64, count: u64, byte_count: u64, content: [u8; 32], entry: EntryPath);
+    case Acquired(package_key: [u8; 32], directory: u64, count: u64, byte_count: u64, content: [u8; 32], entry: EntryPath);
 }
 
 machine equal(
@@ -164,6 +166,7 @@ machine select(
 }
 
 machine collect(
+    package_key: @[u8; 32],
     bytes: @[u8],
     entries: @[Entry],
     directory: @[u8],
@@ -179,15 +182,15 @@ machine collect(
 {
     transition {
         index == entries.length && root >= entries.length -> Result::MissingDirectory,
-        index == entries.length && count <= output.length -> finish(bytes, @output[..count], root, used),
+        index == entries.length && count <= output.length -> finish(package_key, bytes, @output[..count], root, used),
         index == entries.length -> Result::Capacity,
         _ -> {
             mutable row: Entry = entries[index];
             transition {
                 row.start >= row.end || row.end > bytes.length || row.body > row.limit -> Result::InvalidLibrary,
                 row.directory && equal(@bytes[row.start..row.end], directory) ->
-                    collect(bytes, entries, directory, limits, output, index + 1, index, count, used),
-                !select(@bytes[row.start..row.end], directory) -> collect(bytes, entries, directory, limits, output, index + 1, root, count, used),
+                    collect(package_key, bytes, entries, directory, limits, output, index + 1, index, count, used),
+                !select(@bytes[row.start..row.end], directory) -> collect(package_key, bytes, entries, directory, limits, output, index + 1, root, count, used),
                 root >= entries.length -> Result::MissingDirectory,
                 count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used -> Result::Capacity,
                 _ -> {
@@ -196,7 +199,7 @@ machine collect(
                         false -> Result::Capacity,
                         true -> {
                             output[count] = row;
-                            collect(bytes, entries, directory, limits, output, index + 1, root, count + 1, used +| (row.limit - row.body))
+                            collect(package_key, bytes, entries, directory, limits, output, index + 1, root, count + 1, used +| (row.limit - row.body))
                         }
                     }
                 }
@@ -206,6 +209,7 @@ machine collect(
 }
 
 machine finish(
+    package_key: @[u8; 32],
     bytes: @[u8],
     entries: @[Entry],
     root: u64,
@@ -224,6 +228,7 @@ machine finish(
             |digest|::dde_bytes(@mutable encoder, "omega-source-content-v1");
             |digest|::dde_bytes(@mutable encoder, @hex[..]);
             Result::Acquired {
+                package_key: $package_key,
                 directory: root,
                 count: entries.length,
                 byte_count: used,
@@ -350,7 +355,15 @@ public machine acquire(
                             let end: u64 = first +| span.length;
                             transition {
                                 first >= end || end > text.length || end - first != span.length -> Result::MissingPackage,
-                                _ -> collect(bytes, entries, @text[first..end], limits, output, 0, entries.length, 0, 0)
+                                _ -> {
+                                    // PackageKey::new uses the name from the verified catalog
+                                    // and the entire installed library's lineage. The member
+                                    // content digest below describes only its captured tree.
+                                    mutable hasher: |blake3|::Hasher;
+                                    let directory: @[u8] = @text[first..end];
+                                    let key: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, name, observed, directory);
+                                    collect(@key, bytes, entries, directory, limits, output, 0, entries.length, 0, 0)
+                                }
                             }
                         }
                     }
