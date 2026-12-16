@@ -837,6 +837,7 @@ public machine append_toolchain_entry(
                     let data_start: u64 = push_name_bytes(input, surface);
                     input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
                         entry_signatures: signatures,
+                        policy_body: 0,
                         policy_machine: |entry_wire|::ByteSpan { start: machine_name, len: policy_machine.length },
                         policy_entry: |entry_wire|::ByteSpan { start: entry_name, len: policy_entry.length },
                         policy_declaration: |entry_wire|::ByteSpan { start: proof_name, len: policy_declaration.length },
@@ -848,6 +849,35 @@ public machine append_toolchain_entry(
                     };
                     true
                 }
+            }
+        }
+    }
+}
+
+// The selector has checked a specific policy entry, and Stage 07 has
+// appended that program after the application. Reconcile both ordinals
+// before linking the schema. A helper or the application entry cannot
+// substitute for the selected body.
+public machine bind_installed_policy(
+    input: @mutable CanonicalPublishInput,
+    schema: u64,
+    base: u64,
+    selected: u32,
+    retained: u64
+) -> bool {
+    let entry: u64 = match input.entry {
+        |prefix|::CallableEntry::Machine { id } -> id,
+        _ -> 0
+    };
+    transition {
+        entry == 0 || entry > base || selected == 0 || retained <= base || retained - base != selected as u64 -> false,
+        retained > input.machine_count || input.machine_count > input.machines.length || input.name_len > input.name_pool.length -> false,
+        _ -> {
+            let body: PublishedMachineSpec = input.machines[retained - 1];
+            transition {
+                body.id != retained || body.block_count == 0 || body.entry_block == 0 || input.blocks.count > input.blocks.rows.length -> false,
+                body.first_block > input.blocks.count || body.block_count > input.blocks.count - body.first_block -> false,
+                _ -> |interfaces|::bind_policy(@mutable input.interfaces, input.name_len, schema, entry, retained)
             }
         }
     }
@@ -4120,6 +4150,54 @@ machine intern_declaration(
     }
 }
 
+machine intern_policy(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    index: u64,
+    ordinal: u64
+) -> bool
+    requires index < CANONICAL_MAX_MACHINES
+{
+    transition {
+        ordinal >= input.interfaces.schemas.length || ordinal >= input.interfaces.calling.instance_count || ordinal >= input.interfaces.calling.instances.length ->
+            false,
+        input.name_len > input.name_pool.length -> false,
+        _ -> {
+            let schema: |interfaces|::ServiceSchema = input.interfaces.schemas[ordinal];
+            let instance: |policies|::Instance = input.interfaces.calling.instances[ordinal];
+            transition {
+                schema.policy_body != index + 1 || !|interfaces|::valid_policy(@input.interfaces, input.name_len, ordinal) -> false,
+                instance.machine_id != schema.policy_body || instance.declaration as u64 != schema.policy_body -> false,
+                instance.application.start != schema.application.start || instance.application.len != schema.application.len -> false,
+                instance.signatures.first != ordinal * 2 || instance.signatures.count != 2 -> false,
+                _ -> {
+                    let pool: @[u8] = @input.name_pool[..input.name_len];
+                    let declaration: u32 = intern(pool, scratch, schema.policy_declaration);
+                    let nominal: u32 = intern(pool, scratch, schema.policy_machine);
+                    let entry: u32 = intern(pool, scratch, schema.policy_entry);
+                    let signature: u32 = intern(pool, scratch, schema.policy_callable);
+                    scratch.semantic_decl_idx[index] = declaration;
+                    scratch.machine_id_idx[index] = nominal;
+                    scratch.state_id_idx[index] = entry;
+                    scratch.callable_id_idx[index] = signature;
+                    declaration != 0 && nominal != 0 && entry != 0 && signature != 0
+                }
+            }
+        }
+    }
+
+    machine intern(
+        pool: @[u8],
+        scratch: @mutable CanonicalPublishScratch,
+        name: |entry_wire|::ByteSpan
+    ) -> u32 {
+        match name.len != 0 && name.start <= pool.length && name.len <= pool.length - name.start {
+            true -> intern_identity(scratch, @pool[name.start..name.start + name.len]),
+            false -> 0
+        }
+    }
+}
+
 machine intern_calling_policies(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch
@@ -5716,7 +5794,11 @@ machine build_identities(
                         false,
                     _ -> {
                         let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
-                        let identified: bool = intern_declaration(input, scratch, machine_index, name, spec.first_param, spec.param_count);
+                        let policy: u64 = |interfaces|::policy_schema(@input.interfaces, spec.id, input.interfaces.schema_count);
+                        let identified: bool = match policy < input.interfaces.schema_count {
+                            true -> intern_policy(input, scratch, machine_index, policy),
+                            false -> intern_declaration(input, scratch, machine_index, name, spec.first_param, spec.param_count)
+                        };
                         let res_idx: u32 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && res_type_slot < CANONICAL_MAX_STRUCTURAL_TYPES {
                             true -> scratch.structural_type_id_idx[res_type_slot],
                             false -> intern_scalar_type(scratch, spec.result.scalar_type)
@@ -8687,11 +8769,17 @@ machine encode_semantic_module(
                             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1.next_pos, scratch.callable_id_idx[machine_index]),
                             _ -> w1
                         };
+                        let count: u64 = input.interfaces.schema_count;
+                        let installed: bool = |interfaces|::policy_schema(@input.interfaces, machine_index + 1, count) < count;
+                        let package: u8 = match installed {
+                            true -> 0,
+                            false -> 1
+                        };
                         let w3: |codec_bytes|::WriteResult = match w2.ok {
-                            true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w2.next_pos, 1u8),
+                            true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w2.next_pos, package),
                             _ -> w2
                         };
-                        let w4: |codec_bytes|::WriteResult = match w3.ok {
+                        let w4: |codec_bytes|::WriteResult = match w3.ok && !installed {
                             true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w3.next_pos, @input.machines[machine_index].package_key[..]),
                             _ -> w3
                         };
@@ -8709,11 +8797,12 @@ machine encode_semantic_module(
                             _ -> w6
                         };
                         let custody_prefix: [u8; 2] = [1u8, 1u8];
-                        let w8: |codec_bytes|::WriteResult = match w7.ok {
-                            true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w7.next_pos, @custody_prefix[..]),
+                        let w8: |codec_bytes|::WriteResult = match {
+                            w7.ok && installed -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w7.next_pos, 5u8),
+                            w7.ok -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w7.next_pos, @custody_prefix[..]),
                             _ -> w7
                         };
-                        let w9: |codec_bytes|::WriteResult = match w8.ok {
+                        let w9: |codec_bytes|::WriteResult = match w8.ok && !installed {
                             true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w8.next_pos, @input.machines[machine_index].package_key[..]),
                             _ -> w8
                         };
