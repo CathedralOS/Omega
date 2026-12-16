@@ -33,9 +33,19 @@ Windows import library tables, and x86-64 interrupt gate address assembly.
 
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
-/// Alpha passes one word per argument. The result lives in R0. The upper
-/// register bank remains available to stage parallel argument transfers.
-pub const ALPHA_ARGUMENT_REGISTERS: std::ops::Range<u8> = 16..128;
+
+/// Alpha passes eight volatile word arguments and returns a word in R0.
+pub const ALPHA_ARGUMENT_REGISTERS: std::ops::Range<u8> = 16..24;
+/// A callee saves and restores every register it uses in this bank.
+pub const ALPHA_CALLEE_SAVED_REGISTERS: std::ops::Range<u8> = 24..32;
+/// Other registers carry frame state, scratch values or staged arguments.
+pub const ALPHA_ALLOCATABLE_REGISTERS: std::ops::Range<u8> =
+    ALPHA_ARGUMENT_REGISTERS.start..ALPHA_CALLEE_SAVED_REGISTERS.end;
+
+fn alpha_caller_saved(number: u8) -> bool {
+    // R1 and R2 hold the frame base and word stride across calls.
+    !matches!(number, 1 | 2) && !ALPHA_CALLEE_SAVED_REGISTERS.contains(&number)
+}
 
 mod aggregate_layout;
 mod borrowed_storage;

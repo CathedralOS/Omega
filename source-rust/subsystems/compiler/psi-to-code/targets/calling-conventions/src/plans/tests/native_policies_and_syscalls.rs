@@ -420,9 +420,9 @@ fn private_aarch64_borrowed_descriptors_use_one_integer_input_each() {
 
 #[test]
 fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
-    let plan = evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(112)).unwrap();
-    assert_eq!(plan.parameters.len(), 112);
-    for (parameter, number) in plan.parameters.iter().zip(16..128) {
+    let plan = evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(8)).unwrap();
+    assert_eq!(plan.parameters.len(), 8);
+    for (parameter, number) in plan.parameters.iter().zip(16..24) {
         assert_eq!(
             parameter.locations,
             [ValueLocation::register(
@@ -436,9 +436,32 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
         plan.result.unwrap().locations,
         [ValueLocation::register(MachineRegister::Alpha(0), 0, 8)]
     );
-    assert!(evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(113)).is_err());
+    assert!(evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(9)).is_err());
     let wide = call_signature(vec![ValueShape::integer(16, 8)], None);
     assert!(evaluate_call_plan(CallingPolicy::Alpha, &wide).is_err());
+}
+
+#[test]
+fn alpha_rejects_forged_calls_outside_the_abi() {
+    let signature = integer_signature(8);
+    let plan = evaluate_call_plan(CallingPolicy::Alpha, &signature).unwrap();
+    for number in [1, 2, 24, 31] {
+        let mut drift = plan.clone();
+        drift.ordinary_clobbers = RegisterSet::new([MachineRegister::Alpha(number)]);
+        assert!(validate_call_plan(&drift, &signature).is_err());
+    }
+    let mut drift = plan.clone();
+    drift.parameters[7].locations[0] = ValueLocation::register(MachineRegister::Alpha(24), 0, 8);
+    assert!(validate_call_plan(&drift, &signature).is_err());
+    let mut drift = plan.clone();
+    drift.result.as_mut().unwrap().locations[0] =
+        ValueLocation::register(MachineRegister::Alpha(16), 0, 8);
+    assert!(validate_call_plan(&drift, &signature).is_err());
+    let mut drift = plan;
+    let mut ninth = drift.parameters[7].clone();
+    ninth.locations[0] = ValueLocation::register(MachineRegister::Alpha(24), 0, 8);
+    drift.parameters.push(ninth);
+    assert!(validate_call_plan(&drift, &integer_signature(9)).is_err());
 }
 
 #[test]

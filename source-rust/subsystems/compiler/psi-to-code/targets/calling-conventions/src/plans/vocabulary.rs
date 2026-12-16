@@ -684,8 +684,8 @@ impl CallingPolicy {
         ];
         match self {
             Self::Alpha => RegisterSet(
-                (0..=255)
-                    .filter(|r| *r != 1 && *r != 2)
+                (0..=u8::MAX)
+                    .filter(|&number| crate::alpha_caller_saved(number))
                     .map(MachineRegister::Alpha)
                     .collect(),
             ),
