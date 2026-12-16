@@ -387,3 +387,10 @@ fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
         "expected Stage 01 checked-assembly refusal naming wasm32_wasi, got:\n{wasm_stderr}"
     );
 }
+
+#[test]
+fn activation_local_claims_return_to_the_caller_on_both_engines() {
+    program::assert_silent_return(include_str!(
+        "../../fixtures/analyze/allocation/loop/main.omg"
+    ));
+}

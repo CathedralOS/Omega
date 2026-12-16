@@ -777,15 +777,15 @@ pub fn visit(
 
 /// A suspension annotation permits a park but does not cause one. A closed
 /// graph of direct calls with only local operations and non-waiting atomics
-/// has no dispatch site that could hand control to a scheduler. Match every
-/// crossing to its own checked site and plan before using caller dispatch.
+/// has no dispatch site that could hand control to a scheduler. A leaf can
+/// have no crossings at all. Still check every call, site and plan, including
+/// when a caller has lost the only crossing to a suspending callee.
 fn direct_caller_transfers(module: &TerminalModule) -> bool {
     use terminal_psi::TerminalSuspensionCallTarget;
     let execution = &module.execution;
     let plans = &execution.suspension_call_plans;
     let sites = &execution.suspension_call_sites;
-    if plans.is_empty()
-        || plans.len() != execution.suspension_call_plan_count as usize
+    if plans.len() != execution.suspension_call_plan_count as usize
         || plans.len() != sites.len()
         || !execution.task_activation_demands.is_empty()
         || !execution.callables.descriptors.is_empty()
@@ -810,9 +810,12 @@ fn direct_caller_transfers(module: &TerminalModule) -> bool {
             return false;
         }
         for instruction in machine.operations() {
+            // Claim operations use the current activation's provisioned
+            // storage. Establishment can reject the extent immediately.
+            // Custody, bounds and release order are checked independently.
             if !matches!(
                 operation(&instruction.kind),
-                SynchronizationRow::Other(0) | SynchronizationRow::Atomic(_)
+                SynchronizationRow::Other(0 | 125 | 126) | SynchronizationRow::Atomic(_)
             ) {
                 return false;
             }
@@ -871,14 +874,15 @@ pub fn visit_at(
         _ => emit(Other(255)),
     }
     let caller = matches!(entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
-    let transfer = caller || direct_caller_transfers(module);
+    // Ordinary modules without claims or suspension rows need no second walk.
+    let transfer = std::cell::LazyCell::new(|| caller || direct_caller_transfers(module));
     if !caller && !execution.task_activation_demands.is_empty() {
         emit(Other(122));
     }
-    if !transfer
-        && (execution.suspension_call_plan_count != 0
-            || !execution.suspension_call_sites.is_empty()
-            || !execution.suspension_call_plans.is_empty())
+    if (execution.suspension_call_plan_count != 0
+        || !execution.suspension_call_sites.is_empty()
+        || !execution.suspension_call_plans.is_empty())
+        && !*transfer
     {
         emit(Other(121));
     }
@@ -903,7 +907,7 @@ pub fn visit_at(
         for block in &machine.blocks {
             for op in &block.operations {
                 let row = operation(&op.kind);
-                emit(if caller && matches!(row, Other(125 | 126)) {
+                emit(if matches!(row, Other(125 | 126)) && *transfer {
                     CallerTransfer
                 } else if row == CatalogCall && !*local {
                     Other(111)
@@ -911,7 +915,11 @@ pub fn visit_at(
                     row
                 });
                 if op.suspension_crossing.is_some() {
-                    emit(if transfer { CallerTransfer } else { Other(121) });
+                    emit(if *transfer {
+                        CallerTransfer
+                    } else {
+                        Other(121)
+                    });
                 }
             }
             emit(match block.terminator {
@@ -939,7 +947,11 @@ pub fn visit_at(
             || machine.declared_must_block
             || machine.declared_must_suspend
         {
-            emit(if transfer { CallerTransfer } else { Other(121) });
+            emit(if *transfer {
+                CallerTransfer
+            } else {
+                Other(121)
+            });
         } else if machine.published_may_block {
             emit(MayBlock);
         }
@@ -1378,6 +1390,57 @@ mod tests {
                 Some((0, 152))
             );
         }
+    }
+
+    #[test]
+    fn an_optional_suspension_needs_no_plan_until_a_call_can_suspend() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        // Isolate one returning body from the fixture's external dispatch.
+        let mut module = TerminalModule::declarations();
+        let mut leaf = artifact.semantic_module().machines[0].clone();
+        let leaf_id = leaf.id;
+        leaf.published_may_suspend = true;
+        leaf.blocks = vec![terminal_psi::Block::plain(
+            leaf.entry,
+            vec![],
+            Terminator::ReturnUnit {
+                edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                cleanup_actions: vec![],
+            },
+        )];
+        module.machines.push(leaf);
+        module.entry = Some(TargetMachineCallable::Machine(leaf_id));
+        assert_eq!(first_unreviewed_row(&module, module.entry), None);
+        module.machines[0].declared_must_suspend = true;
+        assert_eq!(
+            first_unreviewed_row(&module, module.entry),
+            Some((leaf_id.get(), 121))
+        );
+        module.machines[0].declared_must_suspend = false;
+        module.machines[0].blocks[0]
+            .operations
+            .push(terminal_psi::Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(999).unwrap(),
+                terminal_psi::OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: leaf_id,
+                    arguments: vec![],
+                    erased_arguments: vec![],
+                    erased_proof_arguments: vec![],
+                    structural_arguments: vec![],
+                    claim_transfers: vec![],
+                    requirement_obligations: vec![],
+                    crash_continuations: vec![],
+                },
+            ));
+        assert_eq!(
+            first_unreviewed_row(&module, module.entry),
+            Some((leaf_id.get(), 121))
+        );
+        assert!(admit_psi_publication(&module).is_err());
     }
 
     #[test]
