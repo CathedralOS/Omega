@@ -37,6 +37,7 @@ data OmegaGuardGoal {
     case IndexNotLength(state: i32, index: i32, slice: i32);
     case PlaceNotEqualWord(root: i32, offset: i32, low: i32, high: i32);
     case PlaceBool(root: i32, offset: i32, want: i32);
+    case IndexedOrder(state: i32, left: i32, right: i32, strictness: i32);
 }
 
 machine OmegaScalarCompiler::guard_goal_depth(@mutable self, goal: OmegaGuardGoal) -> i32 {
@@ -634,6 +635,14 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 return (strict >= strength) && (self.guard_sum_below_cell(state, a, b, limit_slot, limit_offset, subject, other) == 1)
             OmegaGuardGoal::SliceTermReverse{state, term, slice, slice_offset, bindings, width} ->
                 return self.guard_slice_term(state, term, slice, slice_offset, bindings, width, other, subject)
+            OmegaGuardGoal::IndexedOrder{state, left, right, strictness} ->
+                return (strict >= strictness) &&
+                    (((stable_only == 0) && (self.same_index_read(subject, left) == 1)) ||
+                     ((self.stable_predicate(state, left) == 1) && (self.stable_predicate(state, subject) == 1) &&
+                      ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1)))) &&
+                    (((stable_only == 0) && (self.same_index_read(other, right) == 1)) ||
+                     ((self.stable_predicate(state, right) == 1) && (self.stable_predicate(state, other) == 1) &&
+                      ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1))))
             _ -> return 0
         }
     }

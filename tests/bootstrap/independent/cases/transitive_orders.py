@@ -18071,6 +18071,312 @@ machine bad(slots: @[u64], other: @[u64]) -> u64
     )
 
 
+def mut_slice_guard_order_bsearch_diff_and_call_slice_ceiling_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data Step [copy] {
+    permits: u64;
+}
+
+machine acquire_capacity(available: @mutable [u64], target: u64, step: Step) -> bool {
+    match target < available.length && available[target] >= step.permits {
+        true -> {
+            available[target] = available[target] - step.permits;
+            true
+        },
+        false -> false
+    }
+}
+
+machine remaining_below_cap(available: @mutable [u64], target: u64, cap: u64) -> u64 {
+    match target < available.length && available[target] <= cap {
+        true -> {
+            let rem: u64 = cap - available[target];
+            rem
+        },
+        false -> 0u64
+    }
+}
+
+machine bsearch_loop(rows: @[u64], len: u64, key: u64, lo: u64, span: u64) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < len - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = rows[mid];
+                    match cur == key {
+                        true -> mid,
+                        false ->
+                            match cur < key {
+                                true -> bsearch_loop(rows, len, key, mid + 1u64, span_m1 - half),
+                                false -> bsearch_loop(rows, len, key, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_start_loop(start: @[u64], idx: u64, pending: @mutable [u64]) -> u64
+    requires idx <= start.length && start.length <= pending.length
+    ensures result == start.length
+    terminates by start.length - idx
+{
+    match idx == start.length {
+        true -> idx,
+        false -> {
+            pending[idx] = start[idx];
+            copy_start_loop(start, idx + 1u64, pending)
+        }
+    }
+}
+
+machine need_pending(pending: @mutable [u64], pending_len: u64) -> u64
+    requires pending.length <= 128u64 && pending_len <= pending.length && pending_len <= 128u64
+{
+    match pending_len > 0u64 {
+        true -> pending[pending_len - 1u64],
+        false -> 0u64
+    }
+}
+
+machine run_reach(start: @[u64]) -> u64 {
+    match start.length > 128u64 {
+        true -> 0u64,
+        false -> {
+            mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
+            let init_pending: u64 = copy_start_loop(start, 0u64, @mutable pending[..]);
+            need_pending(@mutable pending[..], init_pending)
+        }
+    }
+}
+
+machine main() -> u8 {
+    mutable avail: [u64; 3] = [10u64, 25u64, 5u64];
+    let ok1: bool = acquire_capacity(@mutable avail[..], 1u64, Step { permits: 7u64 });
+    let rem1: u64 = remaining_below_cap(@mutable avail[..], 1u64, 30u64);
+    let sorted: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let found_idx: u64 = bsearch_loop(@sorted[0u64..5u64], 5u64, 40u64, 0u64, 5u64);
+    let last_val: u64 = run_reach(@sorted[0u64..5u64]);
+    match ok1 && avail[1u64] == 18u64 && rem1 == 12u64 && found_idx == 3u64 && last_val == 50u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "mut-slice-guard-clobbered-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Step [copy] { permits: u64; }
+machine bad(available: @mutable [u64], target: u64, step: Step) -> bool {
+    match target < available.length && available[target] >= step.permits {
+        true -> {
+            available[0u64] = 0u64;
+            available[target] = available[target] - step.permits;
+            true
+        },
+        false -> false
+    }
+}
+""",
+            2,
+            b"- step.permits",
+        ),
+        neg_case(
+            "mut-slice-guard-mutated-index-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Step [copy] { permits: u64; }
+machine bad(available: @mutable [u64], init_target: u64, step: Step) -> bool {
+    mutable target: u64 = init_target;
+    match target < available.length && available[target] >= step.permits {
+        true -> {
+            target = 0u64;
+            match target < available.length {
+                true -> {
+                    available[target] = available[target] - step.permits;
+                    true
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+""",
+            2,
+            b"- step.permits",
+        ),
+        neg_case(
+            "mut-slice-guard-strict-from-incl-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Step [copy] { permits: u64; }
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { b - a }
+machine bad(available: @mutable [u64], target: u64, step: Step) -> u64 {
+    match target < available.length && available[target] >= step.permits {
+        true -> need_lt(step.permits, available[target]),
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"need_lt(step.permits, available[target])",
+        ),
+        neg_case(
+            "bsearch-diff-extra-add-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rows: @[u64], len: u64, lo: u64, span: u64) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < len - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match mid + 1u64 < len {
+                        true -> bad(rows, len, mid + 2u64, span_m1 - half),
+                        false -> lo
+                    }
+                }
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(rows, len, mid + 2u64, span_m1 - half)",
+        ),
+        neg_case(
+            "bsearch-diff-unmatched-sub-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rows: @[u64], len: u64, lo: u64, span: u64) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < len - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    bad(rows, len, mid + 1u64, span - half)
+                }
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(rows, len, mid + 1u64, span - half)",
+        ),
+        neg_case(
+            "bsearch-diff-wrong-minuend-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rows: @[u64], len: u64, lo: u64, span: u64, other: u64) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo && other > 0u64
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let other_m1: u64 = other - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= other_m1 && half < span && half < len - lo && other_m1 - half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    bad(rows, len, mid + 1u64, other_m1 - half, other)
+                }
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(rows, len, mid + 1u64, other_m1 - half, other)",
+        ),
+        neg_case(
+            "call-slice-ceiling-unguarded-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine copy_len(start: @[u64]) -> u64 ensures result == start.length { start.length }
+machine need_le_128(n: u64) -> u64 requires n <= 128u64 { n }
+machine bad(start: @[u64]) -> u64 {
+    let n: u64 = copy_len(start);
+    need_le_128(n)
+}
+""",
+            2,
+            b"need_le_128(n)",
+        ),
+        neg_case(
+            "call-slice-ceiling-too-tight-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine copy_len(start: @[u64]) -> u64 ensures result == start.length { start.length }
+machine need_le_128(n: u64) -> u64 requires n <= 128u64 { n }
+machine bad(start: @[u64]) -> u64 {
+    match start.length <= 129u64 {
+        true -> {
+            let n: u64 = copy_len(start);
+            need_le_128(n)
+        },
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"need_le_128(n)",
+        ),
+        neg_case(
+            "call-slice-ceiling-wrong-slice-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine copy_other(start: @[u64], other: @[u64]) -> u64 ensures result <= other.length { other.length }
+machine need_le_128(n: u64) -> u64 requires n <= 128u64 { n }
+machine bad(start: @[u64], other: @[u64]) -> u64 {
+    match start.length <= 128u64 {
+        true -> {
+            let n: u64 = copy_other(start, other);
+            need_le_128(n)
+        },
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"need_le_128(n)",
+        ),
+    ]
+
+    return (
+        [
+            ("mut-slice-guard-order-bsearch-diff-and-call-slice-ceiling",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -18380,6 +18686,9 @@ if __name__ == "__main__":
     rm_pr102_pos, rm_pr102_neg = record_match_call_slice_bounds_stmt_modus_ponens_and_slice_rank_cases()
     programs.extend(rm_pr102_pos)
     refusals.extend(rm_pr102_neg)
+    ms_pr103_pos, ms_pr103_neg = mut_slice_guard_order_bsearch_diff_and_call_slice_ceiling_cases()
+    programs.extend(ms_pr103_pos)
+    refusals.extend(ms_pr103_neg)
     run_cases(__doc__, programs, refusals)
 
 
