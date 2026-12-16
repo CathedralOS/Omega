@@ -25,7 +25,7 @@ public machine admitted(
         selected.declaration == 0 || selected.callable_kind != |calls|::CALLABLE_TARGET_MACHINE || selected.callable == 0 -> false,
         selected.declaration as u64 > counts.proof_declaration_count || !|scope|::owns_callable(semantic, tables.proof_callable_associations, counts.proof_callable_association_count, selected.declaration, selected.callable_kind, selected.callable) ->
             false,
-        selected.signature_count == 0 || selected.signature_count > signatures -> false,
+        selected.signature_count < 2 || selected.signature_count > signatures -> false,
         _ -> {
             let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], selected.callable);
             mutable ids: |wire|::WireReader = |wire|::WireReader { offset: selected.signatures_start };
@@ -35,6 +35,8 @@ public machine admitted(
                 @mutable ids,
                 @tables.calling_abi_signatures[..signatures],
                 @mutable seen[..],
+                0u32,
+                false,
                 selected.signature_count
             )
         }
@@ -103,18 +105,22 @@ machine instances(
 }
 
 // A signature may be declared on an inherited application. Resolve
-// membership by the IDs retained by the selected instance.
+// membership by the IDs retained by the selected instance. Physical and
+// semantic arrival must have distinct requirements, even when both are
+// declared by one application. Other signatures may also be present.
 machine signatures_present(
     semantic: @[u8],
     ids: @mutable |wire|::WireReader,
     signatures: @[|calls|::CallingAbiSignatureRow],
     seen: @mutable [bool],
+    first_requirement: u32,
+    distinct: bool,
     remaining: u64
 ) -> bool
     terminates by remaining
 {
     transition remaining == 0 {
-        true -> true,
+        true -> distinct,
         false -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(ids, semantic);
             let slot: u64 = signature_index(signatures, id.value, 0);
@@ -122,8 +128,13 @@ machine signatures_present(
                 id.status != |codec|::CODEC_OK || slot >= signatures.length || slot >= seen.length || seen[slot] -> false,
                 signatures[slot].declaring_application == 0 || signatures[slot].requirement_identity == 0 -> false,
                 _ -> {
+                    let requirement: u32 = signatures[slot].requirement_identity;
+                    let first: u32 = match first_requirement == 0 {
+                        true -> requirement,
+                        false -> first_requirement
+                    };
                     seen[slot] = true;
-                    signatures_present(semantic, ids, signatures, seen, remaining - 1)
+                    signatures_present(semantic, ids, signatures, seen, first, distinct || requirement != first, remaining - 1)
                 }
             }
         }

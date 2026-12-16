@@ -593,6 +593,14 @@ public machine test_program_entry_requires_one_callable_policy()
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
     counts.calling_policy_request_count = 1;
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 1);
+    // Two checked signature IDs for the same requirement cannot describe
+    // both arrivals, even when their declaring applications differ.
+    tables.calling_abi_signatures[1].requirement_identity = 12;
+    tables.calling_abi_signatures[1].declaring_application = 6;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    tables.calling_abi_signatures[1].requirement_identity = 13;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 1);
+    tables.calling_abi_signatures[1].declaring_application = 7;
     // The declaration and the callable each exist, but do not form a pair.
     bytes[9] = 4;
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
