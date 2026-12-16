@@ -206,6 +206,42 @@ impl ProductStage<'_> {
         if checked.is_empty() {
             let mut source = self.source();
             source.product.realization_targets = &realization_targets;
+            if retained_typing.is_none() && self.is_side_table_eligible(&source) {
+                let mut side_table_timings = if timings.is_enabled() {
+                    source_compiler::CompileTimings::enabled()
+                } else {
+                    source_compiler::CompileTimings::default()
+                };
+                let mut observed_usage = declaration_usage
+                    .as_ref()
+                    .map(|_| source_compiler::DeclarationUsageAdvisories::default());
+                if let Ok(compiled) = compiler::compile_product_via_side_tables(
+                    &source,
+                    None,
+                    observed_usage.as_mut(),
+                    &mut side_table_timings,
+                ) {
+                    if let (Some(target_usage), Some(observed)) =
+                        (declaration_usage, observed_usage)
+                    {
+                        target_usage.extend(&observed);
+                    }
+                    timings.extend(&side_table_timings);
+                    return Ok(CheckedProduct {
+                        source_advisories: compiled.advisories,
+                        unrequested_rows: Ok(Vec::new()),
+                        deployments: requested
+                            .iter()
+                            .map(|&target| CheckedDeployment {
+                                target,
+                                result: Ok(Vec::new()),
+                                program: None,
+                            })
+                            .collect(),
+                        published_psi: None,
+                    });
+                }
+            }
             let source_advisories = compiler::check_with_retained_typing_and_declaration_usage(
                 source,
                 retained_typing,
@@ -263,6 +299,99 @@ impl ProductStage<'_> {
             } else {
                 retained_typing.clone()
             };
+            if partition_typing.is_none() && self.is_side_table_eligible(&part_source) {
+                let mut side_table_timings = if enabled {
+                    source_compiler::CompileTimings::enabled()
+                } else {
+                    source_compiler::CompileTimings::default()
+                };
+                let mut observed_usage = declaration_usage
+                    .as_ref()
+                    .map(|_| source_compiler::DeclarationUsageAdvisories::default());
+                if let Ok(compiled) = compiler::compile_product_via_side_tables(
+                    &part_source,
+                    None,
+                    observed_usage.as_mut(),
+                    &mut side_table_timings,
+                ) && Self::side_table_psi_is_self_contained(&compiled.psi, true)
+                {
+                    let prepared = side_table_timings.record_result(
+                        artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
+                        || {
+                            Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
+                                partition
+                                    .par_iter()
+                                    .copied()
+                                    .map(|target| {
+                                        let mut target_timings = if enabled {
+                                            source_compiler::CompileTimings::enabled()
+                                        } else {
+                                            source_compiler::CompileTimings::default()
+                                        };
+                                        let selected = requested.contains(&target);
+                                        let result = self
+                                            .published_side_table_program(
+                                                target,
+                                                std::sync::Arc::clone(&compiled.psi),
+                                                Vec::new(),
+                                            )
+                                            .and_then(|program| {
+                                                program.check_target(None, &mut target_timings)
+                                            })
+                                            .and_then(|row| {
+                                                if selected {
+                                                    row.into_complete().map(
+                                                        |(advisories, program)| {
+                                                            (advisories, Some(program))
+                                                        },
+                                                    )
+                                                } else {
+                                                    Ok((row.advisories, None))
+                                                }
+                                            });
+                                        (target_timings, target, selected, result)
+                                    })
+                                    .collect::<Vec<_>>()
+                            }))
+                        },
+                    )?;
+                    if prepared.iter().all(|(_, _, _, result)| result.is_ok()) {
+                        if let (Some(target_usage), Some(observed)) =
+                            (declaration_usage.as_deref_mut(), observed_usage)
+                        {
+                            target_usage.extend(&observed);
+                        }
+                        timings.extend(&side_table_timings);
+                        if partition_index == 0 {
+                            source_advisories = compiled.advisories;
+                        }
+                        if !multi_partition {
+                            published_psi = Some(compiled.psi);
+                        }
+                        for (target_timings, target, selected, result) in prepared {
+                            timings.extend(&target_timings);
+                            if selected {
+                                let (result, program) = match result {
+                                    Ok((advisories, program)) => (Ok(advisories), program),
+                                    Err(errors) => (Err(errors), None),
+                                };
+                                deployments.push(CheckedDeployment {
+                                    target,
+                                    result,
+                                    program,
+                                });
+                            } else {
+                                unrequested_rows = unrequested_rows.and_then(|mut advisories| {
+                                    let (row_advisories, _) = result?;
+                                    advisories.extend(row_advisories);
+                                    Ok(advisories)
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
             let published = source_compiler::publish_product_source_with_retained_typing(
                 part_source,
                 partition_typing,
@@ -377,5 +506,155 @@ impl ProductStage<'_> {
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<(), Vec<Diagnostic>> {
         compiler::recheck_staged_source_rewrites(self.source(), overrides, timings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PlanningRequest, PlanningSources, interpret, prepare};
+    use package_manager::operations::begin_local_project_preparation;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+    use std::path::{Path, PathBuf};
+
+    fn repo_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(4)
+            .expect("project-build crate should live under source-rust/subsystems/compiler/build")
+            .to_path_buf()
+    }
+
+    fn open_standalone_product(path: &Path, target: TargetProfile) -> crate::PlannedProduct {
+        let _ =
+            package_compilation::toolchain_library::configure(&repo_root().join("source/library"));
+        let acquired = begin_local_project_preparation(path, &[target], true)
+            .unwrap()
+            .acquire_root()
+            .unwrap();
+        let evaluation = prepare(
+            PlanningRequest {
+                root: path,
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: Default::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let stage = interpret(evaluation, &mut ()).unwrap();
+        stage.open_product(None).unwrap()
+    }
+
+    #[test]
+    fn standalone_product_check_and_publish_route_through_side_tables_and_refuse_invalid_contract()
+    {
+        let target = TargetProfile::host();
+        let project = TemporaryDirectory::create("product-side-table-routing", false).unwrap();
+
+        // 1. Positive standalone program with proved contract.
+        let ok_path = project.path().join("ok.omg");
+        std::fs::write(
+            &ok_path,
+            "machine add_one(value: i32) -> i32\n\
+             requires value >= 0\n\
+             requires value < 100\n\
+             ensures result == value + 1\n\
+             {\n\
+                 value + 1\n\
+             }\n\
+             \n\
+             machine main() {\n\
+                 let answer: i32 = add_one(41);\n\
+             }\n",
+        )
+        .unwrap();
+        let ok_product = open_standalone_product(&ok_path, target);
+        let ok_stage = ok_product.product_stage(&[target]).unwrap();
+        let ok_source = ok_stage.source();
+        assert!(
+            ok_stage.is_side_table_eligible(&ok_source),
+            "standalone policy-free ProductStage should be eligible for side-table compilation"
+        );
+        let mut check_timings = source_compiler::CompileTimings::enabled();
+        let checked = ok_stage
+            .check_targets(&[target], None, &mut check_timings)
+            .expect("valid standalone Product should pass check_targets");
+        checked
+            .for_target(target)
+            .expect("valid standalone target row should pass");
+        assert!(
+            checked.published_psi().is_some(),
+            "single-partition check_targets should retain published Psi"
+        );
+        assert!(
+            !check_timings.phases().is_empty(),
+            "enabled CompileTimings should record Product phases"
+        );
+
+        let mut publish_advisories = Vec::new();
+        let mut publish_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut publish_timings = source_compiler::CompileTimings::enabled();
+        let published = ok_stage
+            .publish(
+                &mut publish_advisories,
+                &mut publish_usage,
+                &mut publish_timings,
+            )
+            .expect("valid standalone Product should publish");
+        let mut target_timings = source_compiler::CompileTimings::default();
+        published
+            .program(target, Vec::new())
+            .expect("published standalone deployment should build Program")
+            .check_target(None, &mut target_timings)
+            .expect("published standalone Program should pass check_target")
+            .require_complete()
+            .expect("published standalone Program should be complete");
+
+        // 2. Negative twin: invalid contract must fail closed.
+        let bad_dir = TemporaryDirectory::create("product-side-table-invalid", false).unwrap();
+        let bad_path = bad_dir.path().join("bad.omg");
+        std::fs::write(
+            &bad_path,
+            "machine positive(value: i32) -> i32\n\
+             requires value > 0\n\
+             {\n\
+                 value\n\
+             }\n\
+             \n\
+             machine main() {\n\
+                 let answer: i32 = positive(0);\n\
+             }\n",
+        )
+        .unwrap();
+        let bad_product = open_standalone_product(&bad_path, target);
+        let bad_stage = bad_product.product_stage(&[target]).unwrap();
+        let mut bad_timings = source_compiler::CompileTimings::default();
+        assert!(
+            bad_stage
+                .check_targets(&[target], None, &mut bad_timings)
+                .is_err(),
+            "invalid contract must fail closed in ProductStage::check_targets"
+        );
+
+        // 3. Real repository sample check through ProductStage::check_targets.
+        let sample_path =
+            repo_root().join("samples/spec/language/abstract_signature_call/local/main.omg");
+        if sample_path.is_file() {
+            let sample_product = open_standalone_product(&sample_path, target);
+            let sample_stage = sample_product.product_stage(&[target]).unwrap();
+            assert!(
+                sample_stage.is_side_table_eligible(&sample_stage.source()),
+                "standalone sample ProductStage should be eligible for side-table compilation"
+            );
+            let mut sample_timings = source_compiler::CompileTimings::enabled();
+            let sample_checked = sample_stage
+                .check_targets(&[target], None, &mut sample_timings)
+                .expect("abstract_signature_call/local sample should pass check_targets");
+            sample_checked
+                .for_target(target)
+                .expect("abstract_signature_call/local sample should pass for_target");
+        }
     }
 }
