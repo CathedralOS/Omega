@@ -324,6 +324,7 @@ impl ProductStage<'_> {
                     &calling_targets,
                     true,
                 ) {
+                    let compiled = std::sync::Arc::new(compiled);
                     let prepared = side_table_timings.record_result(
                         artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
                         || {
@@ -341,37 +342,12 @@ impl ProductStage<'_> {
                                         let result = self
                                             .published_side_table_program(
                                                 target,
-                                                std::sync::Arc::clone(&compiled.psi),
-                                                &compiled.behavior_exclusions,
+                                                std::sync::Arc::clone(&compiled),
+                                                part_source.product.subject,
                                                 Vec::new(),
                                             )
                                             .and_then(|program| {
                                                 program.check_target(None, &mut target_timings)
-                                            })
-                                            .and_then(|row| {
-                                                if let Some(accepted) =
-                                                    self.runtime_consent(target)?
-                                                    && let Some(program) = row.program()
-                                                {
-                                                    let bindings: Vec<_> = self
-                                                        .product
-                                                        .package_inputs()
-                                                        .into_iter()
-                                                        .flat_map(|inputs| {
-                                                            inputs
-                                                                .accepted_semantic_bindings()
-                                                                .cloned()
-                                                        })
-                                                        .collect();
-                                                    compiler::verify_runtime_consent(
-                                                        accepted,
-                                                        part_source.product.subject,
-                                                        program,
-                                                        &bindings,
-                                                        &compiled.runtime_declarations,
-                                                    )?;
-                                                }
-                                                Ok(row)
                                             })
                                             .and_then(|row| {
                                                 if selected {
@@ -398,10 +374,10 @@ impl ProductStage<'_> {
                         }
                         timings.extend(&side_table_timings);
                         if partition_index == 0 {
-                            source_advisories = compiled.advisories;
+                            source_advisories = compiled.advisories.clone();
                         }
                         if !multi_partition {
-                            published_psi = Some(compiled.psi);
+                            published_psi = Some(std::sync::Arc::clone(&compiled.psi));
                         }
                         for (target_timings, target, selected, result) in prepared {
                             timings.extend(&target_timings);
