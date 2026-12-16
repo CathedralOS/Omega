@@ -93,6 +93,8 @@ public machine test_invalid_last_site_never_installs_a_prefix(
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
     buffers.companion.calls[2].request = |source|::Request::DescribeService { occurrence: 1, service: 4 };
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[2].request = |source|::Request::ExtendReach;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
     buffers.companion.calls[2].request = |source|::Request::Unsupported;
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
     |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.last_activation == 0);
