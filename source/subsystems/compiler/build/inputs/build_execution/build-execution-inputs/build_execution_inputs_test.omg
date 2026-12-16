@@ -472,6 +472,47 @@ public machine test_prelude_selects_only_admitted_build_sources()
     require_true(reused.imports[3].importer_source_id == 2 && reused.imports[3].import_ordinal == 0 && reused.imports[3].declaration_source_id == 1);
     require_true(reused.imports[7].importer_source_id == 2 && reused.imports[7].import_ordinal == 4 && reused.imports[7].declaration_source_id == 14);
 
+    // A supplied package file imports two core declarations. The access
+    // source was admitted before the prelude, so its ID is 1, not slot + 1.
+    mutable supplied: |prelude|::PreparedSources = reused;
+    supplied.file_count = 26;
+    selection.flag_len = 26;
+    selection.flags[25] = true;
+    mutable page: |custody|::SourceFile;
+    page.source_id.index = 25;
+    page.origin = |custody|::SOURCE_ORIGIN_USER;
+    page.resolution_stratum = |custody|::STRATUM_BASE;
+    page.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    page.has_package_identity = true;
+    page.package_identity.digest[0] = 17;
+    mutable requests: |authored|::EntryImports;
+    let path: [|ids|::Identifier; 4] = [part(12, 20), part(21, 25), part(26, 32), part(33, 39)];
+    require_true(|authored|::request("use {omega}/language/core/memory/access.omg;", 25, 26, part(5, 10), @path[..], 2, @mutable requests));
+    require_true(|authored|::request("use {omega}/language/core/memory/extent.omg;", 25, 26, part(5, 10), @path[..], 4, @mutable requests));
+    requests.edges[1].ordinal = 2;
+    require_true(|prelude|::retain_supplied_core(page, @requests, @selection, @mutable supplied) == |prelude|::PRELUDE_DUPLICATE);
+    require_true(supplied.import_count == 34);
+    requests.edges[1].ordinal = 4;
+    selection.flags[1] = false;
+    require_true(|prelude|::retain_supplied_core(page, @requests, @selection, @mutable supplied) == |prelude|::PRELUDE_UNSELECTED);
+    selection.flags[1] = true;
+    page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    require_true(|prelude|::retain_supplied_core(page, @requests, @selection, @mutable supplied) == |prelude|::PRELUDE_INVALID_SOURCE);
+    page.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    require_true(|prelude|::retain_supplied_core(page, @requests, @selection, @mutable supplied) == |prelude|::PRELUDE_OK);
+    require_true(supplied.import_count == 36 && supplied.file_count == 26 && supplied.byte_count == reused.byte_count);
+    require_true(supplied.imports[34].importer_source_id == 25 && supplied.imports[34].import_ordinal == 2 && supplied.imports[34].declaration_source_id == 1);
+    require_true(supplied.imports[35].importer_source_id == 25 && supplied.imports[35].import_ordinal == 4 && supplied.imports[35].declaration_source_id == reused.units.source_ids[14]);
+    require_true(|prelude|::retain_supplied_core(page, @requests, @selection, @mutable supplied) == |prelude|::PRELUDE_DUPLICATE);
+    require_true(supplied.import_count == 36);
+
+    machine part(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+
     machine seed(
         pool: @mutable [u8],
         entry: @[u8],
