@@ -20,6 +20,7 @@ pub use source_provider_publication::{PublishedTargetProviders, SourceProviderDe
 use source_provider_publication::{SourceNativeBinding, SourcePackageReviewRequirements};
 use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
+pub use validation::{SideTableMachineProvenance, SideTableTargetSupplyContext};
 use validation::{
     explicit_build_requirements, names_requirement, refuse, require_numeric_support,
     unplanned_boundary, unplanned_demands,

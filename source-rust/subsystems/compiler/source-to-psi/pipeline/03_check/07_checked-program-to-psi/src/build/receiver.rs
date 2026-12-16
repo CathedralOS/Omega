@@ -95,6 +95,72 @@ impl BuildReceiverSourceContext for StaticBuildReceiverContext {
     }
 }
 
+/// Flat, AST-free summary of one entry-state parameter for [`SideTableBuildReceiverContext`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildReceiverParameterFact<'a> {
+    pub is_const: bool,
+    pub is_erased: bool,
+    pub reference_access: Option<language_core::ReferenceAccess>,
+    pub referee_symbol: Option<symbols::SymbolHandle>,
+    pub referee_is_data: bool,
+    pub referee_name: &'a str,
+    pub referee_source_id: Option<source_text::SourceId>,
+}
+
+/// Side-table [`BuildReceiverSourceContext`] backed by flat parameter facts and
+/// [`source_symbol_table::source_inputs::SourceMap`] without `FrozenTypedTrees`
+/// or `SyntaxTrees`.
+pub struct SideTableBuildReceiverContext<'a> {
+    pub sources: &'a source_symbol_table::source_inputs::SourceMap,
+    pub selected: symbols::SymbolHandle,
+    pub is_free_root_machine: bool,
+    pub has_entry_state: bool,
+    pub entry_parameters: &'a [BuildReceiverParameterFact<'a>],
+}
+
+impl BuildReceiverSourceContext for SideTableBuildReceiverContext<'_> {
+    fn build_plan_receiver_symbol(
+        &self,
+        selected: symbols::SymbolHandle,
+    ) -> Result<symbols::SymbolHandle, String> {
+        if selected != self.selected {
+            return Err("prepared Build program lost its selected entry".into());
+        }
+        if !self.is_free_root_machine {
+            return Err("Build entry must be a free machine in the selected Build source".into());
+        }
+        if !self.has_entry_state {
+            return Err("Build entry has no source entry state".into());
+        }
+        let [parameter] = self.entry_parameters else {
+            return Err("Build activation requires its one original BuildPlan parameter".into());
+        };
+        if parameter.is_const
+            || parameter.is_erased
+            || parameter.reference_access != Some(language_core::ReferenceAccess::Mutable)
+        {
+            return Err("Build entry requires an executable mutable borrow of BuildPlan".into());
+        }
+        let Some(build_plan_symbol) = parameter.referee_symbol else {
+            return Err("Build entry receiver must name the exact toolchain BuildPlan type".into());
+        };
+        if !parameter.referee_is_data || parameter.referee_name != "BuildPlan" {
+            return Err("Build entry receiver must name the exact toolchain BuildPlan type".into());
+        }
+        let is_toolchain_build_prelude = parameter
+            .referee_source_id
+            .and_then(|source_id| self.sources.get(source_id))
+            .is_some_and(|file| {
+                file.origin == source_admission::SourceOrigin::Toolchain
+                    && source_admission::source_identity::is_build_prelude_path(&file.path)
+            });
+        if !is_toolchain_build_prelude {
+            return Err("Build entry receiver must name the exact toolchain BuildPlan type".into());
+        }
+        Ok(build_plan_symbol)
+    }
+}
+
 /// Identifies the parameter the host may lend its Build to after source checking.
 #[derive(Debug)]
 pub struct CheckedBuildReceiver {
@@ -443,5 +509,111 @@ mod tests {
             .expect("checked receiver must match published module");
         assert_eq!(parameter.structural_type, structural_id);
         assert_eq!(parameter.access, StructuralAccess::MutableBorrow);
+    }
+
+    #[test]
+    fn side_table_build_receiver_context_validates_and_fails_closed() {
+        use super::{
+            BuildReceiverParameterFact, BuildReceiverSourceContext, SideTableBuildReceiverContext,
+        };
+        use source_admission::{SourceFile, SourceOrigin, SourceResolutionStratum};
+        use source_provenance::DependencyScope;
+        use source_symbol_table::source_inputs::SourceMap;
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let make_file = |id: usize, path: &str, source: &str, origin: SourceOrigin| SourceFile {
+            source_id: source_text::SourceId(id),
+            path: PathBuf::from(path),
+            package_root: PathBuf::new(),
+            package_identity: None,
+            dependency_scope: DependencyScope::Product,
+            origin,
+            resolution_stratum: SourceResolutionStratum::Base,
+            source: Arc::from(source),
+        };
+
+        let prelude_id = source_text::SourceId(0);
+        let user_spoof_id = source_text::SourceId(1);
+        let sources = SourceMap::from_files(vec![
+            make_file(
+                0,
+                "<build-prelude>",
+                "data BuildPlan {}",
+                SourceOrigin::Toolchain,
+            ),
+            make_file(1, "spoof.omg", "data BuildPlan {}", SourceOrigin::User),
+        ]);
+
+        let entry_symbol = test_handle(10);
+        let build_plan_symbol = test_handle(20);
+        let valid_param = [BuildReceiverParameterFact {
+            is_const: false,
+            is_erased: false,
+            reference_access: Some(language_core::ReferenceAccess::Mutable),
+            referee_symbol: Some(build_plan_symbol),
+            referee_is_data: true,
+            referee_name: "BuildPlan",
+            referee_source_id: Some(prelude_id),
+        }];
+
+        // Positive case: free machine with `@mutable BuildPlan` from `<build-prelude>`.
+        let valid_context = SideTableBuildReceiverContext {
+            sources: &sources,
+            selected: entry_symbol,
+            is_free_root_machine: true,
+            has_entry_state: true,
+            entry_parameters: &valid_param,
+        };
+        assert_eq!(
+            valid_context
+                .build_plan_receiver_symbol(entry_symbol)
+                .expect("valid side-table BuildPlan receiver must pass"),
+            build_plan_symbol
+        );
+
+        // Negative twin 1: mismatched selected symbol fails closed.
+        let err = valid_context
+            .build_plan_receiver_symbol(test_handle(99))
+            .unwrap_err();
+        assert!(err.contains("lost its selected entry"));
+
+        // Negative twin 2: shared `@BuildPlan` fails closed.
+        let shared_param = [BuildReceiverParameterFact {
+            reference_access: Some(language_core::ReferenceAccess::Shared),
+            ..valid_param[0]
+        }];
+        let shared_context = SideTableBuildReceiverContext {
+            entry_parameters: &shared_param,
+            ..valid_context
+        };
+        let err = shared_context
+            .build_plan_receiver_symbol(entry_symbol)
+            .unwrap_err();
+        assert!(err.contains("executable mutable borrow"));
+
+        // Negative twin 3: zero parameters fails closed.
+        let zero_context = SideTableBuildReceiverContext {
+            entry_parameters: &[],
+            ..valid_context
+        };
+        let err = zero_context
+            .build_plan_receiver_symbol(entry_symbol)
+            .unwrap_err();
+        assert!(err.contains("one original BuildPlan parameter"));
+
+        // Negative twin 4: user-authored `data BuildPlan {}` (not `<build-prelude>`) fails closed.
+        let spoof_param = [BuildReceiverParameterFact {
+            referee_source_id: Some(user_spoof_id),
+            ..valid_param[0]
+        }];
+        let spoof_context = SideTableBuildReceiverContext {
+            entry_parameters: &spoof_param,
+            ..valid_context
+        };
+        let err = spoof_context
+            .build_plan_receiver_symbol(entry_symbol)
+            .unwrap_err();
+        assert!(err.contains("exact toolchain BuildPlan type"));
     }
 }
