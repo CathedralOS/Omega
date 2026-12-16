@@ -328,7 +328,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     let capacity: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
     let start: u64 = capacity - 1;
     let established: |places|::FieldStep = |places|::lower(
-        @bufs.bridge_workspace.arguments,
+        @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[0],
         |abstract_ir|::SCALAR_TYPE_UNIT,
@@ -339,7 +339,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     require_ok(established.ok && established.next_dest == start);
     bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let last: |places|::FieldStep = |places|::lower(
-        @bufs.bridge_workspace.arguments,
+        @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -350,7 +350,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     require_ok(last.ok && last.next_dest == capacity);
     require_ok(bufs.bridge_workspace.input_program.operations[start].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[start].result_value_id == |abstract_ir|::MAX_ABSTRACT_VREGS - 1);
     let over: |places|::FieldStep = |places|::lower(
-        @bufs.bridge_workspace.arguments,
+        @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -361,7 +361,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     require_ok(!over.ok && over.next_dest == capacity);
     bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
     let invalid: |places|::FieldStep = |places|::lower(
-        @bufs.bridge_workspace.arguments,
+        @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
         |abstract_ir|::SCALAR_TYPE_U64,
