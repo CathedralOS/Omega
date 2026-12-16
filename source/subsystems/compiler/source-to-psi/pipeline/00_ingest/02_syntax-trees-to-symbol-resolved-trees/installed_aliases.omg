@@ -101,13 +101,15 @@ machine application(
             match tables.type_references.nodes[id - 1] {
                 |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
                     let first: u64 = arguments.start.arena_index as u64;
+                    let slot: u64 = first -| 1;
                     transition {
                         lifetime_arguments.count != 0 || arguments.start.generation != generation || first == 0 -> Application { .. },
-                        first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> Application { .. },
+                        first > tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> Application { .. },
                         provider && arguments.count != 1 -> Application { .. },
                         !provider && (arguments.count != 2 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length) ->
                             Application { .. },
                         _ -> {
+                            let subject: |spans|::PageHandle = tables.type_references.arguments[slot];
                             let namespace: u32 = match provider {
                                 true -> |symbols|::NS_CONFORMANCE,
                                 false -> |symbols|::NS_TYPE
@@ -118,11 +120,7 @@ machine application(
                                 true -> tables.type_references.arguments[first],
                                 false -> |spans|::PageHandle { .. }
                             };
-                            Application {
-                                declaration: declaration,
-                                first: tables.type_references.arguments[first - 1],
-                                second: other
-                            }
+                            Application { declaration: declaration, first: subject, second: other }
                         }
                     }
                 },
@@ -179,9 +177,9 @@ public machine select(
                         required == 0 -> false,
                         !refers(source, tables, alias, target.first, parameter, resolved) || !refers(source, tables, alias, provider.first, parameter, resolved) ->
                             false,
-                        id > resolved.provider_aliases.length -> false,
+                        id == 0 || id > resolved.provider_aliases.length -> false,
                         _ -> {
-                            resolved.provider_aliases[id - 1] = |symbols|::ProviderAlias {
+                            resolved.provider_aliases[id -| 1] = |symbols|::ProviderAlias {
                                 owner: target.declaration,
                                 provider: provider.declaration,
                                 requirement: required
