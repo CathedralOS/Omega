@@ -31,18 +31,17 @@ machine push_byte(
             out.bytes[n] = b;
             out.len = n + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
 machine copy_file_bytes(
-    src: @[u8; 128],
-    dst: @mutable [u8; 128],
+    src: @[u8],
+    dst: @mutable [u8],
     byte_index: u64,
     n: u64
 )
-    requires byte_index <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    requires byte_index <= n && n <= src.length && n <= dst.length
     terminates by n - byte_index
 {
     transition byte_index < n {
@@ -50,18 +49,17 @@ machine copy_file_bytes(
             dst[byte_index] = src[byte_index];
             copy_file_bytes(src, dst, byte_index + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
 machine equal_file_bytes(
-    a: @[u8; 128],
-    b: @[u8; 128],
+    a: @[u8],
+    b: @[u8],
     byte_index: u64,
     n: u64
 ) -> bool
-    requires byte_index <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    requires byte_index <= n && n <= a.length && n <= b.length
     terminates by n - byte_index
 {
     transition byte_index < n {
@@ -77,17 +75,21 @@ machine equal_file_bytes(
 
 public machine check_site_init(
     site: @mutable CompilerCheckSite,
-    file: @[u8; 128],
+    file: @[u8],
     file_len: u64,
     line: u32,
     column: u32
 ) {
-    let n: u64 = match file_len <= CHECK_SITE_MAX_FILE_BYTES {
+    let clamped_file: u64 = match file_len <= file.length {
         true -> file_len,
+        _ -> file.length
+    };
+    let n: u64 = match clamped_file <= CHECK_SITE_MAX_FILE_BYTES {
+        true -> clamped_file,
         _ -> CHECK_SITE_MAX_FILE_BYTES
     };
     site.file_len = n;
-    copy_file_bytes(file, @mutable site.file, 0u64, n);
+    copy_file_bytes(file, @mutable site.file[..], 0u64, n);
     site.line = line;
     site.column = column;
 }
@@ -101,7 +103,7 @@ public machine check_site_equals(
         _ -> {
             let n: u64 = a.file_len;
             transition n <= CHECK_SITE_MAX_FILE_BYTES {
-                true -> equal_file_bytes(@a.file, @b.file, 0u64, n),
+                true -> equal_file_bytes(@a.file[..], @b.file[..], 0u64, n),
                 _ -> false
             }
         }
@@ -110,11 +112,11 @@ public machine check_site_equals(
 
 machine push_file_slice(
     out: @mutable CheckSiteRendered,
-    file: @[u8; 128],
+    file: @[u8],
     byte_index: u64,
     n: u64
 )
-    requires byte_index <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    requires byte_index <= n && n <= file.length
     terminates by n - byte_index
 {
     transition byte_index < n {
@@ -122,8 +124,7 @@ machine push_file_slice(
             push_byte(out, file[byte_index]);
             push_file_slice(out, file, byte_index + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -135,21 +136,21 @@ machine push_u32_decimal(
         true -> push_byte(out, 48u8),
         _ -> {
             mutable digits: [u8; 10];
-            let count: u64 = extract_digits(value, @mutable digits, 0u64);
-            emit_reverse(out, @digits, count);
+            let count: u64 = extract_digits(value, @mutable digits[..], 0u64);
+            emit_reverse(out, @digits[..], count);
         }
     }
 
     machine extract_digits(
         rem: u32,
-        digits: @mutable [u8; 10],
+        digits: @mutable [u8],
         count: u64
     ) -> u64
-        requires count <= 10u64
-        ensures result <= 10u64
-        terminates by 10u64 - count
+        requires count <= digits.length
+        ensures result <= digits.length
+        terminates by digits.length - count
     {
-        transition rem > 0u32 && count < 10u64 {
+        transition rem > 0u32 && count < digits.length {
             true -> {
                 let d: u32 = rem % 10u32;
                 digits[count] = (48u32 + d) as u8;
@@ -161,10 +162,10 @@ machine push_u32_decimal(
 
     machine emit_reverse(
         out: @mutable CheckSiteRendered,
-        digits: @[u8; 10],
+        digits: @[u8],
         remaining: u64
     )
-        requires remaining <= 10u64
+        requires remaining <= digits.length
         terminates by remaining
     {
         transition remaining > 0u64 {
@@ -173,8 +174,7 @@ machine push_u32_decimal(
                 push_byte(out, digits[digit_index]);
                 emit_reverse(out, digits, digit_index)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -256,7 +256,7 @@ public machine check_site_format(
                 true -> site.file_len,
                 _ -> CHECK_SITE_MAX_FILE_BYTES
             };
-            push_file_slice(out, @site.file, 0u64, n);
+            push_file_slice(out, @site.file[..], 0u64, n);
             push_byte(out, 58u8);
             push_u32_decimal(out, site.line);
         },

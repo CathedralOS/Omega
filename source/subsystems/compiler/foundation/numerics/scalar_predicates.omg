@@ -176,12 +176,12 @@ public machine evaluate_predicate_nodes(
         leaf_present,
         leaf_values,
         allow_bool_cmp,
-        @mutable st_kind,
-        @mutable st_ref,
-        @mutable st_op,
-        @mutable st_val,
+        @mutable st_kind[..],
+        @mutable st_ref[..],
+        @mutable st_op[..],
+        @mutable st_val[..],
         1u64,
-        @mutable active,
+        @mutable active[..],
         0u64,
         false,
         scalar_unknown(),
@@ -189,12 +189,12 @@ public machine evaluate_predicate_nodes(
     )
 
     machine active_contains(
-        active: @[u32; 64],
+        active: @[u32],
         len: u64,
         target: u32,
         active_index: u64
     ) -> bool
-        requires active_index <= len && len <= 64u64
+        requires active_index <= len && len <= active.length
         terminates by len - active_index
     {
         transition active_index < len {
@@ -212,18 +212,25 @@ public machine evaluate_predicate_nodes(
         leaf_present: @[bool],
         leaf_values: @[ScalarValue],
         allow_bool_cmp: bool,
-        st_kind: @mutable [u8; 64],
-        st_ref: @mutable [u32; 64],
-        st_op: @mutable [u8; 64],
-        st_val: @mutable [ScalarValue; 64],
+        st_kind: @mutable [u8],
+        st_ref: @mutable [u32],
+        st_op: @mutable [u8],
+        st_val: @mutable [ScalarValue],
         sp: u64,
-        active: @mutable [u32; 64],
+        active: @mutable [u32],
         ap: u64,
         has_val: bool,
         cur_val: ScalarValue,
         fuel: u64
     ) -> EvalScalarResult
-        requires sp <= 64u64 && ap <= 64u64 && fuel <= 512u64
+        requires st_kind.length >= 64u64
+            && st_ref.length >= 64u64
+            && st_op.length >= 64u64
+            && st_val.length >= 64u64
+            && active.length >= 64u64
+            && sp <= 64u64
+            && ap <= 64u64
+            && fuel <= 512u64
         requires leaf_present.length == leaf_values.length
         terminates by 512u64 - fuel
     {
@@ -238,7 +245,7 @@ public machine evaluate_predicate_nodes(
                     0u8 -> {
                         // Enter(sref)
                         let idx: u64 = sref as u64;
-                        match idx >= nodes.length || active_contains(active, ap, sref, 0u64) || ap >= 64u64 || top + 3u64 > 64u64 {
+                        match idx >= nodes.length || active_contains(@active[..], ap, sref, 0u64) || ap >= 64u64 || top + 3u64 > 64u64 {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
                             _ -> {
                                 active[ap] = sref;

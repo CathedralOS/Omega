@@ -264,25 +264,11 @@ machine sort_u32_slice_heapsort(
 
 // Sort a slice `arr[start..end]` ascending in O(N log N) (skipping already-sorted slices).
 machine sort_u32_range(
-    arr: @mutable [u32; 256],
+    arr: @mutable [u32],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= 256
-{
-    let count: u64 = end - start;
-    match count <= 1 {
-        true -> {},
-        _ -> sort_u32_slice_heapsort(@mutable arr[start..end], count)
-    }
-}
-
-machine sort_u32_512(
-    arr: @mutable [u32; 512],
-    start: u64,
-    end: u64
-)
-    requires start <= end && end <= 512
+    requires start <= end && end <= arr.length
 {
     let count: u64 = end - start;
     match count <= 1 {
@@ -294,11 +280,11 @@ machine sort_u32_512(
 // Sort and deduplicate `Some(dep)` entries in `in_deps[start..end]`, keeping all
 // `REACH_DEP_NONE` entries intact (matching Rust `dedup_by(left.is_some() && left == right)`).
 machine dedup_row_deps(
-    arr: @mutable [u32; 256],
+    arr: @mutable [u32],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= 256
+    requires start <= end && end <= arr.length
 {
     match end - start <= 1 {
         true -> end,
@@ -325,7 +311,7 @@ machine dedup_row_deps(
         item_index: u64,
         state: u8
     ) -> u8
-        requires arr.length == 256 && start < item_index && item_index <= end && end <= 256
+        requires start < item_index && item_index <= end && end <= arr.length
         terminates by end - item_index
     {
         transition item_index < end {
@@ -348,13 +334,13 @@ machine dedup_row_deps(
     }
 
     machine scan(
-        arr: @mutable [u32; 256],
+        arr: @mutable [u32],
         start: u64,
         end: u64,
         read_index: u64,
         write_index: u64
     ) -> u64
-        requires start < write_index && write_index <= read_index && read_index <= end && end <= 256
+        requires start < write_index && write_index <= read_index && read_index <= end && end <= arr.length
         terminates by end - read_index
     {
         transition read_index < end {
@@ -468,7 +454,7 @@ public machine reach_resolve(
         let dependency_end: u64 = ws.row_dep_end[row_index] as u64;
         match dependency_start <= dependency_end && dependency_end <= 256 {
             true -> {
-                let new_end: u64 = dedup_row_deps(@mutable ws.in_deps, dependency_start, dependency_end);
+                let new_end: u64 = dedup_row_deps(@mutable ws.in_deps[..], dependency_start, dependency_end);
                 let safe_end: u64 = match new_end >= dependency_start && new_end <= dependency_end {
                     true -> new_end,
                     _ -> dependency_start
@@ -887,7 +873,7 @@ public machine reach_resolve(
     ) -> ReachResult
         requires count <= 64 && row_index < count && raw_len <= 512
     {
-        sort_u32_512(@mutable ws.row_acc, 0, raw_len);
+        sort_u32_range(@mutable ws.row_acc[..], 0, raw_len);
         let out_base: u64 = ws.out_items_len;
         match out_base <= 512 {
             true -> {

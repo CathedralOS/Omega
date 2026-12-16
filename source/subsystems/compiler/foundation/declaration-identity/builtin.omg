@@ -195,8 +195,8 @@ public machine fixed_int_format_spelling(
                     },
                     _ -> {
                         mutable digits: [u8; 5];
-                        let dcnt: u64 = loop_d(width, @mutable digits, 0u64);
-                        copy_rev(@digits, dcnt, out, 1u64)
+                        let dcnt: u64 = loop_d(width, @mutable digits[..], 0u64);
+                        copy_rev(@digits[..], dcnt, out, 1u64)
                     }
                 }
             }
@@ -204,15 +204,15 @@ public machine fixed_int_format_spelling(
     }
     machine loop_d(
         v: u64,
-        digits: @mutable [u8; 5],
+        digits: @mutable [u8],
         digit_count: u64
     ) -> u64
-        requires digit_count <= 5u64
-        ensures result <= 5u64
+        requires digit_count <= digits.length
+        ensures result <= digits.length
         reaches none
-        terminates by 5u64 - digit_count
+        terminates by digits.length - digit_count
     {
-        transition v > 0u64 && digit_count < 5u64 {
+        transition v > 0u64 && digit_count < digits.length {
             true -> {
                 digits[digit_count] = (48u64 + (v % 10u64)) as u8;
                 loop_d(v / 10u64, digits, digit_count + 1u64)
@@ -221,12 +221,12 @@ public machine fixed_int_format_spelling(
         }
     }
     machine copy_rev(
-        digits: @[u8; 5],
+        digits: @[u8],
         rem: u64,
         out: @mutable [u8],
         pos: u64
     ) -> u64
-        requires rem <= 5u64, pos <= 6u64, out.length >= 6u64
+        requires rem <= digits.length, pos <= 6u64, out.length >= 6u64
         reaches none
         terminates by rem
     {

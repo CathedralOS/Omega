@@ -685,9 +685,9 @@ public const INLINE_INTEGER_CAPACITY: u64 = 67;
 
 public machine int_lit_inline_spelling(
     literal: IntegerLiteral,
-    buffer: @mutable [u8; INLINE_INTEGER_CAPACITY]
+    buffer: @mutable [u8]
 ) -> u64 {
-    let written: |cb|::WriteResult = int_lit_canonical_spelling(literal, @mutable buffer[..]);
+    let written: |cb|::WriteResult = int_lit_canonical_spelling(literal, buffer);
     match written.ok {
         true -> written.next_pos,
         false -> 0
@@ -714,8 +714,8 @@ public machine int_lit_canonical_spelling(
                 true -> r1,
                 _ -> {
                     mutable tmp: [u8; 64];
-                    let n: u64 = fmt_rev(lit.magnitude, lit.radix as u64, @mutable tmp, 0u64);
-                    emit_rev(out, r1.next_pos, @tmp, n)
+                    let n: u64 = fmt_rev(lit.magnitude, lit.radix as u64, @mutable tmp[..], 0u64);
+                    emit_rev(out, r1.next_pos, @tmp[..], n)
                 }
             }
         }
@@ -724,14 +724,14 @@ public machine int_lit_canonical_spelling(
     machine fmt_rev(
         v: u64,
         base: u64,
-        buf: @mutable [u8; 64],
+        buf: @mutable [u8],
         digit_count: u64
     ) -> u64
-        requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && digit_count <= 64u64
-        ensures result <= 64u64
-        terminates by 64u64 - digit_count
+        requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buf.length >= 1u64 && digit_count <= buf.length
+        ensures result <= buf.length
+        terminates by buf.length - digit_count
     {
-        transition v > 0u64 && digit_count < 64u64 {
+        transition v > 0u64 && digit_count < buf.length {
             true -> {
                 match base {
                     10u64 -> {
@@ -770,10 +770,10 @@ public machine int_lit_canonical_spelling(
     machine emit_rev(
         out: @mutable [u8],
         pos: u64,
-        buf: @[u8; 64],
+        buf: @[u8],
         rem: u64
     ) -> |cb|::WriteResult
-        requires rem <= 64u64
+        requires rem <= buf.length
         terminates by rem
     {
         transition rem > 0u64 {

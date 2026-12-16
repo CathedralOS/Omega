@@ -167,9 +167,9 @@ public machine evaluate_integer_bounds(
     ) -> BoundsEvalResult
         requires obs_present.length == obs_values.length
     {
-        mutable st_low: [i64; 64];
-        mutable st_high: [i64; 64];
-        eval_loop(steps, obs_present, obs_values, 0u64, @mutable st_low, @mutable st_high, 0u64)
+        mutable st_low: [i64; BOUNDS_STACK_MAX];
+        mutable st_high: [i64; BOUNDS_STACK_MAX];
+        eval_loop(steps, obs_present, obs_values, 0u64, @mutable st_low[..], @mutable st_high[..], 0u64)
     }
 
     machine eval_loop(
@@ -177,11 +177,11 @@ public machine evaluate_integer_bounds(
         obs_present: @[bool],
         obs_values: @[i64],
         step_index: u64,
-        st_low: @mutable [i64; 64],
-        st_high: @mutable [i64; 64],
+        st_low: @mutable [i64],
+        st_high: @mutable [i64],
         sp: u64
     ) -> BoundsEvalResult
-        requires step_index <= steps.length && sp <= BOUNDS_STACK_MAX && obs_present.length == obs_values.length
+        requires step_index <= steps.length && st_low.length == st_high.length && sp <= st_low.length && obs_present.length == obs_values.length
         terminates by steps.length - step_index
     {
         transition step_index < steps.length {
@@ -193,7 +193,7 @@ public machine evaluate_integer_bounds(
                         match s.low > s.high {
                             true -> BoundsEvalResult { status: BOUNDS_ERR_INVERTED_CAPTURED, low: 0i64, high: 0i64 },
                             _ ->
-                                match sp < BOUNDS_STACK_MAX {
+                                match sp < st_low.length {
                                     true -> {
                                         st_low[sp] = s.low;
                                         st_high[sp] = s.high;
@@ -206,7 +206,7 @@ public machine evaluate_integer_bounds(
                         let oi: u64 = s.obs_index as u64;
                         match oi < obs_present.length && obs_present[oi] {
                             true ->
-                                match sp < BOUNDS_STACK_MAX {
+                                match sp < st_low.length {
                                     true -> {
                                         let v: i64 = obs_values[oi];
                                         st_low[sp] = v;

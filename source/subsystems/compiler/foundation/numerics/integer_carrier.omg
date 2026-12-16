@@ -266,21 +266,21 @@ public machine fixed_int_format(
         true -> r0,
         _ -> {
             mutable tmp: [u8; 20];
-            let n: u64 = format_dec_rev(carrier.width, @mutable tmp, 0u64);
-            emit_rev(out, r0.next_pos, @tmp, n)
+            let n: u64 = format_dec_rev(carrier.width, @mutable tmp[..], 0u64);
+            emit_rev(out, r0.next_pos, @tmp[..], n)
         }
     }
 
     machine format_dec_rev(
         v: u64,
-        buf: @mutable [u8; 20],
+        buf: @mutable [u8],
         digit_count: u64
     ) -> u64
-        requires digit_count <= 20u64
-        ensures result <= 20u64
-        terminates by 20u64 - digit_count
+        requires buf.length >= 1u64 && digit_count <= buf.length
+        ensures result <= buf.length
+        terminates by buf.length - digit_count
     {
-        transition v > 0u64 && digit_count < 20u64 {
+        transition v > 0u64 && digit_count < buf.length {
             true -> {
                 let d: u8 = (v % 10u64) as u8;
                 buf[digit_count] = 48u8 + d;
@@ -300,10 +300,10 @@ public machine fixed_int_format(
     machine emit_rev(
         out: @mutable [u8],
         pos: u64,
-        buf: @[u8; 20],
+        buf: @[u8],
         rem: u64
     ) -> |cb|::WriteResult
-        requires rem <= 20u64
+        requires rem <= buf.length
         terminates by rem
     {
         transition rem > 0u64 {
