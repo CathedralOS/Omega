@@ -293,6 +293,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
 {
     mutable f: Fixture;
     mutable bindings: |sites|::Bindings;
+    check(bindings.selections.length == f.host.pairs.length && bindings.imports.length == f.host.native_rows.length);
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
     store(@mutable buffers.vm, |values|::u64_val(257));

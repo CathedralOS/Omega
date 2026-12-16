@@ -37,9 +37,9 @@ public data Bindings {
     names: |symbols|::NamePool;
     // Native.index selects the declaration. The Build publication may
     // already be reused when Product scope resolves the retained name.
-    selections: [Selection; 512];
+    selections: [Selection; |tickets|::MAX_BINDING_PAIRS];
     // Indexed by the one-based Native.locator_id in execution order.
-    imports: [|decoder|::DecodedImportLocator; 512];
+    imports: [|decoder|::DecodedImportLocator; |tickets|::MAX_BINDING_PAIRS];
     pool: |text|::Pool;
 }
 
@@ -97,7 +97,7 @@ public machine install(
             transition collect(bindings, host, companion, 0, 0) {
                 false -> {
                     // Discard this suffix without losing earlier service or root pairs.
-                    host.count = prior;
+                    |tickets|::discard_unissued_pairs(host, prior);
                     host.native_sites = 0;
                     clear(bindings);
                     false
