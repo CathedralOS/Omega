@@ -61,6 +61,18 @@ fn main() {
         1
     }
 
+    // The provider satisfies its base. Only selection through the refined
+    // argument forbids the declared operation.
+    fn rejected_refinement(axis: &str) -> String {
+        format!(
+            "trait Logger {{ machine flush() reaches none {axis}?; }}\n\
+             trait LocalLogger = Logger {{ machine * {axis} false; }}\n\
+             Selected satisfies Logger {{ machine flush() reaches none {axis}? {{}} }}\n\
+             trait RequiresLocal<const Log: LocalLogger> {{}}\n\
+             ApplicationLog satisfies RequiresLocal<Selected> {{}}"
+        )
+    }
+
     fn source_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut total = 0;
         let mut failures = 0;
@@ -72,6 +84,11 @@ fn main() {
             (
                 "public trait Reader { machine take() -> Missing; }",
                 "`Missing` while reading the trait of `Reader`",
+            ),
+            (&rejected_refinement("blocks"), "machine `flush` (blocking)"),
+            (
+                &rejected_refinement("suspends"),
+                "machine `flush` (suspension)",
             ),
             ("public data Item = Missing;", "`Missing`"),
             ("public data Item = [Missing; 2];", "`Missing`"),
@@ -193,6 +210,8 @@ fn main() {
                 for source in [
                     "machine counter(a: u32, b: u32) -> u32 { a - b }\n",
                     "public data Item = Missing;\nmachine main() {}\n",
+                    &format!("{}\nmachine main() {{}}\n", rejected_refinement("blocks")),
+                    &format!("{}\nmachine main() {{}}\n", rejected_refinement("suspends")),
                 ] {
                     fs::write(dir.join("main.omg"), source).unwrap();
                     total += 1;
