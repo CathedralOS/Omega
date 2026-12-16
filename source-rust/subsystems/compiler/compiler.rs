@@ -724,7 +724,7 @@ impl Program<'_> {
                     && target.package_permissions.is_none()
                     && target.semantic_bindings.is_empty()
                     && target.installation_assumptions.is_empty()
-                    && SideTablePipelineRequest::is_stage_source_eligible(&source)
+                    && SideTablePipelineRequest::is_product_stage_source_eligible(&source)
                 {
                     let mut observed_usage = declaration_usage
                         .as_ref()
@@ -1039,5 +1039,112 @@ machine main() -> u64 { add_one(41u64) }
         if let Ok(output) = runtime_result {
             assert!(matches!(output.artifact, Artifact::Runtime(_)));
         }
+    }
+
+    #[test]
+    fn multi_file_and_bundled_library_stage_sources_compile_via_side_tables_with_psi_parity() {
+        let package = PackageKeyIdentity::from_digest([0x84; 32]).expect("fixture package key");
+        let mut files = SourceMap::default();
+        let helper_id = files
+            .add_checked_instance(
+                Path::new("multi_file_fixture").join("math_helpers.omg"),
+                "public machine increment(value: u64) -> u64 requires value < 1000u64 ensures result == value + 1u64 { value + 1u64 }\n",
+                "multi_file_fixture".into(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let stdlib_id = files
+            .add_checked_instance(
+                Path::new("omega/math").join("scale.omg"),
+                "public machine double_value(value: u64) -> u64 requires value < 1000u64 { value + value }\n",
+                "omega".into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let main_id = files
+            .add_checked_instance(
+                Path::new("multi_file_fixture").join("main.omg"),
+                "\
+use math_helpers.omg as math_helpers;
+use {omega}/math/scale.omg as scale;
+machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) }
+",
+                "multi_file_fixture".into(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+
+        let build_stage = || {
+            let parsed = ParsedStageSources::parse(
+                Arc::new(files.clone()),
+                vec![main_id, helper_id, stdlib_id],
+                vec![
+                    source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::new(
+                        main_id,
+                        helper_id,
+                        "math_helpers".to_owned(),
+                    ),
+                    source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::new(
+                        main_id,
+                        stdlib_id,
+                        "scale".to_owned(),
+                    ),
+                ],
+            )
+            .expect("parse multi-file + bundled-library fixture");
+            StageSource {
+                parsed: Box::new(parsed),
+                product: ProductSourceInputs {
+                    reach_policy: Default::default(),
+                    build_accounting: None,
+                    declaration_scope: None,
+                    build_host: ProductTarget::LinuxX86_64,
+                    targets: &[],
+                    realization_targets: &["linux_x86_64"],
+                    calling_targets: &[],
+                    subject: None,
+                    root_binding_requests: &[],
+                    policy: Default::default(),
+                    default_provider_selections: &[],
+                    native_bindings: Default::default(),
+                    optimizations: Default::default(),
+                    proof_index_expansion_terms: 64,
+                    automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+                },
+            }
+        };
+
+        let stage = build_stage();
+        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
+            &stage
+        ));
+
+        let mut timings = CompileTimings::default();
+        let mut usage = DeclarationUsageAdvisories::default();
+        let compiled =
+            compile_product_via_side_tables(&stage, None, Some(&mut usage), &mut timings)
+                .expect("multi-file + bundled-library StageSource compiles via side-tables");
+        assert!(compiled.advisories.is_empty());
+        assert!(!compiled.psi.to_bytes().is_empty());
+        assert!(compiled.stats.lowered_psi.machine_count >= 3);
+
+        // Verify parity against CompileRequest::Psi (with empty realization_targets).
+        let mut psi_stage = build_stage();
+        psi_stage.product.realization_targets = &[];
+        let psi_output = compile(CompileRequest::Psi(psi_stage), CompileOptions::default())
+            .expect("CompileRequest::Psi succeeds on multi-file + bundled-library StageSource");
+        let Artifact::Psi(psi_artifact) = psi_output.artifact else {
+            panic!("expected Artifact::Psi");
+        };
+        assert_eq!(compiled.psi.to_bytes(), psi_artifact.to_bytes());
     }
 }
