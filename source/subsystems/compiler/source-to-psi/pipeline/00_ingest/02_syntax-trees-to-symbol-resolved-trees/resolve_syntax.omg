@@ -1518,7 +1518,7 @@ machine push_nested_machine_span(
         stack: @mutable MachineWorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        requires start_slot <= 128u64 && remaining <= 128u64 - start_slot
+        requires start_slot <= |machines|::MACHINE_PAGE_CAPACITY && remaining <= |machines|::MACHINE_PAGE_CAPACITY - start_slot
         terminates by remaining
     {
         transition remaining > 0u64 && is_ok(resolved) {
