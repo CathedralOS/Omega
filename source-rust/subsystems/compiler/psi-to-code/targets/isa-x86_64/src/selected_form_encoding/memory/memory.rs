@@ -94,8 +94,7 @@ fn ordinary_request(
     if alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::AlternativeMismatch);
     }
-    let [base, reg] = resolve_exact_gpr64_codes::<2>(physical, operands)?;
-    let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
+    let [mut base, reg] = resolve_exact_gpr64_codes::<2>(physical, operands)?;
     if matches!(
         kind,
         selected_instructions::load_width_triple_pattern!(byte_offset, ..)
@@ -108,6 +107,19 @@ fn ordinary_request(
     }
     let narrow_load = matches!(kind, Kind::Load8 { .. } | Kind::Load16 { .. });
     let mut bytes = Vec::with_capacity(9);
+    // AddressOffset carries a u32 byte offset, but LEA sign-extends disp32.
+    // Accumulate full positive steps in the destination, preserving flags
+    // and the original register footprint even when base and result alias.
+    let mut displacement = displacement;
+    if matches!(kind, Kind::AddressOffset { .. }) {
+        while displacement > i64::from(i32::MAX) {
+            bytes.extend([rex64(reg, 0, base), opcode]);
+            append_base_displacement(&mut bytes, reg, base, i32::MAX);
+            base = reg;
+            displacement -= i64::from(i32::MAX);
+        }
+    }
+    let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
     if width == 2 && !narrow_load {
         bytes.push(0x66);
     }
@@ -169,7 +181,6 @@ fn mem_alu_request(
     operands: &[RegisterViewId],
     displacement: i64,
 ) -> Result<Option<(Vec<u8>, X86_64SelectedFormFootprint)>, Error> {
-    let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
     let (family, key, expected_ops) = match kind {
         Kind::CompareMemI64 { byte_offset, .. } => {
             if i64::from(byte_offset) != displacement {
@@ -201,6 +212,7 @@ fn mem_alu_request(
         }
         _ => return Ok(None),
     };
+    let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
     guard_canonical(physical)?;
     if alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::AlternativeMismatch);

@@ -158,16 +158,18 @@ public machine encode_ordinary_memory(
     width: u8,
     base: u8,
     reg: u8,
-    disp: i32,
+    byte_offset: u32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && reg < 16u8
     ensures result.next_len <= out.length
 {
     let valid_w: bool = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
-    let valid_k: bool = (kind == MEM_LOAD && valid_w) || (kind == MEM_STORE && valid_w) || (kind == MEM_ADDRESS_OFFSET && width == 8u8);
-    transition valid_k {
-        true -> {
+    let address: bool = kind == MEM_ADDRESS_OFFSET && width == 8u8;
+    transition {
+        address -> project(out, 0, base, reg, byte_offset),
+        (kind == MEM_LOAD || kind == MEM_STORE) && valid_w && byte_offset <= 2147483647u32 -> {
+            let disp: i32 = byte_offset as i32;
             let narrow_load: bool = kind == MEM_LOAD && (width == 1u8 || width == 2u8);
             let opcode: u8 = match kind == MEM_STORE {
                 true -> {
@@ -176,22 +178,12 @@ public machine encode_ordinary_memory(
                         _ -> 137u8
                     }
                 },
-                _ -> {
-                    match kind == MEM_ADDRESS_OFFSET {
-                        true -> 141u8,
-                        _ -> {
-                            match width == 1u8 {
-                                true -> 182u8,
-                                _ -> {
-                                    match width == 2u8 {
-                                        true -> 183u8,
-                                        _ -> 139u8
-                                    }
-                                }
-                            }
-                        }
+                _ ->
+                    match {
+                        width == 1u8 -> 182u8,
+                        width == 2u8 -> 183u8,
+                        _ -> 139u8
                     }
-                }
             };
             let r0: |sfe|::AppendResult = match width == 2u8 && !narrow_load {
                 true -> p1(out, 0u64, 102u8),
@@ -222,6 +214,33 @@ public machine encode_ordinary_memory(
             }
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+
+    // LEA sign-extends disp32. Chain at most three positive steps in
+    // the result register without changing flags or borrowing a scratch.
+    machine project(
+        out: @mutable [u8],
+        pos: u64,
+        base: u8,
+        reg: u8,
+        remaining: u32
+    ) -> |sfe|::AppendResult
+        requires pos <= out.length && base < 16u8 && reg < 16u8
+        ensures result.next_len <= out.length
+        terminates by remaining
+    {
+        let head: |sfe|::AppendResult = p2(out, pos, |sfe|::rex(true, reg, 0u8, base), 141u8);
+        transition {
+            !head.ok || head.next_len > out.length -> head,
+            remaining <= 2147483647u32 -> |sfe|::append_base_displacement(out, head.next_len, reg, base, remaining as i32),
+            _ -> {
+                let step: |sfe|::AppendResult = |sfe|::append_base_displacement(out, head.next_len, reg, base, 2147483647i32);
+                transition step.ok && step.next_len <= out.length {
+                    true -> project(out, step.next_len, reg, reg, remaining - 2147483647u32),
+                    false -> step
+                }
+            }
+        }
     }
 }
 

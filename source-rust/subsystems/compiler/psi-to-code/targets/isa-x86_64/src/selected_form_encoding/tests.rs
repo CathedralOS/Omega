@@ -101,6 +101,29 @@ fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement(
             &[0x49, 0x8d, 0x84, 0x24, 0x80, 0, 0, 0],
         ),
         (
+            Kind::AddressOffset {
+                byte_offset: 1 << 31,
+            },
+            Family::AddressOffset,
+            "r12",
+            1 << 31,
+            &[
+                0x49, 0x8d, 0x84, 0x24, 0xff, 0xff, 0xff, 0x7f, 0x48, 0x8d, 0x40, 1,
+            ],
+        ),
+        (
+            Kind::AddressOffset {
+                byte_offset: u32::MAX,
+            },
+            Family::AddressOffset,
+            "rax",
+            i64::from(u32::MAX),
+            &[
+                0x48, 0x8d, 0x80, 0xff, 0xff, 0xff, 0x7f, 0x48, 0x8d, 0x80, 0xff, 0xff, 0xff, 0x7f,
+                0x48, 0x8d, 0x40, 1,
+            ],
+        ),
+        (
             Kind::Store {
                 byte_offset: 0,
                 byte_size: 1,
@@ -171,6 +194,39 @@ fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement(
                 &changed
             )
             .is_err()
+        );
+    }
+}
+
+#[test]
+fn wide_address_steps_require_an_exact_projection_and_cannot_rewrite_a_load_or_store() {
+    let physical = phys();
+    let operands = views(physical, &["rsi", "rax"]);
+    let byte_offset = 1 << 31;
+    for (kind, family, displacement) in [
+        (
+            Kind::AddressOffset { byte_offset },
+            Family::AddressOffset,
+            i64::from(byte_offset) + 1,
+        ),
+        (
+            Kind::Load64 { byte_offset },
+            Family::Load64,
+            i64::from(byte_offset),
+        ),
+        (
+            Kind::Store {
+                byte_offset,
+                byte_size: 8,
+            },
+            Family::Store,
+            i64::from(byte_offset),
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        assert!(
+            encode_x86_64_selected_memory_form(physical, kind, key, &operands, displacement)
+                .is_err()
         );
     }
 }

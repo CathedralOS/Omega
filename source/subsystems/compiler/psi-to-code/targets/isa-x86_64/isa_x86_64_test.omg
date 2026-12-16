@@ -468,15 +468,15 @@ machine test_memory_forms(
     crashes? Trap
 {
     // Ordinary memory: Load8/16/32/64, Store8 (with REX for RSI=6), Store16 (0x66), LEA.
-    let l8: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_LOAD, 1u8, 7u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    let l8: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_LOAD, 1u8, 7u8, 0u8, 0u32, @mutable bufs.sel_buf[..]);
     assert_true(l8.ok && l8.next_len == 3u64 && bufs.sel_buf[0u64] == 15u8 && bufs.sel_buf[1u64] == 182u8 && bufs.sel_buf[2u64] == 7u8);
-    let s8_sil: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 1u8, 7u8, 6u8, 4i32, @mutable bufs.sel_buf[..]);
+    let s8_sil: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 1u8, 7u8, 6u8, 4u32, @mutable bufs.sel_buf[..]);
     assert_true(s8_sil.ok && s8_sil.next_len == 4u64 && bufs.sel_buf[0u64] == 64u8 && bufs.sel_buf[1u64] == 136u8 && bufs.sel_buf[3u64] == 4u8);
-    let s16: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 2u8, 7u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    let s16: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 2u8, 7u8, 0u8, 0u32, @mutable bufs.sel_buf[..]);
     assert_true(s16.ok && s16.next_len == 3u64 && bufs.sel_buf[0u64] == 102u8 && bufs.sel_buf[1u64] == 137u8);
-    let lea: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8u8, 6u8, 8u8, 16i32, @mutable bufs.sel_buf[..]);
+    let lea: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8u8, 6u8, 8u8, 16u32, @mutable bufs.sel_buf[..]);
     assert_true(lea.ok && lea.next_len == 4u64 && bufs.sel_buf[0u64] == 76u8 && bufs.sel_buf[1u64] == 141u8 && bufs.sel_buf[3u64] == 16u8);
-    assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 4u8, 6u8, 8u8, 0i32, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 4u8, 6u8, 8u8, 0u32, @mutable bufs.sel_buf[..]).ok);
 
     // Memory-ALU: CompareMemI64 (left/right), CompareMemImm (1B, 8B imm8, 8B imm32), AddMemI64 (all 3 alias cases).
     let cm_l: |sfe|::AppendResult = |mbl|::encode_compare_mem_i64(true, 0u8, 7u8, 0i32, @mutable bufs.sel_buf[..]);
@@ -1792,7 +1792,7 @@ machine test_memory_validation_and_effects(
         8u8,
         7u8,
         0u8,
-        24i32,
+        24u32,
         24i64,
         false,
         @empty_cand[..],
@@ -1810,7 +1810,7 @@ machine test_memory_validation_and_effects(
         8u8,
         7u8,
         0u8,
-        24i32,
+        24u32,
         24i64,
         true,
         @cand[..],
@@ -1827,7 +1827,7 @@ machine test_memory_validation_and_effects(
         8u8,
         7u8,
         0u8,
-        24i32,
+        24u32,
         24i64,
         true,
         @cand[0u64..3u64],
@@ -1845,7 +1845,7 @@ machine test_memory_validation_and_effects(
         8u8,
         7u8,
         0u8,
-        24i32,
+        24u32,
         24i64,
         true,
         @cand[..],
@@ -1857,6 +1857,55 @@ machine test_memory_validation_and_effects(
             _ -> false
         }
     );
+
+    let wide: [u8; 12] = [73, 141, 132, 36, 255, 255, 255, 127, 72, 141, 64, 1];
+    let projected: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_ordinary_memory(
+        |mbl|::MEM_ADDRESS_OFFSET,
+        8,
+        12,
+        0,
+        2147483648u32,
+        2147483648i64,
+        true,
+        @wide[..],
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(projected.encoded_length == wide.length && !projected.writes_rflags && !projected.may_trap);
+    let maximum: [u8; 18] = [
+        72,
+        141,
+        128,
+        255,
+        255,
+        255,
+        127,
+        72,
+        141,
+        128,
+        255,
+        255,
+        255,
+        127,
+        72,
+        141,
+        64,
+        1
+    ];
+    let aliased: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_ordinary_memory(
+        |mbl|::MEM_ADDRESS_OFFSET,
+        8,
+        0,
+        0,
+        4294967295u32,
+        4294967295i64,
+        true,
+        @maximum[..],
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(aliased.encoded_length == maximum.length && aliased.read_operand_mask == 1u8 && aliased.write_operand_mask == 2u8);
+    assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8, 0, 0, 4294967295u32, @mutable bufs.sel_buf[..17]).ok);
+    assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_LOAD, 8, 0, 0, 2147483648u32, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 8, 0, 0, 2147483648u32, @mutable bufs.sel_buf[..]).ok);
 
     // 4. Indexed & packed memory validation (empty candidate -> MalformedEncoding; alias/overflow rejected).
     let idx_ok: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_indexed_memory(
