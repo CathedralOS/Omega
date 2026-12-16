@@ -81,8 +81,66 @@ public machine stable_local(
     let local: u32 = loaded_local(program, id);
     let slot: u64 = local as u64;
     match slot > 0 && slot <= program.locals.length && !program.locals[slot - 1].is_mutable {
-        true -> local,
+        true -> canonical_immutable_local(program, local, 4u64),
         false -> 0
+    }
+}
+
+machine canonical_immutable_local(
+    program: @|ir|::LoweredProgram,
+    local: u32,
+    depth: u64
+) -> u32
+    terminates by depth
+{
+    let slot: u64 = local as u64;
+    transition {
+        depth == 0u64 || slot == 0u64 || slot > program.locals.length -> local,
+        program.locals[slot - 1u64].is_mutable || program.locals[slot - 1u64].is_param -> local,
+        _ -> {
+            let source: u32 = unique_immutable_copy_source(program, local, program.locals[slot - 1u64].type_id, 0u64, 0u32, 0u64);
+            transition source == 0u32 || source == local {
+                true -> local,
+                false -> canonical_immutable_local(program, source, depth - 1u64)
+            }
+        }
+    }
+
+    machine unique_immutable_copy_source(
+        program: @|ir|::LoweredProgram,
+        target: u32,
+        target_type: u32,
+        index: u64,
+        found: u32,
+        store_count: u64
+    ) -> u32
+        requires index <= |ir|::MAX_LOWERED_INSTS
+        terminates by |ir|::MAX_LOWERED_INSTS - index
+    {
+        transition {
+            index >= (program.inst_count as u64) || index >= program.insts.length || index >= |ir|::MAX_LOWERED_INSTS ->
+                match store_count == 1u64 {
+                    true -> found,
+                    false -> 0u32
+                },
+            _ -> {
+                let inst: |ir|::LoweredInst = program.insts[index];
+                transition inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == target {
+                    false -> unique_immutable_copy_source(program, target, target_type, index + 1u64, found, store_count),
+                    true -> {
+                        let rhs_local: u32 = loaded_local(program, inst.arg_b);
+                        let rhs_slot: u64 = rhs_local as u64;
+                        let valid_src: bool = rhs_slot > 0u64 && rhs_slot <= program.locals.length && !program.locals[rhs_slot - 1u64].is_mutable
+                            && program.locals[rhs_slot - 1u64].type_id == target_type;
+                        let next_found: u32 = match valid_src {
+                            true -> rhs_local,
+                            false -> 0u32
+                        };
+                        unique_immutable_copy_source(program, target, target_type, index + 1u64, next_found, store_count +| 1u64)
+                    }
+                }
+            }
+        }
     }
 }
 
