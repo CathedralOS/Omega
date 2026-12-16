@@ -204,3 +204,64 @@ fn operation_control_rejects_semantic_authority_and_changed_owners() {
     });
     changed(&|function| function.entry_block = SelectedBlockId(1));
 }
+
+#[test]
+fn edge_use_and_single_occurrence_checks_cover_borrowed_case_pointer() {
+    use selected_instructions::{
+        SelectedCaseDispatchSource, SelectedOperand, SelectedStructuralCaseEdge,
+    };
+
+    let target = VirtualRegisterId(7);
+    let other = VirtualRegisterId(8);
+    let mut base = function();
+    base.blocks[0].instructions.push(SelectedInstruction {
+        id: SelectedInstructionId(99),
+        kind: SelectedInstructionKind::MaterializeI64 {
+            value: semantic_vocabulary::IntegerValue::Unsigned(0),
+        },
+        constraint: register_model::RegisterConstraintKey {
+            family: register_model::RegisterConstraintFamily::Instruction,
+            variant: 0,
+        },
+        operands: vec![SelectedOperand {
+            operand: 0,
+            virtual_register: target,
+            class: register_model::RegisterClassId(0),
+            access: register_model::RegisterOperandAccess::Def,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+        provenance: Default::default(),
+    });
+
+    // Positive control: only the single defining instruction mentions `target`.
+    assert!(!has_edge_use(&base, target));
+    assert!(crate::rewriting::register_occurs_once(&base, target));
+
+    // Borrowed structural-case dispatch pointer adds a second occurrence and counts as an edge use.
+    let mut with_borrowed_case = base;
+    selected_instructions::terminator_successors_mut(
+        &mut with_borrowed_case.blocks[0].terminator,
+    )[0]
+    .structural_case = Some(SelectedStructuralCaseEdge {
+        source: SelectedCaseDispatchSource::Borrowed {
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            pointer: target,
+            byte_size: 16,
+        },
+        case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+        case_tag: 0,
+        payloads: Vec::new(),
+        cleanup_actions: Vec::new(),
+    });
+    assert!(has_edge_use(&with_borrowed_case, target));
+    assert!(!has_edge_use(&with_borrowed_case, other));
+    assert!(!crate::rewriting::register_occurs_once(
+        &with_borrowed_case,
+        target
+    ));
+}
