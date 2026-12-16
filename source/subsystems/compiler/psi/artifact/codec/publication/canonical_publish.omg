@@ -8249,7 +8249,7 @@ machine validate_machine_effects_and_ranks(
                                 false -> 0
                             }
                         },
-                        literal(input, bound, row, value, 0) -> incoming(input, spec, bound, target, targets, count, index + 1, true),
+                        literal(input, bound, row, value, row.op_count) -> incoming(input, spec, bound, target, targets, count, index + 1, true),
                         _ -> 0
                     }
                 }
@@ -8261,18 +8261,17 @@ machine validate_machine_effects_and_ranks(
             bound: |bounds|::UnsignedBound,
             row: |scalar|::ScalarBlock,
             value: u64,
-            index: u64
+            remaining: u64
         ) -> bool
-            requires index <= row.op_count
-            terminates by row.op_count - index
+            terminates by remaining
         {
+            let slot: u64 = row.first_op +| (remaining -| 1);
             transition {
-                index == row.op_count || row.first_op >= input.ops.length || row.op_count > input.ops.length - row.first_op -> false,
-                row.first_op >= input.op_count || row.op_count > input.op_count - row.first_op -> false,
+                remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
                 _ -> {
-                    let op: |scalar|::ScalarOperation = input.ops[row.first_op + index];
+                    let op: |scalar|::ScalarOperation = input.ops[slot];
                     transition {
-                        op.result.id != value -> literal(input, bound, row, value, index + 1),
+                        op.result.id != value -> literal(input, bound, row, value, remaining - 1),
                         op.kind != |scalar|::INTEGER_CONSTANT || op.constant_high != 0 || op.obligation != 0 -> false,
                         !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(bound.width)) -> false,
                         bound.width < 64 && (op.constant >>((bound.width as u64) & 63u64)) != 0 -> false,
