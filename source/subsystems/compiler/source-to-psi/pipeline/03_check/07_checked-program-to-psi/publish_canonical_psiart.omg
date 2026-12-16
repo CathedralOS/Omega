@@ -2678,6 +2678,9 @@ machine translate_program(
                                                                     declared_result_id,
                                                                     return_scalar_type,
                                                                     declared_mask,
+                                                                    first_output_block,
+                                                                    block_count,
+                                                                    workspace.input.block_ext_count -| first_extension,
                                                                     @mutable workspace.input
                                                                 )
                                                         };
