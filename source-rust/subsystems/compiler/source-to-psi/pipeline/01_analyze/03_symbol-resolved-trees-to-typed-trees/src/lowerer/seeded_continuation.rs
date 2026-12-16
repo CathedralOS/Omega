@@ -34,6 +34,10 @@ pub struct SeededTypingBase {
 pub struct ProjectedTypingBase(SeededTypingBase);
 
 impl ProjectedTypingBase {
+    pub fn typed(&self) -> &TypedTrees {
+        self.0.typed()
+    }
+
     pub fn matches(&self, masked: &SourceMap) -> bool {
         self.0
             .typed

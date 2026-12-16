@@ -32,6 +32,13 @@ impl ProgramOperandOwners {
             .map(|row| (row.reference, row.owner))
     }
 
+    /// Every visited type reference and lexical owner, once per pair.
+    pub fn type_occurrences(
+        &self,
+    ) -> impl Iterator<Item = (TypeReferenceHandle, SymbolHandle)> + '_ {
+        self.types.rows.iter().map(|row| (row.reference, row.owner))
+    }
+
     /// Re-walk the outgoing edges of `expression` under every owner that
     /// already reaches it, recording newly attached types and subexpressions.
     pub fn propagate_expression(&mut self, program: &TypedTrees, expression: ExpressionHandle) {
@@ -407,6 +414,23 @@ pub fn collect_source_evaluation_operand_owners(program: &TypedTrees) -> Program
     collect_operand_owners(
         program,
         TypeOccurrences {
+            skip_proof_operands: true,
+            ..TypeOccurrences::default()
+        },
+    )
+}
+
+/// Finds owners for source-evaluation operands within the selected declarations
+/// while skipping proof-only operands (universe levels and formulas under Box
+/// or Squash).
+pub fn collect_selected_source_evaluation_operand_owners(
+    program: &TypedTrees,
+    selection: DeclarationSelection,
+) -> ProgramOperandOwners {
+    collect_operand_owners(
+        program,
+        TypeOccurrences {
+            selection,
             skip_proof_operands: true,
             ..TypeOccurrences::default()
         },

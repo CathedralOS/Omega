@@ -160,6 +160,89 @@ fn nonempty_selected_completion_retains_prior_refusal_rows() {
 }
 
 #[test]
+fn incremental_frontier_defer_matches_full_scan_and_refuses_recorded_work() {
+    use crate::source_state::deferred_refusals::DeferredRequest;
+
+    let (mut typing, frontier, sources) = deferred(
+        "machine length() -> u64 { 4 } \
+         machine first() { let bytes: [u8; length()]; } \
+         machine second() { let bytes: [u8; length()]; }",
+    );
+    PreCheckEvaluation::defer_declared_requests(typing.typed_mut()).unwrap();
+    let frontier = frontier
+        .with_prepared_allocations(typing.prepare_allocations().unwrap())
+        .unwrap();
+    let (mut frontier, activation) = frontier.activate_sources(sources, Vec::new()).unwrap();
+    typing = typing.activate_body_completion(activation).unwrap();
+    let mut request_frontier = Some(DeferredRequestFrontier::capture(typing.typed()));
+    let owner = |name: &str| {
+        frontier
+            .pending_machines()
+            .find(|symbol| frontier.trees().symbols.name(*symbol) == name)
+            .unwrap()
+    };
+    let first = owner("first");
+    let second = owner("second");
+    for selected in [first, second] {
+        frontier = frontier
+            .with_prepared_allocations(typing.prepare_allocations().unwrap())
+            .unwrap();
+        let completed = frontier.complete_machine_bodies(&[selected]).unwrap();
+        (typing, frontier) =
+            type_completed_bodies_with_frontier(typing, completed, &mut request_frontier).unwrap();
+        let introduced: Vec<_> = typing
+            .typed()
+            .deferred_refusals_of(selected)
+            .map(|row| row.request)
+            .collect();
+        assert_eq!(
+            introduced,
+            [
+                DeferredRequest::TypeExpressionEvaluation,
+                DeferredRequest::ArrayExtentEvaluation
+            ]
+        );
+        PreCheckEvaluation::require_recorded_requests(typing.typed()).unwrap();
+    }
+    let incremental_rows: Vec<_> = typing
+        .typed()
+        .deferred_refusals
+        .iter()
+        .map(|row| (row.declaration, row.request))
+        .collect();
+    let mut full_typed = typing.typed().clone();
+    full_typed.deferred_refusals.clear();
+    PreCheckEvaluation::defer_declared_requests(&mut full_typed).unwrap();
+    let full_rows: Vec<_> = full_typed
+        .deferred_refusals
+        .iter()
+        .map(|row| (row.declaration, row.request))
+        .collect();
+    assert_eq!(incremental_rows, full_rows);
+
+    let prior = DeferredRequestFrontier::capture(typing.typed());
+    let mut with_recorded_work = typing.typed().clone();
+    let expr = with_recorded_work
+        .expression_table
+        .iter_expressions()
+        .next()
+        .unwrap()
+        .0;
+    with_recorded_work
+        .pending_const_range_endpoints
+        .insert(expr);
+    let refused =
+        PreCheckEvaluation::defer_declared_requests_since(&mut with_recorded_work, prior, &[])
+            .expect_err("recorded work outside declarations must still refuse on incremental pass");
+    assert_eq!(
+        refused[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            DriverRefusalKind::DeferredEvaluationUnsupported
+        ))
+    );
+}
+
+#[test]
 fn resolution_handoff_refuses_cross_paired_completion_and_activation() {
     let (typing, _, _) = deferred("machine first() -> u64 { 1 }");
     let (_, frontier, sources) = deferred("machine second() -> u64 { 2 }");

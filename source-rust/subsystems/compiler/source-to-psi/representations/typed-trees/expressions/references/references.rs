@@ -381,7 +381,8 @@ use machines::{
 use operand_owners::visit_applied_data_members;
 pub use operand_owners::{
     ProgramOperandOwners, ScopedOccurrences, collect_program_operand_owners,
-    collect_selected_program_operand_owners, collect_source_evaluation_operand_owners,
+    collect_selected_program_operand_owners, collect_selected_source_evaluation_operand_owners,
+    collect_source_evaluation_operand_owners,
 };
 pub use program_walk::{
     MachineSidecarIndex, conformance_header_dependencies, visit_product_operand_inputs,
