@@ -24,17 +24,36 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     satisfies LicmAndSlotAnalysisTests::run
     crashes? Trap
 {
-    // 1. Multi-def vreg detection across parameters + instruction defs.
-    let param_defs: [u32; 2] = [0u32, 1u32];
-    let inst_defs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
+    // 1. Multi-def vreg detection across entry defs, deduplicated block-entry/edge params, and instruction defs (#19072).
+    // v0: entry def only -> single-def
+    // v1: entry def + inst def -> multi-def
+    // v2: inst def only -> single-def
+    // v3: two inst defs -> multi-def
+    // v4: loop BlockParameter carried on 3 incoming edges -> deduplicated to 1 def (single-def)
+    // v5: BlockParameter (2 edges) + inst def -> multi-def
+    let entry_defs: [u32; 2] = [0u32, 1u32];
+    let block_entry_params: [u32; 5] = [4u32, 4u32, 4u32, 5u32, 5u32];
+    let inst_defs: [u32; 5] = [1u32, 2u32, 3u32, 3u32, 5u32];
     mutable def_counts: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable block_param_seen: [bool; 6] = [false, false, false, false, false, false];
     mutable multi_def: [bool; 6] = [false, false, false, false, false, false];
-    let multi_n: u64 = |sa|::mark_multi_def_vregs(@param_defs[..], @inst_defs[..], @mutable def_counts[..], @mutable multi_def[..]);
-    require_true(multi_n == 2u64);
+    let multi_n: u64 = |sa|::mark_multi_def_vregs(
+        @entry_defs[..],
+        @block_entry_params[..],
+        @inst_defs[..],
+        @mutable def_counts[..],
+        @mutable block_param_seen[..],
+        @mutable multi_def[..]
+    );
+    require_true(multi_n == 3u64);
     require_true(!multi_def[0u64]);
     require_true(multi_def[1u64]);
     require_true(!multi_def[2u64]);
     require_true(multi_def[3u64]);
+    require_true(!multi_def[4u64] && def_counts[4u64] == 1u32);
+    require_true(multi_def[5u64] && def_counts[5u64] == 2u32);
+    // Clear v5 multi_def flag before step 2 where v5 is used as a single-def pointer destination.
+    multi_def[5u64] = false;
 
     // 2. Local slot pointer propagation via CopyI64 and AddressOffset.
     let empty_ptr: |sa|::SlotPtrEntry = |sa|::SlotPtrEntry { valid: false, block_idx: 0u32, slot: 0u32, offset: 0u32 };
@@ -238,9 +257,13 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
         load_width: 16u32,
         slot_size: 0u64,
         has_unknown_write: true,
+        has_unknown_ptr_write: true,
         is_written: true,
-        is_escaped: true
+        is_escaped: true,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
     }));
+    // Non-escaping LocalSlot stays hoistable across has_unknown_ptr_write (#18960).
     require_true(|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
         root_kind: 4u8,
         base_off: 16u32,
@@ -248,8 +271,79 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
         load_width: 16u32,
         slot_size: 32u64,
         has_unknown_write: false,
+        has_unknown_ptr_write: true,
         is_written: false,
-        is_escaped: false
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
+    }));
+    // StructuralSharedBorrow and StructuralOwned refuse hoisting under has_unknown_ptr_write,
+    // and admit when has_unknown_ptr_write is false.
+    require_true(|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 2u8,
+        base_off: 0u32,
+        byte_offset: 8u32,
+        load_width: 8u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        has_unknown_ptr_write: false,
+        is_written: false,
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
+    }));
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 2u8,
+        base_off: 0u32,
+        byte_offset: 8u32,
+        load_width: 8u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        has_unknown_ptr_write: true,
+        is_written: false,
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
+    }));
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 3u8,
+        base_off: 0u32,
+        byte_offset: 8u32,
+        load_width: 8u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        has_unknown_ptr_write: true,
+        is_written: false,
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
+    }));
+    // Boundary settlements on preheader or loop block refuse hoisting even for ReadOnlyStatic (#19198).
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 1u8,
+        base_off: 0u32,
+        byte_offset: 16u32,
+        load_width: 16u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        has_unknown_ptr_write: false,
+        is_written: false,
+        is_escaped: false,
+        is_preheader_settled: true,
+        is_loop_block_settled: false
+    }));
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 1u8,
+        base_off: 0u32,
+        byte_offset: 16u32,
+        load_width: 16u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        has_unknown_ptr_write: false,
+        is_written: false,
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: true
     }));
     require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
         root_kind: 4u8,
@@ -258,8 +352,11 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
         load_width: 16u32,
         slot_size: 32u64,
         has_unknown_write: false,
+        has_unknown_ptr_write: false,
         is_written: false,
-        is_escaped: false
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
     }));
     require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
         root_kind: 4u8,
@@ -268,8 +365,11 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
         load_width: 0u32,
         slot_size: 32u64,
         has_unknown_write: false,
+        has_unknown_ptr_write: false,
         is_written: false,
-        is_escaped: false
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
     }));
 }
 
@@ -411,8 +511,11 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
         load_width: 0u32,
         slot_size: 0u64,
         has_unknown_write: false,
+        has_unknown_ptr_write: false,
         is_written: false,
-        is_escaped: false
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
     }));
     require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
         root_kind: 2u8,
@@ -421,8 +524,11 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
         load_width: 0u32,
         slot_size: 0u64,
         has_unknown_write: false,
+        has_unknown_ptr_write: false,
         is_written: false,
-        is_escaped: false
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
     }));
     require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
         root_kind: 3u8,
@@ -431,7 +537,10 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
         load_width: 0u32,
         slot_size: 0u64,
         has_unknown_write: false,
+        has_unknown_ptr_write: false,
         is_written: false,
-        is_escaped: false
+        is_escaped: false,
+        is_preheader_settled: false,
+        is_loop_block_settled: false
     }));
 }

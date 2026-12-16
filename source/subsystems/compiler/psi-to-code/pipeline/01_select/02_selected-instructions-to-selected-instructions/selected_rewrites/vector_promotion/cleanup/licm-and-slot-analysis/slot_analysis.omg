@@ -84,14 +84,22 @@ public machine packed_bitset_insert(
     }
 }
 
+// Mirrors `slot_analysis.rs::collect_multi_def_vregs` (#19072):
+// counts entry-defined origins (`is_entry_defined || entry_fixed_view`),
+// deduplicates `BlockParameter` + `EdgeRegister::{Parameter, CaseParameter}`
+// via `block_param_seen` so pure multi-predecessor loop parameters stay single-def,
+// and counts every instruction/terminator `Def`/`UseDef`.
 public machine mark_multi_def_vregs(
-    param_defs: @[u32],
+    entry_defs: @[u32],
+    block_entry_params: @[u32],
     inst_defs: @[u32],
     def_counts: @mutable [u32],
+    block_param_seen: @mutable [bool],
     multi_def: @mutable [bool]
 ) -> u64 {
-    let c1: u64 = walk(param_defs, def_counts, multi_def, 0u64, 0u64);
-    walk(inst_defs, def_counts, multi_def, 0u64, c1)
+    let c1: u64 = walk(entry_defs, def_counts, multi_def, 0u64, 0u64);
+    let c2: u64 = walk_block_params(block_entry_params, def_counts, block_param_seen, multi_def, 0u64, c1);
+    walk(inst_defs, def_counts, multi_def, 0u64, c2)
 
     machine walk(
         defs: @[u32],
@@ -129,6 +137,53 @@ public machine mark_multi_def_vregs(
                             false -> walk(defs, def_counts, multi_def, def_index + 1u64, multi_count)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    machine walk_block_params(
+        params: @[u32],
+        def_counts: @mutable [u32],
+        block_param_seen: @mutable [bool],
+        multi_def: @mutable [bool],
+        param_index: u64,
+        multi_count: u64
+    ) -> u64
+        requires param_index <= params.length
+        terminates by params.length - param_index
+    {
+        transition param_index < params.length {
+            false -> multi_count,
+            true -> {
+                let v: u64 = params[param_index] as u64;
+                match v < def_counts.length && v < block_param_seen.length && v < multi_def.length {
+                    false -> walk_block_params(params, def_counts, block_param_seen, multi_def, param_index + 1u64, multi_count),
+                    true ->
+                        match block_param_seen[v] {
+                            true -> walk_block_params(params, def_counts, block_param_seen, multi_def, param_index + 1u64, multi_count),
+                            false -> {
+                                block_param_seen[v] = true;
+                                let cur: u32 = def_counts[v];
+                                let next: u32 = match cur < 4294967295u32 {
+                                    true -> cur + 1u32,
+                                    false -> cur
+                                };
+                                def_counts[v] = next;
+                                let newly_multi: bool = next > 1u32 && !multi_def[v];
+                                match newly_multi {
+                                    true -> {
+                                        multi_def[v] = true;
+                                        let inc: u64 = match multi_count < multi_def.length {
+                                            true -> multi_count + 1u64,
+                                            false -> multi_count
+                                        };
+                                        walk_block_params(params, def_counts, block_param_seen, multi_def, param_index + 1u64, inc)
+                                    },
+                                    false -> walk_block_params(params, def_counts, block_param_seen, multi_def, param_index + 1u64, multi_count)
+                                }
+                            }
+                        }
                 }
             }
         }
