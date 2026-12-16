@@ -171,12 +171,53 @@ public machine predicate_field(
                     let field: u32 = sole_payload_field(resolved, owner, name, 0, limit, 0);
                     let id: u64 = field as u64;
                     transition id > 0 && id <= resolved.symbol_parent.length {
-                        false -> 0,
+                        false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, 0, limit, 0),
                         true -> {
                             let variant: u32 = resolved.symbol_parent[id - 1];
                             match guarded_read(table, resolved, typed, predicate, read, subject, variant) {
                                 true -> field,
                                 false -> 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine guarded_variant_field(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    predicate: |rel|::PageHandle,
+    read: |rel|::PageHandle,
+    owner: u32,
+    subject: u32,
+    name: u32,
+    index: u64,
+    limit: u64,
+    found: u32
+) -> u32
+    requires index <= limit && limit <= |symbols|::MAX_SYMBOLS
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> found,
+        true -> {
+            let parent: u64 = resolved.symbol_parent[index] as u64;
+            let matches_field: bool = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0
+                && parent <= limit && resolved.symbol_kind[parent - 1] == |symbols|::KIND_VARIANT && resolved.symbol_parent[parent - 1] == owner;
+            transition matches_field {
+                false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, index + 1, limit, found),
+                true -> {
+                    transition guarded_read(table, resolved, typed, predicate, read, subject, parent as u32) {
+                        false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, index + 1, limit, found),
+                        true -> {
+                            transition found != 0 {
+                                true -> 0,
+                                false ->
+                                    guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, index + 1, limit, (index + 1) as u32)
                             }
                         }
                     }
