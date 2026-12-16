@@ -359,6 +359,7 @@ aegraph::placement::tests::users_after_the_clobber_wait_for_the_live_literal
 aegraph::placement::tests::vector_copy_prices_match_the_selected_encodings
 aegraph::region_benchmarks::a_use_beyond_the_consumer_region_keeps_the_shared_definition
 aegraph::region_benchmarks::paired_inputs_preserve_the_separator_and_pass_verification
+aegraph::rewrites::tests::extension_rewrites_require_encodable_widths
 aegraph::rewrites::tests::nested_shift_rewrites_require_two_valid_counts
 aegraph::rewrites::tests::shifted_alu_constants_preserve_operand_order_and_shift_width
 aegraph::rewrites::tests::x86_low_masks_emit_zero_extensions_only_at_supported_widths

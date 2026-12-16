@@ -31,6 +31,11 @@ pub(super) fn refine_word_range(current: ValueRange, bound: ValueRange) -> Value
     current.intersect(bound).unwrap_or(current)
 }
 
+/// Scalar sign and zero extensions have dedicated selected instructions.
+pub(super) const fn valid_extension_width(width: u8) -> bool {
+    matches!(width, 8 | 16 | 32)
+}
+
 /// UBFX selects an unwrapped field. A zero shift uses the low mask form.
 pub(super) fn valid_extract(shift: u8, width: u8) -> bool {
     shift != 0 && width != 0 && u16::from(shift) + u16::from(width) <= 64
@@ -1620,10 +1625,10 @@ impl AeGraph {
                 extracted_range(self.value_range(input), shift, width)
             }
             ENode::AndMask(input, width) => low_bits_range(self.value_range(input), width),
-            ENode::Zext(input, width) if matches!(width, 8 | 16 | 32) => {
+            ENode::Zext(input, width) if valid_extension_width(width) => {
                 low_bits_range(self.value_range(input), width)
             }
-            ENode::Sext(_, bits) if matches!(bits, 8 | 16 | 32) => {
+            ENode::Sext(_, bits) if valid_extension_width(bits) => {
                 let half = 1i128 << (bits - 1);
                 ValueRange::new(-half, half - 1)
             }

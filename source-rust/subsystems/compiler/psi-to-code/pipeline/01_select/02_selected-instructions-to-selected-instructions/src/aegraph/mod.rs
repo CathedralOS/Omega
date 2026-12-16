@@ -3389,6 +3389,11 @@ impl<'env> EmitRows<'env> {
                 }
                 self.ext_row
             }
+            ENode::Zext(_, width) | ENode::Sext(_, width)
+                if !egraph::valid_extension_width(width) =>
+            {
+                return false;
+            }
             ENode::Not(_) | ENode::Zext(_, _) | ENode::Sext(_, _) => self.copy_row,
             ENode::Select { .. } => match self.select_key {
                 Some((_, r)) => r,
