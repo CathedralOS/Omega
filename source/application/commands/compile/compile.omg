@@ -438,14 +438,14 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(artifact, rows, batch, result, entry, path, request, @inputs.arguments, project, @mutable failed, 0, 0);
+            let count: u64 = blocks? plan_targets(artifact, rows, batch, result, entry, path, request, @inputs.arguments, project, @mutable failed[..], 0, 0);
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
                     |err|::ErrorConsole::write(" of ");
                     write_count(rows.length);
                     |err|::ErrorConsole::write(" targets failed: ");
-                    report_names(rows, @failed, 0, false);
+                    report_names(rows, @failed[..], 0, false);
                     |err|::ErrorConsole::write_line("");
                 },
                 false -> {}
@@ -461,13 +461,13 @@ machine compile_batch(
 
 machine report_names(
     rows: @[|output|::Directory],
-    failed: @[bool; 15],
+    failed: @[bool],
     index: u64,
     separated: bool
 )
     reaches |process|::StandardError
     requires index <= rows.length
-    requires rows.length <= 15
+    requires rows.length <= failed.length
     terminates by rows.length - index
 {
     transition index < rows.length {
@@ -498,7 +498,7 @@ machine plan_targets(
     request: |compile|::ProjectBuildRequest,
     arguments: @|capture|::BuildArguments,
     project: @mutable |build|::Project,
-    failed: @mutable [bool; 15],
+    failed: @mutable [bool],
     index: u64,
     failures: u64
 ) -> u64
@@ -506,7 +506,7 @@ machine plan_targets(
     blocks?
     requires failures <= index
     requires index <= rows.length
-    requires rows.length <= 15
+    requires rows.length <= failed.length
     terminates?
     crashes? Trap
     crashes? Abort

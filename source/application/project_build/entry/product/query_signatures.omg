@@ -252,9 +252,11 @@ public machine prepare(
     parameters: @|machines|::ParameterPage,
     members: @[|ids|::Identifier],
     selected: u32,
-    rows: @mutable [|answers|::Declaration; 3],
+    rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
-) -> bool {
+) -> bool
+    requires 3 <= rows.length
+{
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
     rows[2] = |answers|::Declaration { .. };

@@ -275,7 +275,7 @@ machine check_formal(
         @parameters,
         @members[..],
         selected,
-        @mutable rows,
+        @mutable rows[..],
         @mutable arena[..]
     ));
     match |answers|::describe(@query, @names, @build, "h", @file, product, @rows[..], @arena[..], pool, @mutable payload[..]) {
@@ -342,7 +342,7 @@ machine check_formal(
         @parameters,
         @members[..],
         selected,
-        @mutable rows,
+        @mutable rows[..],
         @mutable arena[..48]
     ));
     check(rows[0].symbol == 0 && rows[1].symbol == 0 && rows[2].symbol == 0);
@@ -358,7 +358,7 @@ machine check_formal(
         @parameters,
         @members[..],
         selected,
-        @mutable rows,
+        @mutable rows[..],
         @mutable arena[..]
     ));
     typed.pool.args[1] = typed.sym_types[(seed - 1) as u64];
@@ -374,7 +374,7 @@ machine check_formal(
         @parameters,
         @members[..],
         selected,
-        @mutable rows,
+        @mutable rows[..],
         @mutable arena[..]
     ));
     page.items[1].parameters.start.generation = 7;
@@ -390,7 +390,7 @@ machine check_formal(
         @parameters,
         @members[..],
         selected,
-        @mutable rows,
+        @mutable rows[..],
         @mutable arena[..]
     ));
     parameters.items[2].is_erased = false;
@@ -407,7 +407,7 @@ machine check_formal(
                 @parameters,
                 @members[..],
                 seed,
-                @mutable rows,
+                @mutable rows[..],
                 @mutable arena[..]
             ));
             check(equal(@arena[..], rows[2].qualified_type, "ref(named(name(compiler-type\\(atom\\(address\\)\\))),elided-region)"));
@@ -428,7 +428,7 @@ machine check_formal(
                 @parameters,
                 @members[..],
                 selected,
-                @mutable rows,
+                @mutable rows[..],
                 @mutable arena[..]
             ));
             tables.type_references.nodes[3] = |types|::TypeReferenceNode::Reference {
@@ -447,7 +447,7 @@ machine check_formal(
                 @parameters,
                 @members[..],
                 selected,
-                @mutable rows,
+                @mutable rows[..],
                 @mutable arena[..]
             ));
             tables.type_references.nodes[3] = saved;
@@ -466,7 +466,7 @@ machine check_formal(
         @parameters,
         @members[..],
         selected,
-        @mutable rows,
+        @mutable rows[..],
         @mutable arena[..]
     ));
 }

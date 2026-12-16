@@ -168,7 +168,7 @@ machine encode(
         count > MAX_ENTRY_PARAMETERS || (count > 0 && (start == 0 || signature.parameters.start.generation != generation)) -> false,
         from_storage && (count != 2 || signature.return_type.arena_index != 0) -> false,
         signature.return_type.arena_index != 0 && result != |typed|::TYPE_I32 && result != |typed|::TYPE_U32 -> false,
-        count > 0 && !parameters(from_storage, source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans, 0, count) ->
+        count > 0 && !parameters(from_storage, source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans[..], 0, count) ->
             false,
         _ -> {
             mutable output: |text|::Text;
@@ -263,11 +263,11 @@ machine parameters(
     method: @mutable Method,
     params: @mutable |text|::Text,
     declared: @mutable |text|::Text,
-    spans: @mutable [|commitment|::TextSpan; MAX_ENTRY_PARAMETERS],
+    spans: @mutable [|commitment|::TextSpan],
     index: u64,
     count: u64
 ) -> bool
-    requires index <= count && count <= MAX_ENTRY_PARAMETERS
+    requires index <= count && count <= MAX_ENTRY_PARAMETERS && count <= spans.length
     terminates by count - index
 {
     let position: u64 = start +| index;
