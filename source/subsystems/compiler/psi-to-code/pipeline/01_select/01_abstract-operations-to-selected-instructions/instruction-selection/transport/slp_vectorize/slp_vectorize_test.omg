@@ -259,3 +259,74 @@ public machine test_slp_implicit_unit_set_and_sorted_settlements()
     // Unsorted settlement_blocks conservatively returns true.
     require_true(|slp|::slp_block_has_boundary_settlement_sorted(@unsorted_settlements[..], 99u32));
 }
+
+// Mirrors Rust #19125 (`slp_vectorize.rs::vectorize`):
+// entry-defined, entry_fixed_view, and SpillAddress targets/addresses increment
+// `occurrences` with bounds-checked updates so SLP never treats them as single-use.
+public machine test_slp_occurrences_count_entry_defs_and_spill_addresses()
+    satisfies SlpVectorizeTests::run
+    crashes? Trap
+{
+    // v0: ordinary instruction result (2 operand occurrences -> stays 2).
+    // v1: EntryParameter / ActivationOwner (is_entry_defined) + 2 operand occurrences -> 3.
+    // v2: entry_fixed_view + 2 operand occurrences -> 3.
+    // v3: ordinary instruction result (2 operand occurrences), ALSO referenced by v4 SpillAddress -> 3.
+    // v4: SpillAddress referencing v3 -> 1 occurrence on v4 and +1 on v3.
+    // v5: edge argument/parameter (1 edge occurrence each).
+    let vregs: [|slp|::SlpVregMeta; 6] = [
+        |slp|::SlpVregMeta {
+            vreg_id: 0u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |slp|::SlpVregMeta {
+            vreg_id: 1u32,
+            is_entry_defined: true,
+            has_entry_fixed_view: false,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |slp|::SlpVregMeta {
+            vreg_id: 2u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: true,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |slp|::SlpVregMeta {
+            vreg_id: 3u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |slp|::SlpVregMeta {
+            vreg_id: 4u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_spill_address: true,
+            spill_target_vreg: 3u32
+        },
+        |slp|::SlpVregMeta {
+            vreg_id: 99u32,
+            is_entry_defined: true,
+            has_entry_fixed_view: false,
+            is_spill_address: true,
+            spill_target_vreg: 100u32
+        }
+    ];
+    let operand_vregs: [u32; 9] = [0u32, 0u32, 1u32, 1u32, 2u32, 2u32, 3u32, 3u32, 99u32];
+    let edge_bindings: [|slp|::SlpEdgeBinding; 1] = [|slp|::SlpEdgeBinding { argument_vreg: 5u32, parameter_vreg: 6u32 }];
+    mutable occ: [u32; 7] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    |slp|::slp_collect_vreg_occurrences(@vregs[..], @operand_vregs[..], @edge_bindings[..], @mutable occ[..]);
+
+    require_true(occ[0u64] == 2u32);
+    require_true(occ[1u64] == 3u32);
+    require_true(occ[2u64] == 3u32);
+    require_true(occ[3u64] == 3u32);
+    require_true(occ[4u64] == 1u32);
+    require_true(occ[5u64] == 1u32);
+    require_true(occ[6u64] == 1u32);
+}

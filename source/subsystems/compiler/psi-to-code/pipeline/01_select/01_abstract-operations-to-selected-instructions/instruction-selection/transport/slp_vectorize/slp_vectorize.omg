@@ -1572,3 +1572,139 @@ public machine slp_block_has_boundary_settlement_sorted(
         }
     }
 }
+
+// =========================================================================
+// #19125 Entry-defined and SpillAddress-aware vreg occurrence accounting.
+// Mirrors `slp_vectorize.rs::vectorize`.
+// =========================================================================
+
+public data SlpVregMeta [copy] {
+    vreg_id: u32;
+    is_entry_defined: bool;
+    has_entry_fixed_view: bool;
+    is_spill_address: bool;
+    spill_target_vreg: u32;
+}
+
+public data SlpEdgeBinding [copy] {
+    argument_vreg: u32;
+    parameter_vreg: u32;
+}
+
+machine slp_sat_inc_u32(
+    value: u32
+) -> u32 {
+    match value < 4294967295u32 {
+        true -> value + 1u32,
+        false -> 4294967295u32
+    }
+}
+
+// Counts virtual-register occurrences across entry-defined/fixed-view origins,
+// `SpillAddress` targets and address vregs, instruction/terminator operands,
+// and successor edge `(argument, parameter)` bindings with bounds-checked
+// saturating updates.
+public machine slp_collect_vreg_occurrences(
+    vregs: @[SlpVregMeta],
+    operand_vregs: @[u32],
+    edge_bindings: @[SlpEdgeBinding],
+    occurrences: @mutable [u32]
+) {
+    zero_occ_loop(occurrences, 0u64);
+    seed_vreg_occ_loop(vregs, occurrences, 0u64);
+    count_operand_occ_loop(operand_vregs, occurrences, 0u64);
+    count_edge_occ_loop(edge_bindings, occurrences, 0u64);
+
+    machine zero_occ_loop(
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= buf.length
+        terminates by buf.length - index
+    {
+        transition index < buf.length {
+            false -> {},
+            true -> {
+                buf[index] = 0u32;
+                zero_occ_loop(buf, index + 1u64)
+            }
+        }
+    }
+
+    machine bump_occ(
+        buf: @mutable [u32],
+        vreg_id: u32
+    ) {
+        let slot: u64 = vreg_id as u64;
+        match slot < buf.length {
+            true -> {
+                buf[slot] = slp_sat_inc_u32(buf[slot]);
+            },
+            false -> {}
+        };
+    }
+
+    machine seed_vreg_occ_loop(
+        rows: @[SlpVregMeta],
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> {},
+            true -> {
+                let row: SlpVregMeta = rows[index];
+                match row.is_entry_defined || row.has_entry_fixed_view {
+                    true -> bump_occ(buf, row.vreg_id),
+                    false -> {}
+                };
+                match row.is_spill_address {
+                    true -> {
+                        bump_occ(buf, row.spill_target_vreg);
+                        bump_occ(buf, row.vreg_id);
+                    },
+                    false -> {}
+                };
+                seed_vreg_occ_loop(rows, buf, index + 1u64)
+            }
+        }
+    }
+
+    machine count_operand_occ_loop(
+        ops: @[u32],
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= ops.length
+        terminates by ops.length - index
+    {
+        transition index < ops.length {
+            false -> {},
+            true -> {
+                bump_occ(buf, ops[index]);
+                count_operand_occ_loop(ops, buf, index + 1u64)
+            }
+        }
+    }
+
+    machine count_edge_occ_loop(
+        edges: @[SlpEdgeBinding],
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition index < edges.length {
+            false -> {},
+            true -> {
+                let edge: SlpEdgeBinding = edges[index];
+                bump_occ(buf, edge.argument_vreg);
+                bump_occ(buf, edge.parameter_vreg);
+                count_edge_occ_loop(edges, buf, index + 1u64)
+            }
+        }
+    }
+}
