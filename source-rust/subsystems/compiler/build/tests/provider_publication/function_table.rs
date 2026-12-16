@@ -148,14 +148,16 @@ public boundary trait TextOutput {
     assert_eq!(console_calling.dispatch_only_formal, None);
     assert_eq!(console_calling.native_parameters.len(), 2);
 
-    // Roundtrip the compiled console Psi bytes without source.
+    // Roundtrip the compiled console declaration-only package Psi bytes without source.
     let console_project = super::open_project(&console_build, &[target]);
     let console_stage = console_project.product_stage(&[target]).unwrap();
-    let console_psi =
-        source_compiler::compile_for_target(console_stage.source(), target.target_name(), None)
-            .unwrap()
-            .into_parts()
-            .0;
+    let (_, console_reviewed) = source_compiler::review_package(
+        console_stage.source(),
+        target.target_name(),
+        &mut Default::default(),
+    )
+    .unwrap();
+    let console_psi = console_reviewed.into_parts().0;
     let reopened = CanonicalTerminalArtifact::from_bytes(&console_psi.to_bytes()).unwrap();
     assert_eq!(reopened.to_bytes(), console_psi.to_bytes());
     assert_eq!(reopened.view().identity(), console_psi.view().identity());
