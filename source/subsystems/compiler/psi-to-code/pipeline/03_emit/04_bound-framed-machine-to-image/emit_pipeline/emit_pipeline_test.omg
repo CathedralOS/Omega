@@ -1716,7 +1716,16 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(!bad_arm_sat.admitted && bad_arm_sat.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    bufs.bound.instructions[2].auxiliary_kind = 2u8;
+    bufs.bound.instructions[2].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+    bufs.bound.instructions[3].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+    let wrapping_x64: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(wrapping_x64.admitted);
+    bufs.bound.instructions[2].auxiliary_kind = 255;
     let bad_x64_div: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -1726,7 +1735,16 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(!bad_x64_div.admitted && bad_x64_div.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    bufs.bound.instructions[2].auxiliary_kind = 2u8;
+    bufs.bound.instructions[2].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+    bufs.bound.instructions[3].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+    let wrapping_arm64: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(wrapping_arm64.admitted);
+    bufs.bound.instructions[2].auxiliary_kind = 255;
     let bad_arm_div: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,

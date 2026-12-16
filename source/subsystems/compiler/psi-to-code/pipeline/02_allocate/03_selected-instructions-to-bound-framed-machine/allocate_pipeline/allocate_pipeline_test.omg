@@ -722,7 +722,15 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     bufs.selected.instructions[0].saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound) == |bound_ir|::ALLOC_OK);
     require_ok(bufs.bound.functions[0].parameter_move_mask == 2 && bufs.bound.instructions[1].source_right_preg == live_right);
-    bufs.selected.instructions[0].saturating.operation = |arithmetic|::SAT_OP_REMAINDER;
+    bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_DIV_RR;
+    bufs.selected.instructions[0].saturating = |arithmetic|::SaturatingForm { .. };
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound) == |bound_ir|::ALLOC_OK);
+    require_ok(bufs.bound.functions[0].parameter_move_mask == 2 && bufs.bound.instructions[1].source_right_preg == live_right);
+    bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
+    bufs.selected.instructions[0].saturating = |arithmetic|::SaturatingForm {
+        operation: |arithmetic|::SAT_OP_REMAINDER,
+        carrier: |arithmetic|::SAT_U64
+    };
     bufs.selected.instructions[1].source_right_vreg = 1;
     let dead: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound);
     require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 0);

@@ -589,8 +589,9 @@ machine select_integer_arithmetic(
                     immediate_value: operation.immediate_magnitude,
                     auxiliary_kind: match {
                         sat || add_sub || op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
-                        |abstract_ir|::signed_integer(operation.result_scalar_type) -> |selected_ir|::SEL_DIV_SIGNED,
-                        _ -> |selected_ir|::SEL_DIV_UNSIGNED
+                        !|abstract_ir|::signed_integer(operation.result_scalar_type) -> |selected_ir|::SEL_DIV_UNSIGNED,
+                        arith.policy == |integer|::OVERFLOW_WRAPPING -> |selected_ir|::SEL_DIV_WRAPPING_SIGNED,
+                        _ -> |selected_ir|::SEL_DIV_SIGNED
                     },
                     saturating: match sat {
                         true ->

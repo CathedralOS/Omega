@@ -983,7 +983,9 @@ machine scan_reverse(
                 false -> 0u64
             };
             let reads: u64 = arguments | domain_bit(state, inst.source_left_vreg, word) | domain_bit(state, inst.source_right_vreg, word);
-            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
+            let word_pair: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |selected_ir|::word_division(inst.opcode);
+            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (word_pair || inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER
+                    || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
                 true -> {
                     let layout: |selected_ir|::IntegerRegisters = |selected_ir|::integer_registers(
                         program.target_arch,

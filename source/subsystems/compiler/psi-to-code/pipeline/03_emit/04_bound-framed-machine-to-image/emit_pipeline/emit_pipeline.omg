@@ -2009,14 +2009,18 @@ machine encode_integer_form(
     let saturation: |arithmetic|::SaturatingForm = inst.saturating;
     let layout: |selected_ir|::IntegerRegisters = |selected_ir|::integer_registers(arch, inst.opcode, form, saturation);
     let pair: bool = layout.fixed_pair;
-    let unary: bool = !sat && |arithmetic|::trapping_form_source_count(form) == 1;
-    let value: u8 = match sat {
-        true -> saturation.carrier,
-        false -> form.carrier
+    let division: bool = |selected_ir|::word_division(inst.opcode);
+    let trapping: bool = !sat && !division;
+    let unary: bool = trapping && |arithmetic|::trapping_form_source_count(form) == 1;
+    let value: u8 = match {
+        sat -> saturation.carrier,
+        trapping -> form.carrier,
+        inst.auxiliary_kind == |selected_ir|::SEL_DIV_UNSIGNED -> |arithmetic|::SAT_U64,
+        _ -> |arithmetic|::SAT_I64
     };
-    let operand: u8 = match sat {
-        true -> value,
-        false -> site_info.operand_carrier
+    let operand: u8 = match trapping {
+        true -> site_info.operand_carrier,
+        false -> value
     };
     let x86: bool = arch == |selected_ir|::SEL_ARCH_X86_64;
     let dst: u8 = inst.destination_preg;
@@ -2029,10 +2033,12 @@ machine encode_integer_form(
         encoded_count: cursor.encoded_count
     };
     transition {
-        inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags || inst.auxiliary_kind != 0 -> bad_form,
+        inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || inst.reads_flags -> bad_form,
+        division && (!x86 || inst.auxiliary_kind > |selected_ir|::SEL_DIV_WRAPPING_SIGNED) -> bad_form,
+        !division && (!inst.writes_flags || inst.auxiliary_kind != 0) -> bad_form,
         value >= |arithmetic|::SAT_CARRIER_COUNT || operand >= |arithmetic|::SAT_CARRIER_COUNT -> bad_form,
         sat && saturation.operation > |arithmetic|::SAT_OP_MULTIPLY -> bad_form,
-        !sat && (site_info.psi_operation == 0 || form.operation >= |arithmetic|::TRAP_OP_COUNT || (form.operation < |arithmetic|::TRAP_OP_SHIFT_LEFT && value != operand)) ->
+        trapping && (site_info.psi_operation == 0 || form.operation >= |arithmetic|::TRAP_OP_COUNT || (form.operation < |arithmetic|::TRAP_OP_SHIFT_LEFT && value != operand)) ->
             bad_form,
         unary && ((form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED) != |arithmetic|::saturating_carrier_is_signed(operand)) -> bad_form,
         !valid_reg(lhs, x86) || !valid_reg(dst, x86) || (unary && rhs != |bound_ir|::PHYS_REG_NONE) || (!unary && !valid_reg(rhs, x86)) || (pair && lhs == layout.right) || (!pair && (dst == layout.left || (!unary && (rhs == layout.left || dst == layout.right)) || ((x86 || !unary) && dst == layout.scratch))) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
@@ -2111,7 +2117,7 @@ machine encode_integer_form(
                     };
                     // DIV consumes RDX:RAX. The unsigned quotient form expects
                     // the high word cleared after staging both sources.
-                    let ready: u64 = match sat && saturation.operation == |arithmetic|::SAT_OP_DIVIDE && !signed {
+                    let ready: u64 = match !signed && (inst.opcode == |selected_ir|::SEL_OP_DIV_RR || (sat && saturation.operation == |arithmetic|::SAT_OP_DIVIDE)) {
                         true -> {
                             let zero_high: [u8; 2] = [0x31, 0xd2];
                             append_text_slice(@zero_high[..], 2, prepared, text_store)
@@ -2131,13 +2137,33 @@ machine encode_integer_form(
                         true -> 3,
                         false -> 4
                     };
-                    let enc: |x86_selected|::AppendResult = match sat {
-                        true -> {
+                    let enc: |x86_selected|::AppendResult = match {
+                        division -> {
+                            let quotient: bool = inst.opcode == |selected_ir|::SEL_OP_DIV_RR;
+                            let wrap: bool = inst.auxiliary_kind == |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+                            let kind: u8 = match {
+                                quotient && wrap -> |x86_scalar|::DIV_WRAP_I64,
+                                quotient && signed -> |x86_scalar|::DIV_EXACT_I64,
+                                quotient -> |x86_scalar|::DIV_EXACT_U64,
+                                wrap -> |x86_scalar|::REM_WRAP_I64,
+                                signed -> |x86_scalar|::REM_EXACT_I64,
+                                _ -> |x86_scalar|::REM_EXACT_U64
+                            };
+                            |x86_scalar|::encode_div_rem_mulhi(
+                                kind,
+                                layout.left,
+                                layout.right,
+                                result_reg,
+                                layout.scratch,
+                                @mutable workspace.instruction_scratch[..]
+                            )
+                        },
+                        sat -> {
                             let kind: u8 = |x86_effects|::saturating_form_of(saturation.operation, value);
                             let length: u64 = |x86_effects|::saturating_form_operand_count(kind);
                             |x86_scalar|::encode_saturating_form(saturation.operation, value, @regs[..length], @mutable workspace.instruction_scratch[..])
                         },
-                        false ->
+                        _ ->
                             |x86_scalar|::encode_trapping_integer_form(
                                 match unary {
                                     true -> |x86_effects|::TRAP_OP_CONVERT,
@@ -2208,7 +2234,7 @@ machine encode_x86_64_instruction(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
-        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER ->
+        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER || |selected_ir|::word_division(op) ->
             encode_integer_form(text_store, |selected_ir|::SEL_ARCH_X86_64, inst, site, cursor, workspace),
         op == |selected_ir|::SEL_OP_NOP -> {
             let next_len: u64 = match cursor.text_len < text_store.length && cursor.text_len < REL32_SPAN {
@@ -3594,75 +3620,6 @@ machine encode_x86_64_instruction(
                             }
                     }
                 }
-            }
-        },
-        op == |selected_ir|::SEL_OP_DIV_RR || op == |selected_ir|::SEL_OP_REM_RR -> {
-            transition dst >= 16u8 || lhs >= 16u8 || rhs >= 16u8 {
-                true -> EncodeCursor {
-                        status: EMIT_REFUSAL_INVALID_PREG,
-                        site: site,
-                        text_len: 0u64,
-                        encoded_count: cursor.encoded_count
-                    },
-                false ->
-                    match inst.auxiliary_kind > |selected_ir|::SEL_DIV_SIGNED {
-                        true -> EncodeCursor {
-                                status: EMIT_REFUSAL_UNSUPPORTED_OP,
-                                site: site,
-                                text_len: 0u64,
-                                encoded_count: cursor.encoded_count
-                            },
-                        false -> {
-                            let divisor: u8 = match rhs == 0u8 || rhs == 2u8 {
-                                true -> 11u8,
-                                false -> rhs
-                            };
-                            let after_div_save: u64 = append_x86_copy_i64(text_store, divisor, rhs, cursor.text_len, workspace);
-                            let after_rax: u64 = append_x86_copy_i64(text_store, 0u8, lhs, after_div_save, workspace);
-                            let after_div: u64 = match after_rax > REL32_SPAN {
-                                true -> after_rax,
-                                false -> {
-                                    let rex_div: u8 = 72u8 | (
-                                        match divisor >= 8u8 {
-                                            true -> 1u8,
-                                            false -> 0u8
-                                        }
-                                    );
-                                    match inst.auxiliary_kind == 1u8 {
-                                        true -> {
-                                            // CQO (48 99); IDIV r/m64 (REX.W F7 /7)
-                                            let signed_seq: [u8; 5] = [72u8, 153u8, rex_div, 247u8, 248u8 | (divisor & 7u8)];
-                                            append_text_slice(@signed_seq[..], 5u64, after_rax, text_store)
-                                        },
-                                        false -> {
-                                            // XOR RDX, RDX (48 31 D2); DIV r/m64 (REX.W F7 /6)
-                                            let unsigned_seq: [u8; 6] = [72u8, 49u8, 210u8, rex_div, 247u8, 240u8 | (divisor & 7u8)];
-                                            append_text_slice(@unsigned_seq[..], 6u64, after_rax, text_store)
-                                        }
-                                    }
-                                }
-                            };
-                            let res_reg: u8 = match op == |selected_ir|::SEL_OP_DIV_RR {
-                                true -> 0u8,
-                                false -> 2u8
-                            };
-                            let next_len: u64 = append_x86_copy_i64(text_store, dst, res_reg, after_div, workspace);
-                            match next_len > REL32_SPAN {
-                                true -> EncodeCursor {
-                                        status: EMIT_REFUSAL_CODE_ENCODING,
-                                        site: site,
-                                        text_len: 0u64,
-                                        encoded_count: cursor.encoded_count
-                                    },
-                                false -> EncodeCursor {
-                                        status: EMIT_OK,
-                                        site: 0u64,
-                                        text_len: next_len,
-                                        encoded_count: cursor.encoded_count +% 1u64
-                                    }
-                            }
-                        }
-                    }
             }
         },
         op == |selected_ir|::SEL_OP_CALL_DIRECT -> {
@@ -5278,7 +5235,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false ->
-                    match inst.auxiliary_kind > |selected_ir|::SEL_DIV_SIGNED {
+                    match inst.auxiliary_kind > |selected_ir|::SEL_DIV_WRAPPING_SIGNED {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                                 site: site,
@@ -5286,7 +5243,7 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let div_opc: u32 = match inst.auxiliary_kind == |selected_ir|::SEL_DIV_SIGNED {
+                            let div_opc: u32 = match inst.auxiliary_kind != |selected_ir|::SEL_DIV_UNSIGNED {
                                 true -> ARM64_OPC_SDIV_X,
                                 false -> ARM64_OPC_UDIV_X
                             };
