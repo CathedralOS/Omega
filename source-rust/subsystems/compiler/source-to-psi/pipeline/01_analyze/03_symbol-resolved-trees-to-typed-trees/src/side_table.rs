@@ -10,7 +10,7 @@ use generics::{
     infer_generic_bindings, substitute_type, type_id_from_float_format,
     type_id_from_landed_integer,
 };
-use language_core::ReferenceAccess;
+use language_core::{OperationalModality, ReferenceAccess};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, ResolvedSyntaxProgram, SymbolId};
 use syntax_trees::expression::{
@@ -188,7 +188,6 @@ pub fn type_resolved_syntax(
         trait_schemas: Vec::new(),
         conformance_keys: Vec::new(),
         conformance_member_types: Vec::new(),
-        conformance_may_block: Vec::new(),
         domain_carrier_types: Vec::new(),
         owner_lifetime_counts: Vec::new(),
         active_lifetimes: Vec::new(),
@@ -290,6 +289,26 @@ struct TraitMethodEntry {
     signature_type: TypeId,
     method_generic_owner: u32,
     has_default: bool,
+    effects: MethodEffects,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MethodEffects {
+    blocks: OperationalModality,
+    suspends: OperationalModality,
+}
+
+impl MethodEffects {
+    fn satisfies(self, limit: Self) -> bool {
+        self.blocks.satisfies(limit.blocks) && self.suspends.satisfies(limit.suspends)
+    }
+}
+
+struct ConformanceMethod {
+    alias: String,
+    name: String,
+    signature: TypeId,
+    effects: MethodEffects,
 }
 
 #[derive(Debug, Clone)]
@@ -299,7 +318,7 @@ struct TraitSchemaEntry {
     name: String,
     type_param_count: u32,
     lifetime_param_count: u32,
-    forbids_blocking: bool,
+    operational_refinements: Vec<(Option<String>, MethodEffects)>,
     is_refinement: bool,
     parent_trait_names: Vec<String>,
     const_param_trait_requirements: Vec<(u32, String)>,
@@ -350,8 +369,7 @@ struct SideTableTyper<'input> {
     local_bindings: Vec<LocalBindingEntry>,
     trait_schemas: Vec<TraitSchemaEntry>,
     conformance_keys: Vec<ConformanceKeyEntry>,
-    conformance_member_types: Vec<(String, String, TypeId)>,
-    conformance_may_block: Vec<(String, bool)>,
+    conformance_member_types: Vec<ConformanceMethod>,
     domain_carrier_types: Vec<(u32, TypeId)>,
     owner_lifetime_counts: Vec<(u32, u32)>,
     active_lifetimes: Vec<String>,
@@ -1186,6 +1204,40 @@ impl<'input> SideTableTyper<'input> {
             .find_map(|(imp, a, target)| (*imp == importer && a == alias).then_some(*target))
     }
 
+    fn conformance_method_type(&self, alias: &str, name: &str) -> Option<TypeId> {
+        self.conformance_member_types
+            .iter()
+            .rev()
+            .find(|method| method.alias == alias && method.name == name)
+            .map(|method| method.signature)
+    }
+
+    fn satisfies_operational_refinements(&self, alias: &str, required: &str) -> bool {
+        let Some(schema) = self
+            .trait_schemas
+            .iter()
+            .rev()
+            .find(|schema| schema.name == required)
+        else {
+            return true;
+        };
+        let methods = self
+            .conformance_member_types
+            .iter()
+            .filter(|method| method.alias == alias);
+        schema
+            .operational_refinements
+            .iter()
+            .all(|(selector, limit)| match selector {
+                Some(name) => methods
+                    .clone()
+                    .any(|method| method.name == *name && method.effects.satisfies(*limit)),
+                None => methods
+                    .clone()
+                    .all(|method| method.effects.satisfies(*limit)),
+            })
+    }
+
     fn trait_inherits_or_equals(
         &self,
         concrete_trait: &str,
@@ -1808,12 +1860,40 @@ impl<'input> SideTableTyper<'input> {
                 signature_type: sig_type,
                 method_generic_owner,
                 has_default: sig.default_body.is_some(),
+                effects: MethodEffects {
+                    blocks: sig.block_modality,
+                    suspends: sig.suspend_modality,
+                },
             });
         }
-        let forbids_blocking = trait_def.refinement_clauses.iter().any(|clause| {
-            clause.signature.block_modality == language_core::OperationalModality::Never
-                && !clause.signature.blocks_keyword_source_spans.is_empty()
-        });
+        // A refinement restricts only explicitly written axes. An absent
+        // clause admits either behavior, unlike an explicit false clause.
+        let operational_refinements = trait_def
+            .refinement_clauses
+            .iter()
+            .map(|clause| {
+                let sig = &clause.signature;
+                let limit = MethodEffects {
+                    blocks: if sig.blocks_keyword_source_spans.is_empty() {
+                        OperationalModality::May
+                    } else {
+                        sig.block_modality
+                    },
+                    suspends: if sig.suspends_keyword_source_spans.is_empty() {
+                        OperationalModality::May
+                    } else {
+                        sig.suspend_modality
+                    },
+                };
+                (
+                    clause
+                        .requirement
+                        .as_ref()
+                        .map(|name| name.as_str(self.ast).to_owned()),
+                    limit,
+                )
+            })
+            .collect();
         let mut const_param_trait_requirements = Vec::new();
         for (index, param) in self
             .ast
@@ -1848,7 +1928,7 @@ impl<'input> SideTableTyper<'input> {
                 .type_parameters(trait_def.type_parameters)
                 .len() as u32,
             lifetime_param_count: trait_def.lifetime_parameters.len() as u32,
-            forbids_blocking,
+            operational_refinements,
             is_refinement: trait_def.refines.is_some() || !trait_def.refinement_clauses.is_empty(),
             parent_trait_names,
             const_param_trait_requirements,
@@ -2199,12 +2279,6 @@ impl<'input> SideTableTyper<'input> {
                 );
             }
             for &(param_index, ref required_trait_name) in &schema.const_param_trait_requirements {
-                let required_forbids_blocking = self
-                    .trait_schemas
-                    .iter()
-                    .rev()
-                    .find(|candidate| candidate.name == *required_trait_name)
-                    .is_some_and(|candidate| candidate.forbids_blocking);
                 if let Some(&arg_handle) = trait_arg_handles.get(param_index as usize) {
                     let supplied_name = match self.ast.type_references.type_reference(arg_handle) {
                         TypeReferenceNode::Named(ident) => Some(ident.as_str(self.ast)),
@@ -2244,13 +2318,8 @@ impl<'input> SideTableTyper<'input> {
                                 None,
                             );
                         }
-                        if required_forbids_blocking
-                            && self
-                                .conformance_may_block
-                                .iter()
-                                .rev()
-                                .find(|(alias, _)| alias == supplied_leaf)
-                                .is_some_and(|(_, may_block)| *may_block)
+                        if !self
+                            .satisfies_operational_refinements(supplied_leaf, required_trait_name)
                         {
                             self.record_refusal(
                                 TypeRefusalKind::ContractMismatch,
@@ -2279,24 +2348,24 @@ impl<'input> SideTableTyper<'input> {
         };
 
         let mut provided_methods: Vec<String> = Vec::new();
-        let mut any_member_may_block = false;
         for member in self.ast.items.conformance_members(conformance.members) {
             match member {
                 ConformanceMember::Machine(machine)
                 | ConformanceMember::TraitDefault { machine, .. }
                 | ConformanceMember::Synthesized(machine) => {
-                    if machine.blocks || machine.block_modality.is_possible() {
-                        any_member_may_block = true;
-                    }
                     let sig_ty = self.lower_machine_signature(machine, conf_sym);
                     let method_name = machine.name.as_str(self.ast).to_owned();
                     provided_methods.push(method_name.clone());
                     if let Some(conf_alias) = &alias_name {
-                        self.conformance_member_types.push((
-                            conf_alias.clone(),
-                            method_name.clone(),
-                            sig_ty,
-                        ));
+                        self.conformance_member_types.push(ConformanceMethod {
+                            alias: conf_alias.clone(),
+                            name: method_name.clone(),
+                            signature: sig_ty,
+                            effects: MethodEffects {
+                                blocks: machine.block_modality,
+                                suspends: machine.suspend_modality,
+                            },
+                        });
                     }
 
                     if let Some(schema) = &trait_schema
@@ -2343,11 +2412,6 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
-        if let Some(conf_alias) = &alias_name {
-            self.conformance_may_block
-                .push((conf_alias.clone(), any_member_may_block));
-        }
-
         // Verify all required (non-default) trait methods are supplied by this conformance,
         // and register inherited default trait methods under the conformance alias.
         if let Some(schema) = &trait_schema {
@@ -2360,11 +2424,12 @@ impl<'input> SideTableTyper<'input> {
                                 declared.signature_type,
                                 &trait_bindings,
                             );
-                            self.conformance_member_types.push((
-                                conf_alias.clone(),
-                                declared.name.clone(),
-                                substituted,
-                            ));
+                            self.conformance_member_types.push(ConformanceMethod {
+                                alias: conf_alias.clone(),
+                                name: declared.name.clone(),
+                                signature: substituted,
+                                effects: declared.effects,
+                            });
                         }
                     } else {
                         self.record_refusal(
@@ -4585,13 +4650,7 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let member_name = member_ident.as_str(self.ast);
                     let owner_name = name_text.rsplit("::").next().unwrap_or(name_text);
-                    if let Some(sig) = self
-                        .conformance_member_types
-                        .iter()
-                        .rev()
-                        .find(|(alias, method, _)| alias == owner_name && method == member_name)
-                        .map(|(_, _, sig)| *sig)
-                    {
+                    if let Some(sig) = self.conformance_method_type(owner_name, member_name) {
                         if let Some(symbol) = resolved_symbol {
                             self.bind_symbol_type(symbol, sig);
                         }
@@ -4642,13 +4701,7 @@ impl<'input> SideTableTyper<'input> {
                         .then(|| {
                             let raw_owner = idents[idents.len() - 2].as_str(self.ast);
                             let owner_name = raw_owner.rsplit("::").next().unwrap_or(raw_owner);
-                            self.conformance_member_types
-                                .iter()
-                                .rev()
-                                .find(|(alias, method, _)| {
-                                    alias == owner_name && method == name_text
-                                })
-                                .map(|(_, _, sig)| *sig)
+                            self.conformance_method_type(owner_name, name_text)
                         })
                         .flatten()
                     {
@@ -6061,11 +6114,7 @@ impl<'input> SideTableTyper<'input> {
                 .or_else(|| {
                     // Named conformance member call (e.g. `SelectedCombine::probe(...)`).
                     let owner = qualified_owner_hint.as_deref()?;
-                    self.conformance_member_types
-                        .iter()
-                        .rev()
-                        .find(|(alias, method, _)| alias == owner && method == callee_name)
-                        .map(|(_, _, sig)| *sig)
+                    self.conformance_method_type(owner, callee_name)
                 })
                 .or_else(|| {
                     // Trait / boundary-trait static call (e.g. `Mark::read()`, `Identity::<Value>::identity(...)`,
@@ -6151,11 +6200,7 @@ impl<'input> SideTableTyper<'input> {
                 })
         } else if call.target_is_static && qualified_owner_hint.is_some() {
             let owner = qualified_owner_hint.as_deref().unwrap_or("");
-            self.conformance_member_types
-                .iter()
-                .rev()
-                .find(|(alias, method, _)| alias == owner && method == callee_name)
-                .map(|(_, _, sig)| *sig)
+            self.conformance_method_type(owner, callee_name)
                 .or_else(|| {
                     let (trait_sym, sig, method_gen_owner) = call
                         .receiver
