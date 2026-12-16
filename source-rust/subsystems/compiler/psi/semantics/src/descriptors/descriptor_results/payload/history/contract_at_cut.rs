@@ -180,7 +180,7 @@ pub(super) fn payload_contract_at_cut(
                             matches!(call.target, DescriptorInvocationTarget::Machine(_))
                         }) =>
                     {
-                        retain_private_grants(
+                        retirement::filter_private_grants(
                             types,
                             machine,
                             content_independent,
@@ -192,6 +192,7 @@ pub(super) fn payload_contract_at_cut(
                                     .binary_search(&root)
                                     .is_ok()
                             },
+                            retirement::GrantSource::UnknownCall,
                         );
                     }
                     None if machine
@@ -210,19 +211,31 @@ pub(super) fn payload_contract_at_cut(
                             )
                         }) =>
                     {
-                        retain_private_grants(
+                        retirement::filter_private_grants(
                             types,
                             machine,
                             content_independent,
                             &mut after.values,
                             |_| true,
+                            retirement::GrantSource::UnknownCall,
                         );
                     }
                     None => {
                         let private = machine.private_storage.at(current);
-                        clear_except(&mut after.values, |place| {
-                            private.binary_search(place).is_ok()
-                        });
+                        if private.is_empty() {
+                            retirement::filter_private_grants(
+                                types,
+                                machine,
+                                &[],
+                                &mut after.values,
+                                |_| false,
+                                retirement::GrantSource::UnknownCall,
+                            );
+                        } else {
+                            clear_except(&mut after.values, |place| {
+                                private.binary_search(place).is_ok()
+                            });
+                        }
                     }
                 }
             } else if let Some(writes) = machine.payload_invalidations.get(&current) {

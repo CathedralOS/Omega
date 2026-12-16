@@ -100,12 +100,14 @@ fn saved_run_field_survives_an_element_write_and_whole_owner_move() {
     let project = scratch.path();
     fs::write(project.join("build.omg"), r#"use main.omg as app;
 use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/virtual_memory.omg as vm;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "round_trip" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 1] = [
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|process|::StandardError>(builder),
         Build::service::<|vm|::OsPageMemory>(builder)
     ];
     _ = |dependency|::add(builder, system, @allowed[..]);
@@ -120,6 +122,9 @@ machine build(builder: @mutable BuildPlan) {
     fs::write(project.join("main.omg"), r#"use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory.omg as vm;
+
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/stderr.omg as err;
 
 domain<T> T::Placement;
 
@@ -182,12 +187,24 @@ machine grow(buffer: Buffer) -> bool
         Result::Failed -> { release(move buffer); (false) }
     }
 }
+// The call may write external storage, but has no address into pending.
+machine forwarded() -> Result
+    reaches |vm|::OsPageMemory + |process|::StandardError
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    let pending: Result = allocate();
+    |err|::ErrorConsole::write("allocated");
+    pending
+}
 machine entry_start()
-    reaches |vm|::OsPageMemory
+    reaches |vm|::OsPageMemory + |process|::StandardError
+    terminates?
     crashes? Trap
     crashes? Abort
 {
-    transition allocate() {
+    transition forwarded() {
         Result::Present { buffer } -> { _ = grow(move buffer); },
         Result::Failed -> {}
     }

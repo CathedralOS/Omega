@@ -648,6 +648,72 @@ fn writing_incoming_storage_preserves_only_private_content_independent_grants() 
 }
 
 #[test]
+fn unknown_calls_preserve_only_unexposed_owned_images_without_native_writes() {
+    use retirement::{GrantSource, filter_private_grants};
+    use terminal_psi::{StructuralPathQualification, TerminalIdentityIndex};
+    let (mut machine, mut contract) = forked_history(&[]);
+    let root = machine.places[0].place;
+    let scalar = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(2).unwrap(),
+        identity: TerminalIdentityIndex(2),
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        scalar_restriction: None,
+    };
+    let array = StructuralTypeDeclaration {
+        id: contract.carrier,
+        identity: TerminalIdentityIndex(1),
+        shape: StructuralTypeShape::FixedArray {
+            element: scalar.id,
+            length: terminal_psi::ArrayExtent::Literal(1),
+        },
+        ..scalar.clone()
+    };
+    let types = [array, scalar];
+    let grant = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
+    contract.projected_qualifications = vec![StructuralPathQualification {
+        path: vec![StructuralPathSegment::FixedIndex(0)],
+        domain: grant,
+    }];
+    for (typed, safe, private, call, keep) in [
+        (true, true, true, true, true),
+        (false, true, true, true, false),
+        (true, false, true, true, false),
+        (true, true, false, true, false),
+        (true, true, true, false, false),
+    ] {
+        machine.private_storage.typed_memory = typed;
+        machine.private_storage.no_native_write_reach = safe;
+        machine.private_storage.unexposed_locals = if private { vec![root] } else { vec![] };
+        let mut values = PayloadContracts::from([(root, contract.clone())]);
+        filter_private_grants(
+            &types,
+            &machine,
+            &[],
+            &mut values,
+            |_| false,
+            if call {
+                GrantSource::UnknownCall
+            } else {
+                GrantSource::Store
+            },
+        );
+        assert_eq!(
+            values.get(&root).unwrap().projected_qualifications.len(),
+            usize::from(keep)
+        );
+    }
+}
+
+#[test]
 fn an_unexposed_local_keeps_the_grant_on_its_pointer_but_not_on_the_referent() {
     use terminal_psi::{StructuralPathQualification, TerminalIdentityIndex};
 
