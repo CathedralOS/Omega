@@ -775,12 +775,13 @@ machine linear_form_assign(
 }
 
 machine copy_uses_step(
-    destination_uses: @mutable [i64; 32],
-    source_uses: @[i64; 32],
+    destination_uses: @mutable [i64],
+    source_uses: @[i64],
     equation_count: u64,
     equation_index: u64
 )
-    requires equation_count <= MAX_BASIS_EQUATIONS
+    requires equation_count <= destination_uses.length
+    requires equation_count <= source_uses.length
     requires equation_index <= equation_count
     terminates by equation_count - equation_index
 {
@@ -1453,7 +1454,7 @@ machine normalize_expr_workstack_step(
     node_count: u64,
     atoms: @mutable [AtomDescriptor],
     atom_count: u64,
-    frames: @mutable [ExprWorkFrame; 32],
+    frames: @mutable [ExprWorkFrame],
     frame_count: u64,
     has_result: bool,
     result_succeeded: bool,
@@ -1463,6 +1464,7 @@ machine normalize_expr_workstack_step(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     requires frame_count <= MAX_EXPR_DEPTH
+    requires MAX_EXPR_DEPTH <= frames.length
     requires result_form.term_count <= MAX_FORM_TERMS
     ensures result.form.term_count <= MAX_FORM_TERMS
     ensures result.next_atom_count <= atoms.length
@@ -2066,7 +2068,7 @@ public machine linear_form_from_expr(
 {
     mutable frames: [ExprWorkFrame; 32];
     frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
-    normalize_expr_workstack_step(nodes, node_count, atoms, atom_count, @mutable frames, 1u64, false, false, linear_form_zero(), MAX_EXPR_WORK_STEPS)
+    normalize_expr_workstack_step(nodes, node_count, atoms, atom_count, @mutable frames[..], 1u64, false, false, linear_form_zero(), MAX_EXPR_WORK_STEPS)
 }
 
 // Read-only normalization mirroring `Form::of_existing` / `Form::of_existing_scalar`:
@@ -2091,7 +2093,7 @@ machine normalize_existing_expr_workstack_step(
     node_count: u64,
     atoms: @[AtomDescriptor],
     atom_count: u64,
-    frames: @mutable [ExprWorkFrame; 32],
+    frames: @mutable [ExprWorkFrame],
     frame_count: u64,
     has_result: bool,
     result_succeeded: bool,
@@ -2101,6 +2103,7 @@ machine normalize_existing_expr_workstack_step(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     requires frame_count <= MAX_EXPR_DEPTH
+    requires MAX_EXPR_DEPTH <= frames.length
     requires result_form.term_count <= MAX_FORM_TERMS
     ensures result.form.term_count <= MAX_FORM_TERMS
     terminates by remaining_steps
@@ -2703,7 +2706,18 @@ public machine linear_form_from_existing_expr(
 {
     mutable frames: [ExprWorkFrame; 32];
     frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
-    normalize_existing_expr_workstack_step(nodes, node_count, atoms, atom_count, @mutable frames, 1u64, false, false, linear_form_zero(), MAX_EXPR_WORK_STEPS)
+    normalize_existing_expr_workstack_step(
+        nodes,
+        node_count,
+        atoms,
+        atom_count,
+        @mutable frames[..],
+        1u64,
+        false,
+        false,
+        linear_form_zero(),
+        MAX_EXPR_WORK_STEPS
+    )
 }
 
 // Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527).
@@ -2722,7 +2736,7 @@ public machine is_linear_scalar_expr(
         node_count,
         @mutable scratch_atoms[..],
         0u64,
-        @mutable frames,
+        @mutable frames[..],
         1u64,
         false,
         false,
@@ -3218,10 +3232,11 @@ machine build_linear_basis_step(
     basis_count: u64,
     has_contradiction: bool,
     contradiction_constant: i64,
-    contradiction_uses: @mutable [i64; 32]
+    contradiction_uses: @mutable [i64]
 ) -> BasisBuildResult
     requires equation_count <= equation_forms.length
     requires equation_count <= MAX_BASIS_EQUATIONS
+    requires equation_count <= contradiction_uses.length
     requires equation_index <= equation_count
     requires basis_count <= basis.length
     ensures result.basis_count <= basis.length
@@ -3234,7 +3249,7 @@ machine build_linear_basis_step(
             built.basis_count = basis_count;
             built.has_contradiction = has_contradiction;
             built.contradiction_constant = contradiction_constant;
-            copy_uses_step(@mutable built.contradiction_uses, contradiction_uses, equation_count, 0u64);
+            copy_uses_step(@mutable built.contradiction_uses[..], @contradiction_uses[..], equation_count, 0u64);
             built
         },
         true -> {
@@ -3274,7 +3289,7 @@ machine build_linear_basis_step(
                                 false ->
                                     match !has_contradiction && working_row.form.constant != 0i64 {
                                         true -> {
-                                            copy_uses_step(contradiction_uses, @working_row.uses, equation_count, 0u64);
+                                            copy_uses_step(contradiction_uses, @working_row.uses[..], equation_count, 0u64);
                                             build_linear_basis_step(
                                                 equation_forms,
                                                 equation_count,
@@ -3320,7 +3335,7 @@ public machine build_linear_basis(
         false -> basis_build_failed(),
         true -> {
             mutable contradiction_uses: [i64; 32];
-            build_linear_basis_step(equation_forms, equation_count, 0u64, basis, 0u64, false, 0i64, @mutable contradiction_uses)
+            build_linear_basis_step(equation_forms, equation_count, 0u64, basis, 0u64, false, 0i64, @mutable contradiction_uses[..])
         }
     }
 }
@@ -3338,14 +3353,15 @@ machine target_reduction_failed(
 }
 
 machine scale_and_subtract_uses_step(
-    uses: @mutable [i64; 32],
-    previous_uses: @[i64; 32],
+    uses: @mutable [i64],
+    previous_uses: @[i64],
     equation_count: u64,
     equation_index: u64,
     scale_factor: i64,
     subtract_factor: i64
 ) -> bool
-    requires equation_count <= MAX_BASIS_EQUATIONS
+    requires equation_count <= uses.length
+    requires equation_count <= previous_uses.length
     requires equation_index <= equation_count
     terminates by equation_count - equation_index
 {
@@ -3372,14 +3388,16 @@ machine scale_and_subtract_uses_step(
 }
 
 machine divide_uses_exact_step(
-    uses: @[i64; 32],
-    coefficients: @mutable [i64; 32],
+    uses: @[i64],
+    coefficients: @mutable [i64],
     equation_count: u64,
     equation_index: u64,
     divisor: i64,
     nonzero_count: u64
 ) -> OptionalU64
     requires equation_count <= MAX_BASIS_EQUATIONS
+    requires equation_count <= uses.length
+    requires equation_count <= coefficients.length
     requires equation_index <= equation_count
     requires nonzero_count <= equation_count
     ensures result.value <= MAX_BASIS_EQUATIONS
@@ -3417,12 +3435,13 @@ machine reduce_target_against_basis_step(
     basis_index: u64,
     equation_count: u64,
     working_form: @mutable LinearForm,
-    working_uses: @mutable [i64; 32],
+    working_uses: @mutable [i64],
     target_scale: i64
 ) -> OptionalI64
     requires basis_count <= basis.length
     requires basis_index <= basis_count
     requires equation_count <= MAX_BASIS_EQUATIONS
+    requires equation_count <= working_uses.length
     terminates by basis_count - basis_index
 {
     match basis_index < basis_count {
@@ -3469,7 +3488,7 @@ machine reduce_target_against_basis_step(
                                                                     linear_form_assign(working_form, @reduced_form.form);
                                                                     let uses_ok: bool = scale_and_subtract_uses_step(
                                                                         working_uses,
-                                                                        @basis_row.uses,
+                                                                        @basis_row.uses[..],
                                                                         equation_count,
                                                                         0u64,
                                                                         scale_factor.value,
@@ -3528,7 +3547,7 @@ public machine reduce_linear_target(
                 0u64,
                 equation_count,
                 @mutable working_form,
-                @mutable working_uses,
+                @mutable working_uses[..],
                 1i64
             );
             match final_scale.present && final_scale.value != 0i64 && working_form.term_count == 0u64 {
@@ -3542,8 +3561,8 @@ public machine reduce_linear_target(
                         true -> {
                             mutable exact_coefficients: [i64; 32];
                             let used_count: OptionalU64 = divide_uses_exact_step(
-                                @working_uses,
-                                @mutable exact_coefficients,
+                                @working_uses[..],
+                                @mutable exact_coefficients[..],
                                 equation_count,
                                 0u64,
                                 negative_scale.value,
@@ -4627,12 +4646,12 @@ public machine prove_exact_unsigned_subtraction_safe(
 
 machine find_kept_subject_step(
     definitions: @[ValueEqualityDef],
-    kept_def_indices: @[u64; 64],
+    kept_def_indices: @[u64],
     kept_count: u64,
     target_subject: u64,
     scan_index: u64
 ) -> u64
-    requires kept_count <= MAX_VALUE_WORKLIST
+    requires kept_count <= kept_def_indices.length
     requires scan_index <= kept_count
     terminates by kept_count - scan_index
 {
@@ -4649,12 +4668,12 @@ machine find_kept_subject_step(
 }
 
 machine u64_array64_contains_step(
-    entries: @[u64; 64],
+    entries: @[u64],
     entry_count: u64,
     target_value: u64,
     scan_index: u64
 ) -> bool
-    requires entry_count <= MAX_VALUE_WORKLIST
+    requires entry_count <= entries.length
     requires scan_index <= entry_count
     terminates by entry_count - scan_index
 {
@@ -4676,21 +4695,21 @@ data EnqueueDepsResult [copy] {
 }
 
 machine enqueue_deps_step(
-    deps: @[u64; 8],
+    deps: @[u64],
     dep_count: u64,
     dep_index: u64,
     forbidden_subject: u64,
-    worklist: @mutable [u64; 64],
+    worklist: @mutable [u64],
     worklist_count: u64,
-    seen: @mutable [u64; 64],
+    seen: @mutable [u64],
     seen_count: u64
 ) -> EnqueueDepsResult
-    requires dep_count <= MAX_VALUE_DEPS
+    requires dep_count <= deps.length
     requires dep_index <= dep_count
-    requires worklist_count <= MAX_VALUE_WORKLIST
-    requires seen_count <= MAX_VALUE_WORKLIST
-    ensures result.next_worklist_count <= MAX_VALUE_WORKLIST
-    ensures result.next_seen_count <= MAX_VALUE_WORKLIST
+    requires worklist_count <= worklist.length
+    requires seen_count <= seen.length
+    ensures result.next_worklist_count <= worklist.length
+    ensures result.next_seen_count <= seen.length
     terminates by dep_count - dep_index
 {
     match dep_index < dep_count {
@@ -4710,10 +4729,10 @@ machine enqueue_deps_step(
                         next_seen_count: seen_count
                     },
                 false ->
-                    match u64_array64_contains_step(seen, seen_count, dependency_subject, 0u64) {
+                    match u64_array64_contains_step(@seen[..], seen_count, dependency_subject, 0u64) {
                         true -> enqueue_deps_step(deps, dep_count, dep_index + 1u64, forbidden_subject, worklist, worklist_count, seen, seen_count),
                         false ->
-                            match seen_count < MAX_VALUE_WORKLIST && worklist_count < MAX_VALUE_WORKLIST {
+                            match seen_count < seen.length && worklist_count < worklist.length {
                                 false ->
                                     EnqueueDepsResult {
                                         reaches_subject: true,
@@ -4744,18 +4763,18 @@ machine enqueue_deps_step(
 
 machine reaches_subject_worklist_step(
     definitions: @[ValueEqualityDef],
-    kept_def_indices: @[u64; 64],
+    kept_def_indices: @[u64],
     kept_count: u64,
     forbidden_subject: u64,
-    worklist: @mutable [u64; 64],
+    worklist: @mutable [u64],
     worklist_count: u64,
-    seen: @mutable [u64; 64],
+    seen: @mutable [u64],
     seen_count: u64,
     remaining_steps: u64
 ) -> bool
-    requires kept_count <= MAX_VALUE_WORKLIST
-    requires worklist_count <= MAX_VALUE_WORKLIST
-    requires seen_count <= MAX_VALUE_WORKLIST
+    requires kept_count <= kept_def_indices.length
+    requires worklist_count <= worklist.length
+    requires seen_count <= seen.length
     terminates by remaining_steps
 {
     match worklist_count == 0u64 {
@@ -4786,7 +4805,7 @@ machine reaches_subject_worklist_step(
                                 false -> true,
                                 true -> {
                                     let enqueued: EnqueueDepsResult = enqueue_deps_step(
-                                        @kept_def.deps,
+                                        @kept_def.deps[..],
                                         kept_def.dep_count,
                                         0u64,
                                         forbidden_subject,
@@ -4824,14 +4843,14 @@ machine filter_acyclic_step(
     definition_count: u64,
     definition_index: u64,
     linear_only: bool,
-    kept_def_indices: @mutable [u64; 64],
+    kept_def_indices: @mutable [u64],
     kept_fact_indices: @mutable [u64],
     kept_count: u64
 ) -> u64
     requires definition_count <= definitions.length
     requires definition_index <= definition_count
     requires kept_count <= kept_fact_indices.length
-    requires kept_count <= MAX_VALUE_WORKLIST
+    requires kept_count <= kept_def_indices.length
     ensures result <= kept_fact_indices.length
     terminates by definition_count - definition_index
 {
@@ -4839,23 +4858,23 @@ machine filter_acyclic_step(
         false -> kept_count,
         true -> {
             let candidate: ValueEqualityDef = definitions[definition_index];
-            let already_defined: bool = find_kept_subject_step(definitions, kept_def_indices, kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
+            let already_defined: bool = find_kept_subject_step(definitions, @kept_def_indices[..], kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
             let eligible: bool = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && candidate.dep_count <= MAX_VALUE_DEPS
                 && !(linear_only && candidate.is_value_subject && !candidate.is_linear_rhs);
-            match eligible && kept_count < kept_fact_indices.length && kept_count < MAX_VALUE_WORKLIST {
+            match eligible && kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
                 false ->
                     filter_acyclic_step(definitions, definition_count, definition_index + 1u64, linear_only, kept_def_indices, kept_fact_indices, kept_count),
                 true -> {
                     mutable worklist: [u64; 64];
                     mutable seen: [u64; 64];
                     let seeded: EnqueueDepsResult = enqueue_deps_step(
-                        @candidate.deps,
+                        @candidate.deps[..],
                         candidate.dep_count,
                         0u64,
                         candidate.subject_id,
-                        @mutable worklist,
+                        @mutable worklist[..],
                         0u64,
-                        @mutable seen,
+                        @mutable seen[..],
                         0u64
                     );
                     let cyclic: bool = match seeded.reaches_subject || seeded.overflowed {
@@ -4863,12 +4882,12 @@ machine filter_acyclic_step(
                         false ->
                             reaches_subject_worklist_step(
                                 definitions,
-                                kept_def_indices,
+                                @kept_def_indices[..],
                                 kept_count,
                                 candidate.subject_id,
-                                @mutable worklist,
+                                @mutable worklist[..],
                                 seeded.next_worklist_count,
-                                @mutable seen,
+                                @mutable seen[..],
                                 seeded.next_seen_count,
                                 MAX_VALUE_WORKLIST
                             )
@@ -4917,5 +4936,5 @@ public machine filter_acyclic_value_equalities(
     ensures result <= kept_fact_indices.length
 {
     mutable kept_def_indices: [u64; 64];
-    filter_acyclic_step(definitions, definition_count, 0u64, linear_only, @mutable kept_def_indices, kept_fact_indices, 0u64)
+    filter_acyclic_step(definitions, definition_count, 0u64, linear_only, @mutable kept_def_indices[..], kept_fact_indices, 0u64)
 }

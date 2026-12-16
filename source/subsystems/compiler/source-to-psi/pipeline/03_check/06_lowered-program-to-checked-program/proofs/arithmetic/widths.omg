@@ -133,7 +133,7 @@ machine mentions_parameter_width_step(
     binders: @[u64],
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [bool; 128],
+    visited: @mutable [bool],
     rem_unvisited: u64
 ) -> bool
     requires len <= nodes.length
@@ -147,7 +147,7 @@ machine mentions_parameter_width_step(
         false -> {
             let top_idx: u64 = sp - 1u64;
             let cur: u64 = stack[top_idx];
-            match cur < len && cur < 128u64 {
+            match cur < len && cur < visited.length {
                 false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, rem_unvisited),
                 true ->
                     match visited[cur] {
@@ -242,7 +242,7 @@ public machine mentions_parameter_width(
         false -> 128u64
     };
     stack[0u64] = root;
-    mentions_parameter_width_step(nodes, len, binders, @mutable stack[..], 1u64, @mutable visited, init_rem)
+    mentions_parameter_width_step(nodes, len, binders, @mutable stack[..], 1u64, @mutable visited[..], init_rem)
 }
 
 machine is_leaf_node(

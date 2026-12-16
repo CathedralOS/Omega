@@ -2107,12 +2107,12 @@ machine term_mentions_step(
     nodes: @[ArithTermNode],
     node_count: u64,
     subject_term: u64,
-    stack: @mutable [u64; 64],
+    stack: @mutable [u64],
     stack_len: u64,
     remaining_steps: u64
 ) -> bool
     requires node_count <= nodes.length
-    requires stack_len <= 64u64
+    requires stack_len <= stack.length
     terminates by remaining_steps
 {
     match stack_len == 0u64 || remaining_steps == 0u64 {
@@ -2129,7 +2129,7 @@ machine term_mentions_step(
                             let current_node: ArithTermNode = nodes[current_term];
                             let has_left: bool = current_node.left_child < node_count;
                             let has_right: bool = current_node.right_child < node_count;
-                            match has_left && has_right && top_index + 1u64 < 64u64 {
+                            match has_left && has_right && top_index + 1u64 < stack.length {
                                 true -> {
                                     stack[top_index] = current_node.left_child;
                                     stack[top_index + 1u64] = current_node.right_child;
@@ -2168,7 +2168,7 @@ public machine term_mentions_node(
 {
     mutable stack: [u64; 64];
     stack[0u64] = root_term;
-    term_mentions_step(nodes, node_count, subject_term, @mutable stack, 1u64, MAX_WORK_STEPS)
+    term_mentions_step(nodes, node_count, subject_term, @mutable stack[..], 1u64, MAX_WORK_STEPS)
 }
 
 // Mirrors `bounds.rs::below_compound_can_reach`: checks whether `subject_term` is
@@ -2177,12 +2177,12 @@ machine below_compound_step(
     nodes: @[ArithTermNode],
     node_count: u64,
     subject_term: u64,
-    stack: @mutable [u64; 64],
+    stack: @mutable [u64],
     stack_len: u64,
     remaining_steps: u64
 ) -> bool
     requires node_count <= nodes.length
-    requires stack_len <= 64u64
+    requires stack_len <= stack.length
     terminates by remaining_steps
 {
     match stack_len == 0u64 || remaining_steps == 0u64 {
@@ -2206,7 +2206,7 @@ machine below_compound_step(
                                 ) {
                                 true -> true,
                                 false ->
-                                    match top_index + 1u64 < 64u64 {
+                                    match top_index + 1u64 < stack.length {
                                         true -> {
                                             stack[top_index] = current_node.left_child;
                                             stack[top_index + 1u64] = current_node.right_child;
@@ -2232,7 +2232,7 @@ public machine below_compound_can_reach(
 {
     mutable stack: [u64; 64];
     stack[0u64] = root_term;
-    below_compound_step(nodes, node_count, subject_term, @mutable stack, 1u64, MAX_WORK_STEPS)
+    below_compound_step(nodes, node_count, subject_term, @mutable stack[..], 1u64, MAX_WORK_STEPS)
 }
 
 // Mirrors `bounds.rs::direct_order_bound_match`: matches a direct relation between `subject_term`
@@ -2356,13 +2356,12 @@ public machine direct_order_bound_match(
 machine evaluate_closed_node_once(
     nodes: @[ArithTermNode],
     node_count: u64,
-    closed_valid: @[bool; 128],
-    closed_values: @[ExactInteger; 128],
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
     term_id: u64
 ) -> ExactIntegerResult
     requires node_count <= nodes.length
     requires term_id < node_count
-    requires term_id < 128u64
 {
     let node_entry: ArithTermNode = nodes[term_id];
     match node_entry.kind == TERM_LITERAL {
@@ -2370,7 +2369,7 @@ machine evaluate_closed_node_once(
         false ->
             match node_entry.kind == TERM_EMBED || node_entry.kind == TERM_WIDEN || node_entry.kind == TERM_EXACT_CAST {
                 true ->
-                    match node_entry.left_child < node_count && node_entry.left_child < 128u64 {
+                    match node_entry.left_child < node_count && node_entry.left_child < closed_valid.length && node_entry.left_child < closed_values.length {
                         false -> exact_fail(),
                         true ->
                             match closed_valid[node_entry.left_child] {
@@ -2389,7 +2388,8 @@ machine evaluate_closed_node_once(
                             }
                     },
                 false ->
-                    match node_entry.left_child < node_count && node_entry.left_child < 128u64 && node_entry.right_child < node_count && node_entry.right_child < 128u64 {
+                    match node_entry.left_child < node_count && node_entry.left_child < closed_valid.length && node_entry.left_child < closed_values.length
+                            && node_entry.right_child < node_count && node_entry.right_child < closed_valid.length && node_entry.right_child < closed_values.length {
                         false -> exact_fail(),
                         true ->
                             match closed_valid[node_entry.left_child] && closed_valid[node_entry.right_child] {
@@ -2500,13 +2500,14 @@ machine evaluate_binary_interval_kind(
 machine closed_eval_scan_step(
     nodes: @[ArithTermNode],
     node_count: u64,
-    closed_valid: @mutable [bool; 128],
-    closed_values: @mutable [ExactInteger; 128],
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
     scan_index: u64,
     any_changed: bool
 ) -> bool
     requires node_count <= nodes.length
-    requires node_count <= 128u64
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
     requires scan_index <= node_count
     terminates by node_count - scan_index
 {
@@ -2516,7 +2517,7 @@ machine closed_eval_scan_step(
             match closed_valid[scan_index] {
                 true -> closed_eval_scan_step(nodes, node_count, closed_valid, closed_values, scan_index + 1u64, any_changed),
                 false -> {
-                    let evaluated: ExactIntegerResult = evaluate_closed_node_once(nodes, node_count, closed_valid, closed_values, scan_index);
+                    let evaluated: ExactIntegerResult = evaluate_closed_node_once(nodes, node_count, @closed_valid[..], @closed_values[..], scan_index);
                     match evaluated.valid {
                         true -> {
                             closed_valid[scan_index] = true;
@@ -2533,12 +2534,13 @@ machine closed_eval_scan_step(
 machine closed_eval_passes_step(
     nodes: @[ArithTermNode],
     node_count: u64,
-    closed_valid: @mutable [bool; 128],
-    closed_values: @mutable [ExactInteger; 128],
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
     remaining_passes: u64
 )
     requires node_count <= nodes.length
-    requires node_count <= 128u64
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
     terminates by remaining_passes
 {
     match remaining_passes == 0u64 {
@@ -2565,7 +2567,7 @@ public machine evaluate_closed_term(
         true -> {
             mutable closed_valid: [bool; 128];
             mutable closed_values: [ExactInteger; 128];
-            closed_eval_passes_step(nodes, node_count, @mutable closed_valid, @mutable closed_values, MAX_EXPR_DEPTH);
+            closed_eval_passes_step(nodes, node_count, @mutable closed_valid[..], @mutable closed_values[..], MAX_EXPR_DEPTH);
             match closed_valid[target_term] {
                 true -> exact_ok(closed_values[target_term]),
                 false -> exact_fail()
@@ -2690,13 +2692,13 @@ public machine exact_constant_offset(
 machine rebuild_math_offset_step(
     nodes: @mutable [ArithTermNode],
     node_count: u64,
-    steps: @[MathOffsetStep; 32],
+    steps: @[MathOffsetStep],
     step_count: u64,
     step_index: u64,
     accum_term: u64
 ) -> MathOffsetResult
     requires node_count <= nodes.length
-    requires step_count <= 32u64
+    requires step_count <= steps.length
     requires step_index <= step_count
     terminates by step_count - step_index
 {
@@ -2790,13 +2792,13 @@ machine isolate_math_offset_step(
     nodes: @mutable [ArithTermNode],
     node_count: u64,
     subject_term: u64,
-    stack: @mutable [MathOffsetFrame; 32],
+    stack: @mutable [MathOffsetFrame],
     stack_len: u64,
-    steps: @mutable [MathOffsetStep; 32],
+    steps: @mutable [MathOffsetStep],
     remaining_steps: u64
 ) -> MathOffsetResult
     requires node_count <= nodes.length
-    requires stack_len <= 32u64
+    requires stack_len <= stack.length
     terminates by remaining_steps
 {
     match stack_len == 0u64 || remaining_steps == 0u64 {
@@ -2819,8 +2821,8 @@ machine isolate_math_offset_step(
                                 next_node_count: node_count
                             },
                         false ->
-                            match frame.depth <= 32u64 {
-                                true -> rebuild_math_offset_step(nodes, node_count, steps, frame.depth, 0u64, INVALID_NODE_ID),
+                            match frame.depth <= steps.length {
+                                true -> rebuild_math_offset_step(nodes, node_count, @steps[..], frame.depth, 0u64, INVALID_NODE_ID),
                                 false -> MathOffsetResult {
                                         found: false,
                                         is_zero_offset: false,
@@ -2856,7 +2858,7 @@ machine isolate_math_offset_step(
                                         true ->
                                             match !frame.tried_right {
                                                 true ->
-                                                    match top_index + 1u64 < 32u64 && frame.depth < 32u64 {
+                                                    match top_index + 1u64 < stack.length && frame.depth < steps.length {
                                                         false ->
                                                             isolate_math_offset_step(
                                                                 nodes,
@@ -2891,7 +2893,7 @@ machine isolate_math_offset_step(
                                                         }
                                                     },
                                                 false ->
-                                                    match frame.depth < 32u64 {
+                                                    match frame.depth < steps.length {
                                                         false ->
                                                             isolate_math_offset_step(
                                                                 nodes,
@@ -2923,7 +2925,7 @@ machine isolate_math_offset_step(
                                             },
                                         false ->
                                             match (current_node.kind == TERM_MATH_SUB || current_node.kind == TERM_EXACT_SUB) && current_node.left_child < node_count
-                                                    && current_node.right_child < node_count && frame.depth < 32u64 {
+                                                    && current_node.right_child < node_count && frame.depth < steps.length {
                                                 true -> {
                                                     steps[frame.depth] = MathOffsetStep { is_subtract: true, sibling_term: current_node.right_child };
                                                     stack[top_index] = MathOffsetFrame {
@@ -2957,7 +2959,7 @@ public machine isolate_math_offset(
     mutable stack: [MathOffsetFrame; 32];
     mutable steps: [MathOffsetStep; 32];
     stack[0u64] = MathOffsetFrame { term_id: term_id, depth: 0u64, tried_right: false };
-    isolate_math_offset_step(nodes, node_count, subject_term, @mutable stack, 1u64, @mutable steps, MAX_WORK_STEPS)
+    isolate_math_offset_step(nodes, node_count, subject_term, @mutable stack[..], 1u64, @mutable steps[..], MAX_WORK_STEPS)
 }
 
 // Mirrors `mathematical_bounds.rs::image_satisfies`:
@@ -3109,13 +3111,12 @@ machine evaluate_term_node_interval_once(
     node_count: u64,
     slots: @[ValueBoundSlot],
     slot_count: u64,
-    evaluated: @[ExactInterval; 128],
+    evaluated: @[ExactInterval],
     term_id: u64
 ) -> ExactInterval
     requires node_count <= nodes.length
     requires slot_count <= slots.length
     requires term_id < node_count
-    requires term_id < 128u64
 {
     let node_entry: ArithTermNode = nodes[term_id];
     match node_entry.kind == TERM_LITERAL {
@@ -3132,27 +3133,27 @@ machine evaluate_term_node_interval_once(
                 false ->
                     match node_entry.kind == TERM_EMBED {
                         true ->
-                            match node_entry.left_child < node_count && node_entry.left_child < 128u64 {
+                            match node_entry.left_child < node_count && node_entry.left_child < evaluated.length {
                                 true -> evaluated[node_entry.left_child],
                                 false -> interval_empty()
                             },
                         false ->
                             match node_entry.kind == TERM_WIDEN {
                                 true ->
-                                    match node_entry.left_child < node_count && node_entry.left_child < 128u64 {
+                                    match node_entry.left_child < node_count && node_entry.left_child < evaluated.length {
                                         true -> image_widen(evaluated[node_entry.left_child], node_entry.source_carrier, node_entry.carrier),
                                         false -> interval_empty()
                                     },
                                 false ->
                                     match node_entry.kind == TERM_EXACT_CAST {
                                         true ->
-                                            match node_entry.left_child < node_count && node_entry.left_child < 128u64 {
+                                            match node_entry.left_child < node_count && node_entry.left_child < evaluated.length {
                                                 true -> image_exact_cast(evaluated[node_entry.left_child], node_entry.source_carrier, node_entry.carrier),
                                                 false -> interval_empty()
                                             },
                                         false ->
-                                            match node_entry.left_child < node_count && node_entry.left_child < 128u64 && node_entry.right_child < node_count
-                                                    && node_entry.right_child < 128u64 {
+                                            match node_entry.left_child < node_count && node_entry.left_child < evaluated.length && node_entry.right_child < node_count
+                                                    && node_entry.right_child < evaluated.length {
                                                 false -> interval_empty(),
                                                 true -> {
                                                     let left_iv: ExactInterval = evaluated[node_entry.left_child];
@@ -3172,12 +3173,12 @@ machine eval_interval_scan_step(
     node_count: u64,
     slots: @[ValueBoundSlot],
     slot_count: u64,
-    evaluated: @mutable [ExactInterval; 128],
+    evaluated: @mutable [ExactInterval],
     scan_index: u64,
     any_changed: bool
 ) -> bool
     requires node_count <= nodes.length
-    requires node_count <= 128u64
+    requires node_count <= evaluated.length
     requires slot_count <= slots.length
     requires scan_index <= node_count
     terminates by node_count - scan_index
@@ -3186,7 +3187,7 @@ machine eval_interval_scan_step(
         false -> any_changed,
         true -> {
             let current_iv: ExactInterval = evaluated[scan_index];
-            let next_iv: ExactInterval = evaluate_term_node_interval_once(nodes, node_count, slots, slot_count, evaluated, scan_index);
+            let next_iv: ExactInterval = evaluate_term_node_interval_once(nodes, node_count, slots, slot_count, @evaluated[..], scan_index);
             let improved: bool = next_iv.valid && (!current_iv.valid || exact_less_than(current_iv.lower, next_iv.lower) || exact_less_than(
                 next_iv.upper,
                 current_iv.upper
@@ -3216,11 +3217,11 @@ machine eval_interval_passes_step(
     node_count: u64,
     slots: @[ValueBoundSlot],
     slot_count: u64,
-    evaluated: @mutable [ExactInterval; 128],
+    evaluated: @mutable [ExactInterval],
     remaining_passes: u64
 )
     requires node_count <= nodes.length
-    requires node_count <= 128u64
+    requires node_count <= evaluated.length
     requires slot_count <= slots.length
     terminates by remaining_passes
 {
@@ -3253,7 +3254,7 @@ public machine evaluate_term_interval(
         false -> interval_empty(),
         true -> {
             mutable evaluated: [ExactInterval; 128];
-            eval_interval_passes_step(nodes, node_count, slots, slot_count, @mutable evaluated, MAX_EXPR_DEPTH);
+            eval_interval_passes_step(nodes, node_count, slots, slot_count, @mutable evaluated[..], MAX_EXPR_DEPTH);
             evaluated[target_term]
         }
     }
