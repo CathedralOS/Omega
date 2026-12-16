@@ -79,20 +79,22 @@ public const STAGE_SIGNATURE: u8 = 1u8;
 public const STAGE_CONTEXT: u8 = 2u8;
 public const STAGE_TERM: u8 = 3u8;
 
-// Sequentially checks every declaration in `decls[0..decl_count]` against its
-// preceding checked prefix `decls[0..pos]`. Ordinary declarations verify that
-// `ty` forms a valid universe sort and (if present) `body : ty`. Stray
-// constructor/recursor entries outside an inductive block are refused with
-// `PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE`. Mirrors `signature.rs::check_from` 1:1.
-public machine check_signature(
+// Sequentially checks `decls[start_pos..decls.length]` against each
+// declaration's preceding checked prefix `decls[0..pos]`. Callers reusing a
+// previously verified prefix pass `start_pos = checked_prefix_len` so only
+// newly added declarations are checked.
+public machine check_signature_from(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: u32,
     decls: @[|tw|::Declaration],
+    start_pos: u64,
     budget: |tw|::Budget
-) -> SignatureCheckResult {
-    walk(terms, term_len, levels, level_len, decls, 0u64, budget)
+) -> SignatureCheckResult
+    requires start_pos <= decls.length
+{
+    walk(terms, term_len, levels, level_len, decls, start_pos, budget)
 
     machine walk(
         terms: @mutable [|tw|::TermNode],
@@ -202,25 +204,37 @@ public machine check_signature(
     }
 }
 
-// Verifies a complete mathematical proof evidence record: checks the signature prefix,
-// checks every context binding `ctx[i]` forms a sort under `ctx[0..i]`,
-// checks `expected` forms a sort, and checks `term : expected`.
-// Mirrors `proof_evidence/proof_evidence.rs::verify_mathematical_proof_evidence` 1:1.
-public machine verify_mathematical_proof_evidence(
+// Sequentially checks every declaration in `decls[0..decl_count]` against its
+// preceding checked prefix `decls[0..pos]`. Mirrors `signature.rs::check_from` 1:1.
+public machine check_signature(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: u32,
     decls: @[|tw|::Declaration],
+    budget: |tw|::Budget
+) -> SignatureCheckResult {
+    check_signature_from(terms, term_len, levels, level_len, decls, 0u64, budget)
+}
+
+// Verifies a complete mathematical proof evidence record, skipping the already
+// verified signature prefix `decls[0..checked_prefix_len]`.
+public machine verify_mathematical_proof_evidence_from_prefix(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    checked_prefix_len: u64,
     level_arity: u32,
     ctx: @[u32],
     term: u32,
     expected: u32,
     budget: |tw|::Budget
 ) -> ProofEvidenceVerificationResult
-    requires ctx.length <= 32u64
+    requires checked_prefix_len <= decls.length && ctx.length <= 32u64
 {
-    let sig: SignatureCheckResult = check_signature(terms, term_len, levels, level_len, decls, budget);
+    let sig: SignatureCheckResult = check_signature_from(terms, term_len, levels, level_len, decls, checked_prefix_len, budget);
     match sig.status != PROOF_EVIDENCE_OK {
         true ->
             ProofEvidenceVerificationResult {
@@ -377,6 +391,27 @@ public machine verify_mathematical_proof_evidence(
             }
         }
     }
+}
+
+// Verifies a complete mathematical proof evidence record: checks the signature prefix,
+// checks every context binding `ctx[i]` forms a sort under `ctx[0..i]`,
+// checks `expected` forms a sort, and checks `term : expected`.
+// Mirrors `proof_evidence/proof_evidence.rs::verify_mathematical_proof_evidence` 1:1.
+public machine verify_mathematical_proof_evidence(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    level_arity: u32,
+    ctx: @[u32],
+    term: u32,
+    expected: u32,
+    budget: |tw|::Budget
+) -> ProofEvidenceVerificationResult
+    requires ctx.length <= 32u64
+{
+    verify_mathematical_proof_evidence_from_prefix(terms, term_len, levels, level_len, decls, 0u64, level_arity, ctx, term, expected, budget)
 }
 
 // Computes the minimal signature prefix length required by a proof term's

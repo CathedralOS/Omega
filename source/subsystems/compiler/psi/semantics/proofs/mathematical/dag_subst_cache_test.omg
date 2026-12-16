@@ -1,0 +1,448 @@
+// Unit tests for `dag_subst_cache.omg`:
+// - O(1) `req_bind` / `has_lparam` term summaries
+// - O(1) `dirty`-gated reset and caller-owned spill beyond the 1024-slot inline cache
+// - Cached DAG shift skipping closed subtrees and memoizing shared diamonds
+// - Batch proof-evidence signature-prefix caching (positive reuse + negative invalidation)
+
+use term/levels.omg as lv;
+use term/terms_and_whnf.omg as tw;
+use proof_evidence/signature_and_proof_evidence.omg as spe;
+use dag_subst_cache.omg as dsc;
+
+public trait DagSubstCacheTests {
+    machine run(
+        cache: @mutable |dsc|::DagSubstCache
+    )
+        crashes? Trap;
+}
+
+public data DagCacheTestBody = machine(cache: @mutable |dsc|::DagSubstCache) crashes? Trap;
+
+public machine with_dag_cache_bufs<const Test: DagCacheTestBody>()
+    crashes? Trap
+{
+    mutable cache: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable cache);
+    Test(@mutable cache);
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine read_node(
+    nodes: @[|tw|::TermNode],
+    handle: u32
+) -> |tw|::TermNode
+    crashes? Trap
+{
+    let idx: u64 = handle as u64;
+    match idx < nodes.length {
+        true -> nodes[idx],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_term_summaries_req_bind_and_has_lparam(
+    cache: @mutable |dsc|::DagSubstCache
+)
+    satisfies DagSubstCacheTests::run
+    crashes? Trap
+{
+    |dsc|::dag_cache_begin(cache);
+    mutable nodes: [|tw|::TermNode; 16];
+    mutable summaries: [|dsc|::TermSummary; 16];
+    // 0: Sort(0) -> req_bind=0, has_lparam=true
+    nodes[0] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 1: Var(0) -> req_bind=1, has_lparam=false
+    nodes[1] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 2: Var(2) -> req_bind=3, has_lparam=false
+    nodes[2] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 2u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 3: Lambda(Sort(0), Var(0)) -> closed! req_bind=0, has_lparam=true
+    nodes[3] = |tw|::TermNode {
+        tag: |tw|::TERM_LAMBDA,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 1u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 4: Lambda(Sort(0), Var(2)) -> binds 1, so req_bind=2, has_lparam=true
+    nodes[4] = |tw|::TermNode {
+        tag: |tw|::TERM_LAMBDA,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 2u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 5: Apply(Var(0), Var(0)) -> req_bind=1, has_lparam=false
+    nodes[5] = |tw|::TermNode {
+        tag: |tw|::TERM_APPLY,
+        payload: 0u32,
+        c0: 1u32,
+        c1: 1u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+
+    let built: u64 = |dsc|::term_summaries_build(@nodes[..], 6u32, @mutable summaries[..]);
+    require_true(built == 6u64);
+    require_true(summaries[0].req_bind == 0u32 && summaries[0].has_lparam);
+    require_true(summaries[1].req_bind == 1u32 && !summaries[1].has_lparam);
+    require_true(summaries[2].req_bind == 3u32 && !summaries[2].has_lparam);
+    require_true(summaries[3].req_bind == 0u32 && summaries[3].has_lparam);
+    require_true(summaries[4].req_bind == 2u32 && summaries[4].has_lparam);
+    require_true(summaries[5].req_bind == 1u32 && !summaries[5].has_lparam);
+
+    require_true(|dsc|::term_summary_skip_shift(summaries[3], 0u32));
+    require_true(!|dsc|::term_summary_skip_shift(summaries[4], 1u32));
+    require_true(|dsc|::term_summary_skip_shift(summaries[4], 2u32));
+    require_true(|dsc|::term_summary_skip_level_inst(summaries[5]));
+    require_true(!|dsc|::term_summary_skip_level_inst(summaries[3]));
+}
+
+public machine test_dag_cache_dirty_reset_and_spill_growth(
+    cache: @mutable |dsc|::DagSubstCache
+)
+    satisfies DagSubstCacheTests::run
+    crashes? Trap
+{
+    mutable spill: [|dsc|::DagCacheEntry; 16];
+    |dsc|::dag_cache_init(cache);
+
+    // Clean begin is an O(1) no-op (stamp does not advance).
+    let initial_stamp: u32 = cache.stamp;
+    |dsc|::dag_cache_begin(cache);
+    require_true(cache.stamp == initial_stamp && !cache.dirty);
+
+    // Insert into inline fast path, verify hit, then dirty-gated begin resets in O(1).
+    let status0: u8 = |dsc|::dag_cache_put(cache, @mutable spill[..], 7u32, 0u32, 99u32);
+    require_true(status0 == |dsc|::DAG_CACHE_OK && cache.dirty);
+    let hit0: |dsc|::DagCacheLookup = |dsc|::dag_cache_get(cache, @spill[..], 7u32, 0u32);
+    require_true(hit0.found && hit0.result == 99u32 && !hit0.from_spill);
+
+    |dsc|::dag_cache_begin(cache);
+    require_true(cache.stamp == (initial_stamp +% 1u32) && !cache.dirty && cache.spill_len == 0u64);
+    let miss0: |dsc|::DagCacheLookup = |dsc|::dag_cache_get(cache, @spill[..], 7u32, 0u32);
+    require_true(!miss0.found);
+
+    // Force a full 8-slot probe window around the target bucket, then verify
+    // the next insert spills transparently into caller-owned `spill` without hard cap.
+    let target_bucket: u64 = |dsc|::dag_cache_hash(500u32, 0u32) & |dsc|::DAG_CACHE_INLINE_MASK;
+    fill_probe_window(cache, target_bucket, 0u64);
+    let spill_status: u8 = |dsc|::dag_cache_put(cache, @mutable spill[..], 500u32, 0u32, 777u32);
+    require_true(spill_status == |dsc|::DAG_CACHE_OK && cache.spill_len == 1u64);
+    let spill_hit: |dsc|::DagCacheLookup = |dsc|::dag_cache_get(cache, @spill[..], 500u32, 0u32);
+    require_true(spill_hit.found && spill_hit.result == 777u32 && spill_hit.from_spill);
+
+    machine fill_probe_window(
+        cache: @mutable |dsc|::DagSubstCache,
+        base_slot: u64,
+        offset: u64
+    )
+        requires base_slot < |dsc|::DAG_CACHE_INLINE_CAP && offset <= |dsc|::DAG_PROBE_LIMIT
+        terminates by |dsc|::DAG_PROBE_LIMIT - offset
+    {
+        transition offset < |dsc|::DAG_PROBE_LIMIT {
+            true -> {
+                let slot: u64 = (base_slot +% offset) & |dsc|::DAG_CACHE_INLINE_MASK;
+                cache.slots[slot] = |dsc|::DagCacheEntry {
+                    stamp: cache.stamp,
+                    key_term: 10000u32 + (offset as u32),
+                    key_scope: 1u32,
+                    result: 1u32
+                };
+                cache.dirty = true;
+                fill_probe_window(cache, base_slot, offset + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_term_shift_cached_skips_closed_and_memoizes_diamonds(
+    cache: @mutable |dsc|::DagSubstCache
+)
+    satisfies DagSubstCacheTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 32];
+    mutable summaries: [|dsc|::TermSummary; 32];
+    mutable spill: [|dsc|::DagCacheEntry; 16];
+    |dsc|::dag_cache_init(cache);
+
+    // 0: Sort(0)
+    nodes[0] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 1: Var(0) (bound inside Lambda below)
+    nodes[1] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 2: Closed subtree: Lambda(Sort(0), Var(0)) -> req_bind=0
+    nodes[2] = |tw|::TermNode {
+        tag: |tw|::TERM_LAMBDA,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 1u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 3: Free Var(1) -> req_bind=2
+    nodes[3] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 1u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 4: Shared diamond node: Apply(Var(1), Closed)
+    nodes[4] = |tw|::TermNode {
+        tag: |tw|::TERM_APPLY,
+        payload: 0u32,
+        c0: 3u32,
+        c1: 2u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 5: Root diamond: Apply(4, 4) -> shares node 4 twice!
+    nodes[5] = |tw|::TermNode {
+        tag: |tw|::TERM_APPLY,
+        payload: 0u32,
+        c0: 4u32,
+        c1: 4u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+
+    _ = |dsc|::term_summaries_build(@nodes[..], 6u32, @mutable summaries[..]);
+    let shifted: |tw|::TermOpResult = |dsc|::term_shift_cached(@mutable nodes[..], @summaries[..], 6u32, 5u32, 0u32, 3u32, cache, @mutable spill[..]);
+    require_true(shifted.status == |tw|::KERNEL_OK);
+    // Node 2 (closed) skipped via TermSummary; second visit to node 4 served from DagSubstCache!
+    require_true(cache.summary_skips >= 1u64);
+    require_true(cache.cache_hits >= 1u64);
+
+    // Root Apply must share the exact same shifted child handle for both c0 and c1,
+    // and its shifted Var(1) must now be Var(4).
+    let root_node: |tw|::TermNode = read_node(@nodes[..], shifted.handle);
+    require_true(root_node.tag == |tw|::TERM_APPLY && root_node.c0 == root_node.c1);
+    let mid_node: |tw|::TermNode = read_node(@nodes[..], root_node.c0);
+    require_true(mid_node.tag == |tw|::TERM_APPLY && mid_node.c1 == 2u32);
+    let var_node: |tw|::TermNode = read_node(@nodes[..], mid_node.c0);
+    require_true(var_node.tag == |tw|::TERM_VARIABLE && var_node.payload == 4u32);
+}
+
+public machine test_batch_proof_evidence_prefix_cache_and_invalidation(
+    cache: @mutable |dsc|::DagSubstCache
+)
+    satisfies DagSubstCacheTests::run
+    crashes? Trap
+{
+    |dsc|::dag_cache_begin(cache);
+    mutable terms: [|tw|::TermNode; 32];
+    mutable levels: [|lv|::LevelNode; 16];
+    // Level 0 = Constant(0), Level 1 = Constant(1)
+    levels[0] = |lv|::LevelNode {
+        tag: |lv|::LEVEL_CONSTANT,
+        payload: 0u32,
+        left: 0u32,
+        right: 0u32
+    };
+    levels[1] = |lv|::LevelNode {
+        tag: |lv|::LEVEL_CONSTANT,
+        payload: 1u32,
+        left: 0u32,
+        right: 0u32
+    };
+    // Term 0 = Sort(0) : Sort(1)
+    terms[0] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // Term 1 = Sort(1)
+    terms[1] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 1u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // Term 2 = Two : Sort(0)
+    terms[2] = |tw|::TermNode {
+        tag: |tw|::TERM_TWO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // Term 3 = TwoZero : Two
+    terms[3] = |tw|::TermNode {
+        tag: |tw|::TERM_TWO_ZERO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+
+    let decl0: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 0u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let decl1: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 2u32,
+        has_body: true,
+        body: 3u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let decl2: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 0u32,
+        has_body: true,
+        body: 2u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let bad_decl: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 2u32,
+        has_body: true,
+        body: 0u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+
+    let empty_decls: [|tw|::Declaration; 0] = [];
+    let batch1: [|tw|::Declaration; 1] = [decl0];
+    let batch2: [|tw|::Declaration; 2] = [decl0, decl1];
+    let batch3: [|tw|::Declaration; 3] = [decl0, decl1, decl2];
+    let bad_batch: [|tw|::Declaration; 2] = [decl0, bad_decl];
+    let empty_ctx: [u32; 0] = [];
+
+    mutable prefix_cache: |dsc|::ProofPrefixCache = |dsc|::proof_prefix_cache_init();
+
+    // Record 1: checks [decl0] (1 checked, 0 skipped).
+    let r1: |spe|::ProofEvidenceVerificationResult = |dsc|::verify_proof_evidence_with_prefix_cache(
+        @mutable terms[..],
+        4u32,
+        @mutable levels[..],
+        2u32,
+        @empty_decls[..],
+        @batch1[..],
+        @mutable prefix_cache,
+        0u32,
+        @empty_ctx[..],
+        3u32,
+        2u32,
+        |tw|::budget_default()
+    );
+    require_true(r1.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(prefix_cache.checked_prefix_len == 1u64 && prefix_cache.decls_checked == 1u64 && prefix_cache.decls_skipped == 0u64);
+
+    // Record 2: skips decl0, checks only decl1 (cumulative: 2 checked, 1 skipped).
+    let r2: |spe|::ProofEvidenceVerificationResult = |dsc|::verify_proof_evidence_with_prefix_cache(
+        @mutable terms[..],
+        r1.next_term_len,
+        @mutable levels[..],
+        r1.next_level_len,
+        @batch1[..],
+        @batch2[..],
+        @mutable prefix_cache,
+        0u32,
+        @empty_ctx[..],
+        3u32,
+        2u32,
+        r1.budget
+    );
+    require_true(r2.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(prefix_cache.checked_prefix_len == 2u64 && prefix_cache.decls_checked == 2u64 && prefix_cache.decls_skipped == 1u64);
+
+    // Record 3: skips [decl0, decl1], checks only decl2 (cumulative: 3 checked, 3 skipped).
+    let r3: |spe|::ProofEvidenceVerificationResult = |dsc|::verify_proof_evidence_with_prefix_cache(
+        @mutable terms[..],
+        r2.next_term_len,
+        @mutable levels[..],
+        r2.next_level_len,
+        @batch2[..],
+        @batch3[..],
+        @mutable prefix_cache,
+        0u32,
+        @empty_ctx[..],
+        3u32,
+        2u32,
+        r2.budget
+    );
+    require_true(r3.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(prefix_cache.checked_prefix_len == 3u64 && prefix_cache.decls_checked == 3u64 && prefix_cache.decls_skipped == 3u64);
+
+    // Negative twin: diverging declaration at index 1 invalidates suffix and fails closed.
+    let r4: |spe|::ProofEvidenceVerificationResult = |dsc|::verify_proof_evidence_with_prefix_cache(
+        @mutable terms[..],
+        r3.next_term_len,
+        @mutable levels[..],
+        r3.next_level_len,
+        @batch3[..],
+        @bad_batch[..],
+        @mutable prefix_cache,
+        0u32,
+        @empty_ctx[..],
+        3u32,
+        2u32,
+        r3.budget
+    );
+    require_true(r4.status != |spe|::PROOF_EVIDENCE_OK && r4.failed_stage == |spe|::STAGE_SIGNATURE && r4.failed_index == 1u64);
+    require_true(prefix_cache.checked_prefix_len == 1u64);
+}
