@@ -38,7 +38,9 @@ machine structural_effect_schema_and_result_test()
     assert_true(!|se|::validate_structural_effect_result(|se|::RES_BYTE, |se|::OP_RES_U64));
     assert_true(|se|::validate_structural_effect_result(|se|::RES_BYTE_COUNT, |se|::OP_RES_U64));
     assert_true(|se|::validate_structural_effect_result(|se|::RES_SCALAR, |se|::OP_RES_BOOL));
+    assert_true(|se|::validate_structural_effect_result(|se|::RES_SCALAR, |se|::OP_RES_OTHER_SCALAR));
     assert_true(!|se|::validate_structural_effect_result(|se|::RES_SCALAR, |se|::OP_RES_UNIT));
+    assert_true(!|se|::validate_structural_effect_result(|se|::RES_SCALAR, 99u8));
 }
 
 machine byte_predicate_equation_test()

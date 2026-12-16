@@ -116,7 +116,7 @@ public machine resident_expose_check(
 public machine check_resident_operation(
     spec: ResidentOpSpec
 ) -> u64 {
-    transition (spec.slot_carrier != spec.accessor_carrier || !spec.first_field_matches || !spec.tail_indices_only) {
+    transition (spec.slot_carrier != spec.accessor_carrier || !spec.first_field_matches || !spec.tail_indices_only || spec.access_kind > ACCESS_SWAP) {
         true -> RES_ERR_MALFORMED_SCHEMA,
         false -> {
             transition (spec.access_kind != ACCESS_READ && !spec.target_exclusive) {

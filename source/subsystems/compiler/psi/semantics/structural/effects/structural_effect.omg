@@ -137,7 +137,7 @@ public machine validate_structural_effect_result(
                                                     actual_result_kind == OP_RES_U8 || actual_result_kind == OP_RES_U64 || actual_result_kind == OP_RES_OTHER_INT
                                                 },
                                                 false -> {
-                                                    expected_shape == RES_SCALAR && actual_result_kind != OP_RES_UNIT && actual_result_kind != OP_RES_STRUCTURAL
+                                                    expected_shape == RES_SCALAR && actual_result_kind >= OP_RES_BOOL && actual_result_kind <= OP_RES_OTHER_SCALAR
                                                 }
                                             }
                                         }
