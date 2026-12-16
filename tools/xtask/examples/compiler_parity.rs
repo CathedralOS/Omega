@@ -190,13 +190,14 @@ fn main() {
             .unwrap();
             for entry in ["main.omg", "build.omg"] {
                 let args = ["--check", entry];
-                fs::write(
-                    dir.join("main.omg"),
+                for source in [
                     "machine counter(a: u32, b: u32) -> u32 { a - b }\n",
-                )
-                .unwrap();
-                total += 1;
-                failures += compare_rejection(dir, compilers, &args, 1, "in package `example`");
+                    "public data Item = Missing;\nmachine main() {}\n",
+                ] {
+                    fs::write(dir.join("main.omg"), source).unwrap();
+                    total += 1;
+                    failures += compare_rejection(dir, compilers, &args, 1, "in package `example`");
+                }
                 fs::write(dir.join("main.omg"), "machine main() {}\n").unwrap();
                 total += 1;
                 if kind == "Application" {
