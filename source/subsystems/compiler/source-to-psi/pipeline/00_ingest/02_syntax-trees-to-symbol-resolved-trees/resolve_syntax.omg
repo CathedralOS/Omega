@@ -14,6 +14,7 @@
 
 use declaration_lookup.omg as declarations;
 use implementation_arguments.omg as implementations;
+use installed_aliases.omg;
 use spelled_integers.omg;
 use root_bindings.omg;
 use stored_view.omg;
@@ -4334,7 +4335,12 @@ public machine resolve_type_alias_types(
     alias_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    _ = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
+    transition |installed_aliases|::select(source, tables, alias_sym, definition.expansion, resolved) {
+        true -> {},
+        false -> {
+            _ = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
+        }
+    }
 }
 
 // Like declarations/trait_defaults.rs, resolve the trait in module scope
