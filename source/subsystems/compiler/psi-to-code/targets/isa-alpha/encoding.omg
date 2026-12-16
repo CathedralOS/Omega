@@ -20,21 +20,46 @@ public machine encode(
     transition {
         !program.admitted || program.target_arch != |bound|::BOUND_ARCH_ALPHA || program.function_count == 0 || program.block_count == 0 || program.function_count > program.functions.length || program.block_count > program.blocks.length || program.instruction_count > program.instructions.length ->
             Outcome::Unsupported,
-        !generate(@mutable t, out, program) -> Outcome::Unsupported,
-        t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
         _ -> {
-            let length: u64 = t.length;
-            t.length = 0;
-            t.writing = true;
-            transition generate(@mutable t, out, program) && t.length == length {
-                true -> Outcome::Ready { length: length },
-                false -> Outcome::Unsupported
+            t.functions_sorted = match program.function_count > 1u64 {
+                true -> functions_are_sorted(program, 1u64, program.function_count),
+                false -> true
+            };
+            transition {
+                !generate(@mutable t, out, program) -> Outcome::Unsupported,
+                t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
+                _ -> {
+                    let length: u64 = t.length;
+                    t.length = 0;
+                    t.writing = true;
+                    transition generate(@mutable t, out, program) && t.length == length {
+                        true -> Outcome::Ready { length: length },
+                        false -> Outcome::Unsupported
+                    }
+                }
             }
         }
     }
 }
 
-machine target(
+machine functions_are_sorted(
+    program: @|bound|::BoundFramedMachineProgram,
+    index: u64,
+    count: u64
+) -> bool
+    requires index >= 1u64
+    requires index <= count
+    requires count <= program.functions.length
+    terminates by count - index
+{
+    transition {
+        index >= count -> true,
+        program.functions[index - 1u64].machine_id >= program.functions[index].machine_id -> false,
+        _ -> functions_are_sorted(program, index + 1u64, count)
+    }
+}
+
+machine target_linear(
     program: @|bound|::BoundFramedMachineProgram,
     id: u64,
     index: u64
@@ -45,11 +70,73 @@ machine target(
     transition {
         index >= program.function_count || index >= program.functions.length -> program.functions.length,
         program.functions[index].machine_id == id -> index,
-        _ -> target (program, id, index + 1)
+        _ -> target_linear(program, id, index + 1)
     }
 }
 
-machine block_index(
+machine target_bsearch(
+    program: @|bound|::BoundFramedMachineProgram,
+    id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    terminates by span
+{
+    transition span == 0u64 || lo >= program.functions.length || span > program.functions.length - lo {
+        true -> program.functions.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            let mid_id: u64 = program.functions[mid].machine_id;
+            transition {
+                mid_id == id -> mid,
+                mid_id < id -> target_bsearch(program, id, mid + 1u64, span - half - 1u64),
+                _ -> target_bsearch(program, id, lo, half)
+            }
+        }
+    }
+}
+
+machine target(
+    t: @|tape|::Tape,
+    program: @|bound|::BoundFramedMachineProgram,
+    id: u64
+) -> u64 {
+    let count: u64 = match program.function_count <= program.functions.length {
+        true -> program.function_count,
+        false -> program.functions.length
+    };
+    transition t.functions_sorted {
+        true -> {
+            transition {
+                id < count && program.functions[id].machine_id == id -> id,
+                id > 0u64 && id - 1u64 < count && program.functions[id - 1u64].machine_id == id -> id - 1u64,
+                _ -> target_bsearch(program, id, 0u64, count)
+            }
+        },
+        false -> target_linear(program, id, 0u64)
+    }
+}
+
+machine blocks_are_sorted(
+    program: @|bound|::BoundFramedMachineProgram,
+    index: u64,
+    end: u64
+) -> bool
+    requires index >= 1u64
+    requires index <= end
+    requires end <= program.
+    blocks.length
+    terminates by end - index
+{
+    transition {
+        index >= end -> true,
+        program.blocks[index - 1u64].block_id >= program.blocks[index].block_id -> false,
+        _ -> blocks_are_sorted(program, index + 1u64, end)
+    }
+}
+
+machine block_index_linear(
     program: @|bound|::BoundFramedMachineProgram,
     id: u64,
     index: u64,
@@ -60,7 +147,67 @@ machine block_index(
     transition {
         remaining == 0 || index >= program.blocks.length -> program.blocks.length,
         program.blocks[index].block_id == id -> index,
-        _ -> block_index(program, id, index + 1, remaining - 1)
+        _ -> block_index_linear(program, id, index + 1, remaining - 1)
+    }
+}
+
+machine block_bsearch(
+    program: @|bound|::BoundFramedMachineProgram,
+    id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    terminates by span
+{
+    transition span == 0u64 || lo >= program.blocks.length || span > program.blocks.length - lo {
+        true -> program.blocks.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            let mid_id: u64 = program.blocks[mid].block_id;
+            transition {
+                mid_id == id -> mid,
+                mid_id < id -> block_bsearch(program, id, mid + 1u64, span - half - 1u64),
+                _ -> block_bsearch(program, id, lo, half)
+            }
+        }
+    }
+}
+
+machine block_index(
+    program: @|bound|::BoundFramedMachineProgram,
+    func: @|bound|::BoundFunctionEntry,
+    blocks_sorted: bool,
+    id: u64
+) -> u64 {
+    let start: u64 = func.blocks_start;
+    let len: u64 = func.blocks_len;
+    transition start >= program.blocks.length || len == 0u64 || len > program.blocks.length - start {
+        true -> program.blocks.length,
+        false -> {
+            transition blocks_sorted {
+                true -> {
+                    let base_id: u64 = program.blocks[start].block_id;
+                    transition id >= base_id {
+                        true -> {
+                            let offset: u64 = id - base_id;
+                            let candidate: u64 = start +% offset;
+                            transition offset < len && candidate < program.blocks.length {
+                                true -> {
+                                    transition program.blocks[candidate].block_id == id {
+                                        true -> candidate,
+                                        false -> block_bsearch(program, id, start, len)
+                                    }
+                                },
+                                false -> block_bsearch(program, id, start, len)
+                            }
+                        },
+                        false -> block_bsearch(program, id, start, len)
+                    }
+                },
+                false -> block_index_linear(program, id, start, len)
+            }
+        }
     }
 }
 
@@ -69,10 +216,11 @@ machine jump(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
+    blocks_sorted: bool,
     id: u64,
     when_zero: bool
 ) -> bool {
-    let index: u64 = block_index(program, id, func.blocks_start, func.blocks_len);
+    let index: u64 = block_index(program, func, blocks_sorted, id);
     transition index < t.labels.length {
         false -> false,
         true -> {
@@ -95,11 +243,12 @@ machine test_bit_branch(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
+    blocks_sorted: bool,
     term: @|bound|::BoundTerminatorEntry
 ) -> bool {
     let raw_cond: u64 = term.branch_condition_kind;
-    let taken_idx: u64 = block_index(program, term.taken_target_block, func.blocks_start, func.blocks_len);
-    let fall_idx: u64 = block_index(program, term.fallthrough_target_block, func.blocks_start, func.blocks_len);
+    let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
+    let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
     transition {
         raw_cond >= 128u64 || taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
         !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
@@ -137,6 +286,7 @@ machine finish(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
+    blocks_sorted: bool,
     term: @|bound|::BoundTerminatorEntry
 ) -> bool {
     transition term.terminator_kind {
@@ -156,17 +306,18 @@ machine finish(
             |tape|::byte(t, out, |tape|::TRAP);
             true
         },
-        |selected|::SEL_TERM_JUMP -> jump(t, out, program, func, term.taken_target_block, false),
+        |selected|::SEL_TERM_JUMP -> jump(t, out, program, func, blocks_sorted, term.taken_target_block, false),
         |selected|::SEL_TERM_COND_BRANCH ->
             |frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) && jump(
                 t,
                 out,
                 program,
                 func,
+                blocks_sorted,
                 term.fallthrough_target_block,
                 true
-            ) && jump(t, out, program, func, term.taken_target_block, false),
-        |selected|::SEL_TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, term),
+            ) && jump(t, out, program, func, blocks_sorted, term.taken_target_block, false),
+        |selected|::SEL_TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, blocks_sorted, term),
         _ -> false
     }
 }
@@ -176,6 +327,7 @@ machine instructions(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
+    blocks_sorted: bool,
     term: @|bound|::BoundTerminatorEntry,
     index: u64,
     remaining: u64
@@ -183,19 +335,19 @@ machine instructions(
     terminates by remaining
 {
     transition {
-        remaining == 0 -> finish(t, out, program, func, term),
+        remaining == 0 -> finish(t, out, program, func, blocks_sorted, term),
         index >= program.instruction_count || index >= program.instructions.length -> false,
         _ -> {
             let op: |bound|::BoundInstructionEntry = program.instructions[index];
             transition op.opcode == |selected|::SEL_OP_CALL_DIRECT {
                 false -> {
                     transition |operations|::emit(t, out, func, @op) {
-                        true -> instructions(t, out, program, func, term, index + 1, remaining - 1),
+                        true -> instructions(t, out, program, func, blocks_sorted, term, index + 1, remaining - 1),
                         false -> false
                     }
                 },
                 true -> {
-                    let callee: u64 = target (program, op.call_target_id, 0);
+                    let callee: u64 = target (t, program, op.call_target_id);
                     transition {
                         callee >= program.functions.length || program.functions[callee].parameter_count != op.call_arg_count -> false,
                         !|frame|::marshal(t, out, func, @op, 0) -> false,
@@ -215,7 +367,7 @@ machine instructions(
                                     |tape|::byte(t, out, |tape|::CALL);
                                     |tape|::word(t, out, address);
                                     transition unit || |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0) {
-                                        true -> instructions(t, out, program, func, term, index + 1, remaining - 1),
+                                        true -> instructions(t, out, program, func, blocks_sorted, term, index + 1, remaining - 1),
                                         false -> false
                                     }
                                 }
@@ -229,7 +381,7 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, func: @|bound|::BoundFunctionEntry, index: u64, remaining: u64)
+    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool, index: u64, remaining: u64)
     -> bool
     terminates by remaining
 {
@@ -239,8 +391,8 @@ machine
         _ -> {
             t.labels[index] = t.length;
             let block: |bound|::BoundBlockEntry = program.blocks[index];
-            transition instructions(t, out, program, func, @program.terminators[index], block.instructions_start, block.instructions_len) {
-                true -> blocks (t, out, program, func, index + 1, remaining - 1),
+            transition instructions(t, out, program, func, blocks_sorted, @program.terminators[index], block.instructions_start, block.instructions_len) {
+                true -> blocks (t, out, program, func, blocks_sorted, index + 1, remaining - 1),
                 false -> false
             }
         }
@@ -266,9 +418,18 @@ machine functions(
                 func.blocks_start >= program.block_count || func.blocks_start >= program.blocks.length || func.blocks_len == 0 || func.blocks_len > program.block_count - func.blocks_start ->
                     false,
                 !|frame|::enter(t, out, program, index) -> false,
-                program.blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, @func, func.entry_block_id, false) -> false,
-                !blocks (t, out, program, @func, func.blocks_start, func.blocks_len) -> false,
-                _ -> functions(t, out, program, index + 1)
+                _ -> {
+                    let blocks_sorted: bool = match func.blocks_len > 1u64 && func.blocks_len <= program.blocks.length - func.blocks_start {
+                        true -> blocks_are_sorted(program, func.blocks_start + 1u64, func.blocks_start + func.blocks_len),
+                        false -> true
+                    };
+                    transition {
+                        program.blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, @func, blocks_sorted, func.entry_block_id, false) ->
+                            false,
+                        !blocks (t, out, program, @func, blocks_sorted, func.blocks_start, func.blocks_len) -> false,
+                        _ -> functions(t, out, program, index + 1)
+                    }
+                }
             }
         }
     }
@@ -279,7 +440,7 @@ machine generate(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram
 ) -> bool {
-    let entry: u64 = target (program, program.entry_machine_id, 0);
+    let entry: u64 = target (t, program, program.entry_machine_id);
     transition entry < program.functions.length && program.functions[entry].parameter_count == 0 {
         false -> false,
         true -> {
