@@ -2,6 +2,7 @@ use {build_host_requests}/dependency_options.omg as options;
 use service_catalog.omg as reflection;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use binding_tickets.omg as tickets;
 
 public trait BindingTests {
@@ -251,6 +252,64 @@ machine site(
     boundary: u64
 ) -> |tickets|::Site {
     |tickets|::Site { machine_id: 2, operation_id: op, boundary_id: boundary }
+}
+
+public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let read: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
+    let foreign: u8 = |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION;
+    |tickets|::begin(@mutable host, owner, original);
+    check(!|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 0, read));
+    check(!|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 1, 4));
+    check(|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 1, read));
+    check(|tickets|::install_unsafe(@mutable host, site(3, 1), site(4, 2), 2, read));
+    check(|tickets|::install_unsafe(@mutable host, site(5, 1), site(6, 2), 3, foreign));
+    check(|tickets|::install_provider(@mutable host, site(7, 1), site(8, 3), 0, |tickets|::ProviderForm::Plain));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    let first: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), first) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(6, 2), first) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(8, 3), first) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Mode { ticket: 0, mode: 0 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Refused);
+    check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, owner)));
+    check(|tickets|::dispatch(@mutable host, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(6, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@host, owner);
+    check(atoms.bits == (|vocabulary|::unsafe_atom_bit(read) | |vocabulary|::unsafe_atom_bit(foreign)));
+    check(host.committed == 0 && host.service_count == 0 && host.provider_count == 0);
+    mutable other: |tickets|::Owner = owner;
+    other.fingerprint[31] = 1;
+    check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
+    |tickets|::begin(@mutable host, other, original);
+    check(|tickets|::finish(@mutable host, other, true) in |tickets|::Completion::Returned);
+    check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
+}
+
+public machine test_unconsumed_ticket_discards_committed_unsafe_atoms()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 10, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 1, |vocabulary|::UNSAFE_RAW_MEMORY_WRITE));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
+    check(|vocabulary|::unsafe_atom_set_is_empty(host.enabled_unsafe_atoms));
+    check(!|tickets|::returned_to(@host, owner));
 }
 
 public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_order()
