@@ -254,6 +254,44 @@ public machine test_record_copy_keeps_the_value_before_a_later_store(
     require_ok(!admit_published(bufs, true));
 }
 
+public machine test_narrow_record_fields_extend_the_stored_bits(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record(bufs, true);
+    let byte: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    bufs.publish_input.structural_fields[0].field_type = |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+        kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+        width: 8
+    });
+    bufs.publish_input.ops[0].result.scalar_type = byte;
+    bufs.publish_input.ops[0].constant = 255;
+    bufs.publish_input.ops[2].result.scalar_type = byte;
+    bufs.publish_input.machines[0].result.scalar_type = byte;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_ZEXT);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].immediate_magnitude == 8 && bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
+    // The native register class alone cannot distinguish these widths.
+    bufs.publish_input.ops[0].result.scalar_type = |scalar_body|::unsigned_type(16);
+    require_ok(!admit_published(bufs, true));
+    prepare_record(bufs, false);
+    let half: |scalar_body|::ScalarType = |scalar_body|::signed_type(16);
+    bufs.publish_input.structural_fields[0].field_type = |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+        kind: |canonical_publish|::SCALAR_KIND_SIGNED,
+        width: 16
+    });
+    bufs.publish_input.ops[1].result.scalar_type = half;
+    bufs.publish_input.ops[3].result.scalar_type = half;
+    bufs.publish_input.machines[0].result.scalar_type = half;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_SEXT);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].immediate_magnitude == 16 && bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
+    bufs.publish_input.ops[1].result.scalar_type = |scalar_body|::unsigned_type(16);
+    require_ok(!admit_published(bufs, true));
+}
+
 public machine test_zeroed_local_field_requires_its_declared_place(
     bufs: @mutable RecordFieldTestBufs
 )
