@@ -1792,9 +1792,22 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         _ -> require_ok(false)
     };
 
-    // Unconditional guaranteed crash routes (`crashes Trap`) publish with the
-    // matching crash mask once Stage 06 has verified the machine cannot return.
+    // A declared Trap route is not a guarantee while the helper has
+    // normal exits. Reject the inconsistent verdict before serialization.
     program.crash_routes[0].guaranteed = true;
+    let returning: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!returning.ok);
+
+    // Both return edges must instead terminate with the promised cause.
+    |lowered_ir|::set_block_terminator(@mutable program, blk_true, |lowered_ir|::TERM_CRASH, 1, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, blk_jump_target, |lowered_ir|::TERM_CRASH, 1, 0, 0, 0);
     let guaranteed_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,
@@ -1813,10 +1826,13 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
             @mutable arguments[..]
         ) {
         |scalar_inspection|::Inspection::Program { summary } -> {
+            require_ok(summary.machines[0].body.declared_must_crash && !summary.machines[1].body.declared_must_crash);
             require_ok(summary.machines[0].body.crash_mask == |scalar_body|::CRASH_MASK_TRAP);
         },
         _ -> require_ok(false)
     };
+    |lowered_ir|::set_block_terminator(@mutable program, blk_true, |lowered_ir|::TERM_RETURN, true_sum, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, blk_jump_target, |lowered_ir|::TERM_RETURN, loaded_val, 0, 0, 0);
     program.crash_routes[0].guaranteed = false;
 
     // The caller passes 10 to the helper. The checked bound contributes
@@ -1831,7 +1847,25 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         @mutable bufs.out_bytes[..]
     );
     require_ok(constrained.ok && constrained.written > 0 && bufs.workspace.input.machines[0].contract_require_count == 1);
-    require_ok(bufs.workspace.input.struct_id_count == 1 && bufs.workspace.input.struct_ids[0] == 1);
+    match constrained.written <= bufs.out_bytes.length {
+        false -> require_ok(false),
+        true -> {
+            match |scalar_inspection|::read_for_native_admission(
+                    @bufs.out_bytes[..constrained.written],
+                    load_limits,
+                    "",
+                    @mutable bufs.decoded_params[..],
+                    @mutable bufs.decoded_ops[..],
+                    @mutable arguments[..]
+                ) {
+                |scalar_inspection|::Inspection::Program { summary } -> {
+                    require_ok(summary.count == 2 && summary.machines[0].body.requirements.count == 1);
+                    require_ok(summary.machines[1].body.first_call_obligation == 1 && summary.machines[1].body.last_call_obligation == 1);
+                },
+                _ -> require_ok(false)
+            };
+        }
+    };
     require_ok(bufs.workspace.scratch.obligation_owners[1] == 1);
     program.locals[0].entry_range = |lowered_ir|::EntryRange::Unrestricted;
 
@@ -6663,13 +6697,12 @@ public machine test_direct_call_requirements_follow_the_published_callee(
     require_ok(|call_arguments|::bind_requirements(@mutable bufs.workspace.input, @bodies[..]));
     // Calls to machine 2 own two requirements each. Machine 1 already
     // discharged three local obligations. The recursive caller starts fresh.
-    require_ok(bufs.workspace.input.struct_id_count == 6 && bufs.workspace.input.struct_op_count == 3);
-    require_ok(bufs.workspace.input.struct_ops[1].count_b == 2 && bufs.workspace.input.struct_ops[1].first_b == 0);
-    require_ok(bufs.workspace.input.ops[1].kind == |scalar_body|::SCALAR_CALL);
-    require_ok(bufs.workspace.input.struct_ops[0].first_b == 2 && bufs.workspace.input.struct_ops[0].count_b == 2 && bufs.workspace.input.struct_ops[0].count_a == 1);
-    require_ok(bufs.workspace.input.struct_ops[2].first_b == 4 && bufs.workspace.input.struct_ops[2].count_b == 2);
-    require_ok(bufs.workspace.input.struct_ids[0] == 4 && bufs.workspace.input.struct_ids[1] == 5 && bufs.workspace.input.struct_ids[2] == 6 && bufs.workspace.input.struct_ids[3] == 7);
-    require_ok(bufs.workspace.input.struct_ids[4] == 1 && bufs.workspace.input.struct_ids[5] == 2);
+    require_ok(bufs.workspace.input.struct_id_count == 2 && bufs.workspace.input.struct_op_count == 1);
+    require_ok(bufs.workspace.input.ops[0].requirements.first == 4 && bufs.workspace.input.ops[0].requirements.count == 2);
+    require_ok(bufs.workspace.input.ops[1].requirements.count == 0);
+    require_ok(bufs.workspace.input.struct_ops[0].first_b == 0 && bufs.workspace.input.struct_ops[0].count_b == 2 && bufs.workspace.input.struct_ops[0].count_a == 1);
+    require_ok(bufs.workspace.input.struct_ids[0] == 6 && bufs.workspace.input.struct_ids[1] == 7);
+    require_ok(bufs.workspace.input.ops[3].requirements.first == 1 && bufs.workspace.input.ops[3].requirements.count == 2);
     require_ok(!|call_arguments|::bind_requirements(@mutable bufs.workspace.input, @bodies[..]));
 }
 

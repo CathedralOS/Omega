@@ -2789,7 +2789,7 @@ machine block_requirements(
                     (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0)) || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST
                         && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
                 },
-                false -> crashing_scalar_call(input, op)
+                false -> scalar_call_obligations(input, op)
             };
             transition owes {
                 true -> BlockRequirements { extended: true, obligations: true },
@@ -2799,12 +2799,12 @@ machine block_requirements(
     }
 }
 
-machine crashing_scalar_call(
+machine scalar_call_obligations(
     input: @CanonicalPublishInput,
     op: |scalar|::ScalarOperation
 ) -> bool {
     let id: u64 = op.callee;
-    |scalar|::direct_call(op.kind) && id > 0 && id <= input.machine_count && id <= input.machines.length && input.machines[id - 1].promises.crash_mask != 0
+    |scalar|::direct_call(op.kind) && id > 0 && id <= input.machine_count && id <= input.machines.length && (op.requirements.count != 0 || input.machines[id - 1].promises.crash_mask != 0)
 }
 
 machine count_nominal_cleanups_in_slice(
@@ -11112,7 +11112,7 @@ machine encode_semantic_module(
                             spec.may_suspend as u8,
                             spec.may_block as u8,
                             local_terminates,
-                            0u8,
+                            (spec.contract_require_count != 0) as u8,
                             0u8,
                             0u8,
                             1u8,
@@ -13070,7 +13070,7 @@ machine encode_semantic_module(
                                 let callee: PublishedMachineSpec = input.machines[op.callee - 1];
                                 match callee.id == op.callee {
                                     false -> fail,
-                                    true -> |scalar|::write_call_tail(out, c1, op.kind == |scalar|::UNIT_CALL, callee.promises.crash_mask)
+                                    true -> |scalar|::write_call_tail(out, c1, op.kind == |scalar|::UNIT_CALL, op.requirements, callee.promises.crash_mask)
                                 }
                             }
                         },

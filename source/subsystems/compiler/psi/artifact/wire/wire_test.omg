@@ -1044,8 +1044,13 @@ public machine test_scalar_entry_closure()
     graph.sites[2].callee = 4;
     require_true(graph.count == 4 && graph.rows[1].decl.machine == 2 && graph.rows[3].decl.machine == 4);
     checked[1].psi_operation = 7;
+    // Machine 2 needs an argument proof. It can be retained for the
+    // body checker as a dependency, but cannot be selected as the root.
+    graph.rows[1].entry_requires = true;
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..]));
     require_true(|scalar_scope|::select_closure(@mutable graph, 4, @evidence[..], @checked[..]));
-    require_true(graph.count == 2 && graph.obligation_owner_count == 0 && !graph.has_entry_requirements);
+    require_true(graph.count == 2 && graph.obligation_owner_count == 0 && graph.has_entry_requirements);
+    require_true(graph.rows[0].entry_requires && !graph.rows[1].entry_requires);
     require_true(|scalar_scope|::machine_index(@graph, 2) == 0);
     require_true(|scalar_scope|::machine_index(@graph, 4) == 1);
     require_true(|scalar_scope|::machine_index(@graph, 1) == 2);

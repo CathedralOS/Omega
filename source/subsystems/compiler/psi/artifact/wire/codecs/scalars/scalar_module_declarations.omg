@@ -157,8 +157,8 @@ machine empty_lists(
     }
 }
 
-// The declaration record can carry entry obligations even though the scalar
-// graph reader cannot discharge them. Keep that distinction at the wire edge.
+// The root has no caller. For a dependency, keep the declaration flag
+// until the body reader can bind the predicates to every incoming call.
 public data CallableHeader {
     case OtherShape;
     case Checked(entry_requires: bool, local_terminates: bool);
@@ -520,7 +520,7 @@ public machine bind_graph(
     graph: @mutable ScalarGraph
 ) -> bool {
     mutable none: [|seals|::GoalLink; 1];
-    bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, @none[..0], graph, false)
+    bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, @none[..0], graph, false) && !graph.has_entry_requirements
 }
 
 public machine natural_layouts(
@@ -560,7 +560,6 @@ public machine bind_program_graph(
         graph.count != count || p.offset != tables.proof_scope_end -> false,
         root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
         root != 0 && !select_closure(graph, root, evidence, checked) -> false,
-        graph.has_entry_requirements -> false,
         _ -> bind_machines(bytes, tables, graph, 0)
     }
 }
@@ -613,7 +612,8 @@ machine visit(
                     let start: u64 = row.first_call;
                     let size: u64 = row.call_count;
                     transition {
-                        row.entry_requires || row.decl.machine != slot + 1 || start > graph.call_count || size > graph.call_count - start -> false,
+                        (index == 0 && row.entry_requires) || row.decl.machine != slot + 1 || start > graph.call_count || size > graph.call_count - start ->
+                            false,
                         !append_calls(selection, graph, start, size) -> false,
                         _ -> visit(selection, graph, index + 1)
                     }
@@ -710,6 +710,7 @@ public machine select_closure(
             _ -> {
                 let row: GraphMachine = graph.rows[index];
                 graph.rows[used] = row;
+                graph.has_entry_requirements = graph.has_entry_requirements || row.entry_requires;
                 transition row.owns_obligations {
                     true -> compact(graph, selection, index + 1, used + 1, owners + 1),
                     false -> compact(graph, selection, index + 1, used + 1, owners)

@@ -1,5 +1,6 @@
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // unranked scalar control-flow graph.
+use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as checked;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
@@ -227,6 +228,7 @@ public data ScalarOperation [copy] {
     constant_high: u64;
     // The wire carries a distinct proof obligation ID on integer tags 21 through 32.
     obligation: u64;
+    requirements: |conditions|::Obligations;
     // Native inspection binds the verified receipt to its exact operation.
     // This digest is not encoded as part of the operation itself.
     proof_bundle_words: [u64; 4];
@@ -343,7 +345,8 @@ public data ScalarBodyResult [copy] {
     layout: FieldLayout;
     ok: bool;
     tail_count: u64;
-    has_crash_exit: bool;
+    crash_exit_count: u64;
+    call_obligation_count: u64;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
@@ -361,6 +364,9 @@ public data ScalarBodyResult [copy] {
     block_count: u64;
     site_count: u64;
     result: ScalarValue;
+    requirements: |conditions|::Conditions;
+    first_call_obligation: u64;
+    last_call_obligation: u64;
     // The normal clause is an obligation even when no operation needs a seal.
     result_bound: ResultBound;
 }
@@ -779,7 +785,7 @@ machine write_op_operands(
         },
         direct_call(op.kind) && op.constant <= 3 -> {
             let prefix: |codec_bytes|::WriteResult = write_target(out, offset, arguments, op.callee, op.argument_start, op.argument_count);
-            write_call_tail(out, prefix, op.kind == UNIT_CALL, op.constant as u8)
+            write_call_tail(out, prefix, op.kind == UNIT_CALL, op.requirements, op.constant as u8)
         },
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     }
@@ -822,21 +828,52 @@ public machine write_crash_routes(
     }
 }
 
-// Erasures, proofs and required obligations are empty. Unit calls
-// additionally carry structural arguments and claim transfers.
+// Erased arguments are empty. Unit calls also carry empty structural
+// argument and claim transfer lists before the requirement IDs.
 public machine write_call_tail(
     out: @mutable [u8],
     prefix: |codec_bytes|::WriteResult,
     unit_call: bool,
+    ids: |conditions|::Obligations,
     mask: u8
 ) -> |codec_bytes|::WriteResult {
-    let empty: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let lists: |codec_bytes|::WriteResult = match {
+    let empty: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    transition {
         !prefix.ok -> prefix,
-        unit_call -> |codec_bytes|::write_bytes(out, prefix.next_pos, @empty[..]),
-        _ -> |codec_bytes|::write_bytes(out, prefix.next_pos, @empty[0..12])
-    };
-    write_crash_routes(out, lists, mask)
+        ids.count > |conditions|::LIMIT -> |codec_bytes|::WriteResult { ok: false, next_pos: prefix.next_pos },
+        _ -> {
+            let lists: |codec_bytes|::WriteResult = match unit_call {
+                true -> |codec_bytes|::write_bytes(out, prefix.next_pos, @empty[..]),
+                _ -> |codec_bytes|::write_bytes(out, prefix.next_pos, @empty[0..8])
+            };
+            transition lists.ok {
+                false -> lists,
+                true -> {
+                    let size: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, lists.next_pos, ids.count as u32);
+                    let written: |codec_bytes|::WriteResult = obligations(out, size, ids.first, ids.count);
+                    write_crash_routes(out, written, mask)
+                }
+            }
+        }
+    }
+
+    machine obligations(
+        out: @mutable [u8],
+        cursor: |codec_bytes|::WriteResult,
+        first: u64,
+        remaining: u64
+    ) -> |codec_bytes|::WriteResult
+        terminates by remaining
+    {
+        transition {
+            !cursor.ok || remaining == 0 -> cursor,
+            first == 0 -> |codec_bytes|::WriteResult { ok: false, next_pos: cursor.next_pos },
+            _ -> {
+                let next: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, cursor.next_pos, first);
+                obligations(out, next, first +% 1, remaining - 1)
+            }
+        }
+    }
 }
 
 machine write_target(
@@ -1085,7 +1122,20 @@ machine read_operations(
                         (call && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != call || !read_operands(bytes, pos, @mutable op, site, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
+                        op.requirements.count != 0 && body.last_call_obligation != 0 && op.requirements.first <= body.last_call_obligation -> false,
                         _ -> {
+                            match op.requirements.count != 0 {
+                                true -> {
+                                    match body.first_call_obligation == 0 {
+                                        true -> {
+                                            body.first_call_obligation = op.requirements.first;
+                                        },
+                                        false -> {}
+                                    };
+                                    body.last_call_obligation = op.requirements.first +| (op.requirements.count -| 1);
+                                },
+                                false -> {}
+                            };
                             rows[op_index] = op;
                             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0;
                             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
@@ -1093,6 +1143,10 @@ machine read_operations(
                             match direct_call(op.kind) && next_site < sites.length {
                                 true -> {
                                     body.site_count = next_site + 1;
+                                    // Each possible crash cause adds a separate coverage
+                                    // check alongside the call's explicit requirements.
+                                    let coverage: u64 = (op.constant & 1) +| ((op.constant >> 1) & 1);
+                                    body.call_obligation_count = body.call_obligation_count +| op.requirements.count +| coverage;
                                 },
                                 _ -> {}
                             };
@@ -1617,7 +1671,8 @@ machine operands(
             op.callee = target.id;
             op.argument_count = target.count;
             transition {
-                target.id != site.callee || !empty_lists(bytes, pos, 3) || (op.kind == UNIT_CALL && !empty_lists(bytes, pos, 2)) -> false,
+                target.id != site.callee || !empty_lists(bytes, pos, 2) || (op.kind == UNIT_CALL && !empty_lists(bytes, pos, 2)) -> false,
+                !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
                 _ -> {
                     let mask: u8 = read_crash_routes_mask(bytes, pos);
                     op.constant = mask as u64;
@@ -1939,7 +1994,7 @@ machine read_crash_exit(
         _ -> {
             guards.offset = pos.offset;
             guards.count = count.value as u64;
-            body.has_crash_exit = true;
+            body.crash_exit_count = body.crash_exit_count +| 1;
             row.exit = ScalarExit::Crash { edge: edge.value, cause: cause.value };
             read_guards(bytes, pos, guards, 0) && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
         }
@@ -2316,9 +2371,53 @@ machine proves_normal_bound(
     }
 }
 
+// Validate every formal reference now, including forward callees. The
+// link step substitutes actual arguments at the specific invocation.
+machine requirements(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    params: @[ScalarValue],
+    body: @mutable ScalarBodyResult
+) -> bool {
+    let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: u64 = size.value as u64;
+    body.requirements = |conditions|::Conditions { offset: pos.offset, count: count };
+    size.ok && count <= |conditions|::LIMIT && clauses(bytes, pos, params, body.parameter_count, count, body.requirements.offset)
+
+    machine clauses(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        params: @[ScalarValue],
+        n: u64,
+        remaining: u64,
+        previous: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let start: u64 = pos.offset;
+                let c: |conditions|::Comparison = |conditions|::read(bytes, pos);
+                let ty: ScalarType = match c.signed {
+                    true -> signed_type(c.width),
+                    false -> unsigned_type(c.width)
+                };
+                transition {
+                    c.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, pos.offset)) -> false,
+                    c.left.id != 0 && !same_type(parameter_type(params, n, c.left.id), ty) -> false,
+                    c.right.id != 0 && !same_type(parameter_type(params, n, c.right.id), ty) -> false,
+                    _ -> clauses(bytes, pos, params, n, remaining - 1, start)
+                }
+            }
+        }
+    }
+}
+
 machine contract_tail(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
+    params: @[ScalarValue],
     body: @mutable ScalarBodyResult
 ) -> bool {
     // No result lifetimes, entry claims, service reach or synchronous entries.
@@ -2340,13 +2439,13 @@ machine contract_tail(
                 // Empty service ceiling and synchronous entries, then optional writes.
                 !empty_lists(bytes, pos, 2) || !published_writes(bytes, pos, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
-                // Content claims (empty), then published crash_routes, then seven empty lists, normal and outcome-specific clauses.
+                // Content claims (empty), then published crash_routes, then the erased and membership lists, requirements and guarantees.
                 !empty_lists(bytes, pos, 1) -> false,
                 _ -> {
                     let published_mask: u8 = read_crash_routes_mask(bytes, pos);
                     body.crash_mask = published_mask;
-                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 7) && normal_clauses(bytes, pos, body)
-                        && count_is(bytes, pos, 0)
+                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 5) && requirements(bytes, pos, params, body)
+                        && count_is(bytes, pos, 0) && normal_clauses(bytes, pos, body) && count_is(bytes, pos, 0)
                 }
             }
         }
@@ -2447,11 +2546,11 @@ machine signature(
                         !kind.ok -> false,
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                            contract_tail(bytes, pos, body)
+                            contract_tail(bytes, pos, values, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = value_decl(bytes, pos);
-                            body.result.id != 0 && contract_tail(bytes, pos, body)
+                            body.result.id != 0 && contract_tail(bytes, pos, values, body)
                         },
                         _ -> false
                     }
@@ -3090,7 +3189,7 @@ public machine proves_dispatch_arrival(
 ) -> bool {
     transition {
         owner == 0 || owner > offsets.length || offsets[owner - 1] == 0 || offsets[owner - 1] >= bytes.length -> false,
-        !supports_scalar_output(body) || body.cyclic || body.has_crash_exit || body.tail_count != 0 || body.operation_count > ops.length -> false,
+        !supports_scalar_output(body) || body.cyclic || body.tail_count != 0 || body.operation_count > ops.length -> false,
         _ -> {
             mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offsets[owner - 1] };
             let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
@@ -3102,9 +3201,15 @@ public machine proves_dispatch_arrival(
                 _ -> {
                     let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
                     let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
-                    // Only this arrival may require proof in the admitted body.
-                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == 1 && block_index(table, body, header.value, body.block_count) < MAX_BLOCKS
-                        && only_parameter(table, body, header.value, guard.value, body.block_count) && proven_jump(
+                    // Rust mints arrivals after all operations and exits. The
+                    // single arrival must be fresh even on a path ending in Trap.
+                    let prior: u64 = body.call_obligation_count +| body.crash_exit_count;
+                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| 1 && body.last_call_obligation <= prior && block_index(
+                        table,
+                        body,
+                        header.value,
+                        body.block_count
+                    ) < MAX_BLOCKS && only_parameter(table, body, header.value, guard.value, body.block_count) && proven_jump(
                         table,
                         body,
                         ops,
@@ -3476,6 +3581,7 @@ machine valid_ops(
         _ -> {
             let op: ScalarOperation = ops[index];
             transition {
+                op.obligation != 0 && op.obligation >= body.first_call_obligation && op.obligation <= body.last_call_obligation -> false,
                 known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
@@ -3686,7 +3792,7 @@ public machine read_for_target(
     native_admission: bool
 ) -> ScalarBodyResult {
     mutable none: [|record_types|::StructuralRow; 1];
-    read_with_records(
+    mutable body: ScalarBodyResult = read_with_records(
         bytes,
         start,
         machine_id,
@@ -3703,7 +3809,10 @@ public machine read_for_target(
         native_admission,
         @none[..0],
         0
-    )
+    );
+    // Standalone clients do not link callee contracts.
+    body.ok = body.ok && body.requirements.count == 0 && body.first_call_obligation == 0;
+    body
 }
 
 public machine read_with_records(
@@ -3729,7 +3838,7 @@ public machine read_with_records(
         layout: FieldLayout { .. },
         ok: false,
         tail_count: 0,
-        has_crash_exit: false,
+        crash_exit_count: 0,
         has_trapping_integer: false,
         has_safety_obligations: false,
         has_empty_write_frame: false,
@@ -3746,7 +3855,8 @@ public machine read_with_records(
         block_count: 0,
         site_count: 0,
         result: ScalarValue { id: 0, scalar_type: unknown_type() },
-        result_bound: ResultBound { .. }
+        result_bound: ResultBound { .. },
+        ..
     };
     mutable tails: TailSites;
     mutable array_blocks: [u64; 64];
@@ -3770,6 +3880,7 @@ public machine read_with_records(
         locals.count != 0 && !check_array_reads(table, @body, @mutable operations[..body.operation_count], @mutable array_blocks[..], 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         tails.count != 0 && body.layout.parameter.place != 0 -> body,
+        body.result_bound.present && body.first_call_obligation == 1 -> body,
         body.result_bound.present && (locals.count != 0 || !proves_normal_bound(@body, table, parameters, operations)) -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
@@ -4022,6 +4133,7 @@ machine forwards_result(
 // Bind the runtime call's argument use sites and result to the callee's checked
 // signature. The same argument scratch populated by read_with_call is required.
 public machine call_at(
+    bytes: @[u8],
     caller: ScalarBodyResult,
     callee: ScalarBodyResult,
     table: @ScalarBlocks,
@@ -4046,6 +4158,7 @@ public machine call_at(
             false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
+        ops[op_index].requirements.count != callee.requirements.count -> false,
         _ ->
             argument_types(
                 table,
@@ -4058,6 +4171,14 @@ public machine call_at(
                 @arguments[ops[op_index].argument_start..arguments.length],
                 callee.parameter_count,
                 0
+            ) && proves_call(
+                bytes,
+                caller.requirements,
+                callee.requirements,
+                @expected[..callee.parameter_count],
+                @arguments[ops[op_index].argument_start..],
+                ops,
+                op_index
             )
     }
 }
@@ -4081,5 +4202,60 @@ machine argument_types(
         arg_index >= expected.length || arg_index >= arguments.length || !same_type(visible_type(table, block_slot, params, body, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
             false,
         _ -> argument_types(table, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1)
+    }
+}
+
+// Direct arguments have passed the same visibility and carrier checks as
+// every other call. A constant supplies its bits, a forwarded value keeps
+// its SSA identity so only the matching caller premise can discharge it.
+machine proves_call(
+    bytes: @[u8],
+    caller: |conditions|::Conditions,
+    callee: |conditions|::Conditions,
+    params: @[ScalarValue],
+    args: @[u64],
+    ops: @[ScalarOperation],
+    at: u64
+) -> bool
+    terminates by callee.count
+{
+    transition callee.count == 0 {
+        true -> true,
+        false -> {
+            mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: callee.offset };
+            mutable goal: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
+            goal.left = actual(goal.left, params, args, ops, at, params.length);
+            goal.right = actual(goal.right, params, args, ops, at, params.length);
+            transition |conditions|::proved(bytes, caller, goal) {
+                false -> false,
+                true -> proves_call(bytes, caller, |conditions|::Conditions { offset: pos.offset, count: callee.count - 1 }, params, args, ops, at)
+            }
+        }
+    }
+
+    machine actual(
+        term: |conditions|::Term,
+        params: @[ScalarValue],
+        args: @[u64],
+        ops: @[ScalarOperation],
+        at: u64,
+        n: u64
+    ) -> |conditions|::Term
+        terminates by n
+    {
+        transition {
+            term.id == 0 -> term,
+            n == 0 || n > params.length || n > args.length -> |conditions|::Term { .. },
+            params[n - 1].id != term.id -> actual(term, params, args, ops, at, n - 1),
+            _ -> {
+                let id: u64 = args[n - 1];
+                let source: u64 = producer(ops, at, id);
+                transition {
+                    id == 0 -> |conditions|::Term { .. },
+                    source < ops.length && ops[source].kind == INTEGER_CONSTANT -> |conditions|::Term { ok: true, bits: ops[source].constant, .. },
+                    _ -> |conditions|::Term { ok: true, id: id, .. }
+                }
+            }
+        }
     }
 }

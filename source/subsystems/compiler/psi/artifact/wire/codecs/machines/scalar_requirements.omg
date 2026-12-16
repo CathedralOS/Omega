@@ -1,0 +1,213 @@
+// Scalar calls retain the encoded predicate span until the declaration and
+// every call site are available. Only fixed integer leaves have an execution
+// interpretation here. The proposition reader owns the wire grammar.
+use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+public const LIMIT: u64 = 32;
+
+public data Conditions [copy] {
+    offset: u64;
+    count: u64;
+}
+
+// Stage 07 assigns each call a contiguous run of caller-local IDs.
+public data Obligations [copy] {
+    first: u64;
+    count: u64;
+}
+
+public machine read_obligations(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    ids: @mutable Obligations
+) -> bool {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    ids.count = count.value as u64;
+    transition {
+        !count.ok || ids.count > LIMIT -> false,
+        ids.count == 0 -> true,
+        _ -> {
+            let first: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            ids.first = first.value;
+            first.ok && first.value != 0 && consecutive(bytes, pos, first.value, ids.count -| 1)
+        }
+    }
+
+    machine consecutive(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        prior: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                transition id.ok && id.value != 0 && id.value == prior +% 1 {
+                    true -> consecutive(bytes, pos, id.value, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// An ID denotes a formal before substitution and the corresponding
+// actual afterwards. Zero denotes the literal bits of the common carrier.
+public data Term [copy] {
+    ok: bool;
+    id: u64;
+    bits: u64;
+}
+
+public data Comparison [copy] {
+    relation: u8;
+    width: u16;
+    signed: bool;
+    left: Term;
+    right: Term;
+}
+
+machine term(
+    bytes: @[u8],
+    start: u64
+) -> Term {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    transition {
+        size.status != |err|::CODEC_OK || size.value != 1 || tag.status != |err|::CODEC_OK -> Term { .. },
+        tag.value == 1 -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            Term {
+                ok: id.status == |err|::CODEC_OK && id.value != 0,
+                id: id.value,
+                ..
+            }
+        },
+        tag.value == 3 -> {
+            mutable literal: |integers|::IntegerValue;
+            let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
+            let valid: bool = ty.status == |err|::CODEC_OK && |integers|::read_value(@mutable reader, bytes, @mutable literal) == |err|::CODEC_OK;
+            Term { ok: valid, bits: literal.low, .. }
+        },
+        _ -> Term { .. }
+    }
+}
+
+// Canonical order compares the complete encoded propositions or terms.
+public machine before(
+    bytes: @[u8],
+    first: u64,
+    second: u64,
+    end: u64
+) -> bool {
+    first < second && second < end && end <= bytes.length && less(bytes, first, second, second, end)
+
+    machine less(
+        bytes: @[u8],
+        a: u64,
+        split: u64,
+        b: u64,
+        end: u64
+    ) -> bool
+        requires a <= split && split <= b && b <= end && end <= bytes.length
+        terminates by end - b
+    {
+        transition {
+            b == end -> false,
+            a == split -> true,
+            bytes[a] != bytes[b] -> bytes[a] < bytes[b],
+            _ -> less(bytes, a + 1, split, b + 1, end)
+        }
+    }
+}
+
+public machine read(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> Comparison {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
+    let ty: u32 = row.operands.carrier >> 16;
+    let width: u16 = (row.operands.carrier & 65535) as u16;
+    pos.offset = reader.offset;
+    transition {
+        row.status != |err|::CODEC_OK || row.rows != 1 || row.tag < |proposition|::EQUAL || row.tag > |proposition|::LESS_OR_EQUAL -> Comparison { .. },
+        (ty != 1 && ty != 2) || width == 0 || width > 64 -> Comparison { .. },
+        _ -> {
+            let left: Term = term(bytes, row.operands.left);
+            let right: Term = term(bytes, row.operands.right);
+            transition {
+                !left.ok || !right.ok || (left.id == 0 && right.id == 0) -> Comparison { .. },
+                row.tag == |proposition|::EQUAL && (left.id != right.id || left.id == 0) && !before(bytes, row.operands.left, row.operands.right, row.end) ->
+                    Comparison { .. },
+                _ -> Comparison {
+                        relation: row.tag,
+                        width: width,
+                        signed: ty == 1,
+                        left: left,
+                        right: right
+                    }
+            }
+        }
+    }
+}
+
+machine same(
+    a: Term,
+    b: Term
+) -> bool {
+    a.id == b.id && (a.id != 0 || a.bits == b.bits)
+}
+
+// Sign-extended signed words compare in unsigned order with the sign bit
+// flipped. A forwarded formal may also use an identical caller assumption.
+public machine proved(
+    bytes: @[u8],
+    caller: Conditions,
+    goal: Comparison
+) -> bool {
+    let flip: u64 = match goal.signed {
+        true -> 9223372036854775808u64,
+        false -> 0
+    };
+    transition {
+        !goal.left.ok || !goal.right.ok || goal.relation == 0 -> false,
+        same(goal.left, goal.right) -> goal.relation != |proposition|::LESS,
+        goal.left.id == 0 && goal.right.id == 0 -> goal.relation != |proposition|::EQUAL && (goal.left.bits ^ flip) < (goal.right.bits ^ flip),
+        _ -> implied(bytes, caller.offset, caller.count, goal)
+    }
+
+    machine implied(
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64,
+        goal: Comparison
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> false,
+            false -> {
+                mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+                let fact: Comparison = read(bytes, @mutable pos);
+                let ordered: bool = same(fact.left, goal.left) && same(fact.right, goal.right);
+                let reversed: bool = fact.relation == |proposition|::EQUAL && same(fact.left, goal.right) && same(fact.right, goal.left);
+                transition {
+                    fact.relation == 0 -> false,
+                    goal.width == fact.width && goal.signed == fact.signed && (fact.relation == goal.relation || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed) ->
+                        true,
+                    _ -> implied(bytes, pos.offset, remaining - 1, goal)
+                }
+            }
+        }
+    }
+}
