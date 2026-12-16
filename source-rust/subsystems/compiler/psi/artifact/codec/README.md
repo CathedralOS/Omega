@@ -54,7 +54,9 @@ program or that the producer is trustworthy.
 
 ## Package review and calling policies
 
-The package manager reviews the complete entryless declaration inventory.
+The package manager reviews the complete entryless declaration inventory,
+including declaration-only packages with no concrete machines (while still
+refusing global obligations, empty-block machines, and executable admission).
 It pairs each asynchronous callback binder with one application at the
 same registrar machine, operation and static machine ordinal. The inbound
 requirement, owner, published contract, local body and provider candidate

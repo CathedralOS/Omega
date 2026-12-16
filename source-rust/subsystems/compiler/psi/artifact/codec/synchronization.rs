@@ -667,7 +667,13 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
         // BorrowAt is a declaration of raw access here. Its body cannot
         // run under this decision. Only the global callback row above
         // has been accounted for by the registration check.
-        reviewed_for_publication(row) || matches!(row, SynchronizationRow::Other(77 | 152))
+        // An entryless declaration-only package (for example only traits,
+        // data declarations, or generic templates) has no concrete machines;
+        // `visit_at` emits `Other(255)` only for the absent entry while still
+        // checking every global obligation (121, 122, 152, 153).
+        reviewed_for_publication(row)
+            || matches!(row, SynchronizationRow::Other(77 | 152))
+            || (module.machines.is_empty() && row == SynchronizationRow::Other(255))
     };
     let pending = |id| {
         // Inventory all declared synchronous service edges. No provider
@@ -1457,6 +1463,76 @@ mod tests {
         module.machines.last_mut().unwrap().blocks.clear();
         assert!(
             admit_psi_publication(&module)
+                .unwrap_err()
+                .contains("tag 255")
+        );
+    }
+
+    #[test]
+    fn declaration_only_package_review_admits_empty_machines_but_checks_global_obligations() {
+        let declarations = TerminalModule::declarations();
+        assert_eq!(package_policies(&declarations).unwrap(), Vec::new());
+        // Declaration-only package review must never admit executable publication or dispatch.
+        assert!(
+            admit_psi_publication(&declarations)
+                .unwrap_err()
+                .contains("tag 255")
+        );
+        assert_eq!(first_unreviewed_row(&declarations, None), Some((0, 255)));
+        assert_eq!(
+            first_unreviewed_publication_row(&declarations, None),
+            Some((0, 255))
+        );
+
+        // Fail-closed negative twins: global obligations on a zero-machine inventory are refused.
+        let mut with_suspension = declarations.clone();
+        with_suspension.execution.suspension_call_plan_count = 1;
+        assert!(
+            review_inventory(&with_suspension)
+                .unwrap_err()
+                .contains("tag 121")
+        );
+
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let fixture_machine = &artifact.semantic_module().machines[0];
+
+        let mut with_dangling_callback = declarations.clone();
+        with_dangling_callback
+            .interfaces
+            .callback_applications
+            .push(terminal_psi::TerminalCallbackApplication {
+                application_index: 0,
+                registrar_machine: fixture_machine.id,
+                registrar: semantic_vocabulary::OperationId::new(1).unwrap(),
+                static_machine_ordinal: 0,
+                requirement: "Missing::entry".into(),
+                calling_owner_application: "Missing".into(),
+                boundary: None,
+                published_contract: [1; 32],
+                entry_admitted: true,
+                body: fixture_machine.declaration.clone().unwrap(),
+            });
+        assert!(
+            review_inventory(&with_dangling_callback)
+                .unwrap_err()
+                .contains("tag 152")
+        );
+
+        let mut with_entry = declarations.clone();
+        with_entry.entry = Some(TargetMachineCallable::Machine(
+            semantic_vocabulary::MachineId::new(1).unwrap(),
+        ));
+        assert!(review_inventory(&with_entry).is_err());
+
+        // Non-empty module with an empty-block machine must still be refused with tag 255.
+        let mut empty_block = artifact.semantic_module().clone();
+        empty_block.entry = None;
+        empty_block.machines.last_mut().unwrap().blocks.clear();
+        assert!(
+            review_inventory(&empty_block)
                 .unwrap_err()
                 .contains("tag 255")
         );
