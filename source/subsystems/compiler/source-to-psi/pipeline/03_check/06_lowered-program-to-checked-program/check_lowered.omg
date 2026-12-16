@@ -321,6 +321,67 @@ machine get_value_kb(
     }
 }
 
+machine fill_lower_bits_u64(
+    x: u64
+) -> u64 {
+    let a: u64 = x | (x >> 1u64);
+    let b: u64 = a | (a >> 2u64);
+    let c: u64 = b | (b >> 4u64);
+    let d: u64 = c | (c >> 8u64);
+    let e: u64 = d | (d >> 16u64);
+    e | (e >> 32u64)
+}
+
+machine kb_from_interval(
+    range: |cverdict|::Interval,
+    width: u32
+) -> |s6_kb|::KnownBits {
+    transition range.known && width > 0u32 && width <= 64u32 && range.minimum >= 0i128 && range.minimum <= range.maximum && range.maximum <= 18446744073709551615i128 {
+        false -> |s6_kb|::kb_unknown(width),
+        true -> {
+            let all_bits: u64 = |s6_kb|::all_bits_u64(width);
+            let lo: u64 = range.minimum as u64;
+            let hi: u64 = range.maximum as u64;
+            transition hi <= all_bits {
+                false -> |s6_kb|::kb_unknown(width),
+                true -> {
+                    let vary: u64 = fill_lower_bits_u64(lo ^ hi);
+                    let fixed: u64 = all_bits & |s6_kb|::bit_not_u64(vary);
+                    |s6_kb|::KnownBits { mask: fixed, value: lo & fixed, width: width }
+                }
+            }
+        }
+    }
+}
+
+machine get_value_kb_with_range(
+    workspace: @MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    value_id: u32,
+    fallback_width: u32
+) -> |s6_kb|::KnownBits {
+    let base: |s6_kb|::KnownBits = get_value_kb(workspace, value_id, fallback_width);
+    transition value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
+        true -> base,
+        false -> {
+            let width: u32 = match base.width == 0u32 {
+                true -> fallback_width,
+                false -> base.width
+            };
+            let from_range: |s6_kb|::KnownBits = kb_from_interval(verdict.ranges[(value_id - 1u32) as u64], width);
+            let shared: u64 = base.mask & from_range.mask;
+            match from_range.mask != 0u64 && ((base.value & shared) == (from_range.value & shared)) {
+                true -> |s6_kb|::KnownBits {
+                        mask: base.mask | from_range.mask,
+                        value: base.value | from_range.value,
+                        width: width
+                    },
+                false -> base
+            }
+        }
+    }
+}
+
 machine store_value_kb(
     workspace: @mutable MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict,
@@ -344,11 +405,29 @@ machine store_value_kb(
                             let all_bits: u64 = |s6_kb|::all_bits_u64(known.width);
                             let lower_bound: u64 = |s6_kb|::kb_known_ones(known);
                             let upper_bound: u64 = all_bits & |s6_kb|::bit_not_u64(|s6_kb|::kb_known_zeros(known));
+                            let sign_bit: u64 = 1u64 << ((known.width - 1u32) as u64);
+                            let sign_known_zero: bool = (|s6_kb|::kb_known_zeros(known) & sign_bit) != 0u64;
+                            let sign_known_one: bool = (|s6_kb|::kb_known_ones(known) & sign_bit) != 0u64;
                             match {
                                 !signed && lower_bound <= upper_bound ->
                                     |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
                                 signed && lower_bound == upper_bound ->
                                     |cverdict|::set_value_range(verdict, value_id, |integer_bounds|::signed_word(lower_bound, known.width)),
+                                signed && sign_known_zero && lower_bound <= upper_bound ->
+                                    |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
+                                signed && sign_known_one && lower_bound <= upper_bound -> {
+                                    let lo_iv: |cverdict|::Interval = |integer_bounds|::signed_word(lower_bound, known.width);
+                                    let hi_iv: |cverdict|::Interval = |integer_bounds|::signed_word(upper_bound, known.width);
+                                    match lo_iv.known && hi_iv.known && lo_iv.minimum <= hi_iv.maximum {
+                                        true ->
+                                            |cverdict|::set_value_range(
+                                                verdict,
+                                                value_id,
+                                                |cverdict|::Interval { known: true, minimum: lo_iv.minimum, maximum: hi_iv.maximum }
+                                            ),
+                                        false -> {}
+                                    };
+                                },
                                 _ -> {}
                             };
                         },
@@ -1881,6 +1960,23 @@ machine eval_comparison_range(
     }
 }
 
+machine unwrap_identity_cast(
+    program: @|lpir|::LoweredProgram,
+    value_id: u32
+) -> u32 {
+    transition value_id == 0u32 || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
+        true -> value_id,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[(value_id - 1u32) as u64];
+            let src: u32 = inst.arg_a;
+            match inst.op == |lpir|::OP_CAST && inst.imm_u64 == 0u64 && src > 0u32 && ((src - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && program.insts[(src - 1u32) as u64].type_id == inst.type_id {
+                true -> src,
+                false -> value_id
+            }
+        }
+    }
+}
+
 machine index_proved_below_length(
     program: @|lpir|::LoweredProgram,
     block_idx: u32,
@@ -1895,23 +1991,27 @@ machine index_proved_below_length(
             let idx_slot: u64 = (index_val - 1u32) as u64;
             let idx_inst: |lpir|::LoweredInst = program.insts[idx_slot];
             let idx_range: |cverdict|::Interval = verdict.ranges[idx_slot];
-            let lhs_id: u32 = resolve_immutable_local_init(program, block_idx, idx_inst.arg_a);
-            let rhs_id: u32 = idx_inst.arg_b;
-            // Exact unsigned subtraction `len - k` with `k >= 1` and `len = collection.length`
-            // on the same unmodified collection guarantees `0 <= len - k < len`.
-            transition idx_inst.op == |lpir|::OP_SUB && verdict.exact_arithmetic_proved[idx_slot] && idx_range.known && idx_range.minimum >= 0i128
-                    && lhs_id > 0u32 && ((lhs_id - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && rhs_id > 0u32 && ((rhs_id - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
-                false -> false,
-                true -> {
+            let lhs_id: u32 = unwrap_identity_cast(program, resolve_immutable_local_init(program, block_idx, idx_inst.arg_a));
+            let rhs_id: u32 = unwrap_identity_cast(program, resolve_immutable_local_init(program, block_idx, idx_inst.arg_b));
+            // Exact unsigned subtraction `len - k` (`k >= 1`) or exact unsigned
+            // remainder `value % len` with `len = collection.length` on the same
+            // unmodified collection guarantees `0 <= index < len`.
+            transition {
+                idx_inst.op == |lpir|::OP_SUB && verdict.exact_arithmetic_proved[idx_slot] && idx_range.known && idx_range.minimum >= 0i128 && lhs_id > 0u32 && ((lhs_id - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && idx_inst.arg_b > 0u32 && ((idx_inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
                     let lhs_inst: |lpir|::LoweredInst = program.insts[(lhs_id - 1u32) as u64];
-                    let rhs_range: |cverdict|::Interval = verdict.ranges[(rhs_id - 1u32) as u64];
+                    let rhs_range: |cverdict|::Interval = verdict.ranges[(idx_inst.arg_b - 1u32) as u64];
                     lhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && rhs_range.known && rhs_range.minimum >= 1i128 && same_collection_source(
                         program,
                         workspace,
                         lhs_inst.arg_a,
                         collection_val
                     )
-                }
+                },
+                idx_inst.op == |lpir|::OP_MOD && verdict.exact_arithmetic_proved[idx_slot] && idx_range.known && idx_range.minimum >= 0i128 && rhs_id > 0u32 && ((rhs_id - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS -> {
+                    let rhs_inst: |lpir|::LoweredInst = program.insts[(rhs_id - 1u32) as u64];
+                    rhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && same_collection_source(program, workspace, rhs_inst.arg_a, collection_val)
+                },
+                _ -> false
             }
         }
     }
@@ -3050,8 +3150,8 @@ machine check_instruction(
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
                 true -> {
-                    let left_kb: |s6_kb|::KnownBits = get_value_kb(workspace, inst.arg_a, effective_width);
-                    let right_kb: |s6_kb|::KnownBits = get_value_kb(workspace, inst.arg_b, effective_width);
+                    let left_kb: |s6_kb|::KnownBits = get_value_kb_with_range(workspace, verdict, inst.arg_a, effective_width);
+                    let right_kb: |s6_kb|::KnownBits = get_value_kb_with_range(workspace, verdict, inst.arg_b, effective_width);
                     let result_kb: |s6_kb|::KnownBits = match {
                         op == |lpir|::OP_BIT_AND -> |s6_kb|::kb_bit_and(left_kb, right_kb),
                         op == |lpir|::OP_BIT_OR -> |s6_kb|::kb_bit_or(left_kb, right_kb),
@@ -3066,7 +3166,7 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
                 true -> {
-                    let operand_kb: |s6_kb|::KnownBits = get_value_kb(workspace, inst.arg_a, effective_width);
+                    let operand_kb: |s6_kb|::KnownBits = get_value_kb_with_range(workspace, verdict, inst.arg_a, effective_width);
                     let result_kb: |s6_kb|::KnownBits = |s6_kb|::kb_bit_not(operand_kb);
                     store_value_kb(workspace, verdict, inst_id, result_kb, true, is_signed);
                 },

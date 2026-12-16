@@ -2988,3 +2988,42 @@ public machine test_immutable_local_array_and_length_alias_discharge_soundly()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
+
+public machine test_signed_bitwise_and_interval_seeding_and_refusal()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let raw_local: u32 = |lpir|::append_local(@mutable program, 2u32, |tside|::TYPE_I64, true, false);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let raw_val: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_PARAM, |tside|::TYPE_I64, raw_local, 0u32, 0u64);
+    let mask_val: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_INT, |tside|::TYPE_I64, 0u32, 0u32, 63u64);
+    let masked: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_BIT_AND, |tside|::TYPE_I64, raw_val, mask_val, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, masked, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 1u32,
+        local_count: 1u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 112i128, maximum: 127i128 };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
+
+    // Positive: `raw in [112, 127]` fixes bits 4..6 = 1, so `raw & 63i64` is provably in `[48, 63]`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: `raw in [0, 127]` allows `0 & 63 = 0 < 40` and must fail closed.
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 127i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
