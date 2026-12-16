@@ -2592,6 +2592,7 @@ public machine test_algebra_values_polynomials_bounds_and_rewrites(
 }
 
 machine mk_mix_row(
+    result_class: u32,
     instruction_id: u32,
     op_kind: u8,
     read_count: u8,
@@ -2606,6 +2607,7 @@ machine mk_mix_row(
     clobber_unit: u32
 ) -> |pir|::MixedInstRow {
     |pir|::MixedInstRow {
+        result_class: result_class,
         instruction_id: instruction_id,
         op_kind: op_kind,
         read_count: read_count,
@@ -2639,6 +2641,7 @@ machine mk_mix_form(
     child1: u32
 ) -> |pir|::MixedGraphForm {
     |pir|::MixedGraphForm {
+        input_register: 0u32,
         op_kind: op_kind,
         imm_bits: imm_bits,
         imm_is_signed: false,
@@ -2652,6 +2655,15 @@ machine mk_mix_form(
     }
 }
 
+machine mk_mix_input(
+    kind: u8,
+    register: u32
+) -> |pir|::MixedGraphForm {
+    mutable leaf: |pir|::MixedGraphForm = mk_mix_form(kind, 0u64, 0u32, 0u32, 0u8, 0u32, 0u32);
+    leaf.input_register = register;
+    leaf
+}
+
 public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     bufs: @mutable TestBufs
 )
@@ -2660,16 +2672,16 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 {
     // 1. x86_64 scalar arithmetic + PackedMaterializeZero (from `isolated.rs`).
     let x86_orig: [|pir|::MixedInstRow; 4] = [
-        mk_mix_row(3u32, |pir|::MIX_OP_MUL, 2u8, 4u32, 5u32, 0u16, 6u32, 1u32, 0u64, 7u32, true, 96u32),
-        mk_mix_row(4u32, |pir|::MIX_OP_SHL_IMM, 1u8, 6u32, 0u32, 0u16, 7u32, 1u32, 2u64, 7u32, true, 96u32),
-        mk_mix_row(5u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 8u32, 1u32, 64u64, 5u32, false, 0u32),
-        mk_mix_row(6u32, |pir|::MIX_OP_PACKED_ZERO, 0u8, 0u32, 0u32, 5u16, 10u32, 1u32, 0u64, 4u32, false, 0u32)
+        mk_mix_row(3u32, 3u32, |pir|::MIX_OP_MUL, 2u8, 4u32, 5u32, 0u16, 6u32, 1u32, 0u64, 7u32, true, 96u32),
+        mk_mix_row(0u32, 4u32, |pir|::MIX_OP_SHL_IMM, 1u8, 6u32, 0u32, 0u16, 7u32, 1u32, 2u64, 7u32, true, 96u32),
+        mk_mix_row(1u32, 5u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 8u32, 1u32, 64u64, 5u32, false, 0u32),
+        mk_mix_row(2u32, 6u32, |pir|::MIX_OP_PACKED_ZERO, 0u8, 0u32, 0u32, 5u16, 10u32, 1u32, 0u64, 4u32, false, 0u32)
     ];
     let x86_ret: [|pir|::MixedInstRow; 4] = [
-        mk_mix_row(12u32, |pir|::MIX_OP_MUL, 2u8, 2u32, 3u32, 0u16, 11u32, 0u32, 0u64, 7u32, true, 96u32),
-        mk_mix_row(4u32, |pir|::MIX_OP_MUL_IMM, 1u8, 11u32, 0u32, 0u16, 7u32, 0u32, 4u64, 4u32, true, 96u32),
-        mk_mix_row(5u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 8u32, 0u32, 64u64, 5u32, false, 0u32),
-        mk_mix_row(6u32, |pir|::MIX_OP_PACKED_ZERO, 0u8, 0u32, 0u32, 5u16, 10u32, 0u32, 0u64, 4u32, false, 0u32)
+        mk_mix_row(3u32, 12u32, |pir|::MIX_OP_MUL, 2u8, 4u32, 5u32, 0u16, 11u32, 0u32, 0u64, 7u32, true, 96u32),
+        mk_mix_row(0u32, 4u32, |pir|::MIX_OP_MUL_IMM, 1u8, 11u32, 0u32, 0u16, 7u32, 0u32, 4u64, 4u32, true, 96u32),
+        mk_mix_row(1u32, 5u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 8u32, 0u32, 64u64, 5u32, false, 0u32),
+        mk_mix_row(2u32, 6u32, |pir|::MIX_OP_PACKED_ZERO, 0u8, 0u32, 0u32, 5u16, 10u32, 0u32, 0u64, 4u32, false, 0u32)
     ];
     require_true(|pir|::packed_isolated_applies(@x86_orig[..]));
     require_true(|pir|::validate_mixed_rows(@x86_orig[..], 0u16, 5u16, 96u32) == |pir|::MIX_STATUS_OK);
@@ -2697,8 +2709,8 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         mk_mix_form(|pir|::MIX_OP_MATERIALIZE_I64, 64u64, 5u32, 1u32, 0u8, 0u32, 0u32),
         mk_mix_form(|pir|::MIX_OP_PACKED_ZERO, 0u64, 4u32, 1u32, 0u8, 0u32, 0u32),
         mk_mix_form(|pir|::MIX_OP_MUL, 0u64, 7u32, 3u32, 2u8, 4u32, 5u32),
-        mk_mix_form(|pir|::MIX_OP_INPUT, 0u64, 0u32, 0u32, 0u8, 0u32, 0u32),
-        mk_mix_form(|pir|::MIX_OP_INPUT, 0u64, 0u32, 0u32, 0u8, 0u32, 0u32)
+        mk_mix_input(|pir|::MIX_OP_INPUT, 4u32),
+        mk_mix_input(|pir|::MIX_OP_INPUT, 5u32)
     ];
     let x86_classes: [|pir|::MixedGraphClass; 6] = [
         |pir|::MixedGraphClass { forms_start: 0u32, forms_len: 2u32 },
@@ -2909,6 +2921,127 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     altered_classes[5u64].forms_start = 5u32;
     require_true(|pir|::verify_mixed_alternatives(@altered_classes[..], @x86_forms[..], @x86_picks[..], false) == |pir|::MIX_STATUS_OK);
 
+    mutable scaled: [|pir|::MixedGraphForm; 7] = x86_forms;
+    scaled[0u64].imm_bits = 8u64;
+    scaled[1u64].imm_bits = 3u64;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @scaled[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    mutable redirected: [|pir|::MixedGraphForm; 7] = x86_forms;
+    redirected[0u64].child0 = 4u32;
+    redirected[1u64].child0 = 4u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @redirected[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    let swapped_roots: [u32; 3] = [1u32, 0u32, 2u32];
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @swapped_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    mutable other_factor: [|pir|::MixedInstRow; 4] = x86_ret;
+    other_factor[1u64].imm_bits = 5u64;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @other_factor[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    mutable other_literal: [|pir|::MixedInstRow; 4] = x86_orig;
+    other_literal[2u64].imm_bits = 65u64;
+    require_true(|pir|::verify_packed_isolated(
+        @other_literal[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    mutable unbound: [|pir|::MixedInstRow; 4] = x86_ret;
+    unbound[0u64].read0 = 2u32;
+    unbound[0u64].read1 = 3u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @unbound[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+
+    // Evidence labels and definition order are independently checked.
+    mutable wrong_input: [|pir|::MixedGraphForm; 7] = x86_forms;
+    wrong_input[6u64].input_register = 4u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @wrong_input[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    mutable wrong_result: [|pir|::MixedInstRow; 4] = x86_ret;
+    wrong_result[0u64].result_class = 4u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @wrong_result[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    let forward_read: [|pir|::MixedInstRow; 4] = [x86_ret[1u64], x86_ret[0u64], x86_ret[2u64], x86_ret[3u64]];
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @forward_read[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+
     // Missing zero destination.
     require_true(|pir|::verify_packed_isolated(
         @x86_orig[..],
@@ -2978,7 +3111,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
     mutable twice: [|pir|::MixedInstRow; 4] = x86_orig;
-    twice[1u64] = mk_mix_row(4u32, |pir|::MIX_OP_MUL, 2u8, 6u32, 6u32, 0u16, 7u32, 1u32, 0u64, 7u32, true, 96u32);
+    twice[1u64] = mk_mix_row(0u32, 4u32, |pir|::MIX_OP_MUL, 2u8, 6u32, 6u32, 0u16, 7u32, 1u32, 0u64, 7u32, true, 96u32);
     require_true(|pir|::verify_packed_isolated(
         @twice[..],
         @x86_ret[..],
@@ -2997,6 +3130,21 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @x86_demands[..],
         @x86_classes[..],
         @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
+    // The use count is correct, but squaring the product needs its own class evidence.
+    mutable squared: [|pir|::MixedGraphForm; 7] = x86_forms;
+    squared[0u64] = mk_mix_form(|pir|::MIX_OP_MUL, 0u64, 7u32, 3u32, 2u8, 3u32, 3u32);
+    squared[1u64] = squared[0u64];
+    require_true(|pir|::verify_packed_isolated(
+        @twice[..],
+        @twice[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @squared[..],
         @x86_picks[..],
         @x86_roots[..],
         5u16,
@@ -3035,14 +3183,14 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     // 2. AArch64 direct vector copies beside scalar ExactAddI64Immediate (`isolated.rs:330`).
     let arm_orig: [|pir|::MixedInstRow; 3] = [
-        mk_mix_row(73u32, |pir|::MIX_OP_EXACT_ADD_IMM, 1u8, 12u32, 0u32, 0u16, 34u32, 1u32, 1u64, 4u32, false, 0u32),
-        mk_mix_row(74u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 2u16, 35u32, 1u32, 0u64, 4u32, false, 0u32),
-        mk_mix_row(75u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 93u32, 0u32, 2u16, 36u32, 1u32, 0u64, 4u32, false, 0u32)
+        mk_mix_row(0u32, 73u32, |pir|::MIX_OP_EXACT_ADD_IMM, 1u8, 12u32, 0u32, 0u16, 34u32, 1u32, 1u64, 4u32, false, 0u32),
+        mk_mix_row(1u32, 74u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 2u16, 35u32, 1u32, 0u64, 4u32, false, 0u32),
+        mk_mix_row(2u32, 75u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 93u32, 0u32, 2u16, 36u32, 1u32, 0u64, 4u32, false, 0u32)
     ];
     let arm_ret: [|pir|::MixedInstRow; 3] = [
-        mk_mix_row(73u32, |pir|::MIX_OP_EXACT_ADD_IMM, 1u8, 12u32, 0u32, 0u16, 34u32, 0u32, 1u64, 4u32, false, 0u32),
-        mk_mix_row(74u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 2u16, 35u32, 0u32, 0u64, 4u32, false, 0u32),
-        mk_mix_row(75u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 93u32, 0u32, 2u16, 36u32, 0u32, 0u64, 4u32, false, 0u32)
+        mk_mix_row(0u32, 73u32, |pir|::MIX_OP_EXACT_ADD_IMM, 1u8, 12u32, 0u32, 0u16, 34u32, 0u32, 1u64, 4u32, false, 0u32),
+        mk_mix_row(1u32, 74u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 2u16, 35u32, 0u32, 0u64, 4u32, false, 0u32),
+        mk_mix_row(2u32, 75u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 93u32, 0u32, 2u16, 36u32, 0u32, 0u64, 4u32, false, 0u32)
     ];
     require_true(|pir|::validate_mixed_rows(@arm_orig[..], 0u16, 2u16, 97u32) == |pir|::MIX_STATUS_OK);
     require_true(|pir|::verify_packed_copy_identities(@arm_orig[..], @arm_ret[..], false) == |pir|::MIX_STATUS_OK);
@@ -3056,9 +3204,9 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     let arm_forms: [|pir|::MixedGraphForm; 6] = [
         mk_mix_form(|pir|::MIX_OP_ADD, 0u64, 4u32, 1u32, 2u8, 3u32, 4u32),
         mk_mix_form(|pir|::MIX_OP_ADD_IMM, 1u64, 4u32, 1u32, 1u8, 3u32, 0u32),
-        mk_mix_form(|pir|::MIX_OP_VECTOR_INPUT, 0u64, 0u32, 0u32, 0u8, 0u32, 0u32),
-        mk_mix_form(|pir|::MIX_OP_VECTOR_INPUT, 0u64, 0u32, 0u32, 0u8, 0u32, 0u32),
-        mk_mix_form(|pir|::MIX_OP_INPUT, 0u64, 0u32, 0u32, 0u8, 0u32, 0u32),
+        mk_mix_input(|pir|::MIX_OP_VECTOR_INPUT, 92u32),
+        mk_mix_input(|pir|::MIX_OP_VECTOR_INPUT, 93u32),
+        mk_mix_input(|pir|::MIX_OP_INPUT, 12u32),
         mk_mix_form(|pir|::MIX_OP_MATERIALIZE_I64, 1u64, 4u32, 1u32, 0u8, 0u32, 0u32)
     ];
     let arm_classes: [|pir|::MixedGraphClass; 5] = [
@@ -3151,7 +3299,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     // Packed copies must retain their order and operands. Scalar rows may move independently.
     mutable injected: [|pir|::MixedInstRow; 4] = x86_ret;
-    injected[2u64] = mk_mix_row(5u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 5u16, 8u32, 0u32, 0u64, 4u32, false, 0u32);
+    injected[2u64] = mk_mix_row(1u32, 5u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 5u16, 8u32, 0u32, 0u64, 4u32, false, 0u32);
     require_true(|pir|::verify_packed_isolated(
         @x86_orig[..],
         @injected[..],
