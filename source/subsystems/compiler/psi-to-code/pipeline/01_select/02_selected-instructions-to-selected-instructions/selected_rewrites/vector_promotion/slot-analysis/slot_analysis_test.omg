@@ -177,11 +177,14 @@ public machine test_slot_analysis_fail_closed_soundness()
     satisfies SlotAnalysisTests::run
     crashes? Trap
 {
-    // Unknown edge_role fails closed as escaping; known non-escaping roles stay false.
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE, false), false);
+    // EDGE_CASE carries case payload register transfers and borrowed dispatch pointers, so it escapes.
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE, false), true);
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE, true), true);
     assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE_PARAMETER, false), false);
     assert_eq_bool(|sa|::edge_register_escapes(0u32, true), true);
     assert_eq_bool(|sa|::edge_register_escapes(99u32, true), true);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 16u64), true);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 32u64), false);
 
     // Conflicting origins on the same dst_vreg escape both slots; OOB dst_vreg escapes src slot.
     let slot_sizes: [u64; 3] = [32u64, 32u64, 32u64];

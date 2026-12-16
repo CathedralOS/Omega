@@ -1180,7 +1180,10 @@ pub(super) fn coalesce_16byte_vector_copies(
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural) {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) {
                     *vreg_use_count.get_or_insert_with(reg.0, || 0) += 1;
                 }
             });

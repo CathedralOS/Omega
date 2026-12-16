@@ -928,8 +928,10 @@ fn compute_loop_peak_class_live(
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                    && let Some(&ord) = class_vreg_ordinal.get(reg.0)
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) && let Some(&ord) = class_vreg_ordinal.get(reg.0)
                     && may_be_live_out(ord)
                 {
                     bit_set(&mut used_outside_loop, ord);
@@ -1004,8 +1006,10 @@ fn compute_loop_peak_class_live(
                 has_outside_succ = true;
             }
             successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                    && let Some(&ord) = class_vreg_ordinal.get(reg.0)
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) && let Some(&ord) = class_vreg_ordinal.get(reg.0)
                 {
                     bit_set(edge_row, ord);
                     if !bit_test(def_row, ord) {
@@ -2021,8 +2025,10 @@ fn hoist_invariants(
             }
             for succ in terminator_successors(&block.terminator) {
                 successor_registers(succ, |role, reg| {
-                    if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                        && gpr_vregs.contains_key(reg.0)
+                    if matches!(
+                        role,
+                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                    ) && gpr_vregs.contains_key(reg.0)
                     {
                         non_ephemeral_gprs.insert(reg.0);
                     }

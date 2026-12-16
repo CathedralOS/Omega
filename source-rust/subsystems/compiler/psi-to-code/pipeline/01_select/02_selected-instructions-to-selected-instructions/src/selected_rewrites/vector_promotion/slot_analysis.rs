@@ -172,11 +172,20 @@ pub(super) fn analyze_non_escaping_slots(
             escaped.insert(s);
         }
         for succ in terminator_successors(&block.terminator) {
-            if succ.structural_bindings.is_empty()
-                || matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
-            {
+            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
                 // EdgeTransfer blocks have already materialized their structural_bindings
-                // as explicit Load/Store instructions in the block body.
+                // and structural_case loads as explicit instructions in the block body.
+                continue;
+            }
+            if let Some(case) = &succ.structural_case
+                && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
+                    case.source
+            {
+                // A direct structural_case edge reads the dispatched sum from `slot`
+                // without explicit loads in the predecessor block body.
+                escaped.insert(slot);
+            }
+            if succ.structural_bindings.is_empty() {
                 continue;
             }
             let target_idx = lookup_block_pos(
@@ -197,6 +206,10 @@ pub(super) fn analyze_non_escaping_slots(
                         destination,
                         ..
                     } => {
+                        // Direct Address/ScalarReference bindings publish `s`'s address into
+                        // `destination` (or read its descriptor), so successor blocks may
+                        // alias `s` through `destination`.
+                        escaped.insert(s);
                         structural_edge_read_slots
                             .entry(block_idx)
                             .or_default()
@@ -368,12 +381,19 @@ pub(super) fn analyze_non_escaping_slots(
                             if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {
                                 op_pos == 0
                                     && width > 0
-                                    && (off as usize) + (byte_offset as usize) + width <= size
+                                    && (off as usize)
+                                        .checked_add(byte_offset as usize)
+                                        .and_then(|start| start.checked_add(width))
+                                        .is_some_and(|end| end <= size)
                             } else if let Some(spec) = packed_op_spec(&inst.kind) {
                                 if op_pos < spec.in_count {
-                                    (off as usize) + (spec.in_widths[op_pos] as usize) <= size
+                                    (off as usize)
+                                        .checked_add(spec.in_widths[op_pos] as usize)
+                                        .is_some_and(|end| end <= size)
                                 } else if op_pos == spec.in_count {
-                                    (off as usize) + (spec.out_bytes as usize) <= size
+                                    (off as usize)
+                                        .checked_add(spec.out_bytes as usize)
+                                        .is_some_and(|end| end <= size)
                                 } else {
                                     false
                                 }
@@ -399,11 +419,9 @@ pub(super) fn analyze_non_escaping_slots(
                     matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation);
                 successor_registers(succ, |role, register| {
                     let escapes = match role {
-                        EdgeRegister::Argument => true,
+                        EdgeRegister::Argument | EdgeRegister::Case => true,
                         EdgeRegister::Structural => !is_et_cont,
-                        EdgeRegister::Parameter
-                        | EdgeRegister::Case
-                        | EdgeRegister::CaseParameter => false,
+                        EdgeRegister::Parameter | EdgeRegister::CaseParameter => false,
                     };
                     if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
                         escaped.insert(s);
@@ -544,8 +562,11 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
             }
         }
         for succ in terminator_successors(&block.terminator) {
+            let is_et_cont = matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation);
             successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Argument)
+                let accessed = matches!(role, EdgeRegister::Argument | EdgeRegister::Case)
+                    || (matches!(role, EdgeRegister::Structural) && !is_et_cont);
+                if accessed
                     && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_ptr.get(reg.0)
                 {
                     accessed_slots.insert(s);
@@ -785,5 +806,509 @@ mod ptr_escape_worklist_tests {
         );
         assert_eq!(ptr_to_slot.get(&VirtualRegisterId(11)), None);
         assert_eq!(ptr_to_slot.get(&VirtualRegisterId(20)), None);
+    }
+
+    fn test_case_payload(
+        block: semantic_vocabulary::BlockId,
+        argument: VirtualRegisterId,
+        parameter: VirtualRegisterId,
+    ) -> selected_instructions::SelectedCasePayloadBinding {
+        selected_instructions::SelectedCasePayloadBinding {
+            semantic: target_vocabulary::LegalizedStructuralCasePayload {
+                field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                field_byte_offset: 0,
+                parameter: target_vocabulary::LegalizedValueDefinition {
+                    value: semantic_vocabulary::ValueId::new(10).unwrap(),
+                    scalar_type: semantic_vocabulary::ClosedScalarType::Integer(
+                        semantic_vocabulary::ClosedIntegerType::new(
+                            semantic_vocabulary::IntegerSign::Signed,
+                            64,
+                        )
+                        .unwrap(),
+                    ),
+                    definition_site: ValueDefinitionSite::BlockParameter { block, position: 0 },
+                },
+            },
+            transport: selected_instructions::SelectedCasePayloadTransport::Registers {
+                argument,
+                parameter,
+            },
+        }
+    }
+
+    fn test_def_operand(
+        vreg: VirtualRegisterId,
+        class: register_model::RegisterClassId,
+    ) -> selected_instructions::SelectedOperand {
+        selected_instructions::SelectedOperand {
+            operand: 0,
+            virtual_register: vreg,
+            access: RegisterOperandAccess::Def,
+            class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    #[test]
+    fn analyze_non_escaping_slots_escapes_case_edge_and_direct_address_transports() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let gpr_class = env.constraint(frame_key).unwrap().operands[0].class;
+
+        let slot_case_payload = LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        };
+        let slot_case_borrowed = LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+        };
+        let slot_direct_case_local = LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(3).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(3).unwrap(),
+        };
+        let slot_direct_addr = LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(4).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(4).unwrap(),
+        };
+        let slot_addr_dest = LocalStorageSlotId::StructuralBlockParameter {
+            block: semantic_vocabulary::BlockId::new(2).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(5).unwrap(),
+        };
+        let slot_clean = LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(6).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(6).unwrap(),
+        };
+
+        let ptr_case_payload = VirtualRegisterId(0);
+        let ptr_case_borrowed = VirtualRegisterId(1);
+        let case_param = VirtualRegisterId(2);
+        let clean_val = VirtualRegisterId(3);
+        let target_b = semantic_vocabulary::BlockId::new(2).unwrap();
+
+        let mk_inst =
+            |id: u32,
+             kind: SelectedInstructionKind,
+             key: register_model::RegisterConstraintKey,
+             operands: Vec<selected_instructions::SelectedOperand>| {
+                selected_instructions::SelectedInstruction {
+                    id: SelectedInstructionId(id),
+                    kind,
+                    constraint: key,
+                    operands,
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: selected_instructions::SelectedInstructionProvenance::default(),
+                }
+            };
+
+        let b0 = selected_instructions::SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: selected_instructions::SelectedBlockOrigin::Source(
+                semantic_vocabulary::BlockId::new(1).unwrap(),
+            ),
+            instructions: vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_case_payload),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    vec![test_def_operand(ptr_case_payload, gpr_class)],
+                ),
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_case_borrowed),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    vec![test_def_operand(ptr_case_borrowed, gpr_class)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_direct_case_local),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    vec![test_def_operand(clean_val, gpr_class)],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_direct_addr),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    vec![test_def_operand(VirtualRegisterId(4), gpr_class)],
+                ),
+                mk_inst(
+                    4,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_clean),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    vec![test_def_operand(VirtualRegisterId(5), gpr_class)],
+                ),
+            ],
+            terminator: SelectedTerminator::Jump {
+                instruction: mk_inst(5, SelectedInstructionKind::Jump, keys.jump, vec![]),
+                successor: selected_instructions::SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                    source_target: target_b,
+                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    structural_case: Some(selected_instructions::SelectedStructuralCaseEdge {
+                        source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                            place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+                            pointer: ptr_case_borrowed,
+                            byte_size: 16,
+                        },
+                        case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                        case_tag: 0,
+                        payloads: vec![test_case_payload(target_b, ptr_case_payload, case_param)],
+                        cleanup_actions: vec![],
+                    }),
+                    work: vec![],
+                },
+            },
+        };
+        let b1 = selected_instructions::SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: selected_instructions::SelectedBlockOrigin::Source(target_b),
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: mk_inst(6, SelectedInstructionKind::Jump, keys.jump, vec![]),
+                successor: selected_instructions::SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
+                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    structural_case: Some(selected_instructions::SelectedStructuralCaseEdge {
+                        source: selected_instructions::SelectedCaseDispatchSource::Local {
+                            slot: slot_direct_case_local,
+                        },
+                        case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                        case_tag: 0,
+                        payloads: vec![],
+                        cleanup_actions: vec![],
+                    }),
+                    work: vec![],
+                },
+            },
+        };
+        let b2 = selected_instructions::SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: selected_instructions::SelectedBlockOrigin::Source(
+                semantic_vocabulary::BlockId::new(3).unwrap(),
+            ),
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: mk_inst(7, SelectedInstructionKind::Jump, keys.jump, vec![]),
+                successor: selected_instructions::SelectedSuccessor {
+                    block: SelectedBlockId(3),
+                    psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
+                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: vec![],
+                    structural_bindings: vec![selected_instructions::SelectedStructuralBinding {
+                        semantic: operation_operands::values::AbstractStructuralBinding {
+                            parameter: semantic_vocabulary::PlaceId::new(5).unwrap(),
+                            argument: terminal_psi::StructuralArgument::whole(
+                                semantic_vocabulary::PlaceId::new(4).unwrap(),
+                                terminal_psi::StructuralAccess::SharedBorrow,
+                            ),
+                        },
+                        transport: selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Local(
+                                slot_direct_addr,
+                            ),
+                            byte_offset: 0,
+                            byte_count: 16,
+                            destination: slot_addr_dest,
+                        },
+                        source_indices: vec![],
+                    }],
+                    structural_case: None,
+                    work: vec![],
+                },
+            },
+        };
+        let b3 = selected_instructions::SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: selected_instructions::SelectedBlockOrigin::Source(
+                semantic_vocabulary::BlockId::new(4).unwrap(),
+            ),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(
+                    8,
+                    SelectedInstructionKind::ReturnUnit,
+                    keys.return_unit,
+                    vec![],
+                ),
+                psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
+            },
+        };
+
+        let all_slots = [
+            slot_case_payload,
+            slot_case_borrowed,
+            slot_direct_case_local,
+            slot_direct_addr,
+            slot_addr_dest,
+            slot_clean,
+        ];
+        let mut slot_sizes = SlotMap::new();
+        for s in all_slots {
+            slot_sizes.insert(s, 16);
+        }
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                structural_block_parameters: vec![],
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: None,
+                local_storage_slots: all_slots
+                    .into_iter()
+                    .map(|id| selected_instructions::SelectedLocalStorageSlot {
+                        id,
+                        byte_size: 16,
+                        alignment: 8,
+                    })
+                    .collect(),
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![b0, b1, b2, b3].into(),
+        };
+
+        let multi_def = collect_multi_def_vregs(&func);
+        let analysis = analyze_non_escaping_slots(&func, &slot_sizes, &multi_def);
+
+        assert!(
+            !analysis.non_escaping_slots.contains(&slot_case_payload),
+            "pointer passed through structural_case payload Registers must escape"
+        );
+        assert!(
+            !analysis.non_escaping_slots.contains(&slot_case_borrowed),
+            "pointer passed through structural_case Borrowed source must escape"
+        );
+        assert!(
+            !analysis
+                .non_escaping_slots
+                .contains(&slot_direct_case_local),
+            "slot read by direct structural_case Local dispatch must escape"
+        );
+        assert!(
+            !analysis.non_escaping_slots.contains(&slot_direct_addr),
+            "slot whose address is published by direct Address binding must escape"
+        );
+        assert!(
+            analysis.non_escaping_slots.contains(&slot_clean),
+            "untouched control slot with only in-bounds Load64 stays non-escaping"
+        );
+    }
+
+    #[test]
+    fn clear_dead_edge_transfer_preserves_slot_used_by_case_edge_register() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let gpr_class = env.constraint(frame_key).unwrap().operands[0].class;
+
+        let slot_keep = LocalStorageSlotId::StructuralBlockParameter {
+            block: semantic_vocabulary::BlockId::new(2).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        };
+        let slot_dead = LocalStorageSlotId::StructuralBlockParameter {
+            block: semantic_vocabulary::BlockId::new(2).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+        };
+        let ptr_keep = VirtualRegisterId(0);
+        let case_param = VirtualRegisterId(1);
+        let target_b = semantic_vocabulary::BlockId::new(2).unwrap();
+
+        let mk_inst =
+            |id: u32,
+             kind: SelectedInstructionKind,
+             key: register_model::RegisterConstraintKey,
+             operands: Vec<selected_instructions::SelectedOperand>| {
+                selected_instructions::SelectedInstruction {
+                    id: SelectedInstructionId(id),
+                    kind,
+                    constraint: key,
+                    operands,
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: selected_instructions::SelectedInstructionProvenance::default(),
+                }
+            };
+
+        let mk_binding = |place_id: u64, dest: LocalStorageSlotId| {
+            selected_instructions::SelectedStructuralBinding {
+                semantic: operation_operands::values::AbstractStructuralBinding {
+                    parameter: semantic_vocabulary::PlaceId::new(place_id).unwrap(),
+                    argument: terminal_psi::StructuralArgument::whole(
+                        semantic_vocabulary::PlaceId::new(place_id).unwrap(),
+                        terminal_psi::StructuralAccess::SharedBorrow,
+                    ),
+                },
+                transport: selected_instructions::SelectedStructuralTransport::Address {
+                    base: selected_instructions::SelectedAddressBase::Local(dest),
+                    byte_offset: 0,
+                    byte_count: 16,
+                    destination: dest,
+                },
+                source_indices: vec![],
+            }
+        };
+
+        let mut func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                structural_block_parameters: vec![],
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: None,
+                local_storage_slots: vec![
+                    selected_instructions::SelectedLocalStorageSlot {
+                        id: slot_keep,
+                        byte_size: 16,
+                        alignment: 8,
+                    },
+                    selected_instructions::SelectedLocalStorageSlot {
+                        id: slot_dead,
+                        byte_size: 16,
+                        alignment: 8,
+                    },
+                ],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                selected_instructions::SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: selected_instructions::SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(1).unwrap(),
+                    ),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot_keep),
+                            byte_offset: 0,
+                        },
+                        frame_key,
+                        vec![test_def_operand(ptr_keep, gpr_class)],
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(1, SelectedInstructionKind::Jump, keys.jump, vec![]),
+                        successor: selected_instructions::SelectedSuccessor {
+                            block: SelectedBlockId(1),
+                            psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                            source_target: target_b,
+                            role: SelectedSuccessorRole::EdgeTransferContinuation,
+                            bindings: vec![],
+                            structural_bindings: vec![
+                                mk_binding(1, slot_keep),
+                                mk_binding(2, slot_dead),
+                            ],
+                            structural_case: Some(
+                                selected_instructions::SelectedStructuralCaseEdge {
+                                    source:
+                                        selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                                            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                                            pointer: ptr_keep,
+                                            byte_size: 16,
+                                        },
+                                    case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                                    case_tag: 0,
+                                    payloads: vec![test_case_payload(
+                                        target_b, ptr_keep, case_param,
+                                    )],
+                                    cleanup_actions: vec![],
+                                },
+                            ),
+                            work: vec![],
+                        },
+                    },
+                },
+                selected_instructions::SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: selected_instructions::SelectedBlockOrigin::Source(target_b),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            2,
+                            SelectedInstructionKind::ReturnUnit,
+                            keys.return_unit,
+                            vec![],
+                        ),
+                        psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
+                    },
+                },
+            ]
+            .into(),
+        };
+
+        let mut frame_slot_ptr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+        frame_slot_ptr.insert(ptr_keep.0, (FrameStorageSlotId::Local(slot_keep), 0));
+        let non_escaping = FlatSet::new();
+
+        let changed =
+            clear_dead_edge_transfer_structural_bindings(&mut func, &non_escaping, &frame_slot_ptr);
+        assert!(changed);
+        let SelectedTerminator::Jump { successor, .. } = &func.blocks[0].terminator else {
+            panic!("expected Jump terminator");
+        };
+        assert!(
+            !matches!(
+                successor.structural_bindings[0].transport,
+                selected_instructions::SelectedStructuralTransport::Unused
+            ),
+            "binding for slot_keep must be preserved when its FrameAddress is passed on a case edge"
+        );
+        assert!(
+            matches!(
+                successor.structural_bindings[1].transport,
+                selected_instructions::SelectedStructuralTransport::Unused
+            ),
+            "unaccessed slot_dead binding should be cleared to Unused"
+        );
     }
 }

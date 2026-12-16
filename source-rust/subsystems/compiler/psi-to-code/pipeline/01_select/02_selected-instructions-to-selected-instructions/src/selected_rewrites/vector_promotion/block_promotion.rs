@@ -1662,42 +1662,19 @@ impl<'a> BlockCtx<'a> {
             return true;
         }
         for succ in terminator_successors(&block.terminator) {
-            if succ.bindings.iter().any(|b| {
-                matches!(
-                    b.transport,
-                    selected_instructions::SelectedValueTransport::Registers { argument, .. }
-                        if argument == vreg
-                )
-            }) {
-                return true;
-            }
-            for sb in &succ.structural_bindings {
-                let uses_vreg = match sb.transport {
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::WholeValue {
-                        argument: r,
-                        ..
-                    } => r == vreg,
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Local(_),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Local(_),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::Unused => false,
-                };
-                if uses_vreg {
-                    return true;
+            let mut escapes = false;
+            successor_registers(succ, |role, reg| {
+                if reg == vreg
+                    && matches!(
+                        role,
+                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                    )
+                {
+                    escapes = true;
                 }
+            });
+            if escapes {
+                return true;
             }
         }
         false
