@@ -114,6 +114,27 @@ public machine test_claims_completions_producers_and_discards()
     require_true(|mf|::validate_block_entry_claims(@blk_params[..], @disjoint_claims[..], @steps[..]) == |mf|::ERR_OK);
     require_true(|mf|::validate_block_entry_claims(@blk_params[..], @conflict_claims[..], @steps[..]) == |mf|::ERR_BLOCK_CLAIM_CONFLICT);
 
+    // Out-of-bounds claim step span (single or paired) and invalid multiplicity tags must fail closed.
+    let oob_claim_single: [|mf|::BlockEntryClaimSpec; 1] = [|mf|::BlockEntryClaimSpec { input_slot: 2u64, is_static_owned: true, step_start: 2u64, step_count: 2u64 }];
+    let oob_claim_pair: [|mf|::BlockEntryClaimSpec; 2] = [
+        |mf|::BlockEntryClaimSpec {
+            input_slot: 2u64,
+            is_static_owned: true,
+            step_start: 0u64,
+            step_count: 1u64
+        },
+        |mf|::BlockEntryClaimSpec {
+            input_slot: 2u64,
+            is_static_owned: true,
+            step_start: 9u64,
+            step_count: 1u64
+        }
+    ];
+    let bad_mult_params: [|mf|::StructuralParamSpec; 1] = [|mf|::StructuralParamSpec { slot_id: 2u64, block_id: 2u64, position: 0u32, structural_type: 11u64, access: |mf|::ACCESS_OWNED, multiplicity: 99u32 }];
+    require_true(|mf|::validate_block_entry_claims(@blk_params[..], @oob_claim_single[..], @steps[..]) == |mf|::ERR_BLOCK_CLAIM_NOT_STATIC);
+    require_true(|mf|::validate_block_entry_claims(@blk_params[..], @oob_claim_pair[..], @steps[..]) == |mf|::ERR_BLOCK_CLAIM_NOT_STATIC);
+    require_true(|mf|::validate_block_entry_claims(@bad_mult_params[..], @disjoint_claims[..], @steps[..]) == |mf|::ERR_BLOCK_CLAIM_NOT_OWNED_AFFINE);
+
     // Owned completion steps: fast path without fixed index, and parent check with fixed index
     require_true(|mf|::validate_owned_completion_steps(@steps[..], 0u64, 2u64) == |mf|::ERR_OK);
     require_true(|mf|::validate_owned_completion_steps(@steps[..], 2u64, 1u64) == |mf|::ERR_LOAN_FIXED_INDEX_STORAGE);

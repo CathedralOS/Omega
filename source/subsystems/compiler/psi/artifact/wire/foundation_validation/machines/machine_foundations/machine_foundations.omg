@@ -356,7 +356,7 @@ public machine validate_block_entry_claims(
                 match p.slot_id == slot_id {
                     false -> find_param_mult_owned(block_params, slot_id, idx + 1u64),
                     true ->
-                        match p.access == ACCESS_OWNED && p.multiplicity != MULT_UNRESTRICTED {
+                        match p.access == ACCESS_OWNED && (p.multiplicity == MULT_AFFINE || p.multiplicity == MULT_LINEAR) {
                             true -> ERR_OK,
                             false -> ERR_BLOCK_CLAIM_NOT_OWNED_AFFINE
                         }
@@ -413,13 +413,13 @@ public machine validate_block_entry_claims(
                     true -> check_prior(claims, steps, cur, limit, prev_idx + 1u64),
                     false -> {
                         let conflict: bool = match prev.step_start > steps.length || cur.step_start > steps.length {
-                            true -> false,
+                            true -> true,
                             false ->
                                 match prev.step_count > steps.length - prev.step_start {
-                                    true -> false,
+                                    true -> true,
                                     false ->
                                         match cur.step_count > steps.length - cur.step_start {
-                                            true -> false,
+                                            true -> true,
                                             false -> steps_prefix_conflict(steps, prev.step_start, prev.step_count, cur.step_start, cur.step_count, 0u64)
                                         }
                                 }
@@ -451,7 +451,7 @@ public machine validate_block_entry_claims(
                 match param_res != ERR_OK {
                     true -> param_res,
                     false ->
-                        match !c.is_static_owned {
+                        match !c.is_static_owned || c.step_start > steps.length || c.step_count > steps.length - c.step_start {
                             true -> ERR_BLOCK_CLAIM_NOT_STATIC,
                             false ->
                                 match check_prior(claims, steps, c, idx, 0u64) {
