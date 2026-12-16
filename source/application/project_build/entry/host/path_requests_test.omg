@@ -1,0 +1,153 @@
+use host/path_requests.omg as paths;
+use host/dependency_requests.omg as requests;
+use {build_host_requests}/registrations.omg;
+use {build_host_requests}/activation_handles.omg as handles;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
+
+public trait PathRequestTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine issue(
+    host: @mutable |requests|::Host,
+    alias: @[u8],
+    locator: @[u8]
+) -> u64
+    crashes? Trap
+{
+    let slot: u64 = host.registrations.count;
+    let first: u64 = host.used;
+    let name: |bytes|::WriteResult = |bytes|::write_bytes(@mutable host.text[..], first, alias);
+    let path: |bytes|::WriteResult = |bytes|::write_bytes(@mutable host.text[..], name.next_pos, locator);
+    transition name.ok && path.ok && slot < host.dependencies.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let marker: |handles|::MintedMarker = |registrations|::issue(
+                @mutable host.registrations,
+                @mutable host.issued[..],
+                |registrations|::Purpose::Product,
+                8
+            );
+            check(marker.opaque_identity != 0);
+            host.dependencies[slot] = |requests|::Dependency {
+                source: |requests|::Source::Path,
+                alias: |views|::FieldSpan { offset: first, length: alias.length },
+                locator: |views|::FieldSpan { offset: name.next_pos, length: locator.length },
+                ..
+            };
+            host.used = path.next_pos;
+            marker.opaque_identity
+        }
+    }
+}
+
+public machine test_sibling_and_child_under_held_root()
+    satisfies PathRequestTests::run
+    crashes? Trap
+{
+    mutable host: |requests|::Host;
+    host.registrations.owner.activation_id = 7;
+    let sibling: u64 = issue(@mutable host, "symbols", "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table");
+    let child: u64 = issue(@mutable host, "", "./commands/../inspection");
+    mutable output: [u8; 192];
+    match |paths|::resolve(@host, sibling, 8, "source/application", @mutable output[..]) {
+        |paths|::Resolution::Selected { slot, alias, length } -> {
+            check(slot == 0 && |views|::view_bytes_equal(@host.text[..], alias, "symbols"));
+            check(|views|::view_bytes_equal(
+                @output[..],
+                |views|::FieldSpan { offset: 0, length: length },
+                "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table"
+            ));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |paths|::resolve(@host, child, 8, "", @mutable output[..]) {
+        |paths|::Resolution::Selected { slot, alias, length } -> {
+            check(slot == 1 && alias.length == 0);
+            check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: length }, "inspection"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|paths|::resolve(@host, sibling, 8, "source/application", @mutable output[..4]) in |paths|::Resolution::Capacity);
+    check(!host.issued[0].prepared && !host.issued[1].prepared);
+}
+
+public machine test_reject_wrong_owner_and_malformed_retained_rows()
+    satisfies PathRequestTests::run
+    crashes? Trap
+{
+    mutable host: |requests|::Host;
+    host.registrations.owner.activation_id = 9;
+    let identity: u64 = issue(@mutable host, "tools", "../lib");
+    _ = issue(@mutable host, "", "child");
+    mutable output: [u8; 64];
+    check(|paths|::resolve(@host, identity, 7, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    host.registrations.owner.activation_id = 10;
+    check(|paths|::resolve(@host, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    host.registrations.owner.activation_id = 9;
+    host.issued[0].prepared = true;
+    check(|paths|::resolve(@host, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    host.issued[0].prepared = false;
+    host.dependencies[0].source = |requests|::Source::Git;
+    check(|paths|::resolve(@host, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::OtherSource);
+    host.dependencies[0].source = |requests|::Source::Bundled;
+    check(|paths|::resolve(@host, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::OtherSource);
+    host.dependencies[0].source = |requests|::Source::Path;
+    host.dependencies[0].revision.length = 1;
+    check(|paths|::resolve(@host, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    host.dependencies[0].revision.length = 0;
+    host.dependencies[0].locator.length = 7;
+    check(|paths|::resolve(@host, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    host.dependencies[0].locator.length = 6;
+    host.text[0] = 47;
+    check(|paths|::resolve(@host, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+}
+
+public machine test_parent_traversal_is_bounded_by_held_root()
+    satisfies PathRequestTests::run
+    crashes? Trap
+{
+    mutable host: |requests|::Host;
+    host.registrations.owner.activation_id = 11;
+    let sibling: u64 = issue(@mutable host, "", "../sibling");
+    let outside: u64 = issue(@mutable host, "", "../../sibling");
+    let root: u64 = issue(@mutable host, "", "..");
+    let same: u64 = issue(@mutable host, "", "dir/..");
+    let absolute: u64 = issue(@mutable host, "", "/outside");
+    let windows: u64 = issue(@mutable host, "", "C:/outside");
+    let empty: u64 = issue(@mutable host, "", "bad//part");
+    let trailing: u64 = issue(@mutable host, "", "sibling/");
+    mutable output: [u8; 64];
+    check(|paths|::resolve(@host, sibling, 8, "pkg", @mutable output[..]) in |paths|::Resolution::Selected);
+    check(|paths|::resolve(@host, sibling, 8, "", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
+    check(|paths|::resolve(@host, outside, 8, "pkg", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
+    check(|paths|::resolve(@host, root, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, same, 8, "pkg", @mutable output[..]) in |paths|::Resolution::SelfDependency);
+    check(|paths|::resolve(@host, absolute, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, windows, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, empty, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, trailing, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, sibling, 8, "bad/../base", @mutable output[..]) in |paths|::Resolution::InvalidBase);
+    check(|paths|::resolve(@host, sibling, 8, "C:/bad", @mutable output[..]) in |paths|::Resolution::InvalidBase);
+}
