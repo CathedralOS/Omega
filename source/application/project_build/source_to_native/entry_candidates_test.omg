@@ -4,6 +4,7 @@ use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_byte_domains.omg as byte_domains;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_realization.omg as realized;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
@@ -1212,6 +1213,41 @@ machine check_plan(
 public trait PolicyForwardingTests {
     machine run()
         crashes? Trap;
+}
+
+public machine installed_byte_domain_observes_the_whole_subject()
+    satisfies PolicyForwardingTests::run
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText;
+    check(
+        @mutable page,
+        "use {omega}/language/core/collections/byte_observation.omg as bytes; public domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);",
+        1
+    );
+    check(@mutable page, "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Clean requires |obs|::no_nul(@self[..]);", 2);
+    check(@mutable page, "use {omega}/language/core/collections/other.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@self[..]);", 0);
+    check(@mutable page, "use {omega}/language/core/collections/byte_observation.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@self[1..]);", 0);
+    check(@mutable page, "use {omega}/language/core/collections/byte_observation.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@other[..]);", 0);
+    check(@mutable page, "domain[u8]::Utf8 requires valid_utf8(@self[..]);", 0);
+
+    machine check(
+        page: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        require_true(|syntax|::parse_page(source, 37, 7, true, page) in |syntax|::ParseResult::Complete);
+        let count: u64 = page.roots.count;
+        require_true(count > 0 && count <= page.roots.items.length);
+        match page.roots.items[count - 1] {
+            |parser|::Root::Domain { declaration } -> require_true(|byte_domains|::predicate(source, @page.roots, declaration) == expected),
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
 }
 
 public machine returned_call_and_parameter()

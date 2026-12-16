@@ -165,6 +165,8 @@ public data DomainIndex [copy] {
 public data DomainPredicate [copy] {
     indices: |rel|::PageHandleSpan;
     direct_const_indices: bool;
+    // Sealed whole-subject observation retained for an installed byte domain.
+    byte_mask: u8;
     subject: u32;
     facts: |rel|::PageHandleSpan;
 }

@@ -3,6 +3,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
 use production/build_requests.omg as requests;
 use production/root_bindings.omg as roots;
@@ -2265,6 +2266,28 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     require_ok(bufs.workspace.input.structural_types[0].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE && bufs.workspace.input.structural_types[0].target_access == |declaration|::ACCESS_SHARED_BORROW);
     require_ok(bufs.workspace.input.structural_types[1].shape_tag == |type_wire|::TAG_ELEMENT_VIEW && bufs.workspace.input.structural_types[1].target_type == 1);
     require_ok(bufs.workspace.input.structural_fields[0].inline_carrier == 0 && bufs.workspace.input.structural_fields[1].inline_carrier == 1);
+    // The shared carrier survives the refinement. The domain alone, a
+    // same-spelled foreign symbol or an unrecognized observer cannot prove it.
+    let scope: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let domain: u32 = insert(@mutable resolved, |resolved_table|::KIND_DOMAIN, scope, "[u8]::Clean");
+    require_ok(domain > 0 && (domain as u64) <= typed.domain_predicates.length);
+    require_ok(|resolved_table|::retain_contract_module(@mutable resolved, scope));
+    typed.byte_field_domains[(label - 1) as u64] = domain;
+    typed.domain_predicates[(domain - 1) as u64].byte_mask = 2;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.symbol_parent[(owner - 1) as u64] = scope;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_fields[1].inline_carrier == 1);
+    match bufs.workspace.input.structural_fields[1].field_type {
+        |field_wire|::FieldType::PredicateByteSequence { value } -> require_ok(value.predicate_bits == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    typed.domain_predicates[(domain - 1) as u64].byte_mask = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.byte_field_domains[(label - 1) as u64] = 0;
+    resolved.symbol_parent[(owner - 1) as u64] = |resolved_table|::ROOT_SYMBOL;
     // A cached byte carrier cannot prove that a second field belongs to this lifetime.
     resolved.stored_view_owner[(label - 1) as u64] = 0;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
