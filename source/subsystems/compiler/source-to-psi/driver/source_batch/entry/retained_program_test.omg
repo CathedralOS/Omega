@@ -205,3 +205,44 @@ public machine publishes_builtin_numeric_policy_and_refuses_abort_conformance()
     );
     check(!bad_pub.ok);
 }
+
+public machine publishes_float_comparison_application()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    let float_src: @[u8] = "machine main() crashes? Trap { mutable a: f64 = 1.0; mutable b: f64 = 2.0; transition a < b { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    check(|frontend|::parse_through_check_text(float_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    check(!|frontend|::publish_checked_application("missing_entry", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+}
+
+public machine publishes_nested_2d_array_application()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    let array2d_src: @[u8] = "machine pair(a: [u64; 2], b: [u64; 2]) -> [[u64; 2]; 2] { [a, b] } machine main() crashes? Trap { let m: [[u64; 2]; 2] = pair([1u64, 2u64], [3u64, 4u64]); transition m[1][0] == 3u64 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    check(|frontend|::parse_through_check_text(array2d_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+}
+
+public machine publishes_bounded_case_application()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    let case_src: @[u8] = "data Outcome [copy] requires (self in Outcome::Empty) || ((self in Outcome::Ready) && (self.value <= 50)) { case Empty; case Ready(value: u64); } machine eval(outcome: Outcome) -> u64 ensures result <= 60 { transition outcome { Outcome::Ready { value } -> (value + 10), Outcome::Empty {} -> 0 } } machine main() crashes? Trap { let a: Outcome = Outcome::Ready { value: 32 }; transition eval(a) == 42 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    check(|frontend|::parse_through_check_text(case_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+}
+
+public machine publishes_nested_field_store_application()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    let nested_store_src: @[u8] = "data Cell [copy] { value: i32; } data Box [copy] { cell: Cell; } machine set(b: @mutable Box) { b.cell.value = 7; } machine main() { mutable b: Box = Box { cell: Cell { value: 0 } }; set(@mutable b); }";
+    check(|frontend|::parse_through_check_text(nested_store_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+}

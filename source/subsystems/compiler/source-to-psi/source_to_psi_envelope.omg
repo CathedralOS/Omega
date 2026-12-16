@@ -3,6 +3,7 @@ use driver/source_batch/entry/test_entry.omg as tests;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
@@ -557,7 +558,12 @@ machine direct_application(
             let root: |parser|::Root = roots.items[index];
             let supported: bool = match root {
                 |parser|::Root::Data { item } ->
-                    |lower_batch|::direct_storage(roots, index as u32, item, @workspace.resolved, @workspace.typed, @workspace.lowered),
+                    |lower_batch|::direct_storage(roots, index as u32, item, @workspace.resolved, @workspace.typed, @workspace.lowered) || direct_case_storage(
+                        index as u32,
+                        item,
+                        @workspace.resolved,
+                        @workspace.lowered
+                    ),
                 |parser|::Root::Domain { declaration } -> supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
                 |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
@@ -573,6 +579,53 @@ machine direct_application(
                 false -> false
             }
         }
+    }
+}
+
+machine has_case_field_bounds(
+    program: @|lpir|::LoweredProgram,
+    owner: u32,
+    offset: u64,
+    found: bool
+) -> bool
+    requires offset <= program.field_bound_count
+    terminates by program.field_bound_count - offset
+{
+    transition {
+        offset == program.field_bound_count -> found,
+        offset >= program.field_bounds.length -> false,
+        _ -> {
+            let bound: |lpir|::FieldBound = program.field_bounds[offset];
+            transition bound.owner == owner {
+                true ->
+                    match bound.depth >= 1u64 || bound.sufficient_case != 0u32 {
+                        true -> has_case_field_bounds(program, owner, offset + 1u64, true),
+                        false -> false
+                    },
+                false -> has_case_field_bounds(program, owner, offset + 1u64, found)
+            }
+        }
+    }
+}
+
+machine direct_case_storage(
+    index: u32,
+    item: |records|::DataItem,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    program: @|lpir|::LoweredProgram
+) -> bool {
+    let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
+    match item {
+        |records|::DataItem::Definition { definition } -> {
+            let layout: bool = match |lpir|::record_for(program, owner) {
+                |lpir|::SourceRecord::Cases { first, count } ->
+                    count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length,
+                _ -> false
+            };
+            layout && definition.generics.type_parameters.count == 0u32 && definition.generics.lifetime_parameters.count == 0u32 && definition.requires_facts.count > 0u32
+                && program.field_bound_count <= program.field_bounds.length && has_case_field_bounds(program, owner, 0u64, false)
+        },
+        _ -> false
     }
 }
 
@@ -790,22 +843,31 @@ machine direct_borrow(
 }
 
 machine local_receiver(
+    roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
-    receiver: u64
-) -> bool {
-    transition receiver > 0 && receiver <= workspace.resolved.expr_syms.length {
-        false -> false,
-        true -> {
-            let symbol: u32 = workspace.resolved.expr_syms[receiver - 1];
-            transition {
-                receiver > workspace.typed.expr_types.length -> false,
-                !record_reference(@workspace.typed, workspace.typed.expr_types[receiver - 1]) ->
-                    names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL),
-                _ ->
-                    (|tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1]) == |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_b(
-                        @workspace.typed.pool,
-                        workspace.typed.expr_types[receiver - 1]
-                    ) == (|semantics|::REF_WRITE_ONLY as u32)) && names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_PARAMETER)
+    receiver: u64,
+    depth: u64
+) -> bool
+    terminates by depth
+{
+    transition depth == 0u64 || receiver == 0u64 || receiver > roots.tables.expressions.count || receiver > roots.tables.expressions.nodes.length
+            || receiver > workspace.resolved.expr_syms.length || receiver > workspace.typed.expr_types.length {
+        true -> false,
+        false -> {
+            let node: |values|::ExpressionNode = roots.tables.expressions.nodes[receiver - 1u64];
+            match node {
+                |values|::ExpressionNode::Member { value } -> local_receiver(roots, workspace, value.receiver.arena_index as u64, depth - 1u64),
+                _ -> {
+                    let symbol: u32 = workspace.resolved.expr_syms[receiver - 1u64];
+                    transition {
+                        !record_reference(@workspace.typed, workspace.typed.expr_types[receiver - 1u64]) ->
+                            names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL),
+                        _ ->
+                            (|tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1u64]) == |tside|::REF_ACCESS_MUTABLE
+                                || |tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1u64]) == (|semantics|::REF_WRITE_ONLY as u32))
+                                && names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_PARAMETER)
+                    }
+                }
             }
         }
     }
@@ -844,7 +906,7 @@ machine direct_field(
     // the local that would hold the result. Stores still need a local.
     let id: u64 = member.receiver.arena_index as u64;
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && (direct_value(typed, ty) || fixed_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
+            && (direct_value(typed, ty) || fixed_nested_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
             && id <= typed.expr_types.length {
         false -> false,
         true -> {
@@ -875,10 +937,16 @@ machine supported_local_store(
                     names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL) && (type_id == |tside|::TYPE_BOOL || local_integer(
                         @workspace.typed,
                         type_id
-                    ) || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA || fixed_scalar_array(@workspace.typed, type_id)),
+                    ) || float_scalar(@workspace.typed, type_id) || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA
+                        || fixed_nested_scalar_array(@workspace.typed, type_id)),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    scalar_value(type_id) && local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
+                    (scalar_value(type_id) || float_scalar(@workspace.typed, type_id)) && local_receiver(roots, workspace, receiver, 16u64) && direct_field(
+                        roots,
+                        @workspace.typed,
+                        value,
+                        type_id
+                    )
                 },
                 _ -> false
             }
@@ -907,8 +975,8 @@ machine supported_default(
                     local.defaulted == |lpir|::can_zero_record(@workspace.lowered, element),
                 !local.defaulted -> false,
                 kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(@workspace.lowered, element),
-                kind == |tside|::TY_KIND_ARRAY -> fixed_scalar_array(@workspace.typed, ty),
-                _ -> ty == |tside|::TYPE_BOOL || local_integer(@workspace.typed, ty)
+                kind == |tside|::TY_KIND_ARRAY -> fixed_nested_scalar_array(@workspace.typed, ty),
+                _ -> ty == |tside|::TYPE_BOOL || local_integer(@workspace.typed, ty) || float_scalar(@workspace.typed, ty)
             }
         }
     }
@@ -1144,6 +1212,7 @@ machine supported_boolean_operation(
             match {
                 lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality || logical,
                 logical -> false,
+                float_scalar(typed, lhs) && float_scalar(typed, rhs) -> lhs == rhs && (equality || order),
                 lhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
                 rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
@@ -1171,6 +1240,16 @@ machine supported_integer_operation(
     }
 }
 
+machine float_scalar(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_F32 || type_id == |tside|::TYPE_F64 || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_FLOAT && (|tside|::type_data_a(
+        @typed.pool,
+        type_id
+    ) == 32u32 || |tside|::type_data_a(@typed.pool, type_id) == 64u32))
+}
+
 machine scalar_value(
     type_id: u32
 ) -> bool {
@@ -1184,6 +1263,13 @@ machine fixed_scalar_array(
     ty: u32
 ) -> bool {
     scalar_value(|tside|::type_data_a(@typed.pool, ty)) && |tside|::scalar_array_extent(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
+}
+
+machine fixed_nested_scalar_array(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    fixed_scalar_array(typed, ty) || (fixed_scalar_array(typed, |tside|::type_data_a(@typed.pool, ty)) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal)
 }
 
 machine direct_value(
@@ -1291,7 +1377,10 @@ machine supported_expressions(
                     let array: u32 = typed.expr_types[index];
                     match |tside|::array_length(@typed.pool, array) {
                         |tside|::FixedArrayLength::Literal { value } ->
-                            value == elements.count as u64 && direct_value(typed, |tside|::type_data_a(@typed.pool, array)),
+                            value == elements.count as u64 && (direct_value(typed, |tside|::type_data_a(@typed.pool, array)) || fixed_scalar_array(
+                                typed,
+                                |tside|::type_data_a(@typed.pool, array)
+                            )),
                         _ -> false
                     }
                 },
@@ -1312,13 +1401,8 @@ machine supported_expressions(
                                 @typed.pool,
                                 |tside|::type_data_a(@typed.pool, collection)
                             );
-                            (direct_value(typed, typed.expr_types[index]) && (is_fixed || is_slice_ref)) || whole_array_window(
-                                roots,
-                                typed,
-                                expression,
-                                collection,
-                                typed.expr_types[index]
-                            )
+                            ((direct_value(typed, typed.expr_types[index]) || fixed_scalar_array(typed, typed.expr_types[index])) && (is_fixed || is_slice_ref))
+                                || whole_array_window(roots, typed, expression, collection, typed.expr_types[index])
                         }
                     }
                 },
@@ -1327,7 +1411,7 @@ machine supported_expressions(
                 // unrestricted storage for a nominal match result.
                 |values|::ExpressionNode::Match { .. } ->
                     index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(typed, typed.expr_types[index])
-                        || fixed_scalar_array(typed, typed.expr_types[index])),
+                        || float_scalar(typed, typed.expr_types[index]) || fixed_nested_scalar_array(typed, typed.expr_types[index])),
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
@@ -1360,10 +1444,11 @@ machine supported_expressions(
                             typed.expr_types[tail - 1] == typed.expr_types[index] && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(
                                 typed,
                                 typed.expr_types[index]
-                            ) || fixed_scalar_array(typed, typed.expr_types[index]))
+                            ) || float_scalar(typed, typed.expr_types[index]) || fixed_nested_scalar_array(typed, typed.expr_types[index]))
                     }
                 },
                 |values|::ExpressionNode::Integer { .. } -> true,
+                |values|::ExpressionNode::Float { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
                 |values|::ExpressionNode::Call { .. } -> true,
