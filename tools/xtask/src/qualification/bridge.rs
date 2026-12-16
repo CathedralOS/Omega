@@ -239,7 +239,10 @@ const SHIFT_IMAGES: Suite = Suite {
     label: "optimizer-shift-images",
     build: "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline/build.omg",
     group: "ShiftImageTests::run",
-    required: &["test_aarch64_shifted_alu_image_words"],
+    required: &[
+        "test_aarch64_shifted_alu_image_words",
+        "test_aarch64_trapping_shift_image_words",
+    ],
     filter_group: true,
     additional_groups: &[],
 };
@@ -389,9 +392,11 @@ mod tests {
         let host = "linux_x86_64";
         let name = "test_aarch64_shifted_alu_image_words";
         let test = format!("`{name}` in group `ShiftImageTests::run` (target `{host}`): ");
-        let report = format!(
-            "test plan for {test}{PLAN}\nproduct: package\ntarget: {host}\ntest {test}{PASS}\n"
-        );
+        let mut report = format!("product: package\ntarget: {host}\n");
+        for required in SHIFT_IMAGES.required {
+            let case = format!("`{required}` in group `ShiftImageTests::run` (target `{host}`): ");
+            report.push_str(&format!("test plan for {case}{PLAN}\ntest {case}{PASS}\n"));
+        }
         assert!(comparisons(&SHIFT_IMAGES, &report, host).is_ok());
         assert!(comparisons(&BRIDGE, &report, host).is_err());
         for changed in [
@@ -436,6 +441,7 @@ mod tests {
             "test_shifted_alu_results",
             "test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64",
             "test_aarch64_shifted_alu_image_words",
+            "test_aarch64_trapping_shift_image_words",
         ] {
             assert!(
                 SUITES
