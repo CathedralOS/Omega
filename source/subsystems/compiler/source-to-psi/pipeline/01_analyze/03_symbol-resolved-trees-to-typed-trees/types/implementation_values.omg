@@ -1,7 +1,9 @@
 // Mirror data_applications.rs::closed_implementation for a data type
 // with two arguments <T, const P: Trait<T>>. The subject is a closed
-// builtin type. The selected implementation itself has no binders.
+// builtin type or a nominal data declaration. The selected implementation itself has no binders.
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/types/types.omg as refs;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -105,7 +107,9 @@ public machine prepare(
                     let at: u64 = handle.arena_index as u64;
                     let required: u32 = requirement(resolved, owner, subject, provider);
                     transition {
-                        required == 0 || !has_kind(resolved, subject, |symbols|::KIND_BUILTIN_TYPE) || index == 0 || index > typed.sym_types.length ->
+                        required == 0 || index == 0 || index > typed.sym_types.length ->
+                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
+                        !has_kind(resolved, subject, |symbols|::KIND_BUILTIN_TYPE) && closed_record(resolved, subject, typed) == |types|::TYPE_NONE ->
                             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
                         at == 0 || at > typed.type_ref_types.length || typed.sym_types[index - 1] == |types|::TYPE_NONE ->
                             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
@@ -149,6 +153,14 @@ public machine deferred(
     at > 0 && at <= resolved.provider_aliases.length && resolved.provider_aliases[at - 1].owner != 0
 }
 
+machine installed_module(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u64
+) -> bool {
+    let slot: u64 = owner -| 1;
+    owner >(|symbols|::ROOT_SYMBOL as u64) && slot < resolved.module_is_toolchain.length && resolved.module_is_toolchain[slot]
+}
+
 public machine valid_alias(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     alias: u32
@@ -158,11 +170,10 @@ public machine valid_alias(
         !resolved.has_file_selection || !has_kind(resolved, alias, |symbols|::KIND_TYPE_ALIAS) || id == 0 || id > |symbols|::MAX_SYMBOLS -> false,
         _ -> {
             let owner: u64 = resolved.symbol_parent[id - 1] as u64;
-            let slot: u64 = owner -| 1;
             let row: |symbols|::ProviderAlias = resolved.provider_aliases[id - 1];
             let provider: u64 = row.provider as u64;
             transition {
-                owner <= |symbols|::ROOT_SYMBOL as u64 || slot >= resolved.module_is_toolchain.length || !resolved.module_is_toolchain[slot] -> false,
+                !installed_module(resolved, owner) -> false,
                 !has_kind(resolved, row.owner, |symbols|::KIND_DATA) || !has_kind(resolved, row.requirement, |symbols|::KIND_TRAIT) -> false,
                 !has_kind(resolved, row.provider, |symbols|::KIND_CONFORMANCE) || provider == 0 || provider > |symbols|::MAX_SYMBOLS -> false,
                 _ ->
@@ -172,27 +183,122 @@ public machine valid_alias(
     }
 }
 
-// A bare generic data declaration has a seeded nominal type too. Require
-// a closed declaration and the exact retained type of the supplied name.
+// Before the postorder walk we only have the seeded nominal type.
+// An unapplied generic data declaration has one too.
+machine closed_record(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition {
+        !has_kind(resolved, symbol, |symbols|::KIND_DATA) || id == 0 || id > |symbols|::MAX_SYMBOLS || id > typed.sym_types.length -> |types|::TYPE_NONE,
+        resolved.type_parameters[id - 1].count != 0 || resolved.data_lifetime_count[id - 1] != 0 -> |types|::TYPE_NONE,
+        _ -> {
+            let ty: u32 = typed.sym_types[id - 1];
+            transition |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) == symbol {
+                true -> ty,
+                false -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
 public machine closed_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     argument: |spans|::PageHandle,
     typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
-    let symbol: u32 = named_symbol(tables, resolved, argument);
-    let id: u64 = symbol as u64;
+    let ty: u32 = closed_record(resolved, named_symbol(tables, resolved, argument), typed);
     let at: u64 = argument.arena_index as u64;
+    transition at > 0 && at <= typed.type_ref_types.length && typed.type_ref_types[at - 1] == ty {
+        true -> ty,
+        false -> |types|::TYPE_NONE
+    }
+}
+
+public data AliasTargets [copy] {
+    template: u32;
+    direct: u32;
+}
+
+// Rejoin the application with its checked ordered arguments on this page.
+// A constrained or transitive alias can have the same type as a direct one.
+machine application_targets(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    target: u32,
+    arguments: |spans|::PageHandleSpan,
+    ty: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> AliasTargets {
+    let id: u64 = target as u64;
+    let first: u64 = arguments.start.arena_index as u64;
+    let start: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
+    let owner: u32 = |types|::type_data_a(@typed.pool, ty);
     transition {
-        !has_kind(resolved, symbol, |symbols|::KIND_DATA) || id == 0 || id > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
-        resolved.type_parameters[id - 1].count != 0 || resolved.data_lifetime_count[id - 1] != 0 -> |types|::TYPE_NONE,
-        at == 0 || at > typed.type_ref_types.length || id > typed.sym_types.length -> |types|::TYPE_NONE,
+        id == 0 || id > |symbols|::MAX_SYMBOLS || arguments.start.generation != tables.text.sources[0].generation -> AliasTargets { .. },
+        first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> AliasTargets { .. },
+        start >= typed.pool.args.length || start + 1 >= typed.pool.args.length || start + 1 >= (typed.pool.args_count as u64) -> AliasTargets { .. },
         _ -> {
-            let ty: u32 = typed.type_ref_types[at - 1];
-            transition ty == typed.sym_types[id - 1] && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) == symbol {
-                true -> ty,
-                false -> |types|::TYPE_NONE
+            let subject: u32 = closed_subject(tables, resolved, tables.type_references.arguments[first - 1], typed);
+            let value: u32 = typed.pool.args[start + 1];
+            let provider: u32 = |types|::type_data_a(@typed.pool, value);
+            let required: u32 = |types|::type_data_b(@typed.pool, value);
+            transition {
+                subject == |types|::TYPE_NONE || typed.pool.args[start] != subject -> AliasTargets { .. },
+                |types|::type_kind(@typed.pool, value) != |types|::TY_KIND_CONST_IMPLEMENTATION || |types|::type_data_c(@typed.pool, value) != subject ->
+                    AliasTargets { .. },
+                arguments.count == 1 && valid_alias(resolved, target) -> {
+                    let row: |symbols|::ProviderAlias = resolved.provider_aliases[id - 1];
+                    transition row.owner == owner && row.provider == provider && row.requirement == required {
+                        true -> AliasTargets { template: target, .. },
+                        false -> AliasTargets { .. }
+                    }
+                },
+                arguments.count != 2 || target != owner || !has_kind(resolved, target, |symbols|::KIND_DATA) -> AliasTargets { .. },
+                first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> AliasTargets { .. },
+                _ -> {
+                    let parent: u64 = resolved.symbol_parent[id - 1] as u64;
+                    let nominal: u32 = |types|::type_data_a(@typed.pool, subject);
+                    transition {
+                        !installed_module(resolved, parent) -> AliasTargets { .. },
+                        provider != named_symbol(tables, resolved, tables.type_references.arguments[first]) || !has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) ->
+                            AliasTargets { .. },
+                        required == 0 || required != requirement(resolved, owner, nominal, provider) -> AliasTargets { .. },
+                        _ -> AliasTargets { direct: target, .. }
+                    }
+                }
             }
         }
+    }
+}
+
+public machine alias_targets(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    definition: |decl|::TypeAliasDefinition,
+    ty: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> AliasTargets {
+    let id: u64 = definition.expansion.arena_index as u64;
+    transition {
+        !resolved.has_file_selection || |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_c(@typed.pool, ty) != 2 ->
+            AliasTargets { .. },
+        definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> AliasTargets { .. },
+        definition.expansion.generation == 0 || definition.expansion.generation != tables.text.sources[0].generation -> AliasTargets { .. },
+        definition.authored_expansion.arena_index != definition.expansion.arena_index || definition.authored_expansion.generation != definition.expansion.generation ->
+            AliasTargets { .. },
+        id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> AliasTargets { .. },
+        _ ->
+            match tables.type_references.nodes[id - 1] {
+                |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
+                    match base_name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && base_name.path.count == 1 && lifetime_arguments.count == 0 {
+                        true -> application_targets(tables, resolved, resolved.type_syms[id - 1], arguments, ty, typed),
+                        false -> AliasTargets { .. }
+                    },
+                _ -> AliasTargets { .. }
+            }
     }
 }
