@@ -1,4 +1,11 @@
 use admission.omg;
+use entries.omg;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+
 use {build_entry}/activation/returned_groups.omg as returned;
 use {checked_program_to_psi}/production/build_requests.omg as publication;
 use {build_entry}/host/installed_requests.omg as installed;
@@ -16,6 +23,7 @@ use {symbol_table}/source_selection.omg as scopes;
 
 public trait RegistrationTests {
     machine run()
+        terminates?
         crashes? Trap;
 }
 
@@ -37,7 +45,7 @@ data Entry {
     file: |custody|::SourceFile;
     binding: |resolution|::ResolvedPage;
     page: [|typing|::TypedPage; 3];
-    workspace: |frontend|::Stage03Workspace;
+    workspace: |frontend|::Stage06Workspace;
 }
 
 machine prepare(
@@ -83,7 +91,8 @@ machine prepare(
         },
         false -> {
             output.file.path = |custody|::TextSpan { start: 12, len: 12 };
-            output.file.source = |custody|::TextSpan { start: 165, len: 55 };
+            check(pool.length == 322);
+            output.file.source = |custody|::TextSpan { start: 165, len: 157 };
             output.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
             0
         }
@@ -184,11 +193,114 @@ machine run(
     )
 }
 
-public machine test_registrations_use_checked_product_requirements_in_execution_order()
-    satisfies RegistrationTests::run
+machine machine_symbol(
+    product: @Entry,
+    name: @[u8]
+) -> u32 {
+    let key: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, name);
+    |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, key, |symbols|::KIND_MACHINE)
+}
+
+machine publish(
+    session: @|installed|::Session,
+    pool: @[u8],
+    build: @Entry,
+    product: @Entry,
+    group: u64,
+    symbol: u32,
+    workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
+    bytes: @mutable [u8]
+) -> |frontend|::ApplicationPublication
     crashes? Trap
 {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta(); }";
+    |entries|::publish(
+        session,
+        pool,
+        @build.file,
+        @build.workspace.parsed.roots,
+        @build.workspace.resolved,
+        @build.workspace.typed,
+        @product.file,
+        @product.workspace,
+        @product.binding,
+        @product.page[0],
+        group,
+        symbol,
+        2,
+        workspace,
+        bytes
+    )
+}
+
+machine check_entries(
+    session: @|installed|::Session,
+    pool: @[u8],
+    build: @Entry,
+    product: @mutable Entry
+)
+    terminates?
+    crashes? Trap
+{
+    check(|entries|::prepare(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
+    let left: u32 = machine_symbol(product, "left");
+    let right: u32 = machine_symbol(product, "right");
+    let helper: u32 = machine_symbol(product, "helper");
+    check(left != 0 && right != 0 && helper != 0 && left != right);
+    mutable workspace: |frontend|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    check(!|frontend|::publish_checked_application("left", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, product, 0, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, product, 1, helper, @mutable workspace, @mutable bytes[..]).ok);
+    let beta: |frontend|::ApplicationPublication = publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]);
+    let second: u64 = beta.entry_machine_id;
+    check(beta.ok && beta.written > 0 && second > 0 && second <= product.workspace.lowered.machines.length);
+    check(product.workspace.lowered.machines[second - 1].sym_id == right);
+    let alpha: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);
+    let first: u64 = alpha.entry_machine_id;
+    check(alpha.ok && alpha.written > 0 && first != second && first > 0 && first <= product.workspace.lowered.machines.length);
+    check(product.workspace.lowered.machines[first - 1].sym_id == left);
+    mutable identities: [|prefix|::IdentitySlot; 128];
+    mutable declarations: [u8; 65536];
+    mutable metadata: |inspection|::EntryMetadataBuffer;
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable vm: |storage|::InterpreterState;
+    let outcome: |engine|::RunEvent = |entries|::interpret(
+        session,
+        pool,
+        @build.file,
+        @build.workspace.parsed.roots,
+        @build.workspace.resolved,
+        @build.workspace.typed,
+        @product.file,
+        @product.workspace,
+        @product.binding,
+        @product.page[0],
+        1,
+        left,
+        2,
+        @mutable workspace,
+        @mutable bytes[..],
+        10000,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable metadata,
+        @mutable tables,
+        @mutable vm
+    );
+    check(outcome in |engine|::RunEvent::CompleteUnit);
+    let owner: u32 = product.binding.type_syms[0];
+    check(owner != 0);
+    product.binding.type_syms[0] = 0;
+    check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    product.binding.type_syms[0] = owner;
+}
+
+public machine test_registrations_use_checked_product_requirements_in_execution_order()
+    satisfies RegistrationTests::run
+    terminates?
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta(); } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta {} machine helper() {}";
     mutable build: Entry;
     mutable product: Entry;
     prepare(pool, true, @mutable build);
@@ -238,6 +350,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
     check(rows[1].event_ordinal == 1 && rows[1].requirement_symbol_id == (first as u64));
     check(rows[0].selecting_machine_id == (issuer as u64) && rows[1].selecting_machine_id == (issuer as u64));
+    check_entries(@session, pool, @build, @mutable product);
     let filename: u32 = product.workspace.resolved.module_filename[0];
     product.workspace.resolved.module_filename[0] = 0;
     check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
