@@ -2572,7 +2572,7 @@ public machine nominal_sequence_type(
     };
     let slot: u64 = input.structural_type_count;
     transition {
-        element == 0 || (!slice && length == 0) || element > slot || slot >= input.structural_types.length -> 0,
+        element == 0 || element > slot || slot >= input.structural_types.length -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[element - 1];
             let start: u64 = row.name_start;

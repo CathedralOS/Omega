@@ -334,12 +334,14 @@ machine leaf(
         true -> fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, ty)),
         false -> fixed_storage_scalar(ty)
     };
-    let length: u64 = match |typed_table|::array_length(@typed.pool, ty) {
+    let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, ty);
+    let length: u64 = match extent {
         |typed_table|::FixedArrayLength::Literal { value } -> value,
         _ -> 0
     };
     transition {
-        element == |typed_table|::TYPE_NONE || (!array && !reference) || (array && length == 0) -> Declaration::Unsupported,
+        element == |typed_table|::TYPE_NONE || (!array && !reference) || (array && !(extent in |typed_table|::FixedArrayLength::Literal)) ->
+            Declaration::Unsupported,
         _ -> {
             let id: u64 = |canonical_publish|::scalar_storage_type(input, scalar_type_for_type_id(typed, element), array, length);
             match id == 0 {
@@ -428,12 +430,13 @@ machine visit(
                 map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
                 sequence -> {
                     // For a sequence, the first type operand names an element type, not a symbol.
-                    let length: u64 = match |typed_table|::array_length(@typed.pool, frame.ty) {
+                    let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, frame.ty);
+                    let length: u64 = match extent {
                         |typed_table|::FixedArrayLength::Literal { value } -> value,
                         _ -> 0
                     };
                     transition {
-                        (!slice && length == 0) || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
+                        (!slice && !(extent in |typed_table|::FixedArrayLength::Literal)) || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
                         map.ids[index] == 0 -> {
                             transition depth < pending.length {
                                 false -> Declaration::Full,
