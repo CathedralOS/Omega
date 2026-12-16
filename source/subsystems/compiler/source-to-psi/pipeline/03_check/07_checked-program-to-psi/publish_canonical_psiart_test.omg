@@ -1855,6 +1855,19 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
     // 9. Narrowing `OP_CAST` (`u64 -> u32`) fails closed.
     program.insts[2].op = |lowered_ir|::OP_CAST;
     program.insts[2].type_id = |typed_table|::TYPE_U32;
+    // The previous addition has a second operand. On a cast that slot
+    // would request an unproved byte domain, which is independently invalid.
+    let saved_right: u32 = program.insts[2].arg_b;
+    let malformed_cast: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!malformed_cast.ok && malformed_cast.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && malformed_cast.written == 0);
+    program.insts[2].arg_b = 0;
     let res_narrow_cast: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,
@@ -1864,6 +1877,7 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
         @mutable bufs.out_bytes[..]
     );
     program.insts[2].op = saved_op;
+    program.insts[2].arg_b = saved_right;
     program.insts[2].type_id = |typed_table|::TYPE_U64;
     require_ok(!res_narrow_cast.ok && res_narrow_cast.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 
