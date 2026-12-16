@@ -1353,6 +1353,21 @@ machine comparison_test() satisfies Checks::compute crashes? Trap {
     expect(!same(-1, 18446744073709551615));
     expect(same(42, 42));
 }
+machine increase(a: i8, b: i8) -> i8 { a +| b }
+machine decrease(a: u64, b: u64) -> u64 { a -| b }
+machine product(a: i64, b: i64) -> i64 { a *| b }
+machine negative(a: i64) -> i64 { a /| -1 }
+machine wrapped(a: i64) -> i64 { a /% -1 }
+machine policy_test() satisfies Checks::compute crashes? Trap {
+    expect(increase(127, 1) == 127);
+    expect(increase(-110, -20) == -128);
+    expect(decrease(0, 1) == 0);
+    expect(product(-9223372036854775808, -1) == 9223372036854775807);
+    expect(product(-9223372036854775808, 2) == -9223372036854775808);
+    expect(product(0, -9223372036854775808) == 0);
+    expect(negative(-9223372036854775808) == 9223372036854775807);
+    expect(wrapped(-9223372036854775808) == -9223372036854775808);
+}
 public machine entry() crashes? Trap { arith_test(); }
 "#;
     let (_dir, out) = omega_compare_tests("wasm32-free", build, main, "wasm32_freestanding", &[]);
@@ -1360,7 +1375,12 @@ public machine entry() crashes? Trap { arith_test(); }
         "wasm32_freestanding",
         "wasm32_freestanding",
         &out,
-        &["arith_test", "wrapping_test", "comparison_test"],
+        &[
+            "arith_test",
+            "wrapping_test",
+            "comparison_test",
+            "policy_test",
+        ],
     );
 
     // SharedLibrary export check via wasmtime --invoke

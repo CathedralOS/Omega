@@ -1,6 +1,9 @@
 //! Portable scalar arithmetic, checked trapping integer operations, comparisons,
 //! floating-point operations, and signed/unsigned/saturating conversions for Wasm.
 
+use super::integer_arithmetic::Arithmetic;
+use abstract_operations::IntegerArithmeticOperator;
+use diagnostics::Diagnostic;
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
 use terminal_psi::TrappingIntegerPrimitive;
 
@@ -53,215 +56,18 @@ pub fn emit_trapping_integer_op(
     is_memory64: bool,
     lhs_local: u32,
     rhs_local: Option<u32>,
-    tmp_i64_a: u32,
-    tmp_i64_b: u32,
-    tmp_i64_res: u32,
     out: &mut Vec<Instruction>,
-) {
+) -> Result<(), Vec<Diagnostic>> {
     let bits = integer_bit_width(int_ty, is_memory64);
     let signed = int_ty.sign() == IntegerSign::Signed;
     let wasm_ty = integer_to_val_type(int_ty, is_memory64);
 
-    let load_as_i64 = |loc: u32, out: &mut Vec<Instruction>| {
-        out.push(Instruction::LocalGet(loc));
-        if wasm_ty == ValType::I32 {
-            if signed {
-                out.push(Instruction::I64ExtendI32S);
-            } else {
-                out.push(Instruction::I64ExtendI32U);
-            }
-        }
-    };
-
-    match prim {
-        TrappingIntegerPrimitive::Add => {
-            let rhs = rhs_local.expect("binary add rhs");
-            if bits < 64 {
-                load_as_i64(lhs_local, out);
-                load_as_i64(rhs, out);
-                out.push(Instruction::I64Add);
-                out.push(Instruction::LocalTee(tmp_i64_res));
-                emit_trap_if_out_of_range_i64(bits, signed, out);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-                if wasm_ty == ValType::I32 {
-                    out.push(Instruction::I32WrapI64);
-                }
-            } else if signed {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64Add);
-                out.push(Instruction::LocalTee(tmp_i64_res));
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(tmp_i64_res));
-                out.push(Instruction::I64Xor);
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::LocalGet(tmp_i64_res));
-                out.push(Instruction::I64Xor);
-                out.push(Instruction::I64And);
-                out.push(Instruction::I64Const(0));
-                out.push(Instruction::I64LtS);
-                emit_trap_if_true(out);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-            } else {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64Add);
-                out.push(Instruction::LocalTee(tmp_i64_res));
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::I64LtU);
-                emit_trap_if_true(out);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-            }
-        }
-        TrappingIntegerPrimitive::Subtract => {
-            let rhs = rhs_local.expect("binary sub rhs");
-            if bits < 64 {
-                load_as_i64(lhs_local, out);
-                load_as_i64(rhs, out);
-                out.push(Instruction::I64Sub);
-                out.push(Instruction::LocalTee(tmp_i64_res));
-                emit_trap_if_out_of_range_i64(bits, signed, out);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-                if wasm_ty == ValType::I32 {
-                    out.push(Instruction::I32WrapI64);
-                }
-            } else if signed {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64Sub);
-                out.push(Instruction::LocalTee(tmp_i64_res));
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64Xor);
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(tmp_i64_res));
-                out.push(Instruction::I64Xor);
-                out.push(Instruction::I64And);
-                out.push(Instruction::I64Const(0));
-                out.push(Instruction::I64LtS);
-                emit_trap_if_true(out);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-            } else {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64LtU);
-                emit_trap_if_true(out);
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64Sub);
-            }
-        }
-        TrappingIntegerPrimitive::Multiply => {
-            let rhs = rhs_local.expect("binary mul rhs");
-            if bits <= 32 {
-                load_as_i64(lhs_local, out);
-                load_as_i64(rhs, out);
-                out.push(Instruction::I64Mul);
-                out.push(Instruction::LocalTee(tmp_i64_res));
-                emit_trap_if_out_of_range_i64(bits, signed, out);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-                out.push(Instruction::I32WrapI64);
-            } else if signed {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64Mul);
-                out.push(Instruction::LocalSet(tmp_i64_res));
-
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::I64Const(0));
-                out.push(Instruction::I64Ne);
-                out.push(Instruction::If(BlockType::Empty));
-                {
-                    out.push(Instruction::LocalGet(lhs_local));
-                    out.push(Instruction::I64Const(-1));
-                    out.push(Instruction::I64Eq);
-                    out.push(Instruction::LocalGet(rhs));
-                    out.push(Instruction::I64Const(i64::MIN));
-                    out.push(Instruction::I64Eq);
-                    out.push(Instruction::I32And);
-                    emit_trap_if_true(out);
-
-                    out.push(Instruction::LocalGet(tmp_i64_res));
-                    out.push(Instruction::LocalGet(lhs_local));
-                    out.push(Instruction::I64DivS);
-                    out.push(Instruction::LocalGet(rhs));
-                    out.push(Instruction::I64Ne);
-                    emit_trap_if_true(out);
-                }
-                out.push(Instruction::End);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-            } else {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I64Mul);
-                out.push(Instruction::LocalSet(tmp_i64_res));
-
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::I64Const(0));
-                out.push(Instruction::I64Ne);
-                out.push(Instruction::If(BlockType::Empty));
-                {
-                    out.push(Instruction::LocalGet(tmp_i64_res));
-                    out.push(Instruction::LocalGet(lhs_local));
-                    out.push(Instruction::I64DivU);
-                    out.push(Instruction::LocalGet(rhs));
-                    out.push(Instruction::I64Ne);
-                    emit_trap_if_true(out);
-                }
-                out.push(Instruction::End);
-                out.push(Instruction::LocalGet(tmp_i64_res));
-            }
-        }
-        TrappingIntegerPrimitive::Divide => {
-            let rhs = rhs_local.expect("binary div rhs");
-            let _ = (tmp_i64_a, tmp_i64_b);
-            if wasm_ty == ValType::I32 {
-                out.push(Instruction::LocalGet(rhs));
-                out.push(Instruction::I32Eqz);
-                emit_trap_if_true(out);
-                if signed {
-                    load_as_i64(lhs_local, out);
-                    load_as_i64(rhs, out);
-                    out.push(Instruction::I64DivS);
-                    out.push(Instruction::LocalTee(tmp_i64_res));
-                    emit_trap_if_out_of_range_i64(bits, true, out);
-                    out.push(Instruction::LocalGet(tmp_i64_res));
-                    out.push(Instruction::I32WrapI64);
-                } else {
-                    out.push(Instruction::LocalGet(lhs_local));
-                    out.push(Instruction::LocalGet(rhs));
-                    out.push(Instruction::I32DivU);
-                }
-            } else {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(if signed {
-                    Instruction::I64DivS
-                } else {
-                    Instruction::I64DivU
-                });
-            }
-        }
-        TrappingIntegerPrimitive::Remainder => {
-            let rhs = rhs_local.expect("binary rem rhs");
-            if wasm_ty == ValType::I32 {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(if signed {
-                    Instruction::I32RemS
-                } else {
-                    Instruction::I32RemU
-                });
-            } else {
-                out.push(Instruction::LocalGet(lhs_local));
-                out.push(Instruction::LocalGet(rhs));
-                out.push(if signed {
-                    Instruction::I64RemS
-                } else {
-                    Instruction::I64RemU
-                });
-            }
-        }
+    let op = match prim {
+        TrappingIntegerPrimitive::Add => IntegerArithmeticOperator::Add,
+        TrappingIntegerPrimitive::Subtract => IntegerArithmeticOperator::Subtract,
+        TrappingIntegerPrimitive::Multiply => IntegerArithmeticOperator::Multiply,
+        TrappingIntegerPrimitive::Divide => IntegerArithmeticOperator::Divide,
+        TrappingIntegerPrimitive::Remainder => IntegerArithmeticOperator::Remainder,
         TrappingIntegerPrimitive::ShiftLeft => {
             let rhs = rhs_local.expect("shl count");
             out.push(Instruction::LocalGet(rhs));
@@ -285,6 +91,7 @@ pub fn emit_trapping_integer_op(
                 Instruction::I64Shl
             });
             emit_integer_carrier(int_ty, is_memory64, out);
+            return Ok(());
         }
         TrappingIntegerPrimitive::ShiftRight => {
             let rhs = rhs_local.expect("shr count");
@@ -309,11 +116,22 @@ pub fn emit_trapping_integer_op(
                 (_, true) => Instruction::I64ShrS,
                 (_, false) => Instruction::I64ShrU,
             });
+            return Ok(());
         }
         TrappingIntegerPrimitive::Convert => {
             out.push(Instruction::LocalGet(lhs_local));
+            return Ok(());
         }
-    }
+    };
+    Arithmetic::new(
+        op,
+        int_ty,
+        is_memory64,
+        lhs_local,
+        rhs_local.expect("binary arithmetic rhs"),
+    )?
+    .emit_trapping(out);
+    Ok(())
 }
 
 pub fn emit_trap_if_out_of_range_i64(bits: u32, signed: bool, out: &mut Vec<Instruction>) {

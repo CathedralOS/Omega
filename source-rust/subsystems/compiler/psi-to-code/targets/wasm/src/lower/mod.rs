@@ -3,6 +3,7 @@ mod arithmetic;
 pub(crate) mod coroutine;
 pub mod function;
 pub mod imports_exports;
+mod integer_arithmetic;
 pub(crate) mod ops;
 pub(crate) mod ops_ext;
 mod reductions;

@@ -1,8 +1,8 @@
 //! Operation lowering from `AbstractOperation` to Wasm instructions.
 
 use abstract_operations::{
-    AbstractCallTarget, AbstractOperation, AbstractStructuralCallResult, IntegerArithmeticOperator,
-    IntegerOverflowPolicy, IntegerShiftDirection, IntegerShiftPolicy,
+    AbstractCallTarget, AbstractOperation, AbstractStructuralCallResult, IntegerOverflowPolicy,
+    IntegerShiftDirection, IntegerShiftPolicy,
 };
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{
@@ -31,6 +31,7 @@ use crate::wasm::lower::storage::{
 };
 
 use super::function::{FnLowerCtx, machine_for_descriptor};
+use super::integer_arithmetic::Arithmetic;
 
 pub(super) fn lower_operation(
     op: &AbstractOperation,
@@ -153,11 +154,8 @@ pub(super) fn lower_operation(
                         ctx.is_memory64,
                         l_loc,
                         Some(r_loc),
-                        ctx.tmp_i64_a,
-                        ctx.tmp_i64_b,
-                        ctx.tmp_i64_res,
                         out,
-                    );
+                    )?;
                     out.push(Instruction::LocalSet(dst));
                 }
                 TrappingIntegerOperation::Convert { operand } => {
@@ -192,56 +190,10 @@ pub(super) fn lower_operation(
             ctx.value_scalars.insert(*result, sc);
 
             let policy = arithmetic.policy();
-            let op_kind = arithmetic.operator();
-            if policy == IntegerOverflowPolicy::Exact {
-                let prim = match op_kind {
-                    IntegerArithmeticOperator::Add => TrappingIntegerPrimitive::Add,
-                    IntegerArithmeticOperator::Subtract => TrappingIntegerPrimitive::Subtract,
-                    IntegerArithmeticOperator::Multiply => TrappingIntegerPrimitive::Multiply,
-                    IntegerArithmeticOperator::Divide => TrappingIntegerPrimitive::Divide,
-                    IntegerArithmeticOperator::Remainder => TrappingIntegerPrimitive::Remainder,
-                };
-                emit_trapping_integer_op(
-                    prim,
-                    *scalar_type,
-                    ctx.is_memory64,
-                    l,
-                    Some(r),
-                    ctx.tmp_i64_a,
-                    ctx.tmp_i64_b,
-                    ctx.tmp_i64_res,
-                    out,
-                );
-            } else {
-                out.push(Instruction::LocalGet(l));
-                out.push(Instruction::LocalGet(r));
-                let signed = scalar_type.sign() == IntegerSign::Signed;
-                let insn = match (vt, op_kind, signed) {
-                    (ValType::I32, IntegerArithmeticOperator::Add, _) => Instruction::I32Add,
-                    (ValType::I32, IntegerArithmeticOperator::Subtract, _) => Instruction::I32Sub,
-                    (ValType::I32, IntegerArithmeticOperator::Multiply, _) => Instruction::I32Mul,
-                    (ValType::I32, IntegerArithmeticOperator::Divide, true) => Instruction::I32DivS,
-                    (ValType::I32, IntegerArithmeticOperator::Divide, false) => {
-                        Instruction::I32DivU
-                    }
-                    (ValType::I32, IntegerArithmeticOperator::Remainder, true) => {
-                        Instruction::I32RemS
-                    }
-                    (ValType::I32, IntegerArithmeticOperator::Remainder, false) => {
-                        Instruction::I32RemU
-                    }
-                    (_, IntegerArithmeticOperator::Add, _) => Instruction::I64Add,
-                    (_, IntegerArithmeticOperator::Subtract, _) => Instruction::I64Sub,
-                    (_, IntegerArithmeticOperator::Multiply, _) => Instruction::I64Mul,
-                    (_, IntegerArithmeticOperator::Divide, true) => Instruction::I64DivS,
-                    (_, IntegerArithmeticOperator::Divide, false) => Instruction::I64DivU,
-                    (_, IntegerArithmeticOperator::Remainder, true) => Instruction::I64RemS,
-                    (_, IntegerArithmeticOperator::Remainder, false) => Instruction::I64RemU,
-                };
-                out.push(insn);
-                if policy == IntegerOverflowPolicy::Wrapping {
-                    emit_integer_carrier(*scalar_type, ctx.is_memory64, out);
-                }
+            Arithmetic::new(arithmetic.operator(), *scalar_type, ctx.is_memory64, l, r)?
+                .emit(policy, out);
+            if policy == IntegerOverflowPolicy::Wrapping {
+                emit_integer_carrier(*scalar_type, ctx.is_memory64, out);
             }
             out.push(Instruction::LocalSet(dst));
         }
@@ -329,17 +281,7 @@ pub(super) fn lower_operation(
                     IntegerShiftDirection::Left => TrappingIntegerPrimitive::ShiftLeft,
                     IntegerShiftDirection::Right => TrappingIntegerPrimitive::ShiftRight,
                 };
-                emit_trapping_integer_op(
-                    prim,
-                    *value_type,
-                    ctx.is_memory64,
-                    l,
-                    Some(r),
-                    ctx.tmp_i64_a,
-                    ctx.tmp_i64_b,
-                    ctx.tmp_i64_res,
-                    out,
-                );
+                emit_trapping_integer_op(prim, *value_type, ctx.is_memory64, l, Some(r), out)?;
             } else {
                 let signed = value_type.sign() == IntegerSign::Signed;
                 out.push(Instruction::LocalGet(l));
