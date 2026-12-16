@@ -183,6 +183,104 @@ impl DeclarationUsageAdvisories {
         Ok(())
     }
 
+    /// Observe package-private top-level declarations (`machine`, `const`, `data`,
+    /// `domain`) directly from frozen `SyntaxTrees` + Stage 02/04 additive
+    /// side-tables (`ResolvedSideTable`, `PreparedSideTable`) without touching
+    /// legacy `TypedTrees`.
+    pub(crate) fn observe_side_tables(
+        &mut self,
+        syntax: &syntax_trees::SyntaxTrees,
+        dense_index: &syntax_trees::DenseSyntaxIndex,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+        prepared: &prepared_source::side_table::PreparedSideTable,
+        sources: &crate::source_inputs::SourceMap,
+        entry_name: Option<&str>,
+    ) {
+        use syntax_trees::item::Item;
+
+        let active_entry = entry_name.unwrap_or("main");
+        let mut used_symbols: Vec<u32> = Vec::with_capacity(
+            resolved.expr_syms.len() + resolved.type_syms.len() + prepared.closed_calls.len(),
+        );
+        for &symbol_id in resolved.expr_syms.as_slice() {
+            if symbol_id != 0 {
+                used_symbols.push(symbol_id);
+            }
+        }
+        for &symbol_id in resolved.type_syms.as_slice() {
+            if symbol_id != 0 {
+                used_symbols.push(symbol_id);
+            }
+        }
+        for call in &prepared.closed_calls {
+            if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
+                call.target
+                && let Some(spec) = prepared.specialization(spec_id)
+                && spec.declaration_symbol_id != 0
+            {
+                used_symbols.push(spec.declaration_symbol_id);
+            }
+        }
+        used_symbols.sort_unstable();
+        used_symbols.dedup();
+
+        let mut observed = Vec::new();
+        for &handle in &syntax.roots.items {
+            let Some(item_slot) = dense_index.items.slot_index(handle) else {
+                continue;
+            };
+            let item_sym = resolved
+                .item_syms
+                .get_raw_slot(item_slot as usize)
+                .unwrap_or(0);
+            let (kind_label, name, span, is_public) = match syntax.root_item(handle) {
+                Item::Machine(machine) => (
+                    "machine",
+                    machine.name.as_str(syntax),
+                    machine.name.source_span(),
+                    machine.is_public,
+                ),
+                Item::Const(constant) => (
+                    "const",
+                    constant.name.as_str(syntax),
+                    constant.name.source_span(),
+                    constant.is_public,
+                ),
+                Item::Data(data) => (
+                    "data",
+                    data.name.as_str(syntax),
+                    data.name.source_span(),
+                    data.is_public,
+                ),
+                Item::Domain(domain) => (
+                    "domain",
+                    domain.name.as_str(syntax),
+                    domain.name.source_span(),
+                    domain.is_public,
+                ),
+                _ => continue,
+            };
+            if is_public {
+                continue;
+            }
+            let Some(file) = sources.get(span.source_id) else {
+                continue;
+            };
+            if file.origin != source_admission::SourceOrigin::User {
+                continue;
+            }
+            let is_entry = kind_label == "machine" && name == active_entry;
+            let seen = is_entry || (item_sym != 0 && used_symbols.binary_search(&item_sym).is_ok());
+            observed.push((
+                AdvisoryKey::new(&file.path, span.span.start, &file.source),
+                (kind_label, name.to_owned(), seen),
+            ));
+        }
+        merge_owned_advisories(&mut self.0, observed, |existing, incoming| {
+            existing.2 |= incoming.2;
+        });
+    }
+
     /// Observe every admission claim in `subjects` for `purpose`: a bodyless
     /// boundary machine whose `ensures` is an axiom claim until admitted
     /// (contracts.md, "Axioms and receiving policy"). An own-package claim

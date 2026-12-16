@@ -136,39 +136,47 @@ pub(crate) fn publish_stage_with_typing_and_stats(
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
     let started_at = stats.as_ref().map(|_| std::time::Instant::now());
     if retained.is_none()
-        && declaration_usage.is_none()
         && side_table_pipeline::is_standalone_side_table_eligible(&source.product)
         && let Some(entry_name) = match entry {
             ProductEntry::BuildBindings => Some(None),
             ProductEntry::Inspection(machine) => Some(Some(machine)),
             _ => None,
         }
-        && let Ok((psi, checked_side_table)) =
+    {
+        let mut observed_usage = declaration_usage
+            .as_ref()
+            .map(|_| crate::DeclarationUsageAdvisories::default());
+        if let Ok((psi, checked_side_table)) =
             side_table_pipeline::publish_standalone_stage_via_side_tables(
                 &source.parsed,
                 &source.product,
                 entry_name,
+                observed_usage.as_mut(),
                 timings,
             )
-    {
-        if let Some(stats) = stats {
-            *stats = checked_side_table.stats;
-            if let Some(started) = started_at {
-                stats.record_baseline(started.elapsed());
+        {
+            if let Some(stats) = stats {
+                *stats = checked_side_table.stats;
+                if let Some(started) = started_at {
+                    stats.record_baseline(started.elapsed());
+                }
             }
+            if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
+                target_usage.extend(&observed);
+            }
+            if let Some(advisories) = advisories {
+                let found = timings
+                    .record_result(artifacts::compile_timings::source::ADVISORIES, || {
+                        Ok::<_, Vec<Diagnostic>>(checked_side_table.advisories.get())
+                    })?;
+                advisories.extend_from_slice(found);
+            }
+            let completed = CompletedProductSource::from_side_table(
+                checked_side_table.advisories,
+                checked_side_table.stats,
+            );
+            return Ok((psi, completed));
         }
-        if let Some(advisories) = advisories {
-            let found = timings
-                .record_result(artifacts::compile_timings::source::ADVISORIES, || {
-                    Ok::<_, Vec<Diagnostic>>(checked_side_table.advisories.get())
-                })?;
-            advisories.extend_from_slice(found);
-        }
-        let completed = CompletedProductSource::from_side_table(
-            checked_side_table.advisories,
-            checked_side_table.stats,
-        );
-        return Ok((psi, completed));
     }
     if let Some(stats) = stats.as_deref_mut() {
         stats.record_syntax(&source.parsed.syntax.trees);

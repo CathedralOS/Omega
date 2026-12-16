@@ -1074,6 +1074,7 @@ fn publish_sample_files_via_side_tables(
         &parsed,
         product_inputs,
         None,
+        None,
         &mut crate::CompileTimings::default(),
     )
 }
@@ -1238,10 +1239,12 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
     let required_refused = [
         "samples/spec/language/alias_fact_transfer/invalid_local/main.omg",
         "samples/spec/language/blocking_ceiling/invalid_ceiling/main.omg",
+        "samples/spec/language/blocking_ceiling/transparent_refinement/invalid_selection/main.omg",
         "samples/spec/language/bounded_products/invalid_local/main.omg",
         "samples/spec/language/bounded_scalar_sums/invalid_local/main.omg",
         "samples/spec/language/closed_integer_bound/invalid_local/main.omg",
         "samples/spec/language/domain_carrier_identity/invalid_local/main.omg",
+        "samples/spec/language/runtime_index_application/invalid_local/main.omg",
         "samples/spec/language/scoped_scalar_initializer/invalid_local/main.omg",
         "samples/spec/language/selected_scalar_initializer/invalid_local/main.omg",
     ];
@@ -1265,6 +1268,89 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
         "valid runtime-trap sample `float_comparison_route/invalid_local/main.omg` must compile",
     );
     assert_sealed_psi_artifact(&trap_psi);
+}
+
+#[test]
+fn standalone_side_table_fast_path_observes_declaration_usage_and_import_advisories() {
+    let source_text = "\
+machine used_helper(value: u64) -> u64 {
+    value +% 1
+}
+
+machine unused_helper(value: u64) -> u64 {
+    value +% 2
+}
+
+machine main() -> u64 {
+    used_helper(41)
+}
+";
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source_id = sources
+        .add_checked_instance(
+            "usage_side_table/main.omg".into(),
+            source_text,
+            "usage_side_table".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let parsed = crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
+        .expect("parse standalone source for usage advisories");
+
+    let stage_source = crate::StageSource {
+        parsed: Box::new(parsed.clone()),
+        product: standalone_product_inputs(),
+    };
+    let mut usage = crate::DeclarationUsageAdvisories::default();
+    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
+    let (psi, completed) = crate::driver::publish_stage_with_typing_and_stats(
+        stage_source,
+        None,
+        crate::compile_product::ProductEntry::BuildBindings,
+        None,
+        Some(&mut usage),
+        &mut accounting,
+        &mut crate::CompileTimings::default(),
+        None,
+    )
+    .expect("standalone source with declaration_usage should publish via side-table fast path");
+    assert_sealed_psi_artifact(&psi);
+    assert!(
+        completed.terminal_publication.side_table_stats().is_some(),
+        "declaration_usage request on standalone source must take side-table fast path"
+    );
+    let diagnostics = usage.warnings();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diag| diag.message.contains("`unused_helper`")),
+        "side-table declaration usage must report unused_helper: {diagnostics:?}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diag| diag.message.contains("`used_helper`") || diag.message.contains("`main`")),
+        "side-table declaration usage must not flag used_helper or main: {diagnostics:?}"
+    );
+
+    // Verify FileImportAdvisories::observe_build_from_side_tables operates without TypedTrees.
+    let syntax = Arc::unwrap_or_clone(parsed.syntax.trees.clone());
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+        syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+    );
+    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    let mut import_advisories = crate::FileImportAdvisories::default();
+    import_advisories.observe_build_from_side_tables(&parsed, &typed.dense_index, &prepared);
+    assert!(import_advisories.warnings().is_empty());
 }
 
 #[test]
