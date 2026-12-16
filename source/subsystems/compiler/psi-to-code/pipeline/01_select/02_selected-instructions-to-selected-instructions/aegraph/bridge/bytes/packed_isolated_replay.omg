@@ -62,6 +62,7 @@ public const MIX_STATUS_INVALID_ARITY: u8 = 19u8;
 public const MIX_STATUS_INVALID_CHILD: u8 = 20u8;
 public const MIX_STATUS_INVALID_CLASS_SPAN: u8 = 21u8;
 public const MIX_STATUS_INVALID_PICK: u8 = 22u8;
+public const MIX_STATUS_UNPROVEN_EQUIVALENCE: u8 = 23u8;
 
 public data MixedCostResult [copy] {
     supported: bool;
@@ -822,6 +823,151 @@ machine verify_mixed_alternatives_loop(
     }
 }
 
+// Class-local equality over 64-bit values. Treat each child class as a
+// distinct symbol. Only a singleton literal can stand in for an immediate,
+// so a class cannot certify itself through an alternative under test.
+data ClassLiteral [copy] {
+    known: bool;
+    bits: u64;
+}
+
+machine singleton_literal(
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    child: u32
+) -> ClassLiteral {
+    let unknown: ClassLiteral = ClassLiteral { known: false, bits: 0u64 };
+    let index: u64 = child as u64;
+    match index < classes.length {
+        false -> unknown,
+        true -> {
+            let group: MixedGraphClass = classes[index];
+            let start: u64 = group.forms_start as u64;
+            match group.forms_len == 1u32 && start < forms.length && forms[start].op_kind == MIX_OP_MATERIALIZE_I64 {
+                true -> ClassLiteral { known: true, bits: forms[start].imm_bits },
+                false -> unknown
+            }
+        }
+    }
+}
+
+machine canonical_form(
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    form: MixedGraphForm
+) -> MixedGraphForm {
+    mutable result: MixedGraphForm = form;
+    let kind: u8 = form.op_kind;
+    let commutative: bool = kind == MIX_OP_ADD || kind == MIX_OP_MUL;
+    match commutative {
+        true -> {
+            let first: ClassLiteral = singleton_literal(classes, forms, form.child0);
+            let second: ClassLiteral = singleton_literal(classes, forms, form.child1);
+            match (first.known && !second.known) || (first.known == second.known && form.child0 > form.child1) {
+                true -> {
+                    result.child0 = form.child1;
+                    result.child1 = form.child0;
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    };
+    // Shifts have already passed the target price and width checks.
+    match kind == MIX_OP_SHL_IMM && form.imm_bits < 64u64 {
+        true -> {
+            result.op_kind = MIX_OP_MUL_IMM;
+            result.imm_bits = 1u64 <<% form.imm_bits;
+        },
+        false -> {}
+    };
+    match commutative || kind == MIX_OP_SUB {
+        true -> {
+            let literal: ClassLiteral = singleton_literal(classes, forms, result.child1);
+            match literal.known {
+                true -> {
+                    result.op_kind = match kind == MIX_OP_MUL {
+                        true -> MIX_OP_MUL_IMM,
+                        false ->
+                            match kind == MIX_OP_ADD {
+                                true -> MIX_OP_ADD_IMM,
+                                false -> MIX_OP_SUB_IMM
+                            }
+                    };
+                    result.child_count = 1u8;
+                    result.imm_bits = literal.bits;
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    };
+    result
+}
+
+machine same_expression(
+    left: MixedGraphForm,
+    right: MixedGraphForm
+) -> bool {
+    left.op_kind == right.op_kind && left.imm_bits == right.imm_bits && left.imm_is_signed == right.imm_is_signed && left.child_count == right.child_count
+        && (left.child_count < 1u8 || left.child0 == right.child0) && (left.child_count < 2u8 || left.child1 == right.child1) && (left.child_count < 3u8
+        || left.child2 == right.child2)
+}
+
+machine verify_class_members(
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    reference: MixedGraphForm,
+    cursor: u64,
+    end: u64
+) -> bool
+    requires cursor <= end
+    terminates by end - cursor
+{
+    transition cursor >= end {
+        true -> true,
+        false ->
+            match cursor < forms.length && same_expression(reference, canonical_form(classes, forms, forms[cursor])) {
+                true -> verify_class_members(classes, forms, reference, cursor + 1u64, end),
+                false -> false
+            }
+    }
+}
+
+machine verify_class_equivalence(
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    index: u64
+) -> u8
+    requires index <= classes.length
+    terminates by classes.length - index
+{
+    transition index >= classes.length {
+        true -> MIX_STATUS_OK,
+        false -> {
+            let group: MixedGraphClass = classes[index];
+            let start: u64 = group.forms_start as u64;
+            let end: u64 = start + (group.forms_len as u64);
+            match start < forms.length && start < end && end <= forms.length {
+                false -> MIX_STATUS_INVALID_CLASS_SPAN,
+                true -> {
+                    let agrees: bool = group.forms_len == 1u32 || verify_class_members(
+                        classes,
+                        forms,
+                        canonical_form(classes, forms, forms[start]),
+                        start + 1u64,
+                        end
+                    );
+                    match agrees {
+                        true -> verify_class_equivalence(classes, forms, index + 1u64),
+                        false -> MIX_STATUS_UNPROVEN_EQUIVALENCE
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine verify_mixed_alternatives(
     classes: @[MixedGraphClass],
     forms: @[MixedGraphForm],
@@ -831,7 +977,13 @@ public machine verify_mixed_alternatives(
     let inventory: u8 = check_class_inventory(classes, picks, forms.length, 0u64, forms.length, 0u64);
     match inventory != MIX_STATUS_OK {
         true -> inventory,
-        false -> verify_mixed_alternatives_loop(forms, classes.length, 0u64, is_arm)
+        false -> {
+            let shape: u8 = verify_mixed_alternatives_loop(forms, classes.length, 0u64, is_arm);
+            match shape != MIX_STATUS_OK {
+                true -> shape,
+                false -> verify_class_equivalence(classes, forms, 0u64)
+            }
+        }
     }
 }
 

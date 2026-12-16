@@ -3083,6 +3083,32 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
 
+    mutable x86_changed: [|pir|::MixedGraphForm; 7] = x86_forms;
+    x86_changed[1u64].imm_bits = 3u64;
+    require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @x86_changed[..], @x86_picks[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    x86_changed = x86_forms;
+    x86_changed[1u64].child0 = 4u32;
+    require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @x86_changed[..], @x86_picks[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    x86_changed = x86_forms;
+    x86_changed[0u64].imm_bits = 5u64;
+    require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @x86_changed[..], @x86_picks[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    x86_changed = x86_forms;
+    x86_changed[1u64].op_kind = |pir|::MIX_OP_SHR_U_IMM;
+    require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @x86_changed[..], @x86_picks[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    mutable arm_changed: [|pir|::MixedGraphForm; 6] = arm_forms;
+    arm_changed[1u64].imm_bits = 2u64;
+    require_true(|pir|::verify_mixed_alternatives(@arm_classes[..], @arm_changed[..], @arm_picks[..], true) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    arm_changed = arm_forms;
+    arm_changed[5u64].imm_bits = 3u64;
+    require_true(|pir|::verify_mixed_alternatives(@arm_classes[..], @arm_changed[..], @arm_picks[..], true) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    arm_changed = arm_forms;
+    arm_changed[0u64].child0 = 4u32;
+    require_true(|pir|::verify_mixed_alternatives(@arm_classes[..], @arm_changed[..], @arm_picks[..], true) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    arm_changed = arm_forms;
+    arm_changed[0u64].child0 = 4u32;
+    arm_changed[0u64].child1 = 3u32;
+    require_true(|pir|::verify_mixed_alternatives(@arm_classes[..], @arm_changed[..], @arm_picks[..], true) == |pir|::MIX_STATUS_OK);
+
     // Truncated copy evidence on both sides.
     require_true(|pir|::verify_packed_isolated(
         @arm_orig[..],
