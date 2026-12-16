@@ -320,7 +320,10 @@ pub use build_queries::{TerminalBuildQueryCall, TerminalBuildQueryOperation};
 pub use build_requests::{
     BuildCallSite, TerminalBuildRequestCall, TerminalBuildRequestOperation, TerminalBuildRequests,
 };
-pub use production::custody::{ProducedTerminalProgram, TerminalProductionCustody};
+pub use production::custody::{
+    ProducedTerminalProgram, TerminalProductionCustody,
+    derive_interface_summary_from_checked_program, emit_modular_psi_from_checked_program,
+};
 pub use provider_supply::{
     PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceFreeTargetSupplyContext,
     SourceProviderDemand, SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection,

@@ -28,7 +28,12 @@ pub const INTERFACE_SUMMARY_FORMAT_MARKER: u16 = 1;
 pub const MODULAR_PSI_MAGIC: &[u8; 8] = b"PSIMOD\0\0";
 pub const MODULAR_PSI_FORMAT_MARKER: u16 = 1;
 
+pub const ALIGNED_MACHINE_SUMMARY_MAGIC: &[u8; 8] = b"PSIALN\0\0";
+pub const ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER: u16 = 1;
+pub const ALIGNED_MACHINE_SUMMARY_HEADER_BYTES: usize = 128;
+
 const ABI_HASH_DOMAIN: &[u8] = b"psi-terminal-interface-summary-abi.v1\0";
+const ALIGNED_TABLE_ABI_DOMAIN: &[u8] = b"psi-terminal-aligned-machine-summaries.v1\0";
 const MACHINE_ABI_DOMAIN: &[u8] = b"psi-terminal-machine-summary-abi.v1\0";
 const CONTENT_DIGEST_DOMAIN: &[u8] = b"psi-terminal-interface-summary-content.v1\0";
 const MACHINE_CONTENT_DOMAIN: &[u8] = b"psi-terminal-machine-summary-content.v1\0";
@@ -324,6 +329,11 @@ pub enum InterfaceSummaryError {
         actual: InterfaceContentDigest,
     },
     UntrustedArtifact(TerminalPsiIdentity),
+    UnalignedBuffer {
+        address: usize,
+        required_align: usize,
+    },
+    InvalidAlignedHeader(&'static str),
 }
 
 impl std::fmt::Display for InterfaceSummaryError {
@@ -1166,6 +1176,445 @@ pub fn slice_semantic_module_bytes(bytes: &[u8]) -> Result<&[u8], InterfaceSumma
     Ok(module_slice)
 }
 
+/// 64-byte-aligned owned backing buffer for a canonical `PSIALN\0\0` machine-summary region.
+///
+/// Guarantees `(self.as_bytes().as_ptr() as usize) % 64 == 0` in 100% safe Rust
+/// (`#![forbid(unsafe_code)]`) by allocating up to 63 bytes of alignment slack and slicing at the
+/// first 64-byte boundary.
+#[derive(Debug)]
+pub struct AlignedMachineSummaryBuffer {
+    storage: Vec<u8>,
+    start_offset: usize,
+    byte_len: usize,
+    semantic: TerminalPsiIdentity,
+    abi_hash: InterfaceAbiDigest,
+    content_sha256: InterfaceContentDigest,
+}
+
+impl Clone for AlignedMachineSummaryBuffer {
+    fn clone(&self) -> Self {
+        let mut storage = vec![0u8; self.byte_len + 63];
+        let base_address = storage.as_ptr() as usize;
+        let start_offset = (64 - (base_address % 64)) % 64;
+        storage[start_offset..start_offset + self.byte_len].copy_from_slice(self.as_bytes());
+        Self {
+            storage,
+            start_offset,
+            byte_len: self.byte_len,
+            semantic: self.semantic,
+            abi_hash: self.abi_hash,
+            content_sha256: self.content_sha256,
+        }
+    }
+}
+
+impl PartialEq for AlignedMachineSummaryBuffer {
+    fn eq(&self, other: &Self) -> bool {
+        self.semantic == other.semantic
+            && self.abi_hash == other.abi_hash
+            && self.content_sha256 == other.content_sha256
+            && self.as_bytes() == other.as_bytes()
+    }
+}
+
+impl Eq for AlignedMachineSummaryBuffer {}
+
+impl AlignedMachineSummaryBuffer {
+    /// Returns the raw 64-byte-aligned byte slice of the `PSIALN\0\0` buffer (128-byte header +
+    /// `machine_count * 64` bytes of naturally aligned `MachineSummary` records).
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.storage[self.start_offset..self.start_offset + self.byte_len]
+    }
+
+    pub const fn semantic(&self) -> TerminalPsiIdentity {
+        self.semantic
+    }
+
+    pub const fn abi_hash(&self) -> InterfaceAbiDigest {
+        self.abi_hash
+    }
+
+    pub const fn content_sha256(&self) -> InterfaceContentDigest {
+        self.content_sha256
+    }
+
+    pub const fn trusted_artifact(&self) -> TrustedInterfaceArtifact {
+        TrustedInterfaceArtifact {
+            semantic: self.semantic,
+            expected_abi_hash: self.abi_hash,
+            expected_content_sha256: self.content_sha256,
+        }
+    }
+}
+
+/// Computes the canonical domain-separated digest over the raw 64-byte-aligned `MachineSummary`
+/// table bytes with zero heap allocations.
+pub fn compute_aligned_table_abi_hash(table_bytes: &[u8]) -> InterfaceAbiDigest {
+    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(ALIGNED_TABLE_ABI_DOMAIN);
+    digest.raw(&(table_bytes.len() as u64).to_le_bytes());
+    digest.raw(table_bytes);
+    InterfaceAbiDigest::from_bytes(digest.finish())
+}
+
+/// Encodes a validated [`InterfaceSummarySection`]'s `machine_summaries` into a naturally
+/// 64-byte-aligned `PSIALN\0\0` buffer for zero-copy, zero-allocation reads.
+pub fn encode_aligned_machine_summaries(
+    summary: &InterfaceSummarySection,
+) -> Result<AlignedMachineSummaryBuffer, InterfaceSummaryError> {
+    validate_interface_summary(summary)?;
+    let machine_count = u32::try_from(summary.machine_summaries.len())
+        .map_err(|_| InterfaceSummaryError::InvalidAlignedHeader("machine count exceeds u32"))?;
+    let table_byte_len = summary.machine_summaries.len().checked_mul(64).ok_or(
+        InterfaceSummaryError::InvalidAlignedHeader("aligned table byte length overflow"),
+    )?;
+    let byte_len = ALIGNED_MACHINE_SUMMARY_HEADER_BYTES
+        .checked_add(table_byte_len)
+        .ok_or(InterfaceSummaryError::InvalidAlignedHeader(
+            "aligned buffer byte length overflow",
+        ))?;
+
+    let mut storage = vec![0u8; byte_len + 63];
+    let base_address = storage.as_ptr() as usize;
+    let start_offset = (64 - (base_address % 64)) % 64;
+    let slice = &mut storage[start_offset..start_offset + byte_len];
+
+    // Write each 64-byte MachineSummary record directly into its naturally aligned cache line.
+    let table_slice = &mut slice[ALIGNED_MACHINE_SUMMARY_HEADER_BYTES..];
+    for (index, machine) in summary.machine_summaries.iter().enumerate() {
+        let slot = &mut table_slice[index * 64..(index + 1) * 64];
+        slot[0..8].copy_from_slice(&machine.decl_id.to_le_bytes());
+        slot[8..16].copy_from_slice(&machine.reaches_mask.to_le_bytes());
+        slot[16..24].copy_from_slice(&machine.write_frame.to_le_bytes());
+        slot[24..32].copy_from_slice(&machine.ret_lo.to_le_bytes());
+        slot[32..40].copy_from_slice(&machine.ret_hi.to_le_bytes());
+        slot[40..48].copy_from_slice(&machine.abi_hash.to_le_bytes());
+        slot[48..52].copy_from_slice(&machine.crashes_mask.to_le_bytes());
+        slot[52..56].copy_from_slice(&machine.flags.to_le_bytes());
+        slot[56..60].copy_from_slice(&machine.frame_bytes.to_le_bytes());
+        slot[60..64].copy_from_slice(&machine.code_offset.to_le_bytes());
+    }
+
+    let abi_hash = compute_aligned_table_abi_hash(table_slice);
+
+    // Write the 128-byte (2 cache line) header.
+    slice[0..8].copy_from_slice(ALIGNED_MACHINE_SUMMARY_MAGIC);
+    slice[8..10].copy_from_slice(&ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER.to_le_bytes());
+    slice[10..12].copy_from_slice(&summary.semantic.vocabulary_marker.get().to_le_bytes());
+    slice[12..16].copy_from_slice(&machine_count.to_le_bytes());
+    slice[16..48].copy_from_slice(summary.semantic.program_fingerprint.as_bytes());
+    slice[48..80].copy_from_slice(abi_hash.as_bytes());
+    slice[80..112].copy_from_slice(summary.content_sha256.as_bytes());
+    slice[112..120].copy_from_slice(&(table_byte_len as u64).to_le_bytes());
+    slice[120..128].copy_from_slice(&[0u8; 8]);
+
+    Ok(AlignedMachineSummaryBuffer {
+        storage,
+        start_offset,
+        byte_len,
+        semantic: summary.semantic,
+        abi_hash,
+        content_sha256: summary.content_sha256,
+    })
+}
+
+/// Zero-copy, zero-allocation read-only view over a naturally 64-byte-aligned `PSIALN\0\0`
+/// `MachineSummary` byte region (e.g., an `mmap`'d or aligned buffer).
+///
+/// Construction via [`AlignedMachineSummaryView::open`] verifies 64-byte alignment, exact bounds,
+/// canonical header fields, explicit host trust (`stage_trust.md`), and the aligned-table digest
+/// without allocating a single heap buffer or copying the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlignedMachineSummaryView<'a> {
+    semantic: TerminalPsiIdentity,
+    abi_hash: InterfaceAbiDigest,
+    content_sha256: InterfaceContentDigest,
+    machine_count: usize,
+    table_bytes: &'a [u8],
+}
+
+impl<'a> AlignedMachineSummaryView<'a> {
+    /// Opens a zero-copy 64-byte-aligned read-only view after verifying alignment, bounds,
+    /// canonical header fields, explicit host trust (`stage_trust.md`), and table digest.
+    pub fn open(
+        bytes: &'a [u8],
+        policy: &InterfaceSummaryTrustPolicy,
+    ) -> Result<Self, InterfaceSummaryError> {
+        let address = bytes.as_ptr() as usize;
+        if !address.is_multiple_of(64) {
+            return Err(InterfaceSummaryError::UnalignedBuffer {
+                address,
+                required_align: 64,
+            });
+        }
+        if bytes.len() < ALIGNED_MACHINE_SUMMARY_HEADER_BYTES {
+            return Err(InterfaceSummaryError::UnexpectedEnd);
+        }
+        if &bytes[0..8] != ALIGNED_MACHINE_SUMMARY_MAGIC {
+            return Err(InterfaceSummaryError::InvalidMagic);
+        }
+        let format_marker = u16::from_le_bytes([bytes[8], bytes[9]]);
+        if format_marker != ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER {
+            return Err(InterfaceSummaryError::UnsupportedFormatMarker(
+                format_marker,
+            ));
+        }
+        let vocab_raw = u16::from_le_bytes([bytes[10], bytes[11]]);
+        let vocabulary_marker = VocabularyMarker::new(vocab_raw).ok_or(
+            InterfaceSummaryError::UnsupportedVocabularyMarker(vocab_raw),
+        )?;
+        let machine_count =
+            u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+        let program_fingerprint = SemanticFingerprint::from_bytes(
+            bytes[16..48].try_into().expect("32-byte fingerprint slice"),
+        );
+        if program_fingerprint == SemanticFingerprint::from_bytes([0u8; 32]) {
+            return Err(InterfaceSummaryError::ZeroCommitment("program_fingerprint"));
+        }
+        let abi_hash = InterfaceAbiDigest::from_bytes(
+            bytes[48..80].try_into().expect("32-byte abi_hash slice"),
+        );
+        if abi_hash.is_zero() {
+            return Err(InterfaceSummaryError::ZeroCommitment("abi_hash"));
+        }
+        let content_sha256 = InterfaceContentDigest::from_bytes(
+            bytes[80..112]
+                .try_into()
+                .expect("32-byte content_sha256 slice"),
+        );
+        if content_sha256.is_zero() {
+            return Err(InterfaceSummaryError::ZeroCommitment("content_sha256"));
+        }
+        let table_byte_len_u64 = u64::from_le_bytes(
+            bytes[112..120]
+                .try_into()
+                .expect("8-byte table_byte_len slice"),
+        );
+        if bytes[120..128] != [0u8; 8] {
+            return Err(InterfaceSummaryError::InvalidAlignedHeader(
+                "reserved header bytes must be zero",
+            ));
+        }
+        let expected_table_bytes = (machine_count as u64).checked_mul(64).ok_or(
+            InterfaceSummaryError::InvalidAlignedHeader("machine_count * 64 overflow"),
+        )?;
+        if table_byte_len_u64 != expected_table_bytes {
+            return Err(InterfaceSummaryError::InvalidAlignedHeader(
+                "table_byte_len disagrees with machine_count * 64",
+            ));
+        }
+        let expected_total = (ALIGNED_MACHINE_SUMMARY_HEADER_BYTES as u64)
+            .checked_add(expected_table_bytes)
+            .ok_or(InterfaceSummaryError::InvalidAlignedHeader(
+                "total byte length overflow",
+            ))?;
+        let actual_total = bytes.len() as u64;
+        if actual_total < expected_total {
+            return Err(InterfaceSummaryError::UnexpectedEnd);
+        }
+        if actual_total > expected_total {
+            return Err(InterfaceSummaryError::TrailingBytes(
+                (actual_total - expected_total) as usize,
+            ));
+        }
+
+        let semantic = TerminalPsiIdentity {
+            vocabulary_marker,
+            program_fingerprint,
+        };
+
+        // Explicit host trust verification (`stage_trust.md`) before exposing any record.
+        let mut matching_semantic = None;
+        let mut authorized = false;
+        for trusted in &policy.trusted_artifacts {
+            if trusted.semantic == semantic {
+                matching_semantic = Some(*trusted);
+                if trusted.expected_abi_hash == abi_hash
+                    && trusted.expected_content_sha256 == content_sha256
+                {
+                    authorized = true;
+                    break;
+                }
+            }
+        }
+        if !authorized {
+            if let Some(trusted) = matching_semantic {
+                if trusted.expected_abi_hash != abi_hash {
+                    return Err(InterfaceSummaryError::AbiHashMismatch {
+                        expected: trusted.expected_abi_hash,
+                        actual: abi_hash,
+                    });
+                }
+                return Err(InterfaceSummaryError::ContentDigestMismatch {
+                    expected: trusted.expected_content_sha256,
+                    actual: content_sha256,
+                });
+            }
+            return Err(InterfaceSummaryError::UntrustedArtifact(semantic));
+        }
+
+        let table_bytes = &bytes[ALIGNED_MACHINE_SUMMARY_HEADER_BYTES..];
+        let computed_abi_hash = compute_aligned_table_abi_hash(table_bytes);
+        if computed_abi_hash != abi_hash {
+            return Err(InterfaceSummaryError::AbiHashMismatch {
+                expected: computed_abi_hash,
+                actual: abi_hash,
+            });
+        }
+
+        // Verify strictly increasing nonzero decl_ids and reserved flag/crash bits in one linear pass.
+        let mut previous_decl_id = 0u64;
+        for index in 0..machine_count {
+            let slot = &table_bytes[index * 64..(index + 1) * 64];
+            let decl_id = u64::from_le_bytes(slot[0..8].try_into().expect("8-byte decl_id"));
+            if decl_id == 0 {
+                return Err(InterfaceSummaryError::ZeroIdentity(
+                    "MachineSummary.decl_id",
+                ));
+            }
+            if index > 0 && decl_id <= previous_decl_id {
+                return Err(InterfaceSummaryError::NonCanonicalOrder(
+                    "aligned machine_summaries by decl_id",
+                ));
+            }
+            previous_decl_id = decl_id;
+            let crashes_mask =
+                u32::from_le_bytes(slot[48..52].try_into().expect("4-byte crashes_mask"));
+            let unknown_crashes = crashes_mask & !CRASH_MASK_KNOWN;
+            if unknown_crashes != 0 {
+                return Err(InterfaceSummaryError::ReservedBits(
+                    "MachineSummary.crashes_mask",
+                    unknown_crashes,
+                ));
+            }
+            let flags = u32::from_le_bytes(slot[52..56].try_into().expect("4-byte flags"));
+            let unknown_flags = flags & !MACHINE_SUMMARY_KNOWN_FLAGS;
+            if unknown_flags != 0 {
+                return Err(InterfaceSummaryError::ReservedBits(
+                    "MachineSummary.flags",
+                    unknown_flags,
+                ));
+            }
+        }
+
+        Ok(Self {
+            semantic,
+            abi_hash,
+            content_sha256,
+            machine_count,
+            table_bytes,
+        })
+    }
+
+    pub const fn semantic(&self) -> TerminalPsiIdentity {
+        self.semantic
+    }
+
+    pub const fn abi_hash(&self) -> InterfaceAbiDigest {
+        self.abi_hash
+    }
+
+    pub const fn content_sha256(&self) -> InterfaceContentDigest {
+        self.content_sha256
+    }
+
+    pub const fn len(&self) -> usize {
+        self.machine_count
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.machine_count == 0
+    }
+
+    /// Reads one naturally 64-byte-aligned `MachineSummary` directly from the backing slice in O(1)
+    /// with zero heap allocations.
+    pub fn get(&self, index: usize) -> Option<MachineSummary> {
+        if index >= self.machine_count {
+            return None;
+        }
+        Some(read_aligned_machine_summary(
+            &self.table_bytes[index * 64..(index + 1) * 64],
+        ))
+    }
+
+    /// O(log N) binary search directly over the 64-byte-aligned backing slice with zero heap
+    /// allocations and zero full-table copies.
+    pub fn lookup(&self, decl_id: u64) -> Option<MachineSummary> {
+        let mut low = 0usize;
+        let mut high = self.machine_count;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let slot = &self.table_bytes[mid * 64..(mid + 1) * 64];
+            let mid_id = u64::from_le_bytes([
+                slot[0], slot[1], slot[2], slot[3], slot[4], slot[5], slot[6], slot[7],
+            ]);
+            match mid_id.cmp(&decl_id) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Some(read_aligned_machine_summary(slot)),
+            }
+        }
+        None
+    }
+
+    pub fn iter(&self) -> AlignedMachineSummaryIter<'a> {
+        AlignedMachineSummaryIter {
+            view: *self,
+            index: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AlignedMachineSummaryIter<'a> {
+    view: AlignedMachineSummaryView<'a>,
+    index: usize,
+}
+
+impl Iterator for AlignedMachineSummaryIter<'_> {
+    type Item = MachineSummary;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let item = self.view.get(self.index)?;
+        self.index += 1;
+        Some(item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.view.machine_count.saturating_sub(self.index);
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for AlignedMachineSummaryIter<'_> {}
+
+#[inline]
+fn read_aligned_machine_summary(slot: &[u8]) -> MachineSummary {
+    MachineSummary {
+        decl_id: u64::from_le_bytes([
+            slot[0], slot[1], slot[2], slot[3], slot[4], slot[5], slot[6], slot[7],
+        ]),
+        reaches_mask: u64::from_le_bytes([
+            slot[8], slot[9], slot[10], slot[11], slot[12], slot[13], slot[14], slot[15],
+        ]),
+        write_frame: u64::from_le_bytes([
+            slot[16], slot[17], slot[18], slot[19], slot[20], slot[21], slot[22], slot[23],
+        ]),
+        ret_lo: i64::from_le_bytes([
+            slot[24], slot[25], slot[26], slot[27], slot[28], slot[29], slot[30], slot[31],
+        ]),
+        ret_hi: i64::from_le_bytes([
+            slot[32], slot[33], slot[34], slot[35], slot[36], slot[37], slot[38], slot[39],
+        ]),
+        abi_hash: u64::from_le_bytes([
+            slot[40], slot[41], slot[42], slot[43], slot[44], slot[45], slot[46], slot[47],
+        ]),
+        crashes_mask: u32::from_le_bytes([slot[48], slot[49], slot[50], slot[51]]),
+        flags: u32::from_le_bytes([slot[52], slot[53], slot[54], slot[55]]),
+        frame_bytes: u32::from_le_bytes([slot[56], slot[57], slot[58], slot[59]]),
+        code_offset: u32::from_le_bytes([slot[60], slot[61], slot[62], slot[63]]),
+    }
+}
+
 pub(crate) fn decode_presence_flag(
     reader: &mut Reader<'_>,
 ) -> Result<InterfaceSummaryPresence, InterfaceSummaryError> {
@@ -1551,14 +2000,24 @@ mod tests {
         assert_eq!(small_slice.len(), large_slice.len());
         assert!(large_container.len() > small_container.len() * 5);
 
-        // Loading Section 6 must NOT increment full `PSITERM\0` module decode counter.
-        let decodes_before = crate::module_decode_count();
+        // Loading Section 6 must NOT read or decode the `PSITERM\0` body: even a container whose
+        // body slot is 100 KiB of corrupt non-PSITERM bytes loads cleanly via Section 6.
+        let corrupt_body = vec![0xFFu8; 100_000];
+        let container_with_corrupt_body = pack_modular_psi_bytes(Some(large_slice), &corrupt_body);
         let policy = InterfaceSummaryTrustPolicy::authorize_summary(&large_summary);
-        let admitted =
-            load_psi_interface_summary(&large_container, &policy, PsiLoadLimits::default())
-                .expect("load section 6 in O(summary size)");
-        assert_eq!(crate::module_decode_count(), decodes_before);
+        let admitted = load_psi_interface_summary(
+            &container_with_corrupt_body,
+            &policy,
+            PsiLoadLimits::default(),
+        )
+        .expect("load section 6 in O(summary size) without touching body bytes");
         assert_eq!(admitted.section().machine_summaries.len(), 16);
+        assert!(decode_module(&corrupt_body).is_err());
+
+        let admitted_large =
+            load_psi_interface_summary(&large_container, &policy, PsiLoadLimits::default())
+                .expect("load section 6 from valid modular container");
+        assert_eq!(admitted_large.section().machine_summaries.len(), 16);
 
         // Tight max_input_bytes sized to the summary (much smaller than the full container) still succeeds!
         let tight_limits = PsiLoadLimits {
@@ -1627,5 +2086,101 @@ mod tests {
             full_elapsed.as_secs_f64() / sum_elapsed.as_secs_f64().max(1e-9),
         );
         assert!(summary_bytes.len() * 10 < module_bytes.len());
+    }
+
+    #[test]
+    fn aligned_zero_copy_view_verifies_alignment_trust_tampering_and_lookup() {
+        let module = build_module_with_machines(16, 8);
+        let summary = derive_interface_summary(&module).expect("derive summary");
+        let aligned = encode_aligned_machine_summaries(&summary).expect("encode aligned summaries");
+        let aligned_bytes = aligned.as_bytes();
+        assert_eq!(aligned_bytes.as_ptr() as usize % 64, 0);
+        assert_eq!(
+            aligned_bytes.len(),
+            ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + 16 * 64
+        );
+
+        let policy = InterfaceSummaryTrustPolicy::authorize_exact(aligned.trusted_artifact());
+        let view = AlignedMachineSummaryView::open(aligned_bytes, &policy)
+            .expect("aligned zero-copy view opens cleanly");
+        assert_eq!(view.len(), 16);
+        assert!(!view.is_empty());
+        for (index, expected) in summary.machine_summaries.iter().enumerate() {
+            assert_eq!(view.get(index), Some(*expected));
+            assert_eq!(view.lookup(expected.decl_id), Some(*expected));
+        }
+        assert_eq!(view.lookup(9999), None);
+        assert_eq!(view.iter().collect::<Vec<_>>(), summary.machine_summaries);
+
+        // Untrusted policy fails closed (`stage_trust.md`).
+        assert_eq!(
+            AlignedMachineSummaryView::open(aligned_bytes, &InterfaceSummaryTrustPolicy::default()),
+            Err(InterfaceSummaryError::UntrustedArtifact(aligned.semantic()))
+        );
+
+        // Unaligned buffer fails closed before reading header.
+        let mut unaligned_storage = vec![0u8; aligned_bytes.len() + 65];
+        let base = unaligned_storage.as_ptr() as usize;
+        let unaligned_offset = ((64 - (base % 64)) % 64) + 1;
+        let unaligned_slice =
+            &mut unaligned_storage[unaligned_offset..unaligned_offset + aligned_bytes.len()];
+        unaligned_slice.copy_from_slice(aligned_bytes);
+        assert!(matches!(
+            AlignedMachineSummaryView::open(unaligned_slice, &policy),
+            Err(InterfaceSummaryError::UnalignedBuffer {
+                required_align: 64,
+                ..
+            })
+        ));
+
+        // Tampering with any byte in the 64-byte-aligned table fails closed with AbiHashMismatch.
+        let mut tampered_buffer = aligned.clone();
+        let tamper_index = tampered_buffer.start_offset + ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + 8;
+        tampered_buffer.storage[tamper_index] ^= 1;
+        assert!(matches!(
+            AlignedMachineSummaryView::open(tampered_buffer.as_bytes(), &policy),
+            Err(InterfaceSummaryError::AbiHashMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn benchmark_aligned_zero_copy_view_vs_wire_decode() {
+        let module = build_module_with_machines(64, 16);
+        let summary = derive_interface_summary(&module).expect("derive summary");
+        let wire_bytes = encode_interface_summary(&summary).expect("encode PSISUM");
+        let aligned = encode_aligned_machine_summaries(&summary).expect("encode PSIALN");
+        let aligned_bytes = aligned.as_bytes();
+        let wire_policy = InterfaceSummaryTrustPolicy::authorize_summary(&summary);
+        let aligned_policy =
+            InterfaceSummaryTrustPolicy::authorize_exact(aligned.trusted_artifact());
+
+        let iterations = 200u32;
+        let t_wire = Instant::now();
+        for _ in 0..iterations {
+            let admitted =
+                load_psi_interface_summary(&wire_bytes, &wire_policy, PsiLoadLimits::default())
+                    .expect("wire load");
+            let found = admitted.section().lookup_machine(32).expect("lookup 32");
+            std::hint::black_box(found);
+        }
+        let wire_elapsed = t_wire.elapsed();
+
+        let t_aligned = Instant::now();
+        for _ in 0..iterations {
+            let view = AlignedMachineSummaryView::open(aligned_bytes, &aligned_policy)
+                .expect("zero-copy open");
+            let found = view.lookup(32).expect("zero-copy lookup 32");
+            std::hint::black_box(found);
+        }
+        let aligned_elapsed = t_aligned.elapsed();
+
+        eprintln!(
+            "aligned_view_bench: machines=64 wire_bytes={} aligned_bytes={} wire_decode_us={:.1} aligned_open_lookup_us={:.1} speedup={:.2}x",
+            wire_bytes.len(),
+            aligned_bytes.len(),
+            wire_elapsed.as_secs_f64() * 1e6 / f64::from(iterations),
+            aligned_elapsed.as_secs_f64() * 1e6 / f64::from(iterations),
+            wire_elapsed.as_secs_f64() / aligned_elapsed.as_secs_f64().max(1e-9),
+        );
     }
 }
