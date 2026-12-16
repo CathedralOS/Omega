@@ -302,7 +302,15 @@ machine launch(
                                     // Only the interpreter knows the receiver root, even
                                     // if the first pause belongs to a helper. Consume a
                                     // refused pause before retiring this activation.
-                                    let started: bool = |selections|::start(companion, @mutable session.host, step, @summary, tables);
+                                    let started: bool = |selections|::start(
+                                        companion,
+                                        @mutable session.host,
+                                        step,
+                                        @summary,
+                                        tables,
+                                        semantic,
+                                        @identities[..names]
+                                    );
                                     let ready: |engine|::RecordStart = match started {
                                         true -> step,
                                         false ->

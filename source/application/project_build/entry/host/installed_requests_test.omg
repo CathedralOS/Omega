@@ -8,6 +8,7 @@ use host/installed_requests.omg as installed;
 use host/selected_requests.omg as selected;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -164,6 +165,9 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     buffers.vm.next_root_id = 2;
     buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
     buffers.vm.waiting.summary.identity_count = 10;
+    buffers.vm.waiting.summary.sections.semantic_len = 4;
+    mutable names: [|prefix|::IdentitySlot; 10];
+    names[9] = |prefix|::IdentitySlot { start: 0, end: 4 };
     buffers.vm.waiting.summary.counts.service_count = 1;
     buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, .. };
     buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
@@ -175,7 +179,15 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     };
     pause(buffers, 1, 0, |tags|::CALL_RESULT_SCALAR, 0);
     let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
-    |fixtures|::check(|selected|::start(@buffers.companion, @mutable buffers.session.host, first, @buffers.vm.waiting.summary, @buffers.tables));
+    |fixtures|::check(|selected|::start(
+        @buffers.companion,
+        @mutable buffers.session.host,
+        first,
+        @buffers.vm.waiting.summary,
+        @buffers.tables,
+        "Read",
+        @names[..]
+    ));
     prepared(buffers, 0);
     pause(buffers, 2, 1, |tags|::CALL_RESULT_SCALAR, 0);
     prepared(buffers, 1);
@@ -209,7 +221,9 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         |requests|::Response::Opaque { reply as deferred } -> {
             |fixtures|::check(deferred.serial == 8 && deferred.result_type == 11 && deferred.identity != 0);
             |fixtures|::check(buffers.session.host.roots.deferred_count == 1 && buffers.session.host.roots.deferred[0].opaque_identity == deferred.identity);
-            |fixtures|::check(buffers.session.host.roots.service_count == 1 && buffers.session.host.roots.service_bytes == 10);
+            |fixtures|::check(buffers.session.host.roots.service_count == 1 && buffers.session.host.roots.service_bytes == 14);
+            |fixtures|::check(buffers.session.host.roots.catalog.names[0].offset == 0 && buffers.session.host.roots.catalog.names[0].len == 4);
+            |fixtures|::check(buffers.session.host.roots.deferred[0].path.offset == 4 && buffers.session.host.roots.deferred[0].path.len == 10);
         },
         _ -> {
             crash Trap;

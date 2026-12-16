@@ -10,6 +10,7 @@ use {omega_interpreter}/memory/storage.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use host/binding_sites.omg as bindings;
 use host/binding_requests.omg as binding_response;
 use host/dependency_requests.omg as dependencies;
@@ -51,7 +52,9 @@ machine start(
     host: @mutable |dependencies|::Host,
     step: |engine|::RecordStart,
     summary: @|inspection|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot]
 ) -> bool {
     let invocation: u64 = host.registrations.owner.activation_id;
     let receiver: u64 = host.receiver_type;
@@ -76,7 +79,7 @@ machine start(
                     };
                     transition {
                         !host.roots.active -> false,
-                        host.site_count != count && !|services|::install(@mutable host.roots, companion, summary, tables) -> false,
+                        host.site_count != count && !|services|::install(@mutable host.roots, companion, summary, tables, semantic, names) -> false,
                         _ -> install_providers(@mutable host.roots, @companion.providers.rows[..selections], 0)
                     }
                 }
