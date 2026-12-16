@@ -2,6 +2,7 @@
 // declaration can be shared by many invocations. The host needs the emitted
 // machine and operation as well as the boundary to identify a particular call.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
@@ -31,7 +32,7 @@ public data Request [copy] {
     case DescribeProductService(occurrence: u32, operand: |types|::ProductOperands);
     case PrepareUnsafe(occurrence: u32, atom: u8);
     case EnableUnsafe(occurrence: u32, atom: u8);
-    case PrepareNative(occurrence: u32, operand: |types|::ProductOperands);
+    case PrepareNative(occurrence: u32, selecting_machine: |syntax|::SyntaxSourceSpan, operand: |types|::ProductOperands);
     case CommitNative(occurrence: u32, preparation: u64, storage: u64, locator: |native|::Locator);
 }
 

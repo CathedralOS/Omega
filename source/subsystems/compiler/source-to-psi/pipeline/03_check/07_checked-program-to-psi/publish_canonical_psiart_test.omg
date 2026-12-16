@@ -3153,10 +3153,16 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
     let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
-    let signature: u32 = |typed_table|::applied_boundary_signature(@typed, prepare);
-    let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
-    require_ok(argument < typed.pool.args.length);
-    let borrow: u32 = typed.pool.args[argument];
+    let plan: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, resolved.build_plan, 0, 0);
+    let borrow: u32 = shared(@mutable typed, plan);
+    let caller: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "configure");
+    require_ok(caller > 0 && caller as u64 <= resolved.machine_name_spans.length);
+    resolved.machine_name_spans[(caller - 1) as u64] = |handles|::SyntaxSourceSpan {
+        source_id: 8,
+        span: |handles|::SyntaxSpan { start: 1, end: 2 }
+    };
+    program.machine_count = 3;
+    program.machines[2].sym_id = caller;
     let owner: u32 = resolved.selection_protocol;
     let target: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_target");
     resolved.selection_target = target;
@@ -3215,10 +3221,16 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
     typed.selections[0].target = resolved.selection_receiver;
     require_ok(|requests|::native_action(@resolved, @typed, 1, prepare) in |native|::Action::Absent);
     typed.selections[0] = row;
-    require_ok((widths as u64) < typed.pool.args.length);
-    typed.pool.args[widths as u64] = |typed_table|::TYPE_U64;
-    require_ok(|requests|::native_action(@resolved, @typed, 1, commit) in |native|::Action::Absent);
-    typed.pool.args[widths as u64] = object;
+    match (widths as u64) < typed.pool.args.length {
+        true -> {
+            typed.pool.args[widths as u64] = |typed_table|::TYPE_U64;
+            require_ok(|requests|::native_action(@resolved, @typed, 1, commit) in |native|::Action::Absent);
+            typed.pool.args[widths as u64] = object;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     resolved.core_vocabulary[index].vocab.sub = |vocabulary|::EXT_BIND_FOREIGN_EXPORT;
     require_ok(|requests|::native_action(@resolved, @typed, 1, prepare) in |native|::Action::Absent);
     match |native|::classify(@resolved, @typed, locator, true) {
@@ -3314,7 +3326,8 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation(
     require_ok(bufs.workspace.boundaries.requests.count == 2);
     typed.selection_names = zero_value::<|resolved_table|::NamePool>();
     match bufs.workspace.boundaries.requests.calls[0].request {
-        |requests|::Request::PrepareNative { occurrence, operand } -> {
+        |requests|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
+            require_ok(selecting_machine.source_id == 8 && selecting_machine.span.start == 1 && selecting_machine.span.end == 2);
             require_ok(occurrence == 1 && operand.source_span.source_id == 8);
             require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.native_names, operand.subject.name, "|io|::Channel::read"));
         },

@@ -37,7 +37,7 @@ machine matches_core(
     }
 }
 
-machine author_of(
+public machine author_of(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     caller: u32
 ) -> |syntax|::SyntaxSourceSpan {
