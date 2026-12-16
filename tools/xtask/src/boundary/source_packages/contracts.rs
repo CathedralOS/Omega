@@ -5,6 +5,8 @@
 
 const COMPILER: &str = "source/subsystems/compiler/";
 const EXECUTION_INPUTS: &str = "build/inputs/build_execution/build-execution-inputs";
+const SYMBOLS: &str = "source-to-psi/representations/symbol-resolved-trees/symbol-table";
+const DEMANDS: &str = "source-to-psi/compile_time_invocations/demands_and_frontier";
 const SELECTION: &str = "build/inputs/package/selection-and-generated";
 const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
 const NATIVE: &str = "psi-to-code/driver/canonical_native_pipeline";
@@ -48,10 +50,19 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
             "build" | EXECUTION_INPUTS | SELECTION,
             "source-to-psi/representations/source-files/custody",
         ) => reads(&["custody.omg"]),
+        ("build" | EXECUTION_INPUTS, SYMBOLS) => {
+            reads(&["resolved_syntax_side_table.omg", "source_selection.omg"])
+        }
+        // Executed bindings copy names from the publication's NamePool into
+        // result storage. They have no role in source selection.
+        ("build/evaluation/result", SYMBOLS) => reads(&["resolved_syntax_side_table.omg"]),
+        // The test handoff carries subject metadata and selected computation
+        // roots. The invocation frontier remains private to its own stage.
         (
-            "build" | EXECUTION_INPUTS,
-            "source-to-psi/representations/symbol-resolved-trees/symbol-table",
-        ) => reads(&["resolved_syntax_side_table.omg", "source_selection.omg"]),
+            "source-to-psi/driver/registered_tests_and_package_handoff"
+            | "source-to-psi/driver/source_to_psi_driver",
+            DEMANDS,
+        ) => reads(&["demands.omg"]),
         (
             "build" | EXECUTION_INPUTS,
             "source-to-psi/representations/typed-trees/type_records/type_system_indices",
@@ -155,6 +166,50 @@ mod tests {
     use super::*;
     use crate::boundary::{build_fixture, source_subsystem_violations};
     use std::fs;
+
+    #[test]
+    fn test_handoff_and_executed_bindings_read_only_their_declared_records() {
+        for (consumer, input, record, private) in [
+            (
+                "source-to-psi/driver/registered_tests_and_package_handoff",
+                DEMANDS,
+                "demands.omg",
+                "frontier.omg",
+            ),
+            (
+                "source-to-psi/driver/source_to_psi_driver",
+                DEMANDS,
+                "demands.omg",
+                "typed_invocation.omg",
+            ),
+            (
+                "build/evaluation/result",
+                SYMBOLS,
+                "resolved_syntax_side_table.omg",
+                "source_selection.omg",
+            ),
+        ] {
+            let owner = format!("{COMPILER}{consumer}");
+            let provider = format!("{COMPILER}{input}");
+            assert!(permits(&owner, &provider, "build.omg", None));
+            for file in ["read.omg", "read_test.omg"] {
+                assert!(permits(&owner, &provider, file, Some(record)));
+                assert!(!permits(&owner, &provider, file, Some(private)));
+                assert!(!permits(
+                    &owner,
+                    &format!("{provider}/nested"),
+                    file,
+                    Some(record)
+                ));
+                assert!(!permits(
+                    &format!("{owner}/nested"),
+                    &provider,
+                    file,
+                    Some(record)
+                ));
+            }
+        }
+    }
 
     #[test]
     fn wire_and_codec_read_distinct_scalar_records() {
