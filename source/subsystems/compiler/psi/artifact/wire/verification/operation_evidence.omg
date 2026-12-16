@@ -57,7 +57,7 @@ public machine read(
             mutable previous: |prefix|::IdentitySlot;
             let status: u8 = match size <= scratch.length && charge(work, size) {
                 true -> {
-                    |prefix|::clear_slots(@mutable scratch[..size], 0);
+                    clear_index(@mutable scratch[..size], goals, 0);
                     read_seals(bytes, @mutable reader, @mutable enc, @mutable scratch[..size], goals, @mutable previous, work, count.value)
                 },
                 false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
@@ -67,6 +67,31 @@ public machine read(
                 status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
                 _ -> Receipt::Invalid
             }
+        }
+    }
+}
+
+// The catalog scans the whole probe range, including empty buckets.
+// A reused workspace must forget the previous module's sites there too.
+machine clear_index(
+    keys: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
+    i: u64
+)
+    requires i <= keys.length
+    terminates by keys.length - i
+{
+    transition i < keys.length {
+        false -> {},
+        true -> {
+            keys[i] = |prefix|::IdentitySlot { .. };
+            match i < goals.length {
+                true -> {
+                    goals[i] = GoalLink { .. };
+                },
+                false -> {}
+            };
+            clear_index(keys, goals, i + 1)
         }
     }
 }
@@ -134,10 +159,22 @@ machine read_parts(
         owner.status != |codec|::CODEC_OK -> owner.status,
         obligation.status != |codec|::CODEC_OK -> obligation.status,
         _ -> {
-            let key: u8 = remember(slots, goals, previous, reader.offset, owner.value, obligation.value, work);
-            match key == |codec|::CODEC_OK {
-                true -> read_payload(reader, bytes, false),
-                false -> key
+            let key: |wire|::ReadU64Result = remember(slots, previous, owner.value, obligation.value, work);
+            transition key.status == |codec|::CODEC_OK {
+                false -> key.status,
+                true -> {
+                    let start: u64 = reader.offset;
+                    let status: u8 = read_payload(reader, bytes, false);
+                    let i: u64 = key.value;
+                    match i < slots.length && i < goals.length {
+                        true -> {
+                            goals[i].start = start;
+                            goals[i].fingerprint_start = reader.offset;
+                        },
+                        false -> {}
+                    };
+                    status
+                }
             }
         }
     }
@@ -194,22 +231,21 @@ machine read_payload(
 // for an index, a strictly increasing stream still proves uniqueness.
 machine remember(
     slots: @mutable [|prefix|::IdentitySlot],
-    goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
-    start: u64,
     owner: u64,
     obligation: u64,
     work: @mutable |loading|::LoadAccount
-) -> u8 {
+) -> |wire|::ReadU64Result {
     transition {
         slots.length == 0 -> {
             transition {
-                owner == previous.start && obligation == previous.end -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-                owner < previous.start || (owner == previous.start && obligation < previous.end) -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                owner == previous.start && obligation == previous.end -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
+                owner < previous.start || (owner == previous.start && obligation < previous.end) ->
+                    |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0 },
                 _ -> {
                     previous.start = owner;
                     previous.end = obligation;
-                    |codec|::CODEC_OK
+                    |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 }
                 }
             }
         },
@@ -217,18 +253,12 @@ machine remember(
             let position: ProbeResult = bucket(slots, owner, obligation, false, work);
             let index: u64 = position.index;
             transition {
-                position.exhausted || index >= slots.length -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                slots[index].start != 0 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                position.exhausted || index >= slots.length -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0 },
+                slots[index].start != 0 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
                 _ -> {
                     slots[index].start = owner;
                     slots[index].end = obligation;
-                    match index < goals.length {
-                        true -> {
-                            goals[index] = GoalLink { start: start, .. };
-                        },
-                        false -> {}
-                    };
-                    |codec|::CODEC_OK
+                    |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: index }
                 }
             }
         }
@@ -307,8 +337,11 @@ public data IntegerSite [copy] {
     right: u64;
 }
 
+// The payload ends at the verified 32-byte fingerprint. Both offsets
+// are relative to the evidence section and valid only after intact receipt.
 public data GoalLink [copy] {
     start: u64;
+    fingerprint_start: u64;
     site: IntegerSite;
     previous: u64;
 }
