@@ -1744,6 +1744,38 @@ public machine test_direct_application_reads_explicit_nested_records()
     require_ok(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_direct_application_joins_a_record_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { value: u64; } machine read(flag: bool) -> u64 { let row: Row = match flag { true -> Row { value: 7 }, _ -> Row { value: 13 } }; row.value } machine main() crashes? Trap { transition read(true) == 7 && read(false) == 13 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.publication.input.structural_param_count == 1 && publication.publication.input.struct_arg_count == 2);
+    require_ok(publication.publication.input.struct_args[0].place_id != publication.publication.input.struct_args[1].place_id);
+    let wrong: @[u8] = "data Row [copy] { value: u64; } machine main() { let x: Row = match true { true -> Row { value: 7 }, _ -> 11u64 }; }";
+    require_ok(!(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+public machine test_direct_application_joins_a_sum_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Choice [copy] { case Empty; case Count(n: u64); } machine read(flag: bool) -> u64 { let item: Choice = match flag { true -> Choice::Count { n: 7 }, _ -> Choice::Empty }; transition item { Choice::Count { n } -> n, _ -> 0 } } machine main() crashes? Trap { transition read(true) == 7 && read(false) == 0 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.publication.input.structural_param_count == 1 && publication.publication.input.struct_arg_count == 2);
+    require_ok(publication.publication.input.struct_args[0].place_id != publication.publication.input.struct_args[1].place_id);
+}
+
 public machine test_defaulted_record_field_access()
     satisfies ResolvePipelineTests::run
     crashes? Trap
