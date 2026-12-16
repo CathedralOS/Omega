@@ -3100,6 +3100,42 @@ machine difference_order(
     }
 }
 
+// For unsigned values an exact distance end - base is at most
+// MAX - base. Division by a positive value cannot
+// increase it. Follow only checked steps with the same carrier.
+machine fits_distance(
+    graph: @mutable |call_progress|::CallGraph,
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    ty: u32,
+    base: u32,
+    value: u64
+) -> bool
+    terminates by value
+{
+    let id: u64 = |call_progress|::immutable_producer(graph, program, value);
+    let start: u64 = base as u64;
+    transition {
+        start == 0 || start > program.insts.length || program.insts[start - 1].type_id != ty -> false,
+        id == 0 || id > value || id > program.insts.length || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
+        _ -> {
+            let step: |lpir|::LoweredInst = program.insts[id - 1];
+            let a: u64 = step.arg_a as u64;
+            let b: u64 = step.arg_b as u64;
+            transition {
+                step.type_id != ty || step.imm_u64 != 0 || a == 0 || b == 0 || a >= id || b >= id -> false,
+                program.insts[a - 1].type_id != ty || program.insts[b - 1].type_id != ty -> false,
+                step.op == |lpir|::OP_SUB -> {
+                    let local: u32 = |branch_bounds|::stable_local(program, base);
+                    base == step.arg_b || (local != 0 && local == |branch_bounds|::stable_local(program, step.arg_b))
+                },
+                step.op == |lpir|::OP_DIV -> fits_distance(graph, program, verdict, ty, base, a),
+                _ -> false
+            }
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3444,7 +3480,32 @@ machine check_instruction(
                                     }
                                 }
                             };
-                            let result: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
+                            let independent: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
+                            let sum: bool = !independent.known && op == |lpir|::OP_ADD && !is_signed && carrier.known && |integer_bounds|::within(
+                                a,
+                                0,
+                                carrier.maximum
+                            ) && |integer_bounds|::within(b, 0, carrier.maximum) && a.minimum <= carrier.maximum -% b.minimum && (fits_distance(
+                                @mutable workspace.calls,
+                                program,
+                                verdict,
+                                inst.type_id,
+                                inst.arg_a,
+                                inst.arg_b as u64
+                            ) || fits_distance(@mutable workspace.calls, program, verdict, inst.type_id, inst.arg_b, inst.arg_a as u64));
+                            let result: |cverdict|::Interval = match sum {
+                                true -> {
+                                    |cverdict|::set_value_range(verdict, inst.arg_a, a);
+                                    |cverdict|::set_value_range(verdict, inst.arg_b, b);
+                                    verdict.bounded_sum[inst_slot] = |cverdict|::BoundedSum { left: inst.arg_a, right: inst.arg_b };
+                                    |cverdict|::Interval {
+                                        known: true,
+                                        minimum: a.minimum +% b.minimum,
+                                        maximum: carrier.maximum
+                                    }
+                                },
+                                false -> independent
+                            };
                             match {
                                 result.known -> {
                                     |cverdict|::set_value_range(verdict, inst_id, result);

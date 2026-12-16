@@ -619,8 +619,20 @@ machine emit_integer_site(
     let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
     let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, state.first_op);
     mutable rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, state.first_op);
-    // A guard binds the lowered operands at this use. Only after both
-    // match can its upper value be translated to the current Psi ID.
+    // Translate only the exact pair established at this use. An
+    // independent operand range cannot authorize a correlated proof.
+    match safety == |structural|::OP_EXACT_INTEGER_ADD && slot < verdict.bounded_sum.length {
+        true -> {
+            let sum: |checked_verdict|::BoundedSum = verdict.bounded_sum[slot];
+            match sum.left == instruction.arg_a && sum.right == instruction.arg_b {
+                true -> {
+                    rhs_fact.fits_with = left;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
     match safety == |structural|::OP_EXACT_INTEGER_SUBTRACT && slot < verdict.operand_order.length {
         true -> {
             let order: |checked_verdict|::ValueOrder = verdict.operand_order[slot];

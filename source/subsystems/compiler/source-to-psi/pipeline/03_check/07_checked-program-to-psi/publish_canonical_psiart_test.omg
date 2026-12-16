@@ -2689,6 +2689,48 @@ public machine test_exact_binary_sites_retain_policy_and_local_obligation(
     require_ok(wrapping.ok && bufs.workspace.input.ops[2].kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY && bufs.workspace.input.evidence_seal_count == 0);
 }
 
+public machine test_bounded_addition_requires_the_checked_pair(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::integer_evidence
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let sum: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_ADD, |typed_table|::TYPE_U64, 3, 2, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, sum, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[3] = true;
+    verdict.ranges[1] = |checked_verdict|::unsigned_interval(23, 23);
+    verdict.ranges[2] = |checked_verdict|::unsigned_interval(0, 18446744073709551615);
+    verdict.bounded_sum[3] = |checked_verdict|::BoundedSum { left: 3, right: 2 };
+    let valid: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(valid.ok && valid.written > 0 && bufs.workspace.input.evidence_seal_count == 1);
+    let site: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
+    require_ok(site.op_tag == |structural|::OP_EXACT_INTEGER_ADD && site.id_a == 4 && site.id_b == 3);
+    verdict.bounded_sum[3].left = 1;
+    let stale: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!stale.ok && stale.written == 0 && bufs.workspace.input.evidence_seal_count == 0);
+}
+
 public machine test_guarded_difference_requires_the_checked_pair(
     bufs: @mutable CanonicalPsiartTestBufs
 )
