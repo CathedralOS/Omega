@@ -2584,8 +2584,8 @@ machine resolve_name_expression(
                     SYMBOL_NONE
                 },
                 true -> {
-                    // Resolve the whole path first, including a selected
-                    // file prefix. A case still follows the ordinary head.
+                    // Resolve a constant by its whole path, including a
+                    // selected file prefix, before looking at a local case.
                     let full: u32 = match {
                         count != 2 -> SYMBOL_NONE,
                         _ -> |declarations|::identifier_name(source, @tables.expressions.path_text, name, false, resolved)
@@ -2599,10 +2599,24 @@ machine resolve_name_expression(
                             transition head_name == 0u32 || !is_ok(resolved) {
                                 true -> SYMBOL_NONE,
                                 false -> {
-                                    let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, lexicographic, resolved);
-                                    transition base_sym == SYMBOL_NONE {
-                                        true -> SYMBOL_NONE,
-                                        false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, lexicographic, resolved)
+                                    let start: u64 = name.source_span.span.start;
+                                    let variant: u32 = match {
+                                        count != 2 || (start < source.length && source[start] == 124u8) -> SYMBOL_NONE,
+                                        _ -> {
+                                            let member: |ids|::Identifier = tables.expressions.path_members[start_slot + 1];
+                                            let leaf: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, member, false, resolved);
+                                            local_case(resolved, scope_symbol, head_name, leaf)
+                                        }
+                                    };
+                                    transition variant != SYMBOL_NONE {
+                                        true -> variant,
+                                        false -> {
+                                            let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, lexicographic, resolved);
+                                            transition base_sym == SYMBOL_NONE {
+                                                true -> SYMBOL_NONE,
+                                                false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, lexicographic, resolved)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2619,6 +2633,22 @@ machine resolve_name_expression(
                     lookup_head(scope_symbol, name_id, name.source_span, lexicographic, resolved)
                 }
             }
+        }
+    }
+
+    // A parameter or local can have the same name as the carrier of a
+    // Type::Case path. Only an actual case selects the type namespace.
+    machine local_case(
+        resolved: @ResolvedSyntaxSideTable,
+        scope: u32,
+        head: u32,
+        leaf: u32
+    ) -> u32 {
+        let owner: u32 = lookup_lexical(resolved, scope, head, NS_TYPE);
+        transition {
+            owner == SYMBOL_NONE || (owner as u64) > MAX_SYMBOLS || leaf == 0 -> SYMBOL_NONE,
+            resolved.symbol_kind[(owner - 1) as u64] != |rside|::KIND_DATA -> SYMBOL_NONE,
+            _ -> |rside|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT)
         }
     }
 
