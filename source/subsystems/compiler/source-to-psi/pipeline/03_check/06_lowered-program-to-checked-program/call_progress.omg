@@ -18,6 +18,9 @@ const EDGE_PRESERVE: u8 = 2u8;
 const EDGE_UNPROVED: u8 = 3u8;
 
 public data CallGraph {
+    stores_indexed: bool;
+    // One-based instruction ID, zero for no store, u32::MAX for many.
+    stores: [u32; |ir|::MAX_LOWERED_LOCALS];
     has_edges: bool;
     has_preserving_edges: bool;
     has_unproved_edges: bool;
@@ -101,9 +104,78 @@ machine compare_length(
     }
 }
 
+// The call graph is built once per checked program. Index the defining
+// stores once too, including stores on other branches. A second store
+// makes the local ambiguous even when its last write looks decreasing.
+machine index_stores(
+    program: @|ir|::LoweredProgram,
+    stores: @mutable [u32],
+    index: u64
+)
+    requires index <= |ir|::MAX_LOWERED_INSTS
+    terminates by |ir|::MAX_LOWERED_INSTS - index
+{
+    match index < (program.inst_count as u64) && index < |ir|::MAX_LOWERED_INSTS {
+        true -> {
+            let inst: |ir|::LoweredInst = program.insts[index];
+            let local: u64 = inst.arg_a as u64;
+            match inst.op == |ir|::OP_STORE_LOCAL && local > 0 && local <= stores.length {
+                true -> {
+                    stores[local - 1] = match stores[local - 1] == 0 {
+                        true -> (index + 1) as u32,
+                        false -> 4294967295u32
+                    };
+                },
+                false -> {}
+            };
+            index_stores(program, stores, index + 1)
+        },
+        false -> {}
+    }
+}
+
+// Follow the checked value of a definitely initialized immutable local.
+// Each step goes back to an earlier instruction with the same carrier.
+machine producer(
+    program: @|ir|::LoweredProgram,
+    stores: @[u32],
+    id: u64
+) -> u64
+    terminates by id
+{
+    transition {
+        id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> 0,
+        _ -> {
+            let value: |ir|::LoweredInst = program.insts[id - 1];
+            let local: u64 = value.arg_a as u64;
+            transition {
+                value.op != |ir|::OP_LOAD_LOCAL -> id,
+                local == 0 || local > program.locals.length || local > stores.length || local >(program.local_count as u64) -> 0,
+                program.locals[local - 1].type_id != value.type_id -> 0,
+                program.locals[local - 1].is_param -> id,
+                program.locals[local - 1].is_mutable -> 0,
+                _ -> {
+                    let store: u64 = stores[local - 1] as u64;
+                    transition {
+                        store == 0 || store >= id || program.insts[store - 1].type_id != value.type_id -> 0,
+                        _ -> {
+                            let source: u64 = program.insts[store - 1].arg_b as u64;
+                            transition {
+                                source == 0 || source >= store || program.insts[source - 1].type_id != value.type_id -> 0,
+                                _ -> producer(program, stores, source)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Use the instruction's exact subtraction proof or a separate operand
 // bound. A policy suffix alone cannot establish strict descent.
 machine compare(
+    graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
     source: Rank,
@@ -115,7 +187,14 @@ machine compare(
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
         _ -> {
-            let id: u64 = program.args[argument] as u64;
+            match !graph.stores_indexed {
+                true -> {
+                    index_stores(program, @mutable graph.stores[..], 0);
+                    graph.stores_indexed = true;
+                },
+                false -> {}
+            };
+            let id: u64 = producer(program, @graph.stores[..], program.args[argument] as u64);
             let slot: u64 = id -| 1;
             transition id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
@@ -249,7 +328,7 @@ public machine record(
                 true -> EDGE_STRICT,
                 false -> {
                     let order: Comparison = match tail {
-                        true -> compare(program, verdict, rank(program, typed, caller_slot), rank(program, typed, callee_slot), program.insts[value - 1]),
+                        true -> compare(graph, program, verdict, rank(program, typed, caller_slot), rank(program, typed, callee_slot), program.insts[value - 1]),
                         false -> Comparison::Unknown
                     };
                     match order {
