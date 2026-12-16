@@ -15,8 +15,8 @@ mod tests;
 pub(crate) use context::TypedTreesSelectionContext;
 pub use context::{
     InvocationNodeSummary, RequirementCallValidationRequest, SelectionSourceContext,
-    SelectionSourceFileMetadata, SourceFreeSelectionContext, SourceFreeSymbolEntry,
-    ValidatedCleanupSummary,
+    SelectionSourceFileMetadata, SideTableSelectionContext, SourceFreeSelectionContext,
+    SourceFreeSymbolEntry, ValidatedCleanupSummary,
 };
 
 use diagnostics::Diagnostic;

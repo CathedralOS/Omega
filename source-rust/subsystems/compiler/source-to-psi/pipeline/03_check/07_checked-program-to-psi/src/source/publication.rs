@@ -32,6 +32,24 @@ pub fn check_lowered_selections(
     Some(check_selection_view(view, module, authority, timings))
 }
 
+/// Check lowered package selections using any [`crate::SelectionSourceContext`]
+/// (such as [`crate::SideTableSelectionContext`]) without `LoweredSourcePublication`
+/// or `FrozenTypedTrees`.
+pub fn check_lowered_selections_with_context(
+    context: &dyn crate::SelectionSourceContext,
+    elaboration: &terminal_check_tables::program::Elaboration,
+    correspondence: &lowered_source_publication::SourceCorrespondence,
+    authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
+    timings: &mut artifacts::compile_timings::CompileTimings,
+) -> Result<(), Vec<Diagnostic>> {
+    let view = crate::source::selection_publication::SelectionSourceView::with_context(
+        context,
+        elaboration,
+        correspondence,
+    );
+    check_selection_view(view, &elaboration.module, authority, timings)
+}
+
 fn check_selection_view(
     view: crate::source::selection_publication::SelectionSourceView<'_>,
     module: &terminal_psi::TerminalModule,
