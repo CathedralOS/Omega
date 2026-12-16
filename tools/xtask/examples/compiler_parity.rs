@@ -121,6 +121,112 @@ fn main() {
         failures
     }
 
+    fn check_entry_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
+        // Deliberately make both sources invalid for different reasons.
+        // The requested file must still be admitted before choosing Build.
+        fs::write(
+            dir.join("build.omg"),
+            "machine build(builder: @mutable BuildPlan) {}\n",
+        )
+        .unwrap();
+        let source = "machine read(value: Missing) {}\nmachine main() {}\n";
+        fs::write(dir.join("main.omg"), source).unwrap();
+        fs::write(dir.join("other.omg"), source).unwrap();
+        let build = "Build activation failed: Build returned no project role";
+        let direct = "`Missing` while reading the signature of `read`";
+        let cases: &[(&[&str], &str)] = &[
+            (&["--check", "main.omg"], build),
+            (
+                &[
+                    "--check",
+                    "--build-input",
+                    "main.omg",
+                    "--build-input",
+                    "build.omg",
+                    "main.omg",
+                ],
+                build,
+            ),
+            (
+                &[
+                    "--check",
+                    "--build-input",
+                    "main.omg",
+                    "--optional-build-input",
+                    "build.omg",
+                    "main.omg",
+                ],
+                build,
+            ),
+            (
+                &["--check", "--build-input", "main.omg", "main.omg"],
+                direct,
+            ),
+            (&["--check", "other.omg"], direct),
+            (&["build", "main.omg"], direct),
+        ];
+        let failures = cases
+            .iter()
+            .map(|(args, reason)| compare_rejection(dir, compilers, args, 1, reason))
+            .sum::<usize>();
+        println!(
+            "{}/{} check entry diagnostics matched status, stdout and stderr",
+            cases.len() - failures,
+            cases.len()
+        );
+        failures
+    }
+
+    fn check_products(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut failures = 0;
+        let mut total = 0;
+        for kind in ["Package", "Application"] {
+            fs::write(
+                dir.join("build.omg"),
+                format!(
+                    r#"machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::{kind} {{ name: "example" }}; }}"#
+                ),
+            )
+            .unwrap();
+            for entry in ["main.omg", "build.omg"] {
+                let args = ["--check", entry];
+                for source in [
+                    "machine counter(a: u32, b: u32) -> u32 { a - b }\n",
+                    "public data Item = Missing;\nmachine main() {}\n",
+                ] {
+                    fs::write(dir.join("main.omg"), source).unwrap();
+                    total += 1;
+                    failures += compare_rejection(dir, compilers, &args, 1, "in package `example`");
+                }
+                fs::write(dir.join("main.omg"), "machine main() {}\n").unwrap();
+                total += 1;
+                if kind == "Application" {
+                    failures += compare_rejection(
+                        dir,
+                        compilers,
+                        &args,
+                        1,
+                        "has no unique checked entry contract",
+                    );
+                } else {
+                    // The hosted CLI does not yet report checked file counts or unused machines.
+                    let reference = run(dir, &compilers[0], &args);
+                    assert!(reference.status.success(), "{args:?}: {reference:?}");
+                    let hosted = run(dir, &compilers[1], &args);
+                    if !hosted.status.success() {
+                        failures += 1;
+                        eprintln!("{args:?} expected Package check success, got {hosted:?}");
+                    }
+                }
+            }
+        }
+        println!(
+            "{}/{total} selected product checks matched (exact rejections, success status)",
+            total - failures
+        );
+        failures
+    }
+
     fn activation_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut total = 0;
         let mut failures = 0;
@@ -423,6 +529,12 @@ fn main() {
         let dir = root.0.join("source");
         fs::create_dir(&dir).unwrap();
         failures += source_diagnostics(&dir, &args);
+        let dir = root.0.join("check-entry");
+        fs::create_dir(&dir).unwrap();
+        failures += check_entry_diagnostics(&dir, &args);
+        let dir = root.0.join("check-products");
+        fs::create_dir(&dir).unwrap();
+        failures += check_products(&dir, &args);
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);

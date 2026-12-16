@@ -1,6 +1,8 @@
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
+use project_build/check_subject.omg as subject;
+use {cli_options}/subcommands.omg as tokens;
 use {build_entry}/activation/returned_product.omg as returned;
 use {build_entry}/activation/receiver_inputs.omg as initial;
 use project_build/host_target.omg as hosted;
@@ -48,6 +50,7 @@ public data SourceCheck [copy] {
 
 public data Project {
     loaded: bool;
+    product: |subject|::Subject;
     execution: |activation|::InterpreterWorkspace;
     build_inputs: |build_sources|::Workspace;
     source_check: SourceCheck;
@@ -239,6 +242,7 @@ public machine load(
     manifest_path: @[u8],
     display_path: @[u8],
     verbose: bool,
+    checking: bool,
     project: @mutable Project
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -248,6 +252,7 @@ public machine load(
     crashes? Abort
 {
     project.source_check = SourceCheck::Pending;
+    project.product.path_len = 0;
     let loaded: |input|::Result = blocks? |input|::read(manifest_path);
     transition loaded {
         |input|::Result::Failed { kind } -> {
@@ -272,12 +277,13 @@ public machine load(
                     );
                     match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
                         true -> {
-                            let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, @mutable project.workspace);
-                            project.source_check = SourceCheck::Finished {
-                                outcome: checked,
-                                position: |diagnostics|::position(source, checked, @project.workspace.lowered)
-                            };
+                            project.source_check = check_source(source, @mutable project.workspace);
                         },
+                        false -> {}
+                    };
+                    match checking && parsed && project.roots.free_build_machine_count == 1 && project.roots.free_main_machine_count == 0 && project.workspace.parsed.roots.import_count == 0
+                            && prefix.length < manifest_path.length && !|tokens|::bytes_equal(@manifest_path[prefix.length..], "main.omg") {
+                        true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product),
                         false -> {}
                     };
                     match parsed && project.roots.free_build_machine_count > 0 {
@@ -333,6 +339,19 @@ public machine retain_build(
     }
 }
 
+machine check_source(
+    source: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    crashes? Trap
+{
+    let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, workspace);
+    SourceCheck::Finished {
+        outcome: checked,
+        position: |diagnostics|::position(source, checked, @workspace.lowered)
+    }
+}
+
 machine source_check_error(
     outcome: |frontend|::ParseThroughCheckResult
 ) -> @[u8] {
@@ -384,6 +403,7 @@ machine source_check_error(
 machine report_check_failure(
     check: SourceCheck,
     path: @[u8],
+    package_name: @[u8],
     workspace: @|frontend|::Stage06Workspace,
     fallback: @[u8]
 ) -> bool
@@ -393,14 +413,14 @@ machine report_check_failure(
         SourceCheck::Finished { outcome, position } ->
             match outcome {
                 |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } ->
-                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, path, position) {
+                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, path, package_name, position) {
                         true -> false,
                         false -> failure(fallback)
                     },
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
                     match {
                         refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
-                        |diagnostics|::report_arithmetic(workspace, refusal, path, position) -> false,
+                        |diagnostics|::report_arithmetic(workspace, refusal, path, package_name, position) -> false,
                         _ -> failure(fallback)
                     },
                 _ -> failure(fallback)
@@ -925,6 +945,61 @@ machine report_empty_comparison(
     |err|::ErrorConsole::write_line("`)");
 }
 
+// Check Product source before requiring any target entry. Package checks
+// need no program entry. A named Application gets no implicit main binding.
+machine check_product(
+    product: @mutable |subject|::Subject,
+    verbose: bool
+) -> bool
+    reaches |process|::StandardError
+    crashes? Trap
+{
+    let command: SourceCommand = SourceCommand::Build { verbose: verbose };
+    let span: |custody|::TextSpan = product.source.files[0].source;
+    let name: |planner|::ManifestTextSpan = product.manifest.product_name;
+    let end: u64 = product.path_len;
+    transition {
+        end == 0 || end > product.path.length || product.source.used > product.bytes.length -> failure("omega: invalid Product path"),
+        span.start > product.source.used || span.len > product.source.used - span.start -> failure("omega: invalid Product source"),
+        name.offset > product.manifest.text_pool.length || name.length > product.manifest.text_pool.length - name.offset ->
+            failure("omega: invalid Product name"),
+        _ -> {
+            let path: @[u8] = @product.path[..end];
+            let source: @[u8] = @product.bytes[span.start..span.start + span.len];
+            let owner: @[u8] = @product.manifest.text_pool[name.offset..name.offset + name.length];
+            mutable roots: |planner|::EntryDeclarations;
+            transition {
+                !parse_source(command, path, source, @mutable product.checked.parsed, @mutable roots) -> false,
+                product.checked.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
+                _ -> {
+                    let check: SourceCheck = check_source(source, @mutable product.checked);
+                    transition check {
+                        SourceCheck::Finished { outcome,.. } -> {
+                            let problem: @[u8] = source_check_error(outcome);
+                            transition {
+                                problem.length != 0 -> report_check_failure(check, path, owner, @product.checked, problem),
+                                product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> true,
+                                _ -> {
+                                    source_error(
+                                        command,
+                                        "target `",
+                                        |targets|::profile_target_name(product.plan.selected_target_profile),
+                                        "",
+                                        "",
+                                        "` has no unique checked entry contract"
+                                    );
+                                    false
+                                }
+                            }
+                        },
+                        _ -> failure("omega: could not check the selected source")
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
@@ -968,14 +1043,38 @@ public machine plan_target(
                 @mutable project.emission.artifact[..],
                 @mutable project.execution
             );
-            report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs, @project.execution.product_text[..]);
-            false
+            let selected: bool = match outcome {
+                BuildInputResult::Activation { result } ->
+                    plan_request.check_only && project.execution.dependencies.host.site_count == 0 && |subject|::select(
+                        @mutable project.product,
+                        project.roots,
+                        result,
+                        @project.execution.product_text[..],
+                        logical_path,
+                        plan_request,
+                        directory.target
+                    ),
+                _ -> false
+            };
+            transition selected {
+                true -> check_product(@mutable project.product, request.verbose),
+                false -> {
+                    report_build_input_error(
+                        SourceCommand::Build { verbose: false },
+                        display_path,
+                        outcome,
+                        @project.build_inputs,
+                        @project.execution.product_text[..]
+                    );
+                    false
+                }
+            }
         },
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
         plan_request.check_only -> {
             transition {
-                check_error.length != 0 -> report_check_failure(project.source_check, manifest_path, @project.workspace, check_error),
+                check_error.length != 0 -> report_check_failure(project.source_check, manifest_path, "", @project.workspace, check_error),
                 project.workspace.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
                 slot.exists && !|executable|::check_default_application(@project.workspace, slot) -> failure("omega: unsupported program entry contract"),
                 _ -> true
@@ -990,7 +1089,7 @@ public machine plan_target(
                 false -> {}
             };
             transition check_error.length != 0 {
-                true -> report_check_failure(project.source_check, manifest_path, @project.workspace, check_error),
+                true -> report_check_failure(project.source_check, manifest_path, "", @project.workspace, check_error),
                 false -> {
                     let published: bool = match {
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
