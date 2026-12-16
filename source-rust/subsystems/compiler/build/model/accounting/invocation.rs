@@ -7,11 +7,10 @@ sponsor before the invocation account so concurrent invocations never deadlock,
 and any failed charge leaves both counters untouched.
 */
 
-use crate::accounting::{
-    BuildEvaluationSponsor, BuildEvaluationSponsorConsumption, BuildEvaluationUsage,
-};
+use crate::accounting::{BuildEvaluationSponsor, BuildEvaluationSponsorConsumption};
 use crate::contracts::{
-    EvaluationAccountingError, EvaluationMeasurementIdentity, EvaluationResource,
+    BuildEvaluationUsage, EvaluationAccountingError, EvaluationMeasurementIdentity,
+    EvaluationResource,
 };
 use std::sync::{Arc, Mutex, MutexGuard};
 

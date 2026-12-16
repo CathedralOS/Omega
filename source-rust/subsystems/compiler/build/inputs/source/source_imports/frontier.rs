@@ -1479,8 +1479,9 @@ mod tests {
             .join_package_inputs(&graph(application.clone(), authored.clone()))
             .unwrap();
         let another = semantic_vocabulary::PackageKeyIdentity::from_digest([98; 32]).unwrap();
-        let another_owner = PackageCompilationInputs::new_package(
+        let another_owner = PackageCompilationInputs::new(
             another,
+            crate::BuildDeclarationKind::Package,
             vec![
                 PackageSourceBinding::new(another, "fixture", application.clone())
                     .with_captured_source(authored.clone())

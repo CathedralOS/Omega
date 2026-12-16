@@ -24,14 +24,6 @@ pub struct NativeBuildEvaluation {
 }
 
 impl NativeBuildEvaluation {
-    pub fn from_observation_digest(
-        terminal_code: psi_program_identity::TerminalPsiIdentity,
-        usage: crate::contracts::BuildEvaluationUsage,
-        observation_digest: [u8; 32],
-    ) -> Result<Self, String> {
-        Self::from_execution(terminal_code, Arc::default(), usage, observation_digest)
-    }
-
     pub fn from_execution(
         terminal_code: psi_program_identity::TerminalPsiIdentity,
         dependency_preparations: Arc<DependencyPreparations>,

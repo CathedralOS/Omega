@@ -81,7 +81,7 @@ pub mod operations {
         AcceptedDeployment, LocalProjectPreparation, PrepareLocalProjectError,
         PreparedLocalProject, ReviewedHostPackages, begin_local_project_preparation,
     };
-    pub use crate::review::inspect_source::{SourceAdapter, inspect_package_source_locator};
+    pub use crate::review::inspect_source::SourceAdapter;
     pub use crate::review::{
         PackageInspectionError, PackageInspectionOptions, PackageInspectionOutcome,
         PackageInspectionSources, PackageInspectionTransaction, PreparedPackageInspection,

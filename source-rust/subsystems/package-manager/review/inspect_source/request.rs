@@ -1,8 +1,6 @@
 // Adapter and locator parsing (`SourceAdapter` and `PackageSourceRequest`) for read-only package-source inspection.
 
-use build_consent::source_acquisition::{
-    GitSourceRequest, GitSourceRequestError, SourceResolveError,
-};
+use build_consent::source_acquisition::{GitSourceRequest, GitSourceRequestError};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,12 +58,6 @@ impl PackageSourceRequest {
                 .map_err(PackageSourceRequestParseError::InvalidGitRequest),
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PackageSourceInspectionError {
-    Parse(PackageSourceRequestParseError),
-    Resolve(SourceResolveError),
 }
 
 fn file_url_path(locator: &str) -> Result<Option<PathBuf>, PackageSourceRequestParseError> {

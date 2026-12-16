@@ -440,6 +440,7 @@ impl MalformedIdentityExcerpt {
     pub const fn field(&self) -> &'static str {
         self.field
     }
+    #[cfg(test)]
     pub const fn identity_length(&self) -> usize {
         self.length
     }

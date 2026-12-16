@@ -323,14 +323,6 @@ impl PackageCompilationInputs {
         }
     }
 
-    pub fn new_package(
-        root: PackageKeyIdentity,
-        packages: Vec<PackageSourceBinding>,
-        dependencies: Vec<PackageDependencyBinding>,
-    ) -> Result<Self, Vec<PackageCompilationInputError>> {
-        Self::new(root, BuildDeclarationKind::Package, packages, dependencies)
-    }
-
     #[doc(hidden)]
     pub fn validate_for_compilation(
         &self,

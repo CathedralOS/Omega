@@ -80,6 +80,7 @@ impl StagedLocalSnapshot {
     }
 }
 
+#[cfg(test)]
 pub fn stage_local_source_replacement_in_lane(
     root: &Path,
     relative_path: &SourceRelativePath,
