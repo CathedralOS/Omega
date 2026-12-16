@@ -60,17 +60,6 @@ impl RewriteRule {
             _ => None,
         }
     }
-
-    pub fn roster_help() -> String {
-        let mut rule_listing = String::from("Registered rules:");
-        for &rule in Self::ALL {
-            rule_listing.push_str("\n  ");
-            rule_listing.push_str(rule.name());
-            rule_listing.push_str(" - ");
-            rule_listing.push_str(rule.description());
-        }
-        rule_listing
-    }
 }
 
 impl fmt::Display for RewriteRule {
