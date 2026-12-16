@@ -11,6 +11,7 @@ public const TEST_SELECT_OK: u8 = 0u8;
 public const TEST_SELECT_UNKNOWN_GROUP: u8 = 1u8;
 public const TEST_SELECT_UNKNOWN_TAG: u8 = 2u8;
 public const TEST_SELECT_UNKNOWN_EXCLUDED_TAG: u8 = 3u8;
+public const TEST_SELECT_CAPACITY: u8 = 4u8;
 
 public const MAX_FILTER_ITEMS: u64 = 8u64;
 
@@ -82,36 +83,15 @@ public machine validate_test_selection(
 ) -> u8
     reaches none
 {
-    match test_selection_is_empty(selection) {
-        true -> TEST_SELECT_OK,
-        false -> {
-            let bounded_groups: u64 = match selection.group_count <= MAX_FILTER_ITEMS {
-                true -> selection.group_count,
-                false -> MAX_FILTER_ITEMS
-            };
-            match all_in_sorted(@selection.group_ids, bounded_groups, sorted_available_groups) {
-                false -> TEST_SELECT_UNKNOWN_GROUP,
-                true -> {
-                    let bounded_includes: u64 = match selection.include_tag_count <= MAX_FILTER_ITEMS {
-                        true -> selection.include_tag_count,
-                        false -> MAX_FILTER_ITEMS
-                    };
-                    match all_in_sorted(@selection.include_tag_ids, bounded_includes, sorted_available_tags) {
-                        false -> TEST_SELECT_UNKNOWN_TAG,
-                        true -> {
-                            let bounded_excludes: u64 = match selection.exclude_tag_count <= MAX_FILTER_ITEMS {
-                                true -> selection.exclude_tag_count,
-                                false -> MAX_FILTER_ITEMS
-                            };
-                            match all_in_sorted(@selection.exclude_tag_ids, bounded_excludes, sorted_available_tags) {
-                                false -> TEST_SELECT_UNKNOWN_EXCLUDED_TAG,
-                                true -> TEST_SELECT_OK
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    // Validate the whole request. A truncated exclusion list can select
+    // a group the caller explicitly excluded.
+    transition {
+        selection.group_count > MAX_FILTER_ITEMS || selection.include_tag_count > MAX_FILTER_ITEMS || selection.exclude_tag_count > MAX_FILTER_ITEMS ->
+            TEST_SELECT_CAPACITY,
+        !all_in_sorted(@selection.group_ids, selection.group_count, sorted_available_groups) -> TEST_SELECT_UNKNOWN_GROUP,
+        !all_in_sorted(@selection.include_tag_ids, selection.include_tag_count, sorted_available_tags) -> TEST_SELECT_UNKNOWN_TAG,
+        !all_in_sorted(@selection.exclude_tag_ids, selection.exclude_tag_count, sorted_available_tags) -> TEST_SELECT_UNKNOWN_EXCLUDED_TAG,
+        _ -> TEST_SELECT_OK
     }
 
     machine all_in_sorted(
@@ -143,30 +123,11 @@ public machine test_selection_includes(
 ) -> bool
     reaches none
 {
-    let bounded_groups: u64 = match selection.group_count <= MAX_FILTER_ITEMS {
-        true -> selection.group_count,
-        false -> MAX_FILTER_ITEMS
-    };
-    let group_matches: bool = bounded_groups == 0u64 || fixed_contains(@selection.group_ids, bounded_groups, group_id);
-    match !group_matches {
-        true -> false,
-        false -> {
-            let bounded_includes: u64 = match selection.include_tag_count <= MAX_FILTER_ITEMS {
-                true -> selection.include_tag_count,
-                false -> MAX_FILTER_ITEMS
-            };
-            let include_matches: bool = bounded_includes == 0u64 || any_fixed_in_slice(@selection.include_tag_ids, bounded_includes, group_tags);
-            match !include_matches {
-                true -> false,
-                false -> {
-                    let bounded_excludes: u64 = match selection.exclude_tag_count <= MAX_FILTER_ITEMS {
-                        true -> selection.exclude_tag_count,
-                        false -> MAX_FILTER_ITEMS
-                    };
-                    !any_fixed_in_slice(@selection.exclude_tag_ids, bounded_excludes, group_tags)
-                }
-            }
-        }
+    transition {
+        selection.group_count > MAX_FILTER_ITEMS || selection.include_tag_count > MAX_FILTER_ITEMS || selection.exclude_tag_count > MAX_FILTER_ITEMS -> false,
+        selection.group_count != 0 && !fixed_contains(@selection.group_ids, selection.group_count, group_id) -> false,
+        selection.include_tag_count != 0 && !any_fixed_in_slice(@selection.include_tag_ids, selection.include_tag_count, group_tags) -> false,
+        _ -> !any_fixed_in_slice(@selection.exclude_tag_ids, selection.exclude_tag_count, group_tags)
     }
 
     machine fixed_contains(
