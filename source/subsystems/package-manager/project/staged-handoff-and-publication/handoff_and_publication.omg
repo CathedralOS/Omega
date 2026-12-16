@@ -12,7 +12,7 @@ Staged Build handoff, dependency settlement, checked lock publication, and works
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
 use {wire}/record_views.omg as views;
-use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {pm_dependency_declarations_edit}/identity.omg;
 
 public const PURPOSE_PRODUCT: u8 = 0;
 public const PURPOSE_BUILD: u8 = 1;
@@ -493,7 +493,7 @@ machine join_registrations(
             transition {
                 request.purpose > PURPOSE_BUILD -> SuccessorInputsSummary { err: ERR_INVALID_PURPOSE, .. },
                 row >= prepared.length -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
-                !|declarations|::project_name_is_valid(read_name(names, declared)) || (explicit && !|declarations|::project_name_is_valid(read_name(aliases, name))) ->
+                !|identity|::is_snake_case(read_name(names, declared)) || (explicit && !|identity|::is_snake_case(read_name(aliases, name))) ->
                     SuccessorInputsSummary { err: ERR_INVALID_STAGED_NAME, .. },
                 duplicate -> SuccessorInputsSummary { err: ERR_DUPLICATE_STAGED_ALIAS, .. },
                 _ -> {
