@@ -1,3 +1,4 @@
+use saved_program/identities.omg as index_pages;
 // Hosted console adapter for `omega psi inspect --artifact <file>`.
 // Mirrors `source-rust/application/src/commands/inspect/inspect.rs` (`InspectTerminalArguments::Artifact`):
 // reads a saved `.psi` file bounded by `--max-psi-input-bytes`, validates the closed
@@ -44,7 +45,6 @@ public data ProfileRequest [copy] {
 public domain InspectScratch::InspectMemory;
 
 public data InspectScratch {
-    identities: [|prefix|::IdentitySlot; 16384];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     obs_ws: |mobs|::ObservationProfileWorkspace;
@@ -165,6 +165,7 @@ machine profile_status_message(
 
 machine handle_profile_action(
     artifact: @[u8],
+    ids: @[|prefix|::IdentitySlot],
     sem_start: u64,
     sem_len: u64,
     summary: @|mi|::ModuleSummary,
@@ -192,7 +193,7 @@ machine handle_profile_action(
                         true -> {
                             let res: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
                                 @artifact[sem_start..sem_start + sem_len],
-                                @scratch.identities[..],
+                                ids,
                                 summary,
                                 @scratch.tables,
                                 false,
@@ -272,7 +273,7 @@ machine handle_profile_action(
                                         true -> {
                                             let status: u8 = |mobs|::verify_module_observation_profile(
                                                 @artifact[sem_start..sem_start + sem_len],
-                                                @scratch.identities[..],
+                                                ids,
                                                 summary,
                                                 @scratch.tables,
                                                 false,
@@ -348,7 +349,16 @@ machine inspect_in_scratch(
         |saved|::Snapshot::Ready { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
             let ok: bool = match length <= storage.length {
-                true -> blocks? inspect_bytes(@storage[..length], has_max_bytes, max_bytes, profile, scratch),
+                true ->
+                    match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
+                        |index_pages|::Allocation::Failed -> {
+                            |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                            false
+                        },
+                        |index_pages|::Allocation::Ready { index } -> {
+                            blocks? inspect_indexed(@storage[..length], move index, has_max_bytes, max_bytes, profile, scratch)
+                        }
+                    },
                 false -> false
             };
             |pages|::release(move buffer);
@@ -357,8 +367,30 @@ machine inspect_in_scratch(
     }
 }
 
+machine inspect_indexed(
+    artifact: @[u8],
+    index: |index_pages|::Index,
+    has_max_bytes: bool,
+    max_bytes: u64,
+    profile: ProfileRequest,
+    scratch: @mutable InspectScratch
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable active: |index_pages|::Index = move index;
+    let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
+    let accepted: bool = blocks? inspect_bytes(artifact, index_slots, has_max_bytes, max_bytes, profile, scratch);
+    |index_pages|::release(move active);
+    accepted
+}
+
 machine inspect_bytes(
     artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     has_max_bytes: bool,
     max_bytes: u64,
     profile: ProfileRequest,
@@ -379,14 +411,7 @@ machine inspect_bytes(
         false -> base_limits
     };
     // Declaration decoding finishes before profile verification or report formatting reuses `report_buf`.
-    match |mi|::read(
-            @artifact[0u64..length],
-            limits,
-            @mutable scratch.identities[..],
-            @mutable scratch.report_buf[..],
-            @mutable scratch.metadata,
-            @mutable scratch.tables
-        ) {
+    match |mi|::read(@artifact[0u64..length], limits, ids, @mutable scratch.report_buf[..], @mutable scratch.metadata, @mutable scratch.tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             let sem_start: u64 = summary.sections.semantic_start;
             let sem_len: u64 = summary.sections.semantic_len;
@@ -403,13 +428,23 @@ machine inspect_bytes(
                     false
                 },
                 true -> {
-                    let profile_ok: bool = blocks? handle_profile_action(artifact, sem_start, sem_len, @summary, has_max_bytes, max_bytes, profile, scratch);
+                    let profile_ok: bool = blocks? handle_profile_action(
+                        artifact,
+                        ids,
+                        sem_start,
+                        sem_len,
+                        @summary,
+                        has_max_bytes,
+                        max_bytes,
+                        profile,
+                        scratch
+                    );
                     transition profile_ok {
                         false -> false,
                         true -> {
                             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
                                 @artifact[sem_start..sem_start + sem_len],
-                                @scratch.identities[..],
+                                ids,
                                 @summary,
                                 @scratch.tables,
                                 "artifact",

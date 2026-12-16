@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // saved_program/input.rs::open_trusted_program. Keep one snapshot in the
 // batch workspace until all selected targets have finished publication.
 use commands/inspect/inspection_error.omg as diagnostics;
@@ -8,12 +9,13 @@ use {system}/stderr.omg as err;
 
 public machine check(
     bytes: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     options: |compile|::PsiInput,
     workspace: @mutable |executable|::Workspace
 ) -> bool
     reaches |process|::StandardError
 {
-    match |executable|::inspect_saved_application(bytes, options.identity, workspace) {
+    match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, workspace) {
         |executable|::SavedInspection::Malformed { reason } -> {
             |err|::ErrorConsole::write("error: ");
             |diagnostics|::report(reason);

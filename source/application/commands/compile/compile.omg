@@ -1,4 +1,6 @@
 use commands/compile/report.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use saved_program/identities.omg as index_pages;
 use saved_program/input.omg as snapshot;
 use read_file.omg as pages;
 use arguments/build_inputs.omg as capture;
@@ -306,7 +308,10 @@ machine prepare_targets(
     crashes? Abort
 {
     transition {
-        !request.input.saved -> blocks? prepare_snapshot("", entry, directory, targets, request, inputs, slots),
+        !request.input.saved -> {
+            mutable none: [|prefix|::IdentitySlot; 1];
+            blocks? prepare_snapshot("", @mutable none[..0], entry, directory, targets, request, inputs, slots)
+        },
         !request.input.trusted -> {
             |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
             false
@@ -323,7 +328,16 @@ machine prepare_targets(
                 |snapshot|::Snapshot::Ready { buffer, length } -> {
                     let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
                     let ok: bool = match length <= storage.length {
-                        true -> blocks? prepare_snapshot(@storage[..length], entry, directory, targets, request, inputs, slots),
+                        true ->
+                            match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
+                                |index_pages|::Allocation::Failed -> {
+                                    |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                                    false
+                                },
+                                |index_pages|::Allocation::Ready { index } -> {
+                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, slots)
+                                }
+                            },
                         false -> false
                     };
                     |pages|::release(move buffer);
@@ -334,8 +348,32 @@ machine prepare_targets(
     }
 }
 
+machine prepare_indexed(
+    artifact: @[u8],
+    index: |index_pages|::Index,
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    slots: @mutable [|build|::Project]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable active: |index_pages|::Index = move index;
+    let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
+    let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, slots);
+    |index_pages|::release(move active);
+    accepted
+}
+
 machine prepare_snapshot(
     artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     entry: @[u8],
     directory: @[u8],
     targets: |compile|::RequestedTargets,
@@ -355,7 +393,7 @@ machine prepare_snapshot(
     mutable dirs: |output|::Directories = |output|::Directories { .. };
     mutable path: [u8; 8192];
     transition {
-        slots.length > 0 && request.input.saved && !|saved|::check(artifact, request.input, @mutable slots[0].emission) -> false,
+        slots.length > 0 && request.input.saved && !|saved|::check(artifact, ids, request.input, @mutable slots[0].emission) -> false,
         slots.length > 0 && parts.parent_end <= entry.length -> {
             blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable dirs);
             transition dirs.count > 0 && dirs.count <= dirs.rows.length {
@@ -377,7 +415,7 @@ machine prepare_snapshot(
                     );
                     let ok: bool = match admitted {
                         |inventory|::Admission::Selected { entry as selected } ->
-                            blocks? compile_batch(artifact, rows, dirs.batch, selected, entry, @path[..], request, inputs, @mutable slots[0]),
+                            blocks? compile_batch(artifact, ids, rows, dirs.batch, selected, entry, @path[..], request, inputs, @mutable slots[0]),
                         |inventory|::Admission::Refused -> false
                     };
                     let reported: bool = match ok && request.report_arg_index != 0 {
@@ -398,6 +436,7 @@ machine prepare_snapshot(
 
 machine compile_batch(
     artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     rows: @[|output|::Directory],
     batch: bool,
     result: |staged|::Preparation,
@@ -438,7 +477,21 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(artifact, rows, batch, result, entry, path, request, @inputs.arguments, project, @mutable failed[..], 0, 0);
+            let count: u64 = blocks? plan_targets(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                @inputs.arguments,
+                project,
+                @mutable failed[..],
+                0,
+                0
+            );
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
@@ -490,6 +543,7 @@ machine report_names(
 
 machine plan_targets(
     artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     rows: @[|output|::Directory],
     batch: bool,
     result: |staged|::Preparation,
@@ -528,7 +582,7 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch, artifact, request.input.identity),
+                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch, artifact, ids, request.input.identity),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end as _, name_start, end } ->
@@ -552,8 +606,8 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(artifact, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures),
-                false -> blocks? plan_targets(artifact, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures + 1)
+                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures),
+                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures + 1)
             }
         }
     }

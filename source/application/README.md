@@ -80,6 +80,14 @@ They read at most 64 KiB at a time and retain one contiguous page allocation
 for random access. The host byte limit applies even when the file grows or
 reports no size. All targets and output retries share the same bytes.
 
+The [identity index](saved_program/identities.omg) uses separate pages
+sized from the semantic prefix. The decoder checks that the count fits
+the section before allocating, then validates every string and rejects
+duplicate names. The ordered names, proof keys and catalog scratch have
+disjoint spans. Each scalar body resolves its signature against the ordered
+names. Publication replay, proof matching and machine tables still have
+their own limits.
+
 The [canonical native driver](../subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg)
 compacts scalar value IDs per machine before admission. Hosted selection
 through emission runs in batches of up to 16 functions. Calls are patched

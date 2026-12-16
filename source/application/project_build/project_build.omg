@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
@@ -1108,7 +1109,10 @@ public machine plan_target(
                             );
                             blocks? publish_product(product, project, directory, false, false, "")
                         },
-                        _ -> blocks? emit_native(project, directory, slot, "", false, false, 65536)
+                        _ -> {
+                            mutable none: [|prefix|::IdentitySlot; 1];
+                            blocks? emit_native(project, directory, slot, "", @mutable none[..0], false, false, 65536)
+                        }
                     };
                     match published && request.compare_tests {
                         true -> report_empty_comparison(directory.target),
@@ -1126,6 +1130,7 @@ public machine compile_saved(
     directory: @|output|::Directory,
     batch: bool,
     artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     manifest: [u8; 32]
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -1137,7 +1142,7 @@ public machine compile_saved(
     project.portable.manifest = manifest;
     transition artifact.length > 0 {
         false -> failure("error: missing trusted Psi artifact"),
-        true -> blocks? emit_native(project, directory, |targets|::profile_program_entry_slot(directory.target), artifact, true, batch, 65536)
+        true -> blocks? emit_native(project, directory, |targets|::profile_program_entry_slot(directory.target), artifact, ids, true, batch, 65536)
     }
 }
 
@@ -1146,6 +1151,7 @@ machine emit_attempt(
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     from_saved: bool,
     image: @mutable [u8]
 ) -> |executable|::Outcome
@@ -1154,7 +1160,7 @@ machine emit_attempt(
 {
     transition {
         !from_saved -> |executable|::emit_default_application(@project.workspace, slot, false, @mutable project.emission, image),
-        artifact.length > 0 -> |executable|::emit_saved_application(artifact, project.portable.manifest, directory.target, @mutable project.emission, image),
+        artifact.length > 0 -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, @mutable project.emission, image),
         _ -> |executable|::Outcome::PublicationFailed
     }
 }
@@ -1177,6 +1183,7 @@ machine emit_native(
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     from_saved: bool,
     batch: bool,
     size: u64
@@ -1196,6 +1203,7 @@ machine emit_native(
                 directory,
                 slot,
                 artifact,
+                ids,
                 from_saved,
                 |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
             );
@@ -1203,7 +1211,7 @@ machine emit_native(
             transition next_size != 0 {
                 true -> {
                     |input|::release(move buffer);
-                    blocks? emit_native(project, directory, slot, artifact, from_saved, batch, next_size)
+                    blocks? emit_native(project, directory, slot, artifact, ids, from_saved, batch, next_size)
                 },
                 false -> {
                     let ok: bool = blocks? publish_product(

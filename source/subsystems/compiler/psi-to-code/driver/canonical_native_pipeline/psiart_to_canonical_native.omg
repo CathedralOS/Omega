@@ -2243,7 +2243,8 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult {
     mutable scratch: |scalar_inspection|::InspectionWorkspace;
-    compile_with_inspection(artifact_bytes, load_limits, selected_profile, workspace, image_output, @mutable scratch)
+    mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
+    compile_with_inspection(artifact_bytes, load_limits, selected_profile, workspace, image_output, @mutable ids[..], @mutable scratch)
 }
 
 public machine compile_with_inspection(
@@ -2252,6 +2253,7 @@ public machine compile_with_inspection(
     selected_profile: u8,
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult {
     let target_arch: u8 = arch_for_profile(selected_profile);
@@ -2267,6 +2269,7 @@ public machine compile_with_inspection(
                     @mutable workspace.operations[..],
                     @mutable workspace.arguments[..],
                     true,
+                    ids,
                     scratch
                 ) {
                 |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile),

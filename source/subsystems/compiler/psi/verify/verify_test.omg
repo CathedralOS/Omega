@@ -1482,7 +1482,7 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
         }
     );
 
-    mutable body: |scalar_body|::ScalarBodyResult = buffers.workspace.inspection.summary.machines[0].body;
+    mutable body: |scalar_body|::ScalarBodyResult = buffers.workspace.state.inspection.summary.machines[0].body;
     body.entry_block = 66;
     require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_MISSING_ENTRY);
     body.entry_block = 1;

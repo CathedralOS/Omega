@@ -1,3 +1,4 @@
+use foundation_validation/foundation_validation.omg as foundation;
 use codecs/layout/native_record_places.omg as records;
 // Validate scalar proof declarations, unoptimized calls and callable
 // envelopes against the canonical module catalog.
@@ -297,6 +298,26 @@ public machine scalar_types(
     out: @mutable [|body|::ScalarType]
 ) -> bool {
     identities.length <= out.length && resolved_types(bytes, identities, out, 0)
+}
+
+// The ordered prefix has already checked UTF-8 and uniqueness. Resolve
+// only the signature positions used by this body, even for sparse name IDs.
+public machine signature_matches(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    index: u64,
+    expected: |body|::ScalarType
+) -> bool {
+    transition index < names.length {
+        false -> false,
+        true -> {
+            let span: |prefix|::IdentitySlot = names[index];
+            transition span.start <= span.end && span.end <= bytes.length {
+                true -> |body|::same_type(scalar_identity(@bytes[span.start..span.end]), expected),
+                false -> false
+            }
+        }
+    }
 }
 
 machine scalar_identity(
@@ -686,18 +707,22 @@ public machine decode_declaration_graph(
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph
 ) -> bool {
-    mutable declared: [bool; 4096];
+    // Uniqueness depends on the number of declarations, not the largest name ID.
+    mutable declared: [u64; CATALOG_MACHINE_CAPACITY];
+    mutable scratch: [u64; CATALOG_MACHINE_CAPACITY];
     graph.call_count = 0;
     graph.has_entry_requirements = false;
     graph.obligation_owner_count = 0;
     transition {
-        identities.length > declared.length || p.offset > bytes.length || !prelude(bytes, p) -> false,
+        p.offset > bytes.length || !prelude(bytes, p) -> false,
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
-            graph.count = count.value as u64;
+            let total: u64 = count.value as u64;
+            graph.count = total;
             transition {
-                !count.ok || graph.count > graph.rows.length -> false,
+                !count.ok || graph.count > graph.rows.length || total > declared.length -> false,
                 !declarations(bytes, p, identities.length, parameters, graph, @mutable declared[..], 0) || !count_is(bytes, p, count.value) -> false,
+                |foundation|::require_unique_nonempty_identities(@declared[..total], @mutable scratch[..]) != |foundation|::ERR_OK -> false,
                 !headers(bytes, p, graph, identities, 0) || !count_is(bytes, p, count.value) -> false,
                 !associations(bytes, p, graph, 0) || !proof_plan(bytes, p, count.value, graph) -> false,
                 _ -> (count_is(bytes, p, count.value) && summaries(bytes, p, graph, 0) && empty_lists(bytes, p, 2))
@@ -712,7 +737,7 @@ machine declarations(
     identities: u64,
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph,
-    declared: @mutable [bool],
+    declared: @mutable [u64],
     row_index: u64
 ) -> bool
     requires row_index <= graph.count
@@ -723,10 +748,10 @@ machine declarations(
         row_index >= graph.rows.length -> false,
         _ -> {
             mutable row: CheckedScalar;
-            transition checked_row(bytes, p, identities, parameters, @mutable row) && (row.callable as u64) < declared.length && !declared[row.callable as u64] {
+            transition checked_row(bytes, p, identities, parameters, @mutable row) && row_index < declared.length {
                 false -> false,
                 true -> {
-                    declared[row.callable as u64] = true;
+                    declared[row_index] = row.callable as u64;
                     graph.rows[row_index].decl = locate(row);
                     graph.rows[row_index].callable = row.callable;
                     graph.rows[row_index].owns_obligations = false;

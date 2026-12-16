@@ -96,7 +96,8 @@ machine read_owned(
     native_admission: bool
 ) -> Inspection {
     mutable scratch: InspectionWorkspace;
-    match inspect_program(bytes, limits, target, parameters, operations, arguments, native_admission, @mutable scratch) {
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    match inspect_program(bytes, limits, target, parameters, operations, arguments, native_admission, @mutable ids[..], @mutable scratch) {
         InspectionStatus::Program -> Inspection::Program { summary: move scratch.summary },
         InspectionStatus::RecordRefusal { reason } -> Inspection::RecordRefusal { reason: move reason },
         InspectionStatus::UnsupportedShape -> Inspection::UnsupportedShape,
@@ -115,13 +116,11 @@ public data InspectionStatus {
 // A hosted project lends this storage to one inspection at a time.
 // Each table is read only over the prefix produced by this decode.
 public data InspectionWorkspace {
-    ids: [|prefix|::IdentitySlot; 8192];
     declaration_scratch: [u8; 65536];
     metadata: |publication|::PublishedEntryMetadata;
     goals: [|evidence|::GoalLink; 8192];
     tables: |catalog|::ModuleCatalogTables;
     types: [u32; 1024];
-    scalar_types: [|scalar|::ScalarType; 4096];
     graph: |scope|::ScalarGraph;
     summary: ScalarProgram;
 }
@@ -134,34 +133,44 @@ public machine inspect_program(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     native_admission: bool,
+    ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
-    match |records|::read_with_declarations(
-            bytes,
-            limits,
-            @mutable scratch.ids[..],
-            @mutable scratch.declaration_scratch[..],
-            @mutable scratch.metadata,
-            @mutable scratch.goals[..]
-        ) {
+    match |records|::read_with_declarations(bytes, limits, ids, @mutable scratch.declaration_scratch[..], @mutable scratch.metadata, @mutable scratch.goals[..]) {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;
             transition {
                 start > bytes.length || len > bytes.length - start -> InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() },
                 len == 0 -> InspectionStatus::UnsupportedShape,
-                layout.identity_count > scratch.ids.length || layout.identity_count > 4096 || !within_work(layout.work, len, parameters.length, operations.length) ->
+                layout.identity_count > ids.length || layout.identity_count > ids.length - layout.identity_count || !within_work(layout.work, len, parameters.length, operations.length) ->
                     InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                 layout.sections.has_debug -> InspectionStatus::UnsupportedShape,
                 _ -> {
-                    // Ordered name spans and evidence keys share the front of scratch.ids.
+                    // Ordered name spans and evidence keys share the front of ids.
                     // Keep the final count slots disjoint for catalog decoding.
                     let count: u64 = layout.identity_count;
-                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch.ids.length - count);
+                    let scratch_start: u64 = ids.length - count;
+                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
                     transition {
-                        size > 8192 - count - count || (size == 0 && layout.seal_count != 0) ->
+                        count > scratch_start || size > scratch_start - count || size > scratch.goals.length || (size == 0 && layout.seal_count != 0) ->
                             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                        _ -> close_scalar(bytes, @bytes[start..start + len], scratch, layout, size, target, parameters, operations, arguments, native_admission)
+                        _ ->
+                            close_scalar(
+                                bytes,
+                                @bytes[start..start + len],
+                                ids,
+                                scratch,
+                                layout,
+                                count,
+                                size,
+                                scratch_start,
+                                target,
+                                parameters,
+                                operations,
+                                arguments,
+                                native_admission
+                            )
                     }
                 }
             }
@@ -172,49 +181,36 @@ public machine inspect_program(
 
 // Keep the index and the catalog tail as disjoint spans of one slice.
 // The decoder may write the tail but must not overwrite evidence keys.
-machine decode_catalog(
-    bytes: @[u8],
-    start: u64,
-    ids: @mutable [|prefix|::IdentitySlot],
-    count: u64,
-    size: u64,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    sites: @mutable |evidence|::SiteMatches,
-    goals: @mutable [|evidence|::GoalLink]
-) -> |catalog|::ModuleCatalogResult
-    requires count <= 4096 && ids.length == 8192 && size <= 8192 - count - count
-{
-    |catalog|::decode_module_catalog_with_sites(bytes, start, @mutable ids[8192 - count..], tables, @ids[count..count + size], sites, goals)
-}
-
 machine close_scalar(
     artifact: @[u8],
     bytes: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
     layout: |records|::RecordLayout,
+    count: u64,
     size: u64,
+    scratch_start: u64,
     target: @[u8],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     native_admission: bool
 ) -> InspectionStatus
-    requires layout.identity_count <= 4096 && size <= 8192 - layout.identity_count - layout.identity_count
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= ids.length
 {
-    let count: u64 = layout.identity_count;
+    let keys_end: u64 = count + size;
     mutable sites: |evidence|::SiteMatches;
     sites.work = layout.work;
-    let module: |catalog|::ModuleCatalogResult = decode_catalog(
+    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_with_sites(
         bytes,
         layout.next_semantic_table,
-        @mutable scratch.ids[..],
-        count,
-        size,
+        @mutable ids[scratch_start..],
         @mutable scratch.tables,
+        @ids[count..keys_end],
         @mutable sites,
         @mutable scratch.goals[..]
     );
-    let identities: @[|prefix|::IdentitySlot] = @scratch.ids[..count];
+    let identities: @[|prefix|::IdentitySlot] = @ids[..count];
     let selected: bool = target.length > 0 && module.counts.program_entry_contract_count > 0;
     let contract: |providers|::ProgramEntryContractRow = match selected && module.status == |codec|::CODEC_OK {
         true -> |contracts|::selected_contract(bytes, @module.counts, @scratch.tables, identities, target, native_admission),
@@ -247,9 +243,8 @@ machine close_scalar(
             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         selected && (root == 0 || !matches_entry(layout.entry, root)) -> InspectionStatus::UnsupportedShape,
         !selected && layout.seal_count != 0 -> InspectionStatus::UnsupportedShape,
-        !|scope|::scalar_types(bytes, identities, @mutable scratch.scalar_types[..]) -> InspectionStatus::UnsupportedShape,
         record_count > scratch.tables.structural_types.length -> InspectionStatus::UnsupportedShape,
-        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, @scratch.ids[count..count + size], @mutable scratch.graph, record_count != 0) ->
+        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, @ids[count..keys_end], @mutable scratch.graph, record_count != 0) ->
             InspectionStatus::UnsupportedShape,
         scratch.graph.count > scratch.summary.machines.length -> InspectionStatus::UnsupportedShape,
         _ -> {
@@ -279,7 +274,7 @@ machine close_scalar(
                 // precise refusal without handing out a program to a driver.
                 layout.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: layout.semantic_identity.program_fingerprint },
                 !|report|::synchronization_free(bytes, @decoded, @scratch.tables) -> InspectionStatus::UnsupportedShape,
-                !bodies(bytes, native_admission, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, @scratch.scalar_types[..], parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, native_admission, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(@scratch.graph, @reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
@@ -322,7 +317,7 @@ machine bodies(
     storage: @[|record_types|::StructuralRow],
     invariant_offsets: @[u64],
     graph: @|scope|::ScalarGraph,
-    scalar_types: @[|scalar|::ScalarType],
+    identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
@@ -357,7 +352,7 @@ machine bodies(
                         machine_row.decl,
                         machine_row.decl.machine_start,
                         @graph.sites[first..first + count],
-                        scalar_types,
+                        identities,
                         @mutable parameters[first_parameter..pc],
                         @mutable operations[first_operation..oc],
                         arguments,
@@ -390,7 +385,7 @@ machine bodies(
                                 storage,
                                 invariant_offsets,
                                 graph,
-                                scalar_types,
+                                identities,
                                 parameters,
                                 operations,
                                 arguments,
@@ -416,7 +411,7 @@ machine checked_body(
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::DirectCallSite],
-    scalar_types: @[|scalar|::ScalarType],
+    identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
@@ -444,8 +439,14 @@ machine checked_body(
     );
     let result: u64 = decl.result_type as u64;
     body.ok = body.ok && valid_termination(@body, decl) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
-        && body.operation_count <= operations.length && result < scalar_types.length && |scalar|::same_type(scalar_types[result], body.result.scalar_type)
-        && matching_parameters(@types[..], scalar_types, parameters, body.parameter_count, 0);
+        && body.operation_count <= operations.length && |scope|::signature_matches(bytes, identities, result, body.result.scalar_type) && matching_parameters(
+        bytes,
+        @types[..],
+        identities,
+        parameters,
+        body.parameter_count,
+        0
+    );
     body
 }
 
@@ -815,8 +816,9 @@ machine within_work(
 }
 
 machine matching_parameters(
+    bytes: @[u8],
     types: @[u32],
-    scalar_types: @[|scalar|::ScalarType],
+    identities: @[|prefix|::IdentitySlot],
     values: @[|scalar|::ScalarValue],
     count: u64,
     parameter_index: u64
@@ -830,8 +832,8 @@ machine matching_parameters(
         _ -> {
             let type_index: u64 = types[parameter_index] as u64;
             transition {
-                type_index >= scalar_types.length || !|scalar|::same_type(scalar_types[type_index], values[parameter_index].scalar_type) -> false,
-                _ -> matching_parameters(types, scalar_types, values, count, parameter_index + 1)
+                !|scope|::signature_matches(bytes, identities, type_index, values[parameter_index].scalar_type) -> false,
+                _ -> matching_parameters(bytes, types, identities, values, count, parameter_index + 1)
             }
         }
     }
