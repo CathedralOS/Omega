@@ -1555,7 +1555,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         None
                     };
-                    let slice_result = result_type.or(Some(ValueType::record(base_record_id)));
+                    let slice_result = match base_shape {
+                        StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { access: Some(_) },
+                        )
+                        | StorageShape::ElementView {
+                            access: Some(_), ..
+                        } => Some(ValueType::record(base_record_id)),
+                        _ => result_type.or(Some(ValueType::record(base_record_id))),
+                    };
                     let view_base = if let StorageShape::FixedArray { element, .. } = base_shape {
                         let view_expr = Expression {
                             call_context: None,

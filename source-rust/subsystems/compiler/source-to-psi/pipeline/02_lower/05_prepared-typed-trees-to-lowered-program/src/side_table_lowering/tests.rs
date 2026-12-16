@@ -4237,3 +4237,134 @@ fn lowers_string_literal_into_fixed_byte_array_storage() {
     .expect("string literal targeting `[u8; 3]` must lower cleanly as FixedArray");
     assert_eq!(elaboration.module.machines.len(), 1);
 }
+
+#[test]
+fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let service_ref = make_named_type(&mut syntax, "StandardOutput");
+    let reaches_span = syntax
+        .type_references
+        .insert_type_reference_handles([service_ref]);
+    let bool_ret = make_named_type(&mut syntax, "bool");
+
+    let true_lit = syntax.expressions.insert(ExpressionNode::Boolean(true));
+    let callee_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(true_lit));
+    let callee_stmts = push_statements(&mut syntax, &[callee_stmt]);
+    let callee_state = syntax.items.insert_state(&State {
+        name: make_ident("entry", 1),
+        return_type: bool_ret,
+        statements: callee_stmts,
+        ..Default::default()
+    });
+    let callee_states = push_states(&mut syntax, &[callee_state]);
+    let callee_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("park", 1),
+        is_public: true,
+        suspends: true,
+        service_reaches: reaches_span,
+        states: callee_states,
+        ..Default::default()
+    }));
+
+    let call_expr =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: ExpressionHandle::invalid(),
+                target: make_ident("park", 10),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: language_core::CallOperationalAcknowledgement {
+                    suspend_modality: language_core::OperationalModality::May,
+                    ..Default::default()
+                },
+            })));
+    let caller_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(call_expr));
+    let caller_stmts = push_statements(&mut syntax, &[caller_stmt]);
+    let caller_state = syntax.items.insert_state(&State {
+        name: make_ident("entry", 10),
+        return_type: bool_ret,
+        statements: caller_stmts,
+        ..Default::default()
+    });
+    let caller_states = push_states(&mut syntax, &[caller_state]);
+    let caller_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("main", 10),
+        is_public: true,
+        suspends: true,
+        service_reaches: reaches_span,
+        states: caller_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let callee_sym = SymbolId::new(2).unwrap();
+    let caller_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, callee_item, callee_sym);
+    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+    resolved.bind_expression_symbol(&dense_index, call_expr, callee_sym);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(bool_ret).unwrap(),
+        TypeId::BOOL,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(true_lit).unwrap(), TypeId::BOOL);
+    typed.bind_expression_type(
+        dense_index.expression_slot(call_expr).unwrap(),
+        TypeId::BOOL,
+    );
+    prepared.register_monomorphic_specialization(
+        caller_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+    prepared.register_monomorphic_specialization(
+        callee_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("suspending machine with service reach must lower cleanly");
+
+    for (machine, env_slot) in elaboration.module.machines.iter().zip(
+        elaboration
+            .module
+            .execution
+            .callables
+            .machine_envelopes
+            .iter(),
+    ) {
+        let env = env_slot.as_ref().expect("machine envelope present");
+        assert_eq!(
+            env.envelope.service_reach, machine.published_service_ceiling,
+            "machine envelope service_reach must match published_service_ceiling"
+        );
+    }
+    assert!(
+        !elaboration
+            .module
+            .execution
+            .suspension_call_sites
+            .is_empty(),
+        "possibly suspending call must publish a suspension crossing site"
+    );
+}
