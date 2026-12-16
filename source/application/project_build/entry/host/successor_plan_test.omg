@@ -7,6 +7,7 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use host/successor_libraries.omg as libraries;
 use host/successor_supply.omg as supply;
 use host/successor_pages.omg as pages;
+use host/successor_batch.omg as batch;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use host/bundled_requests.omg as bundled;
 use {build_host_requests}/activation_handles.omg as handles;
@@ -379,6 +380,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             check(second in |libraries|::Selection::Captured);
             let repeated: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 5, 25, 26, 11, slot, @buffers.work, digest, bytes, @inventory[..]);
             supplied_pages(selected, repeated, second, bytes);
+            supplied_batch(@plan, @buffers.work, @imports, digest, bytes, @inventory[..]);
             check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
@@ -518,4 +520,190 @@ machine supplied_file(
     files[4].source_id.index = 4;
     chosen.flags[4] = true;
     check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+}
+
+machine supplied_batch(
+    plan: @|planner|::ValidatedBuildPlan,
+    children: @|children|::Workspace,
+    imports: @|authored|::EntryImports,
+    digest: [u8; 32],
+    snapshot: @[u8],
+    inventory: @[|member|::Entry]
+)
+    crashes? Trap
+{
+    mutable files: [|custody|::SourceFile; 29];
+    mutable chosen: |scope|::SourceSelection;
+    mutable pool: [u8; 128];
+    mutable prepared: |prelude|::PreparedSources;
+    mutable next: |batch|::Extension;
+    mutable pending: |authored|::EntryImports = $imports;
+    check(|codec|::patch_bytes(@mutable pool[..], 0, "old"));
+    prepared.file_count = 27;
+    prepared.byte_count = 3;
+    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.flag_len = 27;
+    chosen.flags[25] = true;
+    chosen.flags[26] = true;
+    files[25].source_id.index = 25;
+    files[25].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[25].resolution_stratum = |custody|::STRATUM_BASE;
+    files[25].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[25].source = |custody|::TextSpan { start: 0, len: 3 };
+    files[26] = files[25];
+    files[26].source_id.index = 26;
+    prepared.import_count = 1;
+    prepared.imports[0] = |scope|::SourceImportBinding {
+        importer_source_id: 26,
+        import_ordinal: 0,
+        declaration_source_id: 25
+    };
+    let roots: [|custody|::TextSpan; 1] = [|custody|::TextSpan { start: 2, len: 3 }];
+    mutable generations: [u32; 27];
+    generations[25] = 26;
+    generations[26] = 27;
+
+    // Reject a later alias, missing file, duplicate occurrence or short
+    // buffer. None can change the previously published selection.
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        digest,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    pending.package_count = 2;
+    pending.packages[1] = imports.packages[4];
+    match |batch|::bind(
+            plan,
+            children,
+            @pending,
+            digest,
+            snapshot,
+            inventory,
+            @roots[..],
+            "xxlib",
+            @mutable files[..],
+            @generations[..],
+            @chosen,
+            @mutable pool[..],
+            @prepared,
+            @mutable next
+        ) {
+        |batch|::Result::Absent { index } -> check(index == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    pending.packages[1] = imports.packages[0];
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        digest,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    pending.packages[1] = imports.packages[1];
+    // A checkout span that wraps past u64 must never select a prefix.
+    let wrapped: [|custody|::TextSpan; 1] = [|custody|::TextSpan { start: 2, len: 18446744073709551615u64 }];
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        digest,
+        snapshot,
+        inventory,
+        @wrapped[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    generations[25] = 27;
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        digest,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    generations[25] = 26;
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        digest,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..100],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Capacity);
+    check(chosen.flag_len == 27 && !chosen.flags[27] && !chosen.flags[28]);
+    check(prepared.file_count == 27 && prepared.byte_count == 3 && prepared.import_count == 1 && prepared.imports[0].importer_source_id == 26);
+
+    pending.package_count = 3;
+    pending.packages[2] = imports.packages[5];
+    match |batch|::bind(
+            plan,
+            children,
+            @pending,
+            digest,
+            snapshot,
+            inventory,
+            @roots[..],
+            "xxlib",
+            @mutable files[..],
+            @generations[..],
+            @chosen,
+            @mutable pool[..],
+            @prepared,
+            @mutable next
+        ) {
+        |batch|::Result::Bound { count } -> check(count == 3),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(next.prepared.file_count == 29 && next.prepared.byte_count == 101 && next.prepared.import_count == 4);
+    check(next.selection.flag_len == 29 && next.selection.flags[27] && next.selection.flags[28]);
+    check(next.prepared.imports[0].importer_source_id == 25 && next.prepared.imports[0].import_ordinal == 6 && next.prepared.imports[0].declaration_source_id == 27);
+    check(next.prepared.imports[1].importer_source_id == 25 && next.prepared.imports[1].import_ordinal == 7 && next.prepared.imports[1].declaration_source_id == 28);
+    check(next.prepared.imports[2].importer_source_id == 25 && next.prepared.imports[2].import_ordinal == 11 && next.prepared.imports[2].declaration_source_id == 27);
+    check(next.prepared.imports[3].importer_source_id == 26 && next.prepared.imports[3].declaration_source_id == 25);
 }

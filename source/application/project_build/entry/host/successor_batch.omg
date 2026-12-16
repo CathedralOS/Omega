@@ -1,0 +1,174 @@
+// Only the importing Build sees the preparing plan's aliases. Resolve
+// them against checked children and the same snapshot used at capture.
+// The supplied checkout roots are indexed by dependency, not by alias.
+use host/successor_pages.omg as pages;
+use host/staged_children.omg as children;
+use host/successor_imports.omg as aliases;
+use host/successor_libraries.omg as libraries;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {pm_bundled_build_store}/member.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as selected;
+
+public data Result [copy] {
+    case Bound(count: u64);
+    case Absent(index: u64);
+    case Refused;
+    case Capacity;
+}
+
+// Scratch pages and bytes after the original prefixes are invisible
+// until the caller parses the whole extension and publishes these counts.
+public data Extension {
+    selection: |selected|::SourceSelection;
+    prepared: |prelude|::PreparedSources;
+}
+
+public machine bind(
+    plan: @|planner|::ValidatedBuildPlan,
+    children: @|children|::Workspace,
+    imports: @|authored|::EntryImports,
+    digest: [u8; 32],
+    snapshot: @[u8],
+    inventory: @[|member|::Entry],
+    roots: @[|custody|::TextSpan],
+    names: @[u8],
+    files: @mutable [|custody|::SourceFile],
+    generations: @[u32],
+    selection: @|selected|::SourceSelection,
+    pool: @mutable [u8],
+    prepared: @|prelude|::PreparedSources,
+    next: @mutable Extension
+) -> Result {
+    let used: u64 = prepared.import_count;
+    let count: u64 = imports.package_count;
+    transition {
+        !children.checked || children.pending != plan.dependency_count || roots.length != children.pending -> Result::Refused,
+        prepared.file_count == 0 || prepared.file_count > files.length || generations.length != prepared.file_count || prepared.byte_count > pool.length ->
+            Result::Refused,
+        prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > imports.packages.length -> Result::Refused,
+        used > prepared.imports.length || count > prepared.imports.length - used -> Result::Capacity,
+        _ -> {
+            next.prepared = $prepared;
+            next.selection.kind = selection.kind;
+            next.selection.flags = selection.flags;
+            next.selection.flag_len = selection.flag_len;
+            collect(plan, children, imports, digest, snapshot, inventory, roots, names, files, generations, pool, next, 0)
+        }
+    }
+}
+
+machine collect(
+    plan: @|planner|::ValidatedBuildPlan,
+    children: @|children|::Workspace,
+    imports: @|authored|::EntryImports,
+    digest: [u8; 32],
+    snapshot: @[u8],
+    inventory: @[|member|::Entry],
+    roots: @[|custody|::TextSpan],
+    names: @[u8],
+    files: @mutable [|custody|::SourceFile],
+    generations: @[u32],
+    pool: @mutable [u8],
+    next: @mutable Extension,
+    index: u64
+) -> Result
+    requires index <= imports.package_count && imports.package_count <= imports.packages.length
+    terminates by imports.package_count - index
+{
+    let used: u64 = next.prepared.import_count;
+    transition {
+        index >= imports.package_count -> Result::Bound { count: index },
+        used >= next.prepared.imports.length -> Result::Capacity,
+        _ -> {
+            transition |aliases|::select(plan, imports, index) {
+                |aliases|::Selection::Direct { dependency, request } -> {
+                    let id: u64 = request.source_id;
+                    transition {
+                        dependency >= roots.length || id >= generations.length || id >= files.length -> Result::Refused,
+                        // A supplied package has its own dependency scope. Only
+                        // workspace pages use the preparing Build's bindings.
+                        files[id].has_package_identity || generations[id] == 0 || request.generation != generations[id] -> Result::Refused,
+                        _ -> {
+                            let root: |custody|::TextSpan = roots[dependency];
+                            let limit: u64 = root.start +| root.len;
+                            let source: |libraries|::Selection = |libraries|::resolve(
+                                plan,
+                                imports,
+                                index,
+                                id,
+                                generations[id],
+                                request.ordinal,
+                                dependency,
+                                children,
+                                digest,
+                                snapshot,
+                                inventory
+                            );
+                            transition {
+                                root.len == 0 || limit > names.length || root.start > limit || limit - root.start != root.len -> Result::Refused,
+                                source in |libraries|::Selection::Absent -> Result::Absent { index: index },
+                                _ -> {
+                                    transition |pages|::install(
+                                            source,
+                                            snapshot,
+                                            @names[root.start..limit],
+                                            files,
+                                            pool,
+                                            @mutable next.selection,
+                                            @mutable next.prepared
+                                        ) {
+                                        |pages|::Result::Capacity -> Result::Capacity,
+                                        |pages|::Result::Refused -> Result::Refused,
+                                        |pages|::Result::Bound -> {
+                                            let edge: |selected|::SourceImportBinding = next.prepared.imports[used];
+                                            insert(@mutable next.prepared.imports[..], used, edge);
+                                            collect(
+                                                plan,
+                                                children,
+                                                imports,
+                                                digest,
+                                                snapshot,
+                                                inventory,
+                                                roots,
+                                                names,
+                                                files,
+                                                generations,
+                                                pool,
+                                                next,
+                                                index + 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        }
+    }
+}
+
+// The prelude groups rows by importer. Keep each use's own ordinal.
+machine insert(
+    rows: @mutable [|selected|::SourceImportBinding],
+    end: u64,
+    edge: |selected|::SourceImportBinding
+)
+    requires end < rows.length
+    terminates by end
+{
+    transition end > 0 && rows[end - 1].importer_source_id > edge.importer_source_id {
+        true -> {
+            rows[end] = rows[end - 1];
+            insert(rows, end - 1, edge)
+        },
+        false -> {
+            rows[end] = edge;
+        }
+    }
+}

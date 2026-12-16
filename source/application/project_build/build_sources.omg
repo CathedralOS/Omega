@@ -768,6 +768,74 @@ machine select_range(
     }
 }
 
+// The supplied files may import core through their own scope. Read
+// those uses from the new parses, with the original page IDs. Keep the
+// candidate prelude private until all pages and their imports succeed.
+public machine parse_supplied(
+    workspace: @mutable Workspace,
+    selection: @|sources|::SourceSelection,
+    prepared: @mutable |prelude|::PreparedSources
+) -> |batch|::BatchResult
+    crashes? Trap
+{
+    let first: u64 = workspace.prepared.file_count;
+    let end: u64 = prepared.file_count;
+    let used: u64 = prepared.byte_count;
+    transition {
+        workspace.captured.product || first == 0 || first > end || workspace.prepared.byte_count > used -> |batch|::BatchResult::InvalidSource,
+        selection.kind != |sources|::SEL_EXPLICIT || selection.flag_len != end -> |batch|::BatchResult::InvalidSource,
+        _ -> {
+            let parsed: |batch|::BatchResult = parse_range(workspace, first, end, used);
+            transition parsed {
+                |batch|::BatchResult::Complete { .. } -> {
+                    let status: u8 = attach(workspace, selection, prepared, first, end);
+                    transition {
+                        status == |prelude|::PRELUDE_OK -> parsed,
+                        status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
+                        _ -> |batch|::BatchResult::InvalidSource
+                    }
+                },
+                _ -> parsed
+            }
+        }
+    }
+
+    machine attach(
+        workspace: @Workspace,
+        selection: @|sources|::SourceSelection,
+        prepared: @mutable |prelude|::PreparedSources,
+        id: u64,
+        end: u64
+    ) -> u8
+        requires id <= end
+        terminates by end - id
+    {
+        transition {
+            id == end -> |prelude|::PRELUDE_OK,
+            id == 0 || id >= workspace.files.length || id > workspace.additional.length -> |prelude|::PRELUDE_INVALID_SOURCE,
+            _ -> {
+                let file: |custody|::SourceFile = workspace.files[id];
+                let start: u64 = file.source.start;
+                let size: u64 = file.source.len;
+                let limit: u64 = prepared.byte_count;
+                mutable imports: |authored|::EntryImports;
+                transition {
+                    limit > workspace.pool.length || start > limit || size > limit - start -> |prelude|::PRELUDE_INVALID_SOURCE,
+                    !page_imports(@workspace.pool[start..start + size], @workspace.additional[id - 1].parsed.roots, id, (id + 1) as u32, false, @mutable imports, 0) ->
+                        |prelude|::PRELUDE_INVALID_SOURCE,
+                    _ -> {
+                        let status: u8 = |prelude|::retain_supplied_core(file, @imports, selection, prepared);
+                        transition status == |prelude|::PRELUDE_OK {
+                            true -> attach(workspace, selection, prepared, id + 1, end),
+                            false -> status
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Generation n + 1 belongs to source n, regardless of which pass found it.
 machine parse_range(
     workspace: @mutable Workspace,
