@@ -70,10 +70,10 @@ public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 1048576u64;
 public const CANONICAL_MAX_META_BYTES: u64 = 16384u64;
-public const CANONICAL_MAX_PUB_BYTES: u64 = 49152u64;
-public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 128u64;
-public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 16384u64;
-public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 24576u64;
+public const CANONICAL_MAX_PUB_BYTES: u64 = 98304u64;
+public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 256u64;
+public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 65536u64;
+public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 81920u64;
 // The system Build uses 125 distinct import width triples. Each needs
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
@@ -635,9 +635,9 @@ public data CanonicalPublishInput {
     case_succ_count: u64;
     case_succs: [PublishedCaseSucc; 96];
     evidence_seal_count: u64;
-    evidence_seals: [PublishedObligationSeal; 128];
+    evidence_seals: [PublishedObligationSeal; 256];
     evidence_payload_len: u64;
-    evidence_payload_bytes: [u8; 16384];
+    evidence_payload_bytes: [u8; 65536];
 }
 
 public data PublishedObligationSeal [copy] {
@@ -693,8 +693,8 @@ public data CanonicalPublishScratch {
     decl_end: [u64; 128];
     semantic_bytes: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
     meta_bytes: [u8; 16384];
-    evidence_bytes: [u8; 24576];
-    pub_bytes: [u8; 49152];
+    evidence_bytes: [u8; 81920];
+    pub_bytes: [u8; 98304];
     metadata: |pub_entry|::PublishedEntryMetadata;
 }
 
