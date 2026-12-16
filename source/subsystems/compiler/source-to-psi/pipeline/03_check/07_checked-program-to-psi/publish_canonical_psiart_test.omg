@@ -2148,6 +2148,19 @@ public machine test_dependency_requests_require_the_installed_signature(
     require_ok(action(@resolved, @typed, path) in |requests|::Request::RegisterPath);
     require_ok(action(@resolved, @typed, git) in |requests|::Request::Unsupported);
 
+    let git_first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, builder));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_BOOL));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_BOOL));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, options));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, view));
+    let selected: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_git_dependency", git_first, result);
+    require_ok(action(@resolved, @typed, selected) in |requests|::Request::RegisterGit);
+
     // Two invocations of the same boundary retain distinct machine sites.
     bufs.workspace.boundaries.requests = zero_value::<|requests|::Companions>();
     let call: |requests|::Call = |requests|::Call {
@@ -2171,9 +2184,15 @@ public machine test_dependency_requests_require_the_installed_signature(
     require_ok(action(@resolved, @typed, bundled) in |requests|::Request::Unsupported);
     resolved.build_prelude_data[(symbol - 1) as u64] = true;
     let slot: u64 = (first as u64) + 5;
-    require_ok(slot < typed.pool.args.length);
     let loan: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, filesystem, |typed_table|::REF_ACCESS_MUTABLE, 0);
-    typed.pool.args[slot] = loan;
+    match slot < typed.pool.args.length {
+        true -> {
+            typed.pool.args[slot] = loan;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     next.request = action(@resolved, @typed, path);
     |requests|::retain(@mutable bufs.workspace.boundaries.requests, next);
     require_ok(bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.requests.count == 2);
