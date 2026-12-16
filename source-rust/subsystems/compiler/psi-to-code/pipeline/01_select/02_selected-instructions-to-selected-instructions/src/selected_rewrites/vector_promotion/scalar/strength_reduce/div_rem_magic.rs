@@ -160,12 +160,14 @@ pub(super) fn fold(
             .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
     };
     let constant = |v: VirtualRegisterId| constants.get(v.0 as usize).copied().flatten();
+    let (has_settlements, settled_blocks) = super::super::cleanup::collect_settled_blocks(function);
     let mut changed = false;
     for b in 0..function.blocks.len() {
-        if !function.blocks[b]
-            .instructions
-            .iter()
-            .any(|i| matches!(i.kind, Op::ExactRemainderU64 { .. }))
+        if (has_settlements && settled_blocks.contains(function.blocks[b].id.0))
+            || !function.blocks[b]
+                .instructions
+                .iter()
+                .any(|i| matches!(i.kind, Op::ExactRemainderU64 { .. }))
         {
             continue;
         }
