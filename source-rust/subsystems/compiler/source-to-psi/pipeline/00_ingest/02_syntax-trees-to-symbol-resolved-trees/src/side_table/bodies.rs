@@ -1287,7 +1287,8 @@ fn resolve_proof_facts(
                 if !domain_idents.is_empty() {
                     let segments_owned: Vec<String> = domain_idents
                         .iter()
-                        .map(|ident| ident.as_str(&program.ast).to_owned())
+                        .flat_map(|ident| ident.as_str(&program.ast).split("::"))
+                        .map(str::to_owned)
                         .collect();
                     let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
                     if matches!(

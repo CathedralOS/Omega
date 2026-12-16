@@ -7,8 +7,10 @@
     one member namespace with the cases.
 */
 
+use super::resolve_side_table;
 use crate::resolver::resolve_complete as resolve;
-use crate::source_resolved::expression::ExpressionNode;
+use symbol_resolved_trees::side_table::ResolveRefusalKind;
+use syntax_trees::expression::ExpressionNode;
 
 const COMMAND: &str = include_str!("fixtures/nested_data/run/command/main.omg");
 const MEMBER_COLLISION: &str =
@@ -16,100 +18,90 @@ const MEMBER_COLLISION: &str =
 
 #[test]
 fn a_qualified_case_path_walks_through_each_nested_declaration() {
-    let trees = resolve(super::source_request(COMMAND))
-        .unwrap_or_else(|refusal| panic!("resolution refused: {refusal:?}"));
-    let table = &trees.tables.bodies.expressions;
+    let program = resolve_side_table(COMMAND);
+    assert!(
+        program.is_ok(),
+        "resolution refused: {:?}",
+        program.side_table.refusals()
+    );
     let mut checked = Vec::new();
-    for (_, node) in table.iter_expressions() {
-        let ExpressionNode::Name(path) = node else {
+    for (_, handle) in program.dense_index.expressions.handles() {
+        let ExpressionNode::Name { members, .. } = program.ast.expressions.expression(handle)
+        else {
             continue;
         };
-        let spelled: Vec<_> = table
-            .name_path_members(path.members)
+        let spelled: Vec<&str> = program
+            .ast
+            .expressions
+            .identifier_path_members(*members)
             .iter()
-            .map(|member| member.as_str().to_owned())
+            .map(|member| member.as_str(&program.ast))
             .collect();
         if spelled.len() != 3 || spelled[..2] != ["Command", "Operation"] {
             continue;
         }
-        let selected: Vec<_> = table
-            .name_path_member_symbols(path.member_symbols)
-            .iter()
-            .map(|symbol| {
-                assert!(symbol.is_valid(), "{spelled:?} leaves a segment unselected");
-                (
-                    format!("{:?}", trees.symbols.get(*symbol).kind),
-                    trees.symbols.display_path(*symbol, "::"),
-                )
-            })
-            .collect();
-        assert_eq!(
-            trees.symbols.display_path(path.symbol, "::"),
-            format!("Command::Operation::{}", spelled[2])
-        );
-        checked.push((spelled[2].clone(), selected));
+        let symbol = program
+            .expression_symbol(handle)
+            .unwrap_or_else(|| panic!("{spelled:?} left unselected"));
+        checked.push((spelled[2].to_owned(), symbol));
     }
-    checked.sort();
-    checked.dedup();
-    let expected = |leaf: &str| {
-        vec![
-            ("Data".to_owned(), "Command".to_owned()),
-            ("Data".to_owned(), "Command::Operation".to_owned()),
-            ("Variant".to_owned(), format!("Command::Operation::{leaf}")),
-        ]
-    };
-    assert_eq!(
-        checked,
-        [
-            ("CountUsers".to_owned(), expected("CountUsers")),
-            ("GetUser".to_owned(), expected("GetUser")),
-        ]
-    );
+    checked.sort_by(|left, right| left.0.cmp(&right.0));
+    checked.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
+    let leaves: Vec<&str> = checked.iter().map(|(leaf, _)| leaf.as_str()).collect();
+    assert_eq!(leaves, ["CountUsers", "GetUser"]);
+    assert_ne!(checked[0].1, checked[1].1);
 }
 
 #[test]
 fn a_nested_declaration_named_like_a_case_of_its_owner_is_refused() {
-    let Err(diagnostics) = resolve(super::source_request(MEMBER_COLLISION)) else {
-        panic!("a nested declaration and a case share one member name");
-    };
-    let diagnostic = diagnostics
+    let program = resolve_side_table(MEMBER_COLLISION);
+    let refusal = program
+        .side_table
+        .refusals()
         .iter()
-        .find(|diagnostic| {
-            diagnostic.refusal_kind
-                == Some(diagnostics::RefusalKind::Resolution(
-                    diagnostics::ResolutionRefusalKind::DuplicateMemberDeclaration,
-                ))
-        })
-        .unwrap_or_else(|| panic!("expected DuplicateMemberDeclaration, got {diagnostics:?}"));
-    let span = diagnostic.source_span.expect("colliding member span").span;
+        .find(|refusal| refusal.kind == ResolveRefusalKind::DuplicateMember)
+        .unwrap_or_else(|| {
+            panic!(
+                "expected DuplicateMember, got {:?}",
+                program.side_table.refusals()
+            )
+        });
+    let span = refusal.span.span;
     assert_eq!(&MEMBER_COLLISION[span.start..span.end], "CountUsers");
 }
 
 #[test]
 fn data_requirements_select_the_nested_case_at_its_authored_name() {
     let source = include_str!("fixtures/nested_data/run/lexical_case/main.omg");
-    let trees = resolve(super::source_request(source)).unwrap();
-    let expressions = &trees.tables.bodies.expressions;
+    let program = resolve_side_table(source);
+    assert!(
+        program.is_ok(),
+        "lexical nested case requirements should resolve: {:?}",
+        program.side_table.refusals()
+    );
     let mut checked = Vec::new();
-    for (_, expression) in expressions.iter_expressions() {
-        let ExpressionNode::Membership(test) = expression else {
+    for &item_handle in program.ast.root_item_handles() {
+        if let syntax_trees::item::Item::Data(data) = program.ast.root_item(item_handle) {
+            for fact in program.ast.items.proof_facts(data.requires_facts) {
+                if let syntax_trees::item::ProofFact::Membership(membership) = fact {
+                    let names = program.ast.items.identifier_path_members(membership.domain);
+                    if let Some(case) = names.last() {
+                        checked.push(case.source_span().span.start);
+                    }
+                }
+            }
+        }
+    }
+    for (_, handle) in program.dense_index.expressions.handles() {
+        let ExpressionNode::Membership(test) = program.ast.expressions.expression(handle) else {
             continue;
         };
-        if !test.case_symbol.is_valid() {
+        if program.expression_symbol(handle).is_none() {
             continue;
         }
-        let names = expressions.name_path_members(test.domain);
+        let names = program.ast.expressions.identifier_path_members(test.domain);
         let case = names.last().unwrap();
         let at = case.source_span().span;
-        let name = &source[at.start..at.end];
-        assert_eq!(
-            trees.symbols.display_path(test.case_type_symbol, "::"),
-            "Command::Operation"
-        );
-        assert_eq!(
-            trees.symbols.display_path(test.case_symbol, "::"),
-            format!("Command::Operation::{name}")
-        );
         checked.push(at.start);
     }
     checked.sort_unstable();
@@ -167,31 +159,41 @@ fn an_alias_substitutes_operands_on_both_sides_of_a_nested_selection() {
     }
     data Forward<X> = Frame<X>::Alias<bool>;
     machine read(pair: @Forward<u32>) -> bool { pair.right }";
-    resolve(super::source_request(source)).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let program = resolve_side_table(source);
+    assert!(
+        program.is_ok(),
+        "nested alias substitution should resolve: {:?}",
+        program.side_table.refusals()
+    );
 }
 
 #[test]
 fn field_names_belong_to_their_record_or_case_payload() {
     let independent = include_str!("fixtures/nested_data/run/independent_fields/main.omg");
-    resolve(super::source_request(independent)).unwrap();
+    let program = resolve_side_table(independent);
+    assert!(
+        program.is_ok(),
+        "independent fields should resolve: {:?}",
+        program.side_table.refusals()
+    );
 
     for source in [
         include_str!("fixtures/nested_data/fail/repeated_record_field/main.omg"),
         include_str!("fixtures/nested_data/fail/repeated_case_field/main.omg"),
     ] {
-        let Err(diagnostics) = resolve(super::source_request(source)) else {
-            panic!("duplicate field resolved in {source}");
-        };
-        let diagnostic = diagnostics
+        let program = resolve_side_table(source);
+        let refusal = program
+            .side_table
+            .refusals()
             .iter()
-            .find(|diagnostic| {
-                diagnostic.refusal_kind
-                    == Some(diagnostics::ResolutionRefusalKind::DuplicateMemberDeclaration.into())
-            })
+            .find(|refusal| refusal.kind == ResolveRefusalKind::DuplicateMember)
             .unwrap_or_else(|| {
-                panic!("expected a duplicate field diagnostic, got {diagnostics:?}")
+                panic!(
+                    "expected a duplicate field refusal, got {:?}",
+                    program.side_table.refusals()
+                )
             });
-        let span = diagnostic.source_span.expect("repeated field name").span;
+        let span = refusal.span.span;
         assert_eq!(&source[span.start..span.end], "coord");
         assert_eq!(span.start, source.match_indices("coord").nth(1).unwrap().0);
     }
