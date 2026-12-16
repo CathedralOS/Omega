@@ -1617,7 +1617,7 @@ machine compare(
                                 false -> {
                                     transition !scalar_ne && !postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
                                             && machine_index < program.machines.length && prepared.expr_const[constant].kind == |pside|::CONST_UINT
-                                            && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member {
+                                            && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
                                         true -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
                                             mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {

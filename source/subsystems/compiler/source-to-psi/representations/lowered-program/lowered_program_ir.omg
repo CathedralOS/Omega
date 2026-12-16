@@ -302,6 +302,9 @@ public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 128;
 public data ParameterFieldBound [copy] {
     owner: u64;
     param_local: u32;
+    has_index: bool;
+    index_param: u32;
+    index_const: u64;
     offsets: [u32; 16];
     depth: u64;
     lower: bool;

@@ -257,6 +257,47 @@ public machine param_projection(
                         false -> false
                     }
                 },
+                |exprs|::ExpressionNode::Indexed { expression } -> {
+                    let col: u64 = expression.collection.arena_index as u64;
+                    let idx: u64 = expression.index.arena_index as u64;
+                    transition !bound.has_index && bound.depth == 0u64 && col > 0u64 && col <= slot && idx > 0u64 && idx <= slot && expression.collection.generation == tables.text.sources[0].generation
+                            && expression.index.generation == tables.text.sources[0].generation {
+                        false -> false,
+                        true -> {
+                            let idx_slot: u64 = idx - 1u64;
+                            transition idx_slot < prepared.expr_const.length && prepared.expr_const[idx_slot].kind == |pside|::CONST_UINT {
+                                true -> {
+                                    bound.has_index = true;
+                                    bound.index_param = 0u32;
+                                    bound.index_const = prepared.expr_const[idx_slot].u64_val;
+                                    param_projection(tables, resolved, typed, prepared, col - 1u64, machine_row, program, bound)
+                                },
+                                false -> {
+                                    transition idx_slot < tables.expressions.nodes.length && idx_slot < resolved.expr_syms.length && tables.expressions.nodes[idx_slot] in |exprs|::ExpressionNode::Name {
+                                        false -> false,
+                                        true -> {
+                                            let start: u64 = machine_row.param_start as u64;
+                                            let count: u64 = machine_row.param_count as u64;
+                                            let idx_local: u32 = match start <= |ir|::MAX_LOWERED_LOCALS && count <= |ir|::MAX_LOWERED_LOCALS - start {
+                                                true -> find_param_local(program, start, start + count, resolved.expr_syms[idx_slot]),
+                                                false -> 0u32
+                                            };
+                                            transition idx_local != 0u32 {
+                                                true -> {
+                                                    bound.has_index = true;
+                                                    bound.index_param = idx_local;
+                                                    bound.index_const = 0u64;
+                                                    param_projection(tables, resolved, typed, prepared, col - 1u64, machine_row, program, bound)
+                                                },
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 |exprs|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
                     transition receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append_param_offset(
