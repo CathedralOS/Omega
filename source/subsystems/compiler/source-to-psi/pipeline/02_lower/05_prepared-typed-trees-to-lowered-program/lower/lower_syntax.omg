@@ -2882,6 +2882,7 @@ machine drain_lower_worklist(
                                                 true -> get_expr_val(val_map, work.handle),
                                                 false -> |lpir|::VALUE_NONE
                                             };
+                                            _ = land_integer_destination(tables, typed, prepared, work.handle, arm_val, work.aux_u32, program);
                                             |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_JUMP, arm_val, 0u32, work.local_id, 0u32);
                                         },
                                         false -> {}
