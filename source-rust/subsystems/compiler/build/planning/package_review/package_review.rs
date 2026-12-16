@@ -23,6 +23,7 @@ pub use authority_review::unsafe_authority::{
     ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse,
 };
 
+pub use declaration_review::services::ReviewedServiceDeclaration as SourceFreeServiceDeclaration;
 pub use preparations::ReviewedPreparation;
 
 use diagnostics::Diagnostic;
@@ -385,4 +386,325 @@ fn entry_contract_services(
         rows.iter()
             .map(|(service_id, file, path)| (*service_id, *file, path.as_str())),
     )
+}
+
+/// Source-free inputs for [`review_package_from_accepted_summary`], consuming
+/// Stage 07's [`source_compiler::publication::AcceptedTerminalSummary`] and
+/// source-free metadata without legacy `TypedTrees`.
+#[allow(dead_code)]
+pub struct SourceFreePackageReviewInputs<'a> {
+    pub summary: &'a source_compiler::publication::AcceptedTerminalSummary,
+    pub owner_token: [u8; 32],
+    pub sources: &'a CheckedSourceCustody,
+    pub service_declarations: &'a [SourceFreeServiceDeclaration],
+    pub targets: &'a [source_compiler::compile_product::source_targets::SourceTarget],
+    pub entry_contract_entries: &'a [(
+        semantic_vocabulary::ServiceId,
+        &'a source_admission::SourceFile,
+        &'a str,
+    )],
+    pub load_identities: &'a [String],
+    pub foreign_identities: &'a [String],
+    pub executed_build_entry: Option<&'a crate::build_evaluation_result::ExecutedBuildEntry>,
+    pub build_machine_candidates: &'a [(source_admission::SourceFile, source_text::Span, u64)],
+}
+
+/// Source-free package review findings derived from [`AcceptedTerminalSummary`]
+/// without touching legacy `TypedTrees`.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFreePackageReviewReport {
+    pub package: semantic_vocabulary::PackageKeyIdentity,
+    pub surface_service_names: Vec<(semantic_vocabulary::ServiceId, String)>,
+    pub unsafe_services: Vec<semantic_vocabulary::ServiceId>,
+    pub load_services: Vec<semantic_vocabulary::ServiceId>,
+    pub foreign_services: Vec<semantic_vocabulary::ServiceId>,
+    pub entry_contract_services: Vec<semantic_vocabulary::ServiceId>,
+    pub accounted_services: Vec<semantic_vocabulary::ServiceId>,
+    pub selected_build_machine_identity: Option<String>,
+}
+
+/// End-to-end zero-`TypedTrees` package review over Stage 07's
+/// [`source_compiler::publication::AcceptedTerminalSummary`] and source-free
+/// [`CheckedSourceCustody`].
+#[allow(dead_code)]
+pub fn review_package_from_accepted_summary(
+    inputs: SourceFreePackageReviewInputs<'_>,
+) -> Result<SourceFreePackageReviewReport, Vec<Diagnostic>> {
+    inputs
+        .sources
+        .require_source_free_owner(inputs.owner_token)
+        .map_err(|diagnostic| vec![diagnostic])?;
+    let Some(package) = inputs.sources.package_identity() else {
+        return Err(vec![
+            Diagnostic::error("package review requires a complete checked package")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+        ]);
+    };
+    if inputs.summary.is_invocation() {
+        return Err(vec![
+            Diagnostic::error("package review requires a complete checked package")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+        ]);
+    }
+    let module = inputs.summary.module();
+    let reviewed_services =
+        services::identities_from_declarations(inputs.service_declarations, module)?;
+    let surface_service_names = reviewed_services
+        .iter()
+        .map(|reviewed| {
+            (
+                reviewed.id,
+                providers::surface_service_name_from_reviewed(reviewed).to_owned(),
+            )
+        })
+        .collect();
+    let unsafe_services: Vec<semantic_vocabulary::ServiceId> = inputs
+        .summary
+        .unsafe_services()?
+        .iter()
+        .filter_map(|(service_id, atom)| atom.map(|_| service_id))
+        .collect();
+    let (load_services, foreign_services) =
+        authority_review::native_execution::classify_native_execution_services(
+            module,
+            inputs.load_identities,
+            inputs.foreign_identities,
+        );
+    let entry_contract_services = entry_contract_services_from_entries(
+        inputs.targets,
+        inputs.entry_contract_entries.iter().copied(),
+    );
+    let mut accounted_services = Vec::with_capacity(
+        unsafe_services.len()
+            + load_services.len()
+            + foreign_services.len()
+            + entry_contract_services.len(),
+    );
+    accounted_services.extend(unsafe_services.iter().copied());
+    accounted_services.extend(load_services.iter().copied());
+    accounted_services.extend(foreign_services.iter().copied());
+    accounted_services.extend(entry_contract_services.iter().copied());
+    accounted_services.sort_unstable();
+    accounted_services.dedup();
+    let selected_build_machine_identity = inputs
+        .executed_build_entry
+        .map(|entry| {
+            let source_map = inputs.summary.source_map();
+            let _matched = entry.rejoin_from_entries(
+                inputs.build_machine_candidates.iter().cloned(),
+                |source_id| source_map.is_none_or(|map| map.source_is_selected(source_id)),
+            )?;
+            Ok::<_, Vec<Diagnostic>>(entry.callable_identity.clone())
+        })
+        .transpose()?;
+    Ok(SourceFreePackageReviewReport {
+        package,
+        surface_service_names,
+        unsafe_services,
+        load_services,
+        foreign_services,
+        entry_contract_services,
+        accounted_services,
+        selected_build_machine_identity,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use package_compilation::build_declarations::BuildDeclarationKind;
+    use package_compilation::{PackageCompilationInputs, PackageSourceBinding};
+    use semantic_vocabulary::PackageKeyIdentity;
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_provenance::DependencyScope;
+    use source_text::Span;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    #[test]
+    fn review_package_from_accepted_summary_runs_end_to_end_and_fails_closed_without_typed_trees() {
+        let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let owner_token = [13u8; 32];
+        let pkg_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let build_text = "machine build() -> u64 { 0u64 }\n";
+        let product_text = "public machine main() -> u64 { 42u64 }\n";
+
+        let mut source_map = source_compiler::representations::source_inputs::SourceMap::default();
+        let build_file = source_map
+            .add_checked_instance(
+                pkg_root.join("build.omg"),
+                build_text.to_owned(),
+                pkg_root.clone(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .clone();
+        let product_file = source_map
+            .add_checked_instance(
+                pkg_root.join("main.omg"),
+                product_text.to_owned(),
+                pkg_root.clone(),
+                Some(package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .clone();
+        let source_map = Arc::new(source_map);
+
+        // Compile real Omega source end-to-end through Stages 00 -> 06 via side tables (zero TypedTrees).
+        let parsed = source_compiler::ParsedStageSources::parse(
+            Arc::clone(&source_map),
+            vec![product_file.source_id],
+            Vec::new(),
+        )
+        .unwrap();
+        let syntax = parsed.syntax.into_trees();
+        let mut resolution =
+            source_compiler::test_support::resolution::ResolutionRequest::new(syntax);
+        resolution.sources = Some(Arc::clone(&source_map));
+        let request = source_compiler::SideTablePipelineRequest {
+            resolution,
+            specialization_requests: Vec::new(),
+            compile_time_requests: Vec::new(),
+            entry_specialization: None,
+            entry_machine_name: Some("main".to_owned()),
+            optimization: Default::default(),
+            proof_policy: Default::default(),
+        };
+        let checked = source_compiler::check_syntax_via_side_tables(request)
+            .expect("side-table Stage 02 -> 06 check succeeds");
+        let portable_summary =
+            source_compiler::publication::AcceptedTerminalSummary::from_checked_program(
+                Arc::clone(checked.checked.program()),
+                terminal_codec::TerminalPublication::Portable,
+            )
+            .with_source_map(Arc::clone(&source_map));
+
+        let custody = BuildSourceCustody {
+            source_file_count: 2,
+            build_execution_profile: None,
+            generated_source_custody: Vec::new(),
+            base_source_consumption_commitment: None,
+        }
+        .seal_source_free(source_map.files(), Vec::new(), owner_token, None)
+        .unwrap();
+
+        // Missing package identity fails closed.
+        let unowned_err = review_package_from_accepted_summary(SourceFreePackageReviewInputs {
+            summary: &portable_summary,
+            owner_token,
+            sources: &custody,
+            service_declarations: &[],
+            targets: &[],
+            entry_contract_entries: &[],
+            load_identities: &[],
+            foreign_identities: &[],
+            executed_build_entry: None,
+            build_machine_candidates: &[],
+        })
+        .unwrap_err();
+        assert!(
+            unowned_err[0].message.contains("complete checked package"),
+            "{unowned_err:?}"
+        );
+
+        // Wrong owner token fails closed.
+        let wrong_owner_err = review_package_from_accepted_summary(SourceFreePackageReviewInputs {
+            summary: &portable_summary,
+            owner_token: [99u8; 32],
+            sources: &custody,
+            service_declarations: &[],
+            targets: &[],
+            entry_contract_entries: &[],
+            load_identities: &[],
+            foreign_identities: &[],
+            executed_build_entry: None,
+            build_machine_candidates: &[],
+        })
+        .unwrap_err();
+        assert!(
+            wrong_owner_err[0]
+                .message
+                .contains("another source-free owner"),
+            "{wrong_owner_err:?}"
+        );
+
+        // Invocation summary fails closed even with an owned custody record.
+        let invocation_summary =
+            source_compiler::publication::AcceptedTerminalSummary::from_checked_program(
+                Arc::clone(checked.checked.program()),
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .with_source_map(Arc::clone(&source_map));
+        let pkg_inputs = PackageCompilationInputs::new(
+            package,
+            BuildDeclarationKind::Application,
+            vec![PackageSourceBinding::new(package, "pkg", pkg_root)],
+            Vec::new(),
+        )
+        .unwrap();
+        let owned_custody = BuildSourceCustody {
+            source_file_count: 2,
+            build_execution_profile: None,
+            generated_source_custody: Vec::new(),
+            base_source_consumption_commitment: None,
+        }
+        .seal_source_free(
+            source_map.files(),
+            Vec::new(),
+            owner_token,
+            Some(&pkg_inputs),
+        )
+        .unwrap();
+        assert!(
+            review_package_from_accepted_summary(SourceFreePackageReviewInputs {
+                summary: &invocation_summary,
+                owner_token,
+                sources: &owned_custody,
+                service_declarations: &[],
+                targets: &[],
+                entry_contract_entries: &[],
+                load_identities: &[],
+                foreign_identities: &[],
+                executed_build_entry: None,
+                build_machine_candidates: &[],
+            })
+            .is_err()
+        );
+
+        // Complete portable summary succeeds end-to-end without TypedTrees.
+        let entry_span = Span::new(8, 13);
+        let executed_entry = crate::build_evaluation_result::ExecutedBuildEntry {
+            declaration: source_admission::RetainedDeclaration::from_source_occurrence(
+                build_file.clone(),
+                entry_span,
+                symbols::SymbolKind::Machine,
+            ),
+            callable_identity: "pkg::build".to_owned(),
+        };
+        let report = review_package_from_accepted_summary(SourceFreePackageReviewInputs {
+            summary: &portable_summary,
+            owner_token,
+            sources: &owned_custody,
+            service_declarations: &[],
+            targets: &[],
+            entry_contract_entries: &[],
+            load_identities: &[],
+            foreign_identities: &[],
+            executed_build_entry: Some(&executed_entry),
+            build_machine_candidates: &[(build_file, entry_span, 1u64)],
+        })
+        .unwrap();
+        assert_eq!(report.package, package);
+        assert!(report.surface_service_names.is_empty());
+        assert!(report.accounted_services.is_empty());
+        assert_eq!(
+            report.selected_build_machine_identity.as_deref(),
+            Some("pkg::build")
+        );
+    }
 }
