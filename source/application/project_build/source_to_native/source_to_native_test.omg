@@ -88,7 +88,8 @@ machine compile_target(
         target,
         @mutable buffers.application_workspace.backend_workspace,
         @mutable buffers.image_output[..],
-        @mutable buffers.application_workspace.verification.inspection
+        @mutable buffers.application_workspace.verification.ids[..],
+        @mutable buffers.application_workspace.verification.state.inspection
     );
     require_ok(!emitted.admitted || (emitted.failed_stage == |native|::STAGE_NONE && emitted.entry_machine_id == artifact.entry_machine_id && emitted.machine_count == artifact.machine_count
         && emitted.target_profile == target));
