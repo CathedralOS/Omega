@@ -142,6 +142,7 @@ fn emit_shared_entries(
         }
         if row.section != FinalImageSection::Data
             || row.byte_width != 8
+            || !row.offset.is_multiple_of(8)
             || row
                 .offset
                 .checked_add(8)
@@ -149,7 +150,7 @@ fn emit_shared_entries(
             || !image.symbol_table.symbols.is_valid(row.symbol_handle)
         {
             return Err(invalid(
-                "component absolute pointers require 8-byte initialized-data relative relocation custody",
+                "component absolute pointers require 8-byte aligned initialized-data relative relocation custody",
             ));
         }
         let target_sym = image.symbol_table.symbols.get(row.symbol_handle);
@@ -165,6 +166,19 @@ fn emit_shared_entries(
             symbol_handle: row.symbol_handle,
             addend: row.addend,
         });
+    }
+    if data_relatives.len() > 1 {
+        if !data_relatives.is_sorted_by_key(|reloc| reloc.data_offset) {
+            data_relatives.sort_unstable_by_key(|reloc| reloc.data_offset);
+        }
+        if data_relatives
+            .windows(2)
+            .any(|pair| pair[0].data_offset.saturating_add(8) > pair[1].data_offset)
+        {
+            return Err(invalid(
+                "component relative relocations overlap or duplicate a data slot",
+            ));
+        }
     }
     if !image.memory.bss_alignment.is_power_of_two() {
         return Err(invalid("component BSS alignment is invalid"));

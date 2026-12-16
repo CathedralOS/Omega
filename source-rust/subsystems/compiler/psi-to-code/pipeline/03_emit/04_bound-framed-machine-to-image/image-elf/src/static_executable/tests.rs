@@ -218,3 +218,36 @@ fn empty_data_with_aligned_bss_preserves_alignment_padding_in_p_memsz() {
     assert_eq!(output.final_image_layout.data_address, 0x40_2000);
     assert_eq!(output.final_image_layout.bss_address, 0x40_4000);
 }
+
+#[test]
+fn static_elf_rejects_non_power_of_two_bss_alignment() {
+    for (bss_alignment, should_succeed) in [(0usize, false), (3usize, false), (16usize, true)] {
+        let mut image = FinalImage::with_capacity(
+            target::NativeTarget::linux_x64(),
+            image::FinalImageMemory {
+                text: vec![0x90; 16],
+                data: Vec::new(),
+                bss_size: 32,
+                bss_alignment,
+            },
+            Handle::invalid(),
+            1,
+            0,
+            0,
+        );
+        let entry_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "_start".into(),
+            section: FinalImageSection::Text,
+            offset: 0,
+            size: 4,
+            ..FinalImageSymbol::default()
+        });
+        image.symbol_table.entry_symbol = entry_symbol;
+        let result = emit_elf_executable(image);
+        assert_eq!(
+            result.is_ok(),
+            should_succeed,
+            "bss_alignment={bss_alignment}"
+        );
+    }
+}

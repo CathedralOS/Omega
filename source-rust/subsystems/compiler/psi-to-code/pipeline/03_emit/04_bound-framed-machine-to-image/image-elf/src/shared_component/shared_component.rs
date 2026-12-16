@@ -444,4 +444,113 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn foreign_shared_library_rejects_unaligned_and_duplicate_data_relatives() {
+        let target = target::NativeTarget::linux_x64();
+        let make_base = || {
+            let mut image = FinalImage::with_capacity(
+                target,
+                FinalImageMemory {
+                    text: vec![0xc3; 8],
+                    data: vec![0; 16],
+                    ..Default::default()
+                },
+                Handle::invalid(),
+                1,
+                0,
+                2,
+            );
+            let fn_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+                name: "f".into(),
+                section: FinalImageSection::Text,
+                offset: 0,
+                size: 8,
+                kind: SymbolKind::Function,
+            });
+            image.symbol_table.entry_symbol = fn_sym;
+            (image, fn_sym)
+        };
+
+        // Positive twin: aligned non-overlapping slots at 8 and 0 (out of order) emit cleanly.
+        let (mut valid, fn_sym) = make_base();
+        for offset in [8usize, 0usize] {
+            valid
+                .relocation_table
+                .relocations
+                .insert(FinalImageRelocation {
+                    section: FinalImageSection::Data,
+                    offset,
+                    symbol_handle: fn_sym,
+                    kind: RelocationKind::Absolute64,
+                    addend: 0,
+                    byte_width: 8,
+                });
+        }
+        assert!(
+            emit_elf_foreign_shared_library(
+                valid,
+                b"libgood.so".to_vec(),
+                vec![SharedLibraryExport {
+                    symbol: fn_sym,
+                    name: b"f".to_vec(),
+                    ordinal: None,
+                }],
+            )
+            .is_ok()
+        );
+
+        // Negative 1: unaligned data offset 4 must be rejected.
+        let (mut unaligned, fn_sym) = make_base();
+        unaligned
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 4,
+                symbol_handle: fn_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        assert!(
+            emit_elf_foreign_shared_library(
+                unaligned,
+                b"libbad.so".to_vec(),
+                vec![SharedLibraryExport {
+                    symbol: fn_sym,
+                    name: b"f".to_vec(),
+                    ordinal: None,
+                }],
+            )
+            .is_err()
+        );
+
+        // Negative 2: duplicate data offset 0 must be rejected.
+        let (mut dup, fn_sym) = make_base();
+        for _ in 0..2 {
+            dup.relocation_table
+                .relocations
+                .insert(FinalImageRelocation {
+                    section: FinalImageSection::Data,
+                    offset: 0,
+                    symbol_handle: fn_sym,
+                    kind: RelocationKind::Absolute64,
+                    addend: 0,
+                    byte_width: 8,
+                });
+        }
+        assert!(
+            emit_elf_foreign_shared_library(
+                dup,
+                b"libbad.so".to_vec(),
+                vec![SharedLibraryExport {
+                    symbol: fn_sym,
+                    name: b"f".to_vec(),
+                    ordinal: None,
+                }],
+            )
+            .is_err()
+        );
+    }
 }
