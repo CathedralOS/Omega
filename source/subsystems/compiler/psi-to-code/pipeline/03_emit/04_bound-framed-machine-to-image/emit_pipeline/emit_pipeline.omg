@@ -643,12 +643,13 @@ machine emit_callee_saved_slots(
     }
 }
 
-// Place register parameters once, outside the block offsets used for backedges.
+// Place incoming parameters once, outside the block offsets used for backedges.
 machine emit_parameter_moves(
     program: @|bound_ir|::BoundFramedMachineProgram,
     function_index: u64,
     index: u64,
     mask: u8,
+    frame_bytes: u64,
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64
@@ -667,6 +668,25 @@ machine emit_parameter_moves(
                     let frame: |bound_ir|::BoundFunctionEntry = program.functions[function_index];
                     match {
                         index >= frame.parameter_count -> MAX_TEXT_BYTES + 1u64,
+                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && program.abi == 1 && index >= 6 -> {
+                            // Slots are one-based. The saved return address sits
+                            // between the realized frame and incoming slot zero.
+                            match frame_bytes <= 4080 && source == |bound_ir|::PHYS_REG_NONE {
+                                false -> MAX_TEXT_BYTES + 1,
+                                true -> {
+                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + (index - 6)) as u16;
+                                    match {
+                                        destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
+                                            let loaded: u64 = emit_spill_load(program.target_arch, 10, incoming, text_len, workspace);
+                                            emit_spill_store(program.target_arch, 10, move_record.spill_slot, loaded, workspace)
+                                        },
+                                        destination < 16 && move_record.spill_slot == |bound_ir|::SPILL_SLOT_NONE && (frame.callee_saved_mask & (1u32 << (destination as u32))) != 0 ->
+                                            emit_spill_load(program.target_arch, destination, incoming, text_len, workspace),
+                                        _ -> MAX_TEXT_BYTES + 1
+                                    }
+                                }
+                            }
+                        },
                         destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count ->
                             emit_spill_store(program.target_arch, source, move_record.spill_slot, text_len, workspace),
                         move_record.spill_slot != |bound_ir|::SPILL_SLOT_NONE || destination >= 32u8 || (frame.callee_saved_mask & (1u32 << (destination as u32))) == 0u32 ->
@@ -681,7 +701,7 @@ machine emit_parameter_moves(
                     }
                 }
             };
-            emit_parameter_moves(program, function_index, index + 1u64, mask >> 1u8, next, workspace)
+            emit_parameter_moves(program, function_index, index + 1u64, mask >> 1u8, frame_bytes, next, workspace)
         }
     }
 }
@@ -1308,26 +1328,34 @@ machine x86_push_call_args_loop(
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 6u64
+    requires arg_index <= arg_count && arg_count <= 8u64
     terminates by arg_count - arg_index
 {
     transition arg_index >= arg_count || text_len > MAX_TEXT_BYTES {
         true -> text_len,
         false -> {
-            let src_preg: u8 = call_arg_preg_at(inst, arg_index);
-            let src_spill: u16 = call_arg_spill_at(inst, arg_index);
-            let next_len: u64 = match src_preg < 16u8 {
-                true -> append_x86_push_pop_reg(src_preg, false, text_len, workspace),
-                false ->
-                    match src_preg == |bound_ir|::PHYS_REG_NONE && src_spill != |bound_ir|::SPILL_SLOT_NONE && (src_spill as u64) <= spill_slot_count
-                            && src_spill <= 4088u16 {
-                        true -> {
-                            // Account for `arg_index` prior pushes shifting `rsp` down by `arg_index * 8` bytes.
-                            let after_load: u64 = emit_spill_load(|bound_ir|::BOUND_ARCH_X86_64, 10u8, src_spill + (arg_index as u16), text_len, workspace);
-                            append_x86_push_pop_reg(10u8, false, after_load, workspace)
-                        },
-                        false -> MAX_TEXT_BYTES + 1u64
-                    }
+            // For seven/eight arguments push the high stack word (or
+            // padding) first, then argument seven, then the register arguments.
+            let source_index: u64 = match {
+                arg_count <= 6 -> arg_index,
+                arg_index == 0 -> 7,
+                arg_index == 1 -> 6,
+                _ -> arg_index - 2
+            };
+            let src_preg: u8 = call_arg_preg_at(inst, source_index);
+            let src_spill: u16 = call_arg_spill_at(inst, source_index);
+            let next_len: u64 = match {
+                source_index >= inst.call_arg_count -> emit_x86_adjust_rsp(false, 8, text_len, workspace),
+                src_preg < 16u8 -> append_x86_push_pop_reg(src_preg, false, text_len, workspace),
+                src_preg == |bound_ir|::PHYS_REG_NONE && src_spill != |bound_ir|::SPILL_SLOT_NONE && (src_spill as u64) <= spill_slot_count && src_spill <= 4088u16 -> {
+                    // PUSH [rsp + disp] reads before updating rsp. A temporary
+                    // register could hold an argument still waiting to be pushed.
+                    let slot: u32 = ((src_spill - 1u16) as u32) + (arg_index as u32);
+                    let opcode: [u8; 1] = [255];
+                    let after_opcode: u64 = append_text_slice(@opcode[..], 1, text_len, @mutable workspace.text_bytes[..]);
+                    append_x86_mem_modrm_disp32(6, 4, slot << 3, after_opcode, workspace)
+                },
+                _ -> MAX_TEXT_BYTES + 1u64
             };
             x86_push_call_args_loop(inst, spill_slot_count, arg_index + 1u64, arg_count, next_len, workspace)
         }
@@ -1426,9 +1454,10 @@ machine emit_call_arg_marshaling(
         false -> {
             let max_args: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                 true ->
-                    match abi == 2u8 {
-                        true -> 4u64,
-                        false -> 6u64
+                    match {
+                        abi == 2 -> 4,
+                        abi == 1 && inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT -> 8,
+                        _ -> 6
                     },
                 false -> 8u64
             };
@@ -1437,8 +1466,16 @@ machine emit_call_arg_marshaling(
                 false ->
                     match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                         true -> {
-                            let after_push: u64 = x86_push_call_args_loop(inst, spill_slot_count, 0u64, arg_count, text_len, workspace);
-                            x86_pop_call_args_loop(abi, arg_count, after_push, workspace)
+                            let pushed: u64 = match arg_count > 6 {
+                                true -> 8,
+                                false -> arg_count
+                            };
+                            let registers: u64 = match arg_count > 6 {
+                                true -> 6,
+                                false -> arg_count
+                            };
+                            let after_push: u64 = x86_push_call_args_loop(inst, spill_slot_count, 0, pushed, text_len, workspace);
+                            x86_pop_call_args_loop(abi, registers, after_push, workspace)
                         },
                         false -> {
                             // Allocate 32-byte (<= 4 args) or 64-byte (5..8 args) 16-byte-aligned SP scratch for cycle-free arg transfer.
@@ -3590,7 +3627,11 @@ machine encode_x86_64_instruction(
         op == |selected_ir|::SEL_OP_CALL_DIRECT -> {
             let call_seq: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
             let patch_off: u64 = cursor.text_len +% 1u64;
-            let after_call: u64 = append_text_slice(@call_seq[..], 5u64, cursor.text_len, @mutable workspace.text_bytes[..]);
+            let returned: u64 = append_text_slice(@call_seq[..], 5u64, cursor.text_len, @mutable workspace.text_bytes[..]);
+            let after_call: u64 = match inst.call_arg_count > 6 {
+                true -> emit_x86_adjust_rsp(true, 16, returned, workspace),
+                false -> returned
+            };
             let recorded: bool = after_call <= MAX_TEXT_BYTES && record_call_patch(workspace, patch_off, inst.call_target_id, PATCH_X86_CALL_REL32);
             transition !recorded {
                 true -> EncodeCursor {
@@ -6699,9 +6740,15 @@ machine emit_hosted_image(
                                 let saved_reg_count: u64 = count_callee_saved_regs(prog.target_arch, func.callee_saved_mask);
                                 let min_slots: u64 = spill_slots + lr_slots + saved_reg_count;
                                 let min_frame_bytes: u64 = ((min_slots + 1u64) >> 1u64) << 4u64;
-                                let frame_bytes: u64 = match func.frame_size_bytes >= min_frame_bytes {
+                                let aligned_frame: u64 = match func.frame_size_bytes >= min_frame_bytes {
                                     true -> func.frame_size_bytes,
                                     false -> min_frame_bytes
+                                };
+                                // Linux starts the entry on a 16-byte boundary. A
+                                // private caller also has its return address on stack.
+                                let frame_bytes: u64 = match profile == |target_profile_mod|::PROFILE_LINUX_X64 && !is_entry_fn && func.has_calls {
+                                    true -> aligned_frame | 8u64,
+                                    false -> aligned_frame
                                 };
                                 let saved_entry: u64 = emit_function_prologue(
                                     prog.target_arch,
@@ -6712,7 +6759,7 @@ machine emit_hosted_image(
                                     cursor.text_len,
                                     ws
                                 );
-                                let after_pro: u64 = emit_parameter_moves(prog, fn_index, 0u64, func.parameter_move_mask, saved_entry, ws);
+                                let after_pro: u64 = emit_parameter_moves(prog, fn_index, 0u64, func.parameter_move_mask, frame_bytes, saved_entry, ws);
                                 transition after_pro > MAX_TEXT_BYTES {
                                     true ->
                                         EncodeCursor {
