@@ -13,7 +13,7 @@ and merging follows
 copy their rules into prompts.
 
 - **Dispatch:** The coordinator chooses the outcome, reserves a worktree, registers the claim and starts the worker. Each worker reproduces the failure, implements and tests the repair, reviews the diff and lands it in its own `.agents/worktree/worker-N` pool slot and context window. A coordinator may review a diff; workers do not wait for its approval. Batch integration of uploaded source, used only on request, is in [Codex](references/codex.md).
-- **Keep the warm base:** Record the commit the slot's build was made from: locally, the commit behind its `target/`; in a cloud session, the restored build's commit, printed by `cargo xtask worktree acquire`. Pass it as the fixed base and to `cargo xtask check-rules --base`. Rebase only for a needed prerequisite or a real conflict.
+- **Keep the warm base:** Record the commit the slot's build was made from: locally, the commit behind its `target/`; in a cloud session, the restored build's commit, printed by `mbx xtask worktree acquire`. Pass it as the fixed base and to `mbx xtask check-rules --base`. Rebase only for a needed prerequisite or a real conflict.
 - **Reactive wakeup only:** Never schedule periodic timers, `schedule`, cron, `send_later`, or status-polling loops. End the turn after spawning or messaging workers and let completion notifications wake the coordinator.
 
 ## Select Your Environment Reference
@@ -27,5 +27,6 @@ Read **only** the reference matching the runtime tools exposed in your current e
 | **3. Claude Code Remote** | `claude-code-remote` (`list_environments`, `create_session`, `get_session`, `send_message`) | [references/claude.md](references/claude.md) & [tools/agent_setup.sh](../../../tools/agent_setup.sh) |
 | **4. Codex Cloud** | `list_threads`, `create_thread`, `send_message_to_thread`, `wait_threads` | [references/codex.md](references/codex.md) |
 | **5. Cursor Cloud** | `cursor` `Task` tool with `environment: "cloud"` and `run_in_background: true` | [references/cursor.md](references/cursor.md) |
-| **6. Devin Cloud** | Devin cloud session tools + `cargo xtask claims` | [references/devin.md](references/devin.md) |
+| **6. Devin Cloud** | Devin cloud session tools + `mbx xtask claims` | [references/devin.md](references/devin.md) |
 | **7. Native in-session collaboration** | `collaboration.spawn_agent`, `followup_task`, `send_message`, `wait_agent` | [references/dot.md](references/dot.md); these tools share the current computer and do not by themselves imply a cloud executor |
+| **8. Native Swarm Board** | `swarm`, `post_message`, `read_board`, `swarm_wait`, `plan.json` via `swarm_pane` | [references/local.md](references/local.md) & [references/host-setup.md](references/host-setup.md) |

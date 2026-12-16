@@ -10,20 +10,26 @@ Local subagents share one physical machine (CPU, RAM, disk, and process table):
 1. **Preflight:** Check live claims and open PRs, reserve the worktree, and follow [claim registration](../../../../wiki/development/claims.md) before dispatching.
 2. **One isolated `worker-N` pool slot per worker:** Never edit in the primary checkout and never run two editing agents in the same worktree:
    ```bash
-   cargo xtask worktree acquire <lane>-<topic>
+   mbx xtask worktree acquire <lane>-<topic>
    ```
-   Local named branches are banned. Reuse a worker's fixed `.agents/worktree/worker-N` slot across slices (`cargo xtask worktree release`) so its `target/` cache stays warm.
-3. **Host build concurrency ([host-setup.md](host-setup.md)):**
+   On Windows, if `mbx xtask` hits `os error 5` on `target\debug\xtask.exe`, invoke `.\target\debug\xtask.exe <subcommand>` directly. Local named branches are banned.
+   - **Verify slot ownership before editing:** Immediately after `worktree acquire`, check that `.git/worktrees/<worker-N>/topic` matches the worker's topic and post `worker-N` before modifying any file so concurrent acquires never collide.
+   - **Reuse warm slots directly:** When continuing a worker on its next PR, reset its existing `worker-N` slot in place (`git fetch origin main` + `git checkout --detach origin/main` or `mbx xtask worktree begin`) instead of `worktree release` + re-acquire. This avoids `.git/worktree-pool.lock` waits and keeps `target/` and prebuilt `omega` binaries warm; only call `mbx xtask worktree release` when retiring the slot.
+   - **Never use `git stash` across worktrees:** `.git/refs/stash` is shared across all worktrees in the repo; save in-progress work as a temporary commit or scratch patch instead.
+3. **Host build concurrency, `.omg`-only fan-out, and LAN VM offload ([host-setup.md](host-setup.md)):**
    - Agent slots and expensive-build slots are separate. Keep each worktree's `CARGO_TARGET_DIR` independent (`CARGO_PROFILE_DEV_OPT_LEVEL=1`).
    - Before dispatching, check the [host build budget](../../../../wiki/development/build_slot.md#on-a-workstation-someone-is-using): `mbx xtask doctor` must report a `host-ceiling` that keeps the machine below 100%. The pinned mbx then holds every worker's builds and tests under that ceiling at the lowest OS priority, so prompts need no thread caps. If the host has no global `scheduler.reserve_cpus`, write `MBX_SCHEDULER_CPUS` into every worker prompt; worker subagents do not inherit the coordinator's environment.
    - Workers running layer fixtures use their focused tests directly. For sample checks that need `omega`, share a suitable executable from the batch base via `mbx xtask sample-gate --cli <path>`.
+   - **`.omg`-only fan-out:** Workers editing only `source/**/*.omg` reuse one prebuilt release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library`, letting many Omega workers run alongside Rust workers with minimal CPU and RAM load.
+   - **LAN VM offload:** Offload noiseless `--release` benchmarks and heavy workspace sweeps to idle LAN VMs (`mbx xtask vm start` + event-driven `mbx xtask vm follow`, one heavy job per VM) while local workers author PRs.
+   - **Disk-space hygiene:** Check free disk space locally and on LAN VMs (`df -h`) before heavy `--release` builds or scaling up worktree slots. Reuse warm slots rather than multiplying `target/` directories, and release or prune stale slots so builds do not hit `No space left on device (os error 28)`.
 
 ## 2. Launching & Communicating with Local Subagents
 
-1. **Use native in-session subagent tools** (`invoke_subagent` / `send_message` / `manage_subagents`), never detached shell loops.
+1. **Use native in-session subagent tools** (`invoke_subagent` / `send_message` / `manage_subagents`, or the native swarm board tools), never detached shell loops.
 2. **Self-contained dispatch prompt:** Give each worker:
    - Its isolated worktree path (`.agents/worktree/<short-name>`) and fixed base SHA.
    - Its assigned `TASKS.md` capability outcome, witness path (the program or test that shows the failure), and the requirement to meet.
    - Instruction to run the focused checks before merge, confirm the published commit on main and report the PR URL, submitted head, published commit and observed limits.
 3. **Reactive wakeup only (no timers or polling):** After spawning or messaging subagents or starting a background task, end the turn and wait for subagent messages or task-completion notifications to wake the coordinator. Never call `schedule`, cron, or status-polling loops.
-4. **Continue on the warm worktree:** After a worker verifies its landing, message the same worker (`send_message`) on its warm worktree with the next requirement of its parent outcome. At the user's stopping condition, stop refilling, drain active workers, release owned claims, and report observed outcomes per [Explain the change](../../../../AGENTS.md#explain-the-change).
+4. **Continue on the warm worktree:** After a worker verifies its landing, message the same worker on its warm worktree with the next requirement of its parent outcome and reset in place rather than releasing and re-acquiring the slot. At the user's stopping condition, stop refilling, drain active workers, release owned claims, and report observed outcomes per [Explain the change](../../../../AGENTS.md#explain-the-change).
