@@ -273,6 +273,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
             site: buffers.session.calls[index],
             result_tag: tag,
             aggregate: false,
+            scoped_reference: false,
             scalar_count: match prepare {
                 true -> 0,
                 false -> 1
@@ -368,6 +369,9 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     buffers.vm.waiting.call.receiver_root = 3;
     |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
     buffers.vm.waiting.call.receiver_root = 2;
+    buffers.vm.waiting.call.scoped_reference = true;
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.call.scoped_reference = false;
     let paused: |engine|::RecordStart = |selected|::drive(
         @buffers.companion,
         @mutable buffers.session.host,
