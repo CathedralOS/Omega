@@ -439,6 +439,15 @@ impl SideTablePipelineRequest {
         is_standalone_side_table_eligible(&source.product)
     }
 
+    /// Returns `true` when `source` (including multi-file and bundled-library
+    /// `omega::*` / `system::*` compilations with target/root-binding metadata)
+    /// is eligible to execute through `compile_stage_product` without legacy
+    /// `TypedTrees`, falling back only when Build-executed policy/native/reach
+    /// features require it.
+    pub fn is_product_stage_source_eligible(source: &crate::StageSource<'_>) -> bool {
+        is_product_side_table_eligible(&source.product)
+    }
+
     /// Builds a [`SideTablePipelineRequest`] from an already-parsed
     /// [`crate::StageSource`], materializing any deferred toolchain parses into
     /// a local syntax copy.
@@ -915,6 +924,21 @@ fn find_entry_specialization_by_name(
 pub(crate) fn is_standalone_side_table_eligible(
     product: &crate::compile_product::ProductSourceInputs<'_>,
 ) -> bool {
+    is_product_side_table_eligible(product)
+        && product.root_binding_requests.is_empty()
+        && product.targets.is_empty()
+        && product.calling_targets.is_empty()
+        && product.realization_targets.is_empty()
+}
+
+/// Returns `true` when `product` (including multi-file and bundled-library
+/// `omega::*` / `system::*` compilations with target profiles and root bindings)
+/// can execute through `compile_product_via_side_tables` without legacy
+/// `TypedTrees`, failing closed when Build-executed policy/native/reach features
+/// still require the legacy path.
+pub(crate) fn is_product_side_table_eligible(
+    product: &crate::compile_product::ProductSourceInputs<'_>,
+) -> bool {
     product.policy.activation.is_none()
         && product.policy.declared.is_empty()
         && product.policy.executed.is_empty()
@@ -924,13 +948,91 @@ pub(crate) fn is_standalone_side_table_eligible(
         && product.default_provider_selections.is_empty()
         && product.native_bindings.evaluation.is_none()
         && product.native_bindings.packages.is_empty()
-        && product.root_binding_requests.is_empty()
         && product.reach_policy.edges.is_empty()
-        && product.targets.is_empty()
-        && product.calling_targets.is_empty()
-        && product.realization_targets.is_empty()
         && product.declaration_scope.is_none()
         && product.build_accounting.is_none()
+}
+
+fn infer_stage_source_top_level_bindings(
+    syntax: &syntax_trees::SyntaxTrees,
+    files: &crate::source_inputs::SourceMap,
+    existing: &[crate::source_symbols::SourceScopedTopLevelBinding],
+) -> Vec<crate::source_symbols::SourceScopedTopLevelBinding> {
+    let mut bindings = existing.to_vec();
+    for item in syntax.root_items() {
+        let syntax_trees::item::Item::Use(use_item) = item else {
+            continue;
+        };
+        let importer_id = use_item.span.source_id;
+        let alias = use_item.alias.as_str(syntax);
+        let components: Vec<&str> = syntax
+            .tables
+            .items
+            .identifier_path_members(use_item.components)
+            .iter()
+            .map(|ident| ident.as_str(syntax))
+            .collect();
+        let root_name = use_item.root.as_ref().map(|ident| ident.as_str(syntax));
+        let target_id = files.files().find_map(|file| {
+            if file.source_id == importer_id {
+                return None;
+            }
+            let stem = file.path.file_stem().and_then(|s| s.to_str())?;
+            let path_str = file.path.to_string_lossy().replace('\\', "/");
+            if let Some(last) = components.last().copied() {
+                if stem == last || path_str.ends_with(&format!("/{last}/mod.omg")) {
+                    if let Some(root) = root_name {
+                        let root_matches = path_str.contains(&format!("/{root}/"))
+                            || path_str.starts_with(&format!("{root}/"))
+                            || root == "omega";
+                        if !root_matches {
+                            return None;
+                        }
+                    }
+                    return Some(file.source_id);
+                }
+            } else if stem == alias {
+                return Some(file.source_id);
+            }
+            None
+        });
+        if let Some(target_source_id) = target_id {
+            let binding = crate::source_symbols::SourceScopedTopLevelBinding::new(
+                importer_id,
+                target_source_id,
+                alias.to_owned(),
+            );
+            if !bindings.contains(&binding) {
+                bindings.push(binding);
+            }
+        }
+    }
+    bindings
+}
+
+fn entry_machine_name_from_root_bindings(
+    product: &crate::compile_product::ProductSourceInputs<'_>,
+) -> Option<String> {
+    let preferred_target = product.realization_targets.first().copied();
+    let selected = preferred_target
+        .and_then(|target_name| {
+            product
+                .root_binding_requests
+                .iter()
+                .find(|binding| binding.slot.starts_with(&format!("{target_name}::")))
+        })
+        .or_else(|| {
+            (product.root_binding_requests.len() == 1).then(|| &product.root_binding_requests[0])
+        })?;
+    let name = match &selected.implementation {
+        crate::declaration_selection::RootBindingSelection::AuthoredPath(path) => {
+            path.rsplit("::").next().unwrap_or(path.as_str())
+        }
+        crate::declaration_selection::RootBindingSelection::Described(described) => {
+            described.machine_name.as_str()
+        }
+    };
+    Some(name.to_owned())
 }
 
 /// Builds a [`SideTablePipelineRequest`] from already-parsed [`crate::ParsedStageSources`]
@@ -947,14 +1049,18 @@ pub(crate) fn side_table_request_from_stage_source(
     let mut source_items = syntax_copy.take_selected_items(&parsed.files)?;
     syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings)?;
     let syntax = Arc::unwrap_or_clone(syntax_copy.trees);
+    let top_level_bindings =
+        infer_stage_source_top_level_bindings(&syntax, &parsed.files, &parsed.imports);
     let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
     request.resolution.sources = Some(Arc::clone(&parsed.files));
-    request.resolution.top_level_bindings = parsed.imports.clone();
+    request.resolution.top_level_bindings = top_level_bindings;
     request.optimization = product.optimizations.clone();
     request.proof_policy =
         ProofWorkPolicy::with_index_expansion_terms(product.proof_index_expansion_terms)
             .with_automatic_discharge(product.automatic_discharge);
-    request.entry_machine_name = entry_machine_name.map(str::to_owned);
+    request.entry_machine_name = entry_machine_name
+        .map(str::to_owned)
+        .or_else(|| entry_machine_name_from_root_bindings(product));
     Ok(request)
 }
 
