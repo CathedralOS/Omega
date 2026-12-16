@@ -1624,6 +1624,25 @@ public machine test_direct_application_dispatches_on_bound_payload()
     require_ok(!(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_copy_record_local_before_mutation()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Row [copy] { n: u64; } machine main() crashes? Trap { let original: Row = Row { n: 3 }; mutable output: Row = original; output.n = 7; transition original.n == 3u64 && output.n == 7u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let original: u64 = publication.publication.input.struct_op_results[0].place_id;
+    let output: u64 = publication.publication.input.struct_op_results[1].place_id;
+    require_ok(original != 0 && output != 0 && original != output);
+    require_ok(publication.publication.input.struct_ops[1].op_tag == 84 && publication.publication.input.struct_ops[1].count_a == 0);
+    require_ok(publication.publication.input.struct_ops[1].id_a == original && publication.publication.input.struct_ops[2].id_a == output);
+    require_ok(publication.publication.input.struct_ops[3].id_a == original && publication.publication.input.struct_ops[4].id_a == output);
+}
+
 public machine test_replace_whole_local_preserves_its_destination()
     satisfies ResolvePipelineTests::run
     crashes? Trap

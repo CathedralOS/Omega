@@ -3555,6 +3555,51 @@ public machine test_owned_record_arguments_transfer_a_child_of_the_parameter(
     require_ok(bufs.workspace.input.cleanup_action_count == 0);
 }
 
+public machine test_record_local_copies_are_disjoint_and_require_unrestricted_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let borrow: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_MUTABLE);
+    let ty: u32 = |typed_table|::type_data_a(@typed.pool, borrow);
+    let record: u64 = |typed_table|::type_data_a(@typed.pool, ty) as u64;
+    let child: u64 = |typed_table|::type_data_a(@typed.pool, program.fields[0].type_id) as u64;
+    require_ok(record > 0 && record <= resolved.multiplicity.length && child > 0 && child <= resolved.multiplicity.length);
+    resolved.multiplicity[child - 1] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    resolved.multiplicity[record - 1] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    let input: u32 = |lowered_ir|::append_local(@mutable program, 100, ty, true, false);
+    let output: u32 = |lowered_ir|::append_local(@mutable program, 101, ty, false, true);
+    program.machines[0].param_count = 1;
+    program.machines[0].local_count = 2;
+    let first: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, ty, input, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, ty, output, first, 0);
+    let again: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, ty, output, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, ty, output, again, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let original: u64 = bufs.workspace.input.structural_params[0].place_id;
+    let local: u64 = bufs.workspace.input.struct_op_results[0].place_id;
+    let copy: u64 = bufs.workspace.input.struct_op_results[1].place_id;
+    require_ok(original != 0 && local != 0 && copy != 0 && original != local && copy != local && copy != original);
+    require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_op_result_count == 2);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_STRUCTURAL_LEAF_COPY && bufs.workspace.input.struct_ops[0].count_a == 0);
+    require_ok(bufs.workspace.input.struct_ops[0].id_a == original && bufs.workspace.input.struct_ops[1].id_a == local);
+    require_ok(bufs.workspace.input.struct_ops[2].op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE && bufs.workspace.input.struct_ops[2].id_a == local);
+    require_ok(bufs.workspace.input.struct_args[0].place_id == copy);
+    resolved.multiplicity[record - 1] = |semantics|::MULTIPLICITY_AFFINE;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.multiplicity[record - 1] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    resolved.multiplicity[child - 1] = |semantics|::MULTIPLICITY_LINEAR;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_owned_record_arguments_preserve_boundary_access(
     bufs: @mutable CanonicalPsiartTestBufs
 )
