@@ -15,7 +15,14 @@ use std::sync::Arc;
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::{Item, Machine};
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
-use tokens::TokenStream;
+use tokens::{TokenScratch, TokenStream};
+
+mod parallel_ingest;
+pub use parallel_ingest::{
+    MergedSyntaxBatch, ParallelIngestError, ParallelSourceUnit, ParallelSyntaxBatch,
+    parse_parallel_unit_with_pull, parse_pull_units_parallel_lock_free,
+    parse_streams_parallel_lock_free,
+};
 
 // Each file reuses parser storage. A nested grammar entry takes an empty
 // stack while its caller holds the active one, except for pending machines
@@ -60,6 +67,65 @@ pub fn parse_with_origin(
     )
 }
 
+/// Pull-parses one source file directly from declaration-sized token chunks produced on demand
+/// by `next_chunk` (e.g. `PullTokenCursor::next_declaration_stream`), pre-sizing `syntax_trees`
+/// from `shared_source.len()` and recycling a single [`TokenScratch`] across declarations with
+/// zero whole-file `Vec<Token>` allocation.
+pub fn parse_pull_declarations<'source, E, F>(
+    syntax_trees: &mut SyntaxTrees,
+    source_id: SourceId,
+    shared_source: Arc<str>,
+    toolchain: Option<bool>,
+    scratch: &mut TokenScratch,
+    mut next_chunk: F,
+) -> Result<ParsedRootItems, ParallelIngestError<E>>
+where
+    F: FnMut(&mut TokenScratch) -> Result<Option<TokenStream<'source>>, E>,
+{
+    syntax_trees.reserve_for_source_bytes(shared_source.len());
+    let mut roots = ParsedRootItems::default();
+    let mut packed_instruction = None;
+
+    while let Some(chunk) = next_chunk(scratch).map_err(ParallelIngestError::Producer)? {
+        let parse_result = {
+            let file = FileContext {
+                toolchain,
+                ..FileContext::default()
+            };
+            let mut input = Input::with_shared_source(
+                source_id,
+                &chunk,
+                Some(Arc::clone(&shared_source)),
+                syntax_trees,
+            );
+            input.file = Some(&file);
+            let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
+            if result.is_ok() {
+                if packed_instruction.is_none() {
+                    packed_instruction = file.qualifiers.packed_instruction();
+                }
+                crate::declarations::imports::mark_product_operand_imports(
+                    syntax_trees,
+                    &roots,
+                    &file.qualifiers,
+                );
+            }
+            result
+        };
+        chunk.recycle(scratch);
+        parse_result.map_err(ParallelIngestError::Parse)?;
+    }
+
+    crate::declarations::imports::reject_packed_contract_imports(syntax_trees, &roots)
+        .map_err(ParallelIngestError::Parse)?;
+    if let Some(site) = packed_instruction {
+        crate::declarations::imports::import_packed_contracts(syntax_trees, &mut roots, site);
+    }
+    crate::declarations::imports::check_file_aliases(syntax_trees, &roots, &shared_source)
+        .map_err(ParallelIngestError::Parse)?;
+    Ok(roots)
+}
+
 fn parse_stream_items(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
@@ -67,6 +133,7 @@ fn parse_stream_items(
     tokens: &TokenStream<'_>,
     toolchain: Option<bool>,
 ) -> Result<ParsedRootItems, ParseError> {
+    syntax_trees.reserve_for_source_bytes(tokens.source_text().len());
     let file = FileContext {
         toolchain,
         ..FileContext::default()
@@ -76,14 +143,13 @@ fn parse_stream_items(
     parse_input_items(syntax_trees, input, &file, tokens.source_text())
 }
 
-fn parse_input_items<'tokens, 'source>(
+fn parse_chunk_items<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
     file: &'tokens FileContext<'tokens, 'source>,
-    source_text: &str,
-) -> Result<ParsedRootItems, ParseError> {
+    roots: &mut ParsedRootItems,
+) -> Result<(), ParseError> {
     let qualifiers = &file.qualifiers;
-    let mut roots = ParsedRootItems::default();
     while !input.is_empty() {
         let (declaration, rest) = parse_item(syntax_trees, input)?;
         let region = input.source_span_until(rest).span;
@@ -109,13 +175,34 @@ fn parse_input_items<'tokens, 'source>(
         }
         input = rest;
     }
+    Ok(())
+}
 
-    crate::declarations::imports::reject_packed_contract_imports(syntax_trees, &roots)?;
+fn finalize_file_imports(
+    syntax_trees: &mut SyntaxTrees,
+    roots: &mut ParsedRootItems,
+    file: &FileContext<'_, '_>,
+    source_text: &str,
+) -> Result<(), ParseError> {
+    let qualifiers = &file.qualifiers;
+    crate::declarations::imports::reject_packed_contract_imports(syntax_trees, roots)?;
     if let Some(site) = qualifiers.packed_instruction() {
-        crate::declarations::imports::import_packed_contracts(syntax_trees, &mut roots, site);
+        crate::declarations::imports::import_packed_contracts(syntax_trees, roots, site);
     }
-    crate::declarations::imports::check_file_aliases(syntax_trees, &roots, source_text)?;
-    crate::declarations::imports::mark_product_operand_imports(syntax_trees, &roots, qualifiers);
+    crate::declarations::imports::check_file_aliases(syntax_trees, roots, source_text)?;
+    crate::declarations::imports::mark_product_operand_imports(syntax_trees, roots, qualifiers);
+    Ok(())
+}
+
+fn parse_input_items<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    file: &'tokens FileContext<'tokens, 'source>,
+    source_text: &str,
+) -> Result<ParsedRootItems, ParseError> {
+    let mut roots = ParsedRootItems::default();
+    parse_chunk_items(syntax_trees, input, file, &mut roots)?;
+    finalize_file_imports(syntax_trees, &mut roots, file, source_text)?;
     Ok(roots)
 }
 
