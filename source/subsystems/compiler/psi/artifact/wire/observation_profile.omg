@@ -149,14 +149,14 @@ machine domain_matches(
     requires buf.length >= OBS_DOMAIN_LEN
 {
     let expected: [u8; 37] = obs_domain_bytes();
-    cmp(buf, @expected, 0u64)
+    cmp(buf, @expected[..], 0u64)
 
     machine cmp(
         buf: @[u8],
-        expected: @[u8; 37],
+        expected: @[u8],
         byte_index: u64
     ) -> bool
-        requires buf.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
+        requires buf.length >= OBS_DOMAIN_LEN && expected.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
         terminates by OBS_DOMAIN_LEN - byte_index
     {
         transition byte_index < OBS_DOMAIN_LEN {
@@ -172,10 +172,10 @@ machine domain_matches(
 
 machine copy_domain(
     dst: @mutable [u8],
-    src: @[u8; 37],
+    src: @[u8],
     byte_index: u64
 )
-    requires dst.length == OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
+    requires dst.length == OBS_DOMAIN_LEN && src.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
     terminates by OBS_DOMAIN_LEN - byte_index
 {
     transition byte_index < OBS_DOMAIN_LEN {
@@ -235,7 +235,7 @@ public machine obs_encode_header(
                 true -> OBS_ERR_ZERO_COMMITMENT,
                 _ -> {
                     let dom: [u8; 37] = obs_domain_bytes();
-                    copy_domain(@mutable dst[0u64..37u64], @dom, 0u64);
+                    copy_domain(@mutable dst[0u64..37u64], @dom[..], 0u64);
                     dst[37] = (OBS_SCHEMA_VERSION & 255u16) as u8;
                     dst[38] = ((OBS_SCHEMA_VERSION >> 8u16) & 255u16) as u8;
                     dst[39] = (identity.vocabulary_marker & 255u16) as u8;
