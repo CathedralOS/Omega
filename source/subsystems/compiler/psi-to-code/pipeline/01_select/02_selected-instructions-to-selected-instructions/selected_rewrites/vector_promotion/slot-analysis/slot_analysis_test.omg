@@ -300,3 +300,54 @@ public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch
         }
     }
 }
+
+public machine test_multi_def_accounts_for_entry_fixed_and_edge_params()
+    satisfies SlotAnalysisTests::run
+    crashes? Trap
+{
+    // v0: ActivationOwner (is_entry_defined) + 1 instruction Def => MULTI-DEF
+    // v1: entry_fixed_view + 1 instruction Def => MULTI-DEF
+    // v2: pure BlockParameter targeted by 2 successor Parameter/CaseParameter edges, 0 inst defs => SINGLE-DEF
+    // v3: BlockParameter targeted by 1 successor edge + 1 instruction Def => MULTI-DEF
+    // v4: non-block-param register targeted by 1 successor CaseParameter edge + 1 instruction Def => MULTI-DEF
+    // v5: plain instruction-defined register written once => SINGLE-DEF
+    let meta: [|sa|::VregDefMeta; 5] = [
+        |sa|::VregDefMeta {
+            vreg_id: 0u64,
+            is_entry_defined: true,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        },
+        |sa|::VregDefMeta {
+            vreg_id: 1u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: true,
+            is_block_parameter: false
+        },
+        |sa|::VregDefMeta {
+            vreg_id: 2u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: true
+        },
+        |sa|::VregDefMeta {
+            vreg_id: 3u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: true
+        },
+        |sa|::VregDefMeta {
+            vreg_id: 5u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: false
+        }
+    ];
+    let edge_params: [u64; 4] = [2u64, 2u64, 3u64, 4u64];
+    let inst_defs: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 5u64];
+
+    let mask: u64 = |sa|::collect_multi_def_mask_with_origins(@meta[..], @edge_params[..], @inst_defs[..], 6u64);
+    // Expected multi-def bits: {0, 1, 3, 4} => 1 + 2 + 8 + 16 = 27.
+    // v2 (pure multi-pred BlockParameter) and v5 (single inst def) stay single-def.
+    assert_eq_u64(mask, 27u64);
+}

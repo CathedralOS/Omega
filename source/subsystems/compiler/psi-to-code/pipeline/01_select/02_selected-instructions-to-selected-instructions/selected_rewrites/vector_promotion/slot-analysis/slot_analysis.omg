@@ -86,6 +86,212 @@ public machine collect_multi_def_mask(
     }
 }
 
+public data VregDefMeta [copy] {
+    vreg_id: u64;
+    is_entry_defined: bool;
+    has_entry_fixed_view: bool;
+    is_block_parameter: bool;
+}
+
+// Mirrors `slot_analysis.rs::collect_multi_def_vregs` (#19072) without a 64-vreg cap:
+// - Counts `is_entry_defined` (`EntryParameter`, `StructuralParameter`, `ActivationOwner`)
+//   and `has_entry_fixed_view` registers as defined at function entry.
+// - Deduplicates `BlockParameter` origins and successor `EdgeRegister::Parameter | CaseParameter`
+//   definitions via `block_param_seen` so a pure multi-predecessor loop `BlockParameter` stays
+//   single-def unless also defined at entry or overwritten by an instruction.
+// - Marks `is_multi_def[v] = true` whenever `def_counts[v] >= 2`.
+public machine collect_multi_def_flags_with_origins(
+    vreg_meta: @[VregDefMeta],
+    edge_param_vregs: @[u64],
+    inst_def_vregs: @[u64],
+    num_vregs: u64,
+    def_counts: @mutable [u32],
+    block_param_seen: @mutable [bool],
+    is_multi_def: @mutable [bool]
+)
+    requires num_vregs <= def_counts.length
+    requires num_vregs <= block_param_seen.length
+    requires num_vregs <= is_multi_def.length
+{
+    init_loop(num_vregs, 0u64, def_counts, block_param_seen, is_multi_def);
+    scan_meta(vreg_meta, 0u64, num_vregs, def_counts, block_param_seen, is_multi_def);
+    scan_edge_params(edge_param_vregs, 0u64, num_vregs, def_counts, block_param_seen, is_multi_def);
+    scan_inst_defs(inst_def_vregs, 0u64, num_vregs, def_counts, is_multi_def);
+
+    machine init_loop(
+        n: u64,
+        idx: u64,
+        counts: @mutable [u32],
+        seen: @mutable [bool],
+        multi: @mutable [bool]
+    )
+        requires n <= counts.length && n <= seen.length && n <= multi.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                counts[idx] = 0u32;
+                seen[idx] = false;
+                multi[idx] = false;
+                init_loop(n, idx + 1u64, counts, seen, multi)
+            }
+        }
+    }
+
+    machine record_def(
+        v: u64,
+        n: u64,
+        counts: @mutable [u32],
+        multi: @mutable [bool]
+    )
+        requires n <= counts.length && n <= multi.length
+    {
+        match v < n {
+            false -> {},
+            true -> {
+                let c: u32 = counts[v];
+                let next_c: u32 = match c < 4294967295u32 {
+                    true -> c + 1u32,
+                    false -> c
+                };
+                counts[v] = next_c;
+                match next_c >= 2u32 {
+                    true -> {
+                        multi[v] = true;
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine scan_meta(
+        meta: @[VregDefMeta],
+        idx: u64,
+        n: u64,
+        counts: @mutable [u32],
+        seen: @mutable [bool],
+        multi: @mutable [bool]
+    )
+        requires idx <= meta.length && n <= counts.length && n <= seen.length && n <= multi.length
+        terminates by meta.length - idx
+    {
+        transition idx < meta.length {
+            false -> {},
+            true -> {
+                let m: VregDefMeta = meta[idx];
+                match m.vreg_id < n {
+                    false -> {},
+                    true -> {
+                        let should_record: bool = match m.is_entry_defined || m.has_entry_fixed_view {
+                            true -> true,
+                            false ->
+                                match m.is_block_parameter && !seen[m.vreg_id] {
+                                    true -> {
+                                        seen[m.vreg_id] = true;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                        };
+                        match should_record {
+                            true -> {
+                                record_def(m.vreg_id, n, counts, multi);
+                            },
+                            false -> {}
+                        }
+                    }
+                };
+                scan_meta(meta, idx + 1u64, n, counts, seen, multi)
+            }
+        }
+    }
+
+    machine scan_edge_params(
+        params: @[u64],
+        idx: u64,
+        n: u64,
+        counts: @mutable [u32],
+        seen: @mutable [bool],
+        multi: @mutable [bool]
+    )
+        requires idx <= params.length && n <= counts.length && n <= seen.length && n <= multi.length
+        terminates by params.length - idx
+    {
+        transition idx < params.length {
+            false -> {},
+            true -> {
+                let v: u64 = params[idx];
+                match v < n && !seen[v] {
+                    true -> {
+                        seen[v] = true;
+                        record_def(v, n, counts, multi);
+                    },
+                    false -> {}
+                };
+                scan_edge_params(params, idx + 1u64, n, counts, seen, multi)
+            }
+        }
+    }
+
+    machine scan_inst_defs(
+        defs: @[u64],
+        idx: u64,
+        n: u64,
+        counts: @mutable [u32],
+        multi: @mutable [bool]
+    )
+        requires idx <= defs.length && n <= counts.length && n <= multi.length
+        terminates by defs.length - idx
+    {
+        transition idx < defs.length {
+            false -> {},
+            true -> {
+                record_def(defs[idx], n, counts, multi);
+                scan_inst_defs(defs, idx + 1u64, n, counts, multi)
+            }
+        }
+    }
+}
+
+// Convenience 64-vreg bitmask wrapper over `collect_multi_def_flags_with_origins`.
+public machine collect_multi_def_mask_with_origins(
+    vreg_meta: @[VregDefMeta],
+    edge_param_vregs: @[u64],
+    inst_def_vregs: @[u64],
+    num_vregs: u64
+) -> u64
+    requires num_vregs <= 64u64
+{
+    mutable counts: [u32; 64];
+    mutable seen: [bool; 64];
+    mutable multi: [bool; 64];
+    collect_multi_def_flags_with_origins(vreg_meta, edge_param_vregs, inst_def_vregs, num_vregs, @mutable counts[..], @mutable seen[..], @mutable multi[..]);
+    pack_mask(@multi[..], num_vregs, 0u64, 0u64)
+
+    machine pack_mask(
+        flags: @[bool],
+        n: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires n <= 64u64 && n <= flags.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match flags[idx] {
+                    true -> acc | bit_u64(idx),
+                    false -> acc
+                };
+                pack_mask(flags, n, idx + 1u64, next_acc)
+            }
+        }
+    }
+}
+
 // Mirrors `slot_analysis.rs::analyze_non_escaping_slots` candidate check.
 public machine is_candidate_local_slot(
     slot_kind: u32,
