@@ -17,12 +17,19 @@ public data LocalField [copy] {
     written: bool;
 }
 
+// An immutable array needs only a span in the dense operand table. A
+// zero first value denotes zeroed storage. Other spans use one-based starts.
+public data ArrayHome [copy] {
+    extent: u32;
+    first_value: u32;
+}
+
 public data LocalFields {
     layout: |body|::FieldLayout;
     known_zero_ext: [u8; |ir|::MAX_ABSTRACT_VREGS];
     count: u64;
     fields: [LocalField; 64];
-    array_extents: [u64; 64];
+    arrays: [ArrayHome; 64];
     tracked_count: u64;
     tracked: [|forwarding|::TrackedLocalValue; 64];
 }
@@ -313,10 +320,11 @@ machine emit_read(
     }
 }
 
-// No write, address or dynamic index can reach this array. Project the one
-// observable zeroed leaf through the planner without expanding its siblings.
+// No write, address or dynamic index can reach this array. Project only
+// the requested leaf, preserving all initializer producers in program order.
 machine load_element(
-    extent: u64,
+    home: ArrayHome,
+    arguments: @[u64],
     op: |body|::ScalarOperation,
     result_type: u8,
     dest: u64,
@@ -324,9 +332,23 @@ machine load_element(
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     let width: u64 = byte_width(op.result.scalar_type);
+    let extent: u64 = home.extent as u64;
     transition {
         op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
         op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || width == 0 || width > 8 -> rejected,
+        home.first_value != 0 -> {
+            let base: u64 = (home.first_value as u64) - 1;
+            transition {
+                base >= arguments.length || op.constant >= arguments.length - base -> rejected,
+                _ -> {
+                    let value: u64 = arguments[base + op.constant];
+                    transition value != 0 && value < |ir|::MAX_ABSTRACT_VREGS {
+                        true -> emit_read(op.result.id, result_type, dest, true, value, op.result.scalar_type, out_input),
+                        false -> rejected
+                    }
+                }
+            }
+        },
         _ -> {
             let offset: u64 = op.constant * width;
             let leaves: [|zeroed|::ZeroedLeafSpec; 1] = [|zeroed|::ZeroedLeafSpec { kind: |zeroed|::LEAF_ARRAY_SCALAR, base_offset: offset, width_bytes: width,.. }];
@@ -381,16 +403,26 @@ public machine lower(
                 ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0,
                 next_dest: dest
             },
-        (!in_acyclic_entry && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD) || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::case_constructor(op.kind)) || op.callee != 0u64 ->
+        !in_acyclic_entry && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
             rejected,
-        op.left > locals.array_extents.length -> rejected,
-        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.array_extents[op.left - 1], op, result_type, dest, out_input),
-        locals.array_extents[op.left - 1] != 0 -> rejected,
-        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && op.constant == 0 -> {
-            transition unit && op.right > 0 && op.right <= 4294967295u64 / 8u64 && field_index(locals, op.left, 0, 0) == 64 {
-                false -> rejected,
-                true -> {
-                    locals.array_extents[op.left - 1] = op.right;
+        op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
+        op.left > locals.arrays.length -> rejected,
+        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.arrays[op.left - 1], arguments, op, result_type, dest, out_input),
+        locals.arrays[op.left - 1].extent != 0 -> rejected,
+        op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY || (op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && op.constant == 0) -> {
+            let explicit: bool = op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY;
+            let base: u64 = op.argument_start;
+            transition {
+                !unit || op.constant != 0 || op.right == 0 || op.right > 4294967295u64 / 8u64 || field_index(locals, op.left, 0, 0) != 64 -> rejected,
+                explicit && (op.argument_count != op.right || base >= 4294967295 || base > arguments.length || op.right > arguments.length - base) -> rejected,
+                _ -> {
+                    locals.arrays[op.left - 1] = ArrayHome {
+                        extent: op.right as u32,
+                        first_value: match explicit {
+                            true -> (base + 1) as u32,
+                            false -> 0
+                        }
+                    };
                     FieldStep { ok: true, next_dest: dest }
                 }
             }
