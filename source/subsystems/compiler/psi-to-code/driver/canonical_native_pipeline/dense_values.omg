@@ -225,7 +225,10 @@ machine results(
                 _ -> {
                     let kept: u64 = block_results(map, @mutable ops[first..first + count], 0, 0);
                     blocks[index].op_count = kept;
-                    kept <= count && results(map, blocks, ops, index + 1, first + count)
+                    transition kept <= count {
+                        false -> false,
+                        true -> results(map, blocks, ops, index + 1, first + count)
+                    }
                 }
             }
         }
