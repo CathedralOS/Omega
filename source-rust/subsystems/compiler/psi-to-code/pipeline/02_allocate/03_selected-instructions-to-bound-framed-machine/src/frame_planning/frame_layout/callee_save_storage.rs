@@ -59,8 +59,7 @@ fn derive_storage_function(
         }
     }
     let mut slots = Vec::new();
-    let mut extent = 0_u64;
-    let mut max_alignment = 1_u64;
+    let mut area = FrameArea::empty();
     let mut matched_count = 0_usize;
     for group in &catalog.catalog().groups {
         if all_below_128
@@ -81,12 +80,9 @@ fn derive_storage_function(
             continue;
         }
         matched_count += modified_units.len();
-        let alignment = group.alignment_bytes;
-        let offset = align_up_storage(extent, alignment)?;
-        extent = offset
-            .checked_add(group.size_bytes)
-            .ok_or(NonAuthoritativeCalleeSaveStorageError::StorageGeometryOverflow)?;
-        max_alignment = max_alignment.max(group.alignment_bytes);
+        let offset = area
+            .reserve(group.size_bytes, group.alignment_bytes)
+            .map_err(|_| NonAuthoritativeCalleeSaveStorageError::StorageGeometryOverflow)?;
         slots.push(NonAuthoritativeCalleeSaveSlot {
             id: NonAuthoritativeCalleeSaveSlotId(
                 u16::try_from(slots.len())
@@ -116,21 +112,8 @@ fn derive_storage_function(
     }
     Ok(FunctionNonAuthoritativeCalleeSaveStorage {
         machine: source.machine,
-        abstract_area_bytes: extent,
-        abstract_area_alignment: max_alignment,
+        abstract_area_bytes: area.bytes,
+        abstract_area_alignment: area.alignment,
         slots,
     })
-}
-
-fn align_up_storage(
-    value: u64,
-    alignment: u64,
-) -> Result<u64, NonAuthoritativeCalleeSaveStorageError> {
-    let mask = alignment
-        .checked_sub(1)
-        .ok_or(NonAuthoritativeCalleeSaveStorageError::StorageGeometryOverflow)?;
-    value
-        .checked_add(mask)
-        .map(|rounded| rounded & !mask)
-        .ok_or(NonAuthoritativeCalleeSaveStorageError::StorageGeometryOverflow)
 }

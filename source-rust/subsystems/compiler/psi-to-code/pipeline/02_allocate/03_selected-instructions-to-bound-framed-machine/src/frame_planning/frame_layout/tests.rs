@@ -1253,3 +1253,83 @@ fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
         alignment: 8,
     }
 }
+
+#[test]
+fn scalar_frame_packs_words_and_saves_each_modified_register_once() {
+    let frame = super::plan_scalar_frame(2, 1, &[31, 24, 31]).unwrap();
+    assert_eq!(frame.local_offsets, [0, 8]);
+    assert_eq!(frame.spill_offsets, [16]);
+    assert_eq!(frame.saved_registers, [(24, 24), (31, 32)]);
+    assert_eq!(frame.size_bytes, 48);
+    assert_eq!(super::plan_scalar_frame(0, 0, &[]).unwrap().size_bytes, 0);
+    assert_eq!(super::plan_scalar_frame(0, 1, &[]).unwrap().size_bytes, 16);
+}
+
+#[test]
+fn scalar_frame_rejects_invalid_saves_and_oversized_rosters_before_allocation() {
+    for register in [0, 1, 2, 16, 23, 32, 255] {
+        assert!(super::plan_scalar_frame(0, 0, &[register]).is_err());
+    }
+    for (locals, spills) in [
+        (usize::MAX, 0),
+        (0, usize::MAX),
+        (0, MAX_FRAME_BYTES as usize / 8),
+    ] {
+        assert!(super::plan_scalar_frame(locals, spills, &[]).is_err());
+    }
+}
+
+#[test]
+fn scalar_frame_shares_word_placement_with_register_leaf_frames() {
+    let scalar = super::plan_scalar_frame(2, 1, &[24]).unwrap();
+    for (target, abi, register) in [
+        (
+            NativeTarget::linux_x64(),
+            FrameAbiPreservationConvention::SystemVAMD64,
+            "rbx",
+        ),
+        (
+            NativeTarget::linux_arm64(),
+            FrameAbiPreservationConvention::Aapcs64,
+            "x19",
+        ),
+    ] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let save = CalleeSaveFrameSlot {
+            abstract_slot: machine_code::NonAuthoritativeCalleeSaveSlotId(0),
+            storage_view: environment
+                .physical()
+                .model()
+                .view_named(register)
+                .unwrap()
+                .id,
+            frame_offset_bytes: 0,
+            size_bytes: 8,
+            alignment_bytes: 8,
+        };
+        let layout = frame_with_saves(
+            &environment,
+            abi,
+            false,
+            false,
+            &[],
+            &[spill(0), spill(1), spill(2)],
+            8,
+            vec![save],
+        )
+        .unwrap();
+        let offsets: Vec<_> = layout
+            .local_storage_slots
+            .iter()
+            .map(|s| s.frame_offset_bytes)
+            .collect();
+        assert_eq!(&offsets[..2], scalar.local_offsets);
+        assert_eq!(&offsets[2..], scalar.spill_offsets);
+        assert_eq!(
+            layout.callee_save_slots[0].frame_offset_bytes,
+            scalar.saved_registers[0].1
+        );
+        assert_eq!(layout.frame_size_bytes, scalar.size_bytes);
+    }
+}
