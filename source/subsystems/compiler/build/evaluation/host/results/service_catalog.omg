@@ -3,11 +3,16 @@
 // in identity order. Retain the IDs only for resolving checked call sites.
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
 use {build_host_requests}/dependency_options.omg as options;
+use {build_host_requests}/workspace_catalogs.omg as paths;
 
 public data Catalog {
     count: u64;
     ids: [u64; 128];
     services: [|options|::ServiceNode; 128];
+    // Parallel to services in application identity order. These spans
+    // address the activation's service_paths after the inspected module
+    // and its identity table have been reused for a child.
+    names: [|paths|::PathSpan; 128];
     parent_count: u64;
     parents: [u64; 256];
 }
