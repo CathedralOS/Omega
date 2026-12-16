@@ -3,7 +3,6 @@ use crate::parse_syntax_trees;
 use language_core::BindingRelevance;
 use source_text::Span;
 use syntax_trees::expression::ExpressionNode;
-use syntax_trees::item::PropositionBody;
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::statement::StatementNode;
 use syntax_trees::statement::TransitionGuardNode;
@@ -1162,10 +1161,7 @@ fn rejects_transparent_proposition_declarations_with_let_guidance() {
 #[test]
 fn rejects_formula_less_and_evidence_propositions() {
     let core = crate::tests::parse_source("public proposition port_written(port: u16, byte: u8);");
-    assert!(matches!(
-        crate::tests::root_propositions(&core)[0].body,
-        PropositionBody::Primitive
-    ));
+    assert_eq!(crate::tests::root_propositions(&core).len(), 1);
     for (source, expected) in [
         (
             "public proposition related(left: i32, right: i32);",

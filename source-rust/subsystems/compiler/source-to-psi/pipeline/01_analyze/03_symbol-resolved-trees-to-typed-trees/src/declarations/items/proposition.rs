@@ -13,7 +13,6 @@ pub(crate) fn lower_proposition_definition(
         is_public: proposition.is_public,
         binders: Default::default(),
         parameters: Default::default(),
-        body: typed::proposition::PropositionBody::Primitive,
     };
 
     for binder in lowerer

@@ -3,7 +3,7 @@ use crate::parameters::generics::GenericParameterSyntax;
 use crate::parameters::generics::parse_generic_parameters;
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::SyntaxTrees;
-use syntax_trees::item::{PropositionBody, PropositionDefinition};
+use syntax_trees::item::PropositionDefinition;
 use tokens::PunctuationKind;
 
 pub(crate) fn parse_proposition_definition<'tokens, 'source>(
@@ -53,7 +53,6 @@ pub(crate) fn parse_proposition_definition<'tokens, 'source>(
             is_public: false,
             type_parameters: generic_parameters.type_parameters,
             parameters,
-            body: PropositionBody::Primitive,
         },
         input,
     ))

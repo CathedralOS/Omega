@@ -9,7 +9,7 @@ use crate::item::{
     GenericConformanceBound, Item, Machine, MachineParameterContract, MathematicalDefinition,
     MathematicalDefinitionBody, MathematicalParameterNode, MathematicalTypeHandle,
     MathematicalTypeNode, MeasureDefinition, PackageDeclaration, ProofFact, ProofMembershipFact,
-    PropositionBody, PropositionDefinition, PropositionParameterSignature, QuotientDefinition,
+    PropositionDefinition, PropositionParameterSignature, QuotientDefinition,
     QuotientEquivalenceSelection, SatisfiesClause, StateParameterHandle, StateParameterNode,
     StateSignature, TraitDefinition, TraitRefinementClause, TypeParameter, TypeParameterKind,
     UseItem,
@@ -545,7 +545,6 @@ impl SyntaxCopy<'_> {
                 is_public: proposition.is_public,
                 type_parameters: self.copy_type_parameter_span(other, proposition.type_parameters),
                 parameters: self.copy_state_parameter_handle_span(other, proposition.parameters),
-                body: PropositionBody::Primitive,
             }),
             Item::Use(import) => Item::Use(UseItem {
                 root: import.root.clone(),
