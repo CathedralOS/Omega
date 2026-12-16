@@ -43,6 +43,8 @@ public machine bind(
     }
 }
 
+const MAX_INLINE_GENERIC_ARGS: u64 = 32;
+
 // Pool rows refer to previously interned children. A zero image for an
 // unrelated owner stays local to that row. Only a use of it must refuse.
 machine project(
@@ -70,7 +72,7 @@ machine project(
                     match {
                         child == |tside|::TYPE_NONE -> |tside|::TYPE_NONE,
                         child == a -> original,
-                        _ -> find(@typed.pool, bindings, slot, child, 0, limit)
+                        _ -> |tside|::find_type(@typed.pool, kind, child, typed.pool.data_b[slot], typed.pool.data_c[slot])
                     }
                 },
                 kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
@@ -78,9 +80,7 @@ machine project(
                     match {
                         owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) || resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA ->
                             |tside|::TYPE_NONE,
-                        arguments(@typed.pool, bindings, typed.pool.data_b[slot] as u64, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64) ->
-                            original,
-                        _ -> find(@typed.pool, bindings, slot, a, 0, limit)
+                        _ -> project_generic_instance(@typed.pool, bindings, slot, a, original, limit)
                     }
                 },
                 kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_UNTYPED_INT ->
@@ -94,9 +94,72 @@ machine project(
     }
 }
 
-// A reference keeps its access. An array keeps its fixed-length identity.
-// A nominal instance keeps its owner and ordered argument list, independent
-// of the offsets where the two lists happen to be stored.
+data MappedArgsOutcome [copy] {
+    valid: bool;
+    unchanged: bool;
+}
+
+machine project_generic_instance(
+    pool: @|tside|::TypePool,
+    bindings: @Substitution,
+    slot: u64,
+    owner: u32,
+    original: u32,
+    limit: u64
+) -> u32
+    requires slot < limit && limit <= |tside|::MAX_TYPES
+{
+    let declared: u64 = pool.data_b[slot] as u64;
+    let count: u64 = pool.data_c[slot] as u64;
+    transition {
+        count == 0 -> original,
+        count > MAX_INLINE_GENERIC_ARGS ->
+            match arguments(pool, bindings, declared, declared, count) {
+                true -> original,
+                false -> find(pool, bindings, slot, owner, 0, limit)
+            },
+        declared > pool.args.length || count > pool.args.length - declared || declared + count >(pool.args_count as u64) -> |tside|::TYPE_NONE,
+        _ -> {
+            mutable mapped: [u32; MAX_INLINE_GENERIC_ARGS] = zero_value::<[u32; MAX_INLINE_GENERIC_ARGS]>();
+            let outcome: MappedArgsOutcome = fill_mapped(pool, bindings, declared, count, 0u64, true, @mutable mapped[..]);
+            match {
+                !outcome.valid -> |tside|::TYPE_NONE,
+                outcome.unchanged -> original,
+                _ -> |tside|::find_generic_instance(pool, owner, @mapped[0u64..count])
+            }
+        }
+    }
+
+    machine fill_mapped(
+        pool: @|tside|::TypePool,
+        bindings: @Substitution,
+        declared: u64,
+        count: u64,
+        offset: u64,
+        unchanged: bool,
+        mapped: @mutable [u32]
+    ) -> MappedArgsOutcome
+        requires offset <= count && count <= mapped.length && declared <= pool.args.length && count <= pool.args.length - declared
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> MappedArgsOutcome { valid: true, unchanged: unchanged },
+            true -> {
+                let raw: u32 = pool.args[declared + offset];
+                let image: u32 = lookup(bindings, raw);
+                transition image == |tside|::TYPE_NONE {
+                    true -> MappedArgsOutcome { valid: false, unchanged: false },
+                    false -> {
+                        mapped[offset] = image;
+                        fill_mapped(pool, bindings, declared, count, offset + 1u64, unchanged && image == raw, mapped)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fallback linear scan used only when a generic instance exceeds MAX_INLINE_GENERIC_ARGS.
 machine find(
     pool: @|tside|::TypePool,
     bindings: @Substitution,
