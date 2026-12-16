@@ -3314,3 +3314,35 @@ fn dungeon_crawler_models_generic_instance_type_scan_does_not_overflow() {
         let _ = publish_sample_entry_with_imports(&root, rel, &library_root);
     }
 }
+
+#[test]
+fn dimensional_stack_audit_and_voice_period_tracking_twins() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .expect("canonical repo root");
+    let library_root = repo_root.join("source/library");
+
+    for positive in [
+        "samples/programs/scientific/dimensional_stack_audit/main.omg",
+        "samples/programs/scientific/voice_period_tracking/main.omg",
+    ] {
+        let res = publish_sample_entry_with_imports(&repo_root, positive, &library_root);
+        assert!(
+            res.is_ok(),
+            "expected positive sample {positive} to publish cleanly, got: {:?}",
+            res.err()
+        );
+    }
+
+    for negative in [
+        "samples/programs/scientific/dimensional_stack_audit/controls/invalid_contract/main.omg",
+        "samples/programs/scientific/voice_period_tracking/controls/type_mismatch/main.omg",
+    ] {
+        let res = publish_sample_entry_with_imports(&repo_root, negative, &library_root);
+        assert!(
+            res.is_err(),
+            "expected negative control {negative} to fail closed"
+        );
+    }
+}

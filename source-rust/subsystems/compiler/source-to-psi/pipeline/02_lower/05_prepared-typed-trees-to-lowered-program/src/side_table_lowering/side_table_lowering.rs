@@ -838,6 +838,7 @@ fn lower_from_side_tables_internal(
 
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut machine_envelopes = Vec::with_capacity(signatures.len());
+    let mut derived_invokes_machines: Vec<MachineId> = Vec::new();
     for (machine_id, signature) in signatures.iter() {
         let suspends = signature.operational.suspension.unwrap_or(false);
         let blocks = signature.operational.blocking.unwrap_or(false);
@@ -985,6 +986,7 @@ fn lower_from_side_tables_internal(
                 && !machine_decl.is_public
                 && matches!(plan.source, self::context::MachineSource::Item(_))
             {
+                derived_invokes_machines.push(machine_id);
                 // Private non-conformance machines without an explicit `invokes` clause
                 // infer callable-parameter invocations from their callable parameters
                 // (`Ceiling::Inferred` in Stage 06).
@@ -1095,6 +1097,9 @@ fn lower_from_side_tables_internal(
                         machine.published_service_ceiling.push(*service_id);
                     }
                 }
+                if let Some(ref declared) = machine.declared_service_reach {
+                    machine.published_service_ceiling = declared.clone();
+                }
                 machine.published_synchronous_entries.sort_unstable();
                 machine.published_synchronous_entries.dedup();
                 machine.published_service_ceiling.sort_unstable();
@@ -1157,15 +1162,174 @@ fn lower_from_side_tables_internal(
         }
     }
     if updated_boundary_reach {
-        for machine in &mut elaboration.module.machines {
-            machine.contract.published_writes = None;
+        // Propagate updated boundary `reaches` ceilings transitively into
+        // machines with derived ceilings (`declared_service_reach.is_none()`),
+        // without altering machines that carry an explicit authored `reaches`
+        // clause.
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let machine_ceilings: Vec<(MachineId, Vec<semantic_vocabulary::ServiceId>)> =
+                elaboration
+                    .module
+                    .machines
+                    .iter()
+                    .map(|machine| (machine.id, machine.published_service_ceiling.clone()))
+                    .collect();
+            let boundary_ceilings = &elaboration.module.interfaces.boundary_machines;
+            for machine in &mut elaboration.module.machines {
+                if machine.declared_service_reach.is_some() {
+                    continue;
+                }
+                let mut added: Vec<semantic_vocabulary::ServiceId> = Vec::new();
+                for block in &machine.blocks {
+                    for operation in &block.operations {
+                        match &operation.kind {
+                            terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
+                                if let Some(entry) =
+                                    boundary_ceilings.iter().find(|entry| entry.id == *boundary)
+                                {
+                                    added.extend_from_slice(&entry.published_service_ceiling);
+                                }
+                            }
+                            terminal_psi::OperationKind::Call { callee, .. }
+                            | terminal_psi::OperationKind::CallUnit { callee, .. }
+                            | terminal_psi::OperationKind::CallStructuralScalar {
+                                callee, ..
+                            }
+                            | terminal_psi::OperationKind::CallStructural { callee, .. }
+                            | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
+                                callee,
+                                ..
+                            } => {
+                                if let Some((_, callee_ceiling)) =
+                                    machine_ceilings.iter().find(|(id, _)| *id == *callee)
+                                {
+                                    added.extend_from_slice(callee_ceiling);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    match &block.terminator {
+                        terminal_psi::Terminator::InvokeNoNormal { callee, .. } => {
+                            if let Some((_, callee_ceiling)) =
+                                machine_ceilings.iter().find(|(id, _)| *id == *callee)
+                            {
+                                added.extend_from_slice(callee_ceiling);
+                            }
+                        }
+                        terminal_psi::Terminator::ExternalCompletion { boundary, .. } => {
+                            if let Some(entry) =
+                                boundary_ceilings.iter().find(|entry| entry.id == *boundary)
+                            {
+                                added.extend_from_slice(&entry.published_service_ceiling);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let before = machine.published_service_ceiling.len();
+                for service_id in added {
+                    if !machine.published_service_ceiling.contains(&service_id) {
+                        machine.published_service_ceiling.push(service_id);
+                    }
+                }
+                if machine.published_service_ceiling.len() != before {
+                    machine.published_service_ceiling.sort_unstable();
+                    machine.published_service_ceiling.dedup();
+                    changed = true;
+                }
+            }
         }
-        crate::lower::publish_write_frames(
-            &mut elaboration.module,
-            &elaboration.tables,
-            &[],
-            &mut [],
-        )?;
+        for machine in &elaboration.module.machines {
+            if machine.declared_service_reach.is_none()
+                && let Some(entry) = machine_envelopes
+                    .iter_mut()
+                    .flatten()
+                    .find(|entry| entry.machine == machine.id)
+            {
+                entry.envelope.service_reach = machine.published_service_ceiling.clone();
+            }
+        }
+    }
+    if !derived_invokes_machines.is_empty() {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let callee_entries: Vec<(MachineId, Vec<semantic_vocabulary::ServiceId>)> = elaboration
+                .module
+                .machines
+                .iter()
+                .filter(|machine| !machine.published_synchronous_entries.is_empty())
+                .map(|machine| (machine.id, machine.published_synchronous_entries.clone()))
+                .collect();
+            for machine in &mut elaboration.module.machines {
+                if !derived_invokes_machines.contains(&machine.id) {
+                    continue;
+                }
+                let mut added: Vec<semantic_vocabulary::ServiceId> = Vec::new();
+                for block in &machine.blocks {
+                    for operation in &block.operations {
+                        match &operation.kind {
+                            terminal_psi::OperationKind::Call { callee, .. }
+                            | terminal_psi::OperationKind::CallUnit { callee, .. }
+                            | terminal_psi::OperationKind::CallStructuralScalar {
+                                callee, ..
+                            }
+                            | terminal_psi::OperationKind::CallStructural { callee, .. }
+                            | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
+                                callee,
+                                ..
+                            } => {
+                                if let Some((_, entries)) =
+                                    callee_entries.iter().find(|(id, _)| *id == *callee)
+                                {
+                                    added.extend_from_slice(entries);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } =
+                        &block.terminator
+                        && let Some((_, entries)) =
+                            callee_entries.iter().find(|(id, _)| *id == *callee)
+                    {
+                        added.extend_from_slice(entries);
+                    }
+                }
+                let before = machine.published_synchronous_entries.len();
+                for service_id in added {
+                    if !machine.published_synchronous_entries.contains(&service_id) {
+                        machine.published_synchronous_entries.push(service_id);
+                    }
+                }
+                if machine.published_synchronous_entries.len() != before {
+                    machine.published_synchronous_entries.sort_unstable();
+                    machine.published_synchronous_entries.dedup();
+                    changed = true;
+                }
+            }
+        }
+        for machine in &elaboration.module.machines {
+            if derived_invokes_machines.contains(&machine.id)
+                && !machine.published_synchronous_entries.is_empty()
+                && let Some(entry) = machine_envelopes
+                    .iter_mut()
+                    .flatten()
+                    .find(|entry| entry.machine == machine.id)
+            {
+                for &service_id in &machine.published_synchronous_entries {
+                    let inv = terminal_psi::TerminalCallableInvocation::Service(service_id);
+                    if !entry.envelope.invocations.contains(&inv) {
+                        entry.envelope.invocations.push(inv);
+                    }
+                }
+                entry.envelope.invocations.sort_unstable();
+                entry.envelope.invocations.dedup();
+            }
+        }
     }
 
     // Register a canonical `ServiceDeclaration` for every `ServiceId` referenced
@@ -1294,6 +1458,17 @@ fn lower_from_side_tables_internal(
     }
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
+    if updated_boundary_reach {
+        for machine in &mut elaboration.module.machines {
+            machine.contract.published_writes = None;
+        }
+        crate::lower::publish_write_frames(
+            &mut elaboration.module,
+            &elaboration.tables,
+            &[],
+            &mut [],
+        )?;
+    }
     if elaboration
         .module
         .execution

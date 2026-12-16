@@ -2849,50 +2849,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ) {
                     if let (
                         ExpressionNode::Integer(literal),
-                        Some(
-                            peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual),
-                        ),
+                        Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), _)),
                     ) = (
                         self.context.syntax.expressions.expression(binary.right),
                         left.result,
-                    ) && right.result != Some(peer_ty)
+                    ) && right.result != Some(ValueType::plain(peer_scalar))
                         && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
                     {
-                        if qual.is_none() {
-                            right.kind = ExpressionKind::Integer(coerced);
-                        } else {
-                            let right_source = right.source;
-                            right.kind = ExpressionKind::Requalify(Box::new(Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Integer(coerced),
-                                result: Some(ValueType::plain(peer_scalar)),
-                                source: right_source,
-                            }));
-                        }
-                        right.result = Some(peer_ty);
+                        right.kind = ExpressionKind::Integer(coerced);
+                        right.result = Some(ValueType::plain(peer_scalar));
                     } else if let (
                         ExpressionNode::Integer(literal),
-                        Some(
-                            peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual),
-                        ),
+                        Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), _)),
                     ) = (
                         self.context.syntax.expressions.expression(binary.left),
                         right.result,
-                    ) && left.result != Some(peer_ty)
+                    ) && left.result != Some(ValueType::plain(peer_scalar))
                         && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
                     {
-                        if qual.is_none() {
-                            left.kind = ExpressionKind::Integer(coerced);
-                        } else {
-                            let left_source = left.source;
-                            left.kind = ExpressionKind::Requalify(Box::new(Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Integer(coerced),
-                                result: Some(ValueType::plain(peer_scalar)),
-                                source: left_source,
-                            }));
-                        }
-                        left.result = Some(peer_ty);
+                        left.kind = ExpressionKind::Integer(coerced);
+                        left.result = Some(ValueType::plain(peer_scalar));
                     } else if let (
                         ExpressionNode::Float(spelling),
                         Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
@@ -3076,6 +3052,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                         let strict_op = lower_binary_operator(other);
+                        if strict_op.is_comparison() {
+                            // Comparisons inspect raw scalar values; keeping a pure numeric-policy
+                            // qualification (`Wrapping` / `Saturating`, no predicate domains) on a
+                            // nested arithmetic operand (`cursor + lag < 32`) forces `operations.rs`
+                            // to insert a `Jump` block parameter via `establish_predicates`, hiding
+                            // the arithmetic expression identity from Stage 06 comparison proofs.
+                            for operand in [&mut left, &mut right] {
+                                if matches!(operand.kind, ExpressionKind::Strict { .. })
+                                    && let Some(ValueType::Scalar(scalar, qual)) = operand.result
+                                    && qual.policy.is_some()
+                                    && qual.domains.is_empty()
+                                {
+                                    operand.result = Some(ValueType::plain(scalar));
+                                }
+                            }
+                        }
                         let is_bitwise = matches!(
                             strict_op,
                             Strict::BitwiseAnd | Strict::BitwiseOr | Strict::BitwiseXor
