@@ -998,10 +998,11 @@ machine supported_expressions(
                         }
                     }
                 },
-                // Checked matches use the same block parameters and jump
-                // arguments as other scalar joins.
+                // Stage 07 checks every incoming place and requires
+                // unrestricted storage for a nominal match result.
                 |values|::ExpressionNode::Match { .. } ->
-                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || scalar_value(typed.expr_types[index])),
+                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || scalar_value(typed.expr_types[index])
+                        || |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA),
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
