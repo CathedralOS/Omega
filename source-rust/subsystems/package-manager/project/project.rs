@@ -199,6 +199,7 @@ fn materialize_bundled_live_build(
         timings: false,
         preparation: Default::default(),
         observed: Vec::new(),
+        pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
         target_profiles: vec![context.profile],
@@ -276,6 +277,7 @@ pub fn resolve_build_sources(
         timings: false,
         preparation: Default::default(),
         observed: Vec::new(),
+        pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
         target_profiles: vec![profile],
@@ -467,6 +469,8 @@ struct SourceHost<'session, 'policy> {
     preparation: project_build::SourcePreparation,
     // Keep workspace member Builds run during name discovery so selection can reuse them.
     observed: Vec<(AcquiredBuildSource, ExecutedBuild)>,
+    // Speculatively pre-executed independent local-path Product dependency Builds.
+    pre_executed: Vec<(AcquiredBuildSource, ExecutedBuild)>,
     active: Vec<AcquiredBuildSource>,
     settled: Vec<SettledSource>,
     target_profiles: Vec<TargetProfile>,
@@ -525,6 +529,12 @@ impl SourceHost<'_, '_> {
         mut root: ReturnedPlanningStage,
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
+        if self.active.len() == 1
+            && worker_budget::current_workers() > 1
+            && self.acquisitions.local_members.is_none()
+        {
+            self.pre_execute_local_dependency_builds(&acquired, &declaration, root.returned());
+        }
         let root_identity = declaration.identity();
         let mut settled_source_indexes = Vec::<usize>::new();
         let mut next = declaration.clone().resolve()?;
@@ -612,25 +622,42 @@ impl SourceHost<'_, '_> {
             && backing.directories.is_empty()
             && backing.delegated_filesystem.is_none()
             && backing.network.is_none()
-            && let Some(observed_build_index) = self
+        {
+            if let Some(observed_build_index) = self
                 .observed
                 .iter()
                 .position(|(source, _)| source.same_source(acquired))
-        {
-            let (source, mut stage) = self.observed.swap_remove(observed_build_index);
-            acquired.verify_reused_capture(&source)?;
-            stage.receiving.adopt_selection(acquired)?;
-            Ok(stage)
-        } else {
-            self.execute(
-                &acquired.entry_path(),
-                acquired,
-                None,
-                Some((purpose, backing)),
-                &[],
-            )
-            .map_err(|error| error.in_dependency_registration(&acquired.registration_name(alias)))
+            {
+                let (source, mut stage) = self.observed.swap_remove(observed_build_index);
+                acquired.verify_reused_capture(&source)?;
+                stage.receiving.adopt_selection(acquired)?;
+                return Ok(stage);
+            }
+            if purpose == DependencyPurpose::Product
+                && let Some(pre_index) = self
+                    .pre_executed
+                    .iter()
+                    .position(|(source, _)| source.same_source(acquired))
+            {
+                let (source, mut stage) = self.pre_executed.swap_remove(pre_index);
+                if acquired.verify_reused_capture(&source).is_ok()
+                    && stage.receiving.adopt_selection(acquired).is_ok()
+                {
+                    self.session.record_source_completion(
+                        stage.stage.source_completion_accounting().clone(),
+                    );
+                    return Ok(stage);
+                }
+            }
         }
+        self.execute(
+            &acquired.entry_path(),
+            acquired,
+            None,
+            Some((purpose, backing)),
+            &[],
+        )
+        .map_err(|error| error.in_dependency_registration(&acquired.registration_name(alias)))
     }
 
     fn select_workspace(
@@ -1084,6 +1111,7 @@ fn open_products_with(
             timings,
             preparation: Default::default(),
             observed: Vec::new(),
+            pre_executed: Vec::new(),
             active: Vec::new(),
             settled: Vec::new(),
             target_profiles: canonical_targets,

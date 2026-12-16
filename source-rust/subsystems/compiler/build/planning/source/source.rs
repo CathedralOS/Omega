@@ -446,12 +446,38 @@ pub fn prepare(
     prepare_in_project(request, preparation, &mut Default::default(), timings)
 }
 
+pub struct AssembledPlanningStage {
+    root: std::path::PathBuf,
+    preparations: super::super::BuildPreparations,
+    execution: BuildExecutionInputs,
+    profile: TargetProfile,
+    supplied_libraries: Arc<[SuppliedBuildLibrary]>,
+    assembled: AssembledSyntax,
+    preparation: SourcePreparation,
+    timings: CompileTimings,
+    original: Option<PackageCompilationInputs>,
+    artifact_only: bool,
+}
+
 pub fn prepare_in_project(
     request: PlanningRequest<'_>,
     preparation: SourcePreparation,
     project_core: &mut package_compilation::source_assembly::ProjectCore,
-    mut timings: CompileTimings,
+    timings: CompileTimings,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
+    let assembled = assemble_in_project(request, preparation, project_core, timings)?;
+    finish_assembled_in_project(assembled)
+}
+
+/// Assemble a Build stage against the shared project source catalogue and
+/// bundled core so callers can assign `SourceId`s in deterministic order before
+/// running resolution, lowering, and checking on worker threads.
+pub fn assemble_in_project(
+    request: PlanningRequest<'_>,
+    preparation: SourcePreparation,
+    project_core: &mut package_compilation::source_assembly::ProjectCore,
+    mut timings: CompileTimings,
+) -> Result<AssembledPlanningStage, CompileFailure> {
     use package_compilation::source_assembly::CapturedBuildEntry;
     let requested_profile = request
         .execution
@@ -566,6 +592,39 @@ pub fn prepare_in_project(
             started.elapsed().as_micros(),
         );
     }
+    Ok(AssembledPlanningStage {
+        root: request.root.to_path_buf(),
+        preparations,
+        execution,
+        profile,
+        supplied_libraries,
+        assembled,
+        preparation,
+        timings,
+        original: inputs.cloned(),
+        artifact_only: request.artifact_only,
+    })
+}
+
+/// Complete resolution, lowering, checking, and evaluation preparation for an
+/// already assembled Build stage.
+pub fn finish_assembled_in_project(
+    stage: AssembledPlanningStage,
+) -> Result<PreparedPlanningStage, CompileFailure> {
+    let AssembledPlanningStage {
+        root,
+        mut preparations,
+        execution,
+        profile,
+        supplied_libraries,
+        assembled,
+        preparation,
+        mut timings,
+        original,
+        artifact_only,
+    } = stage;
+    let inputs = original.as_ref();
+    let root = root.as_path();
     if let Some(build_source) = assembled.build_source
         && execution.interpreter_providers.is_empty()
         && let Ok(stage) = assembled.build_stage_source()
@@ -612,7 +671,7 @@ pub fn prepare_in_project(
                 && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
                 && can_admit_side_table_build_without_moving_execution(
                     &judgment.invocation,
-                    request.root,
+                    root,
                     &execution,
                     inputs,
                     assembled.anonymous_owner.as_ref(),
@@ -638,7 +697,7 @@ pub fn prepare_in_project(
                     crate::build_execution::SideTableBuildEvaluationRequest {
                         preceding_entries,
                         execution_purpose: BuildExecutionPurpose::Source,
-                        root_path: request.root,
+                        root_path: root,
                         invocation: judgment.invocation,
                         package_inputs: inputs,
                         anonymous_source: assembled.anonymous_owner.as_ref(),
@@ -646,7 +705,7 @@ pub fn prepare_in_project(
                         source_acquisition: assembled.build_source_acquisition.as_ref(),
                         needs_owner_check: needs_provisional_check,
                         execution,
-                        artifact_only: request.artifact_only,
+                        artifact_only,
                         default_source: build_source.is_default(),
                     },
                     &mut timings,
@@ -669,7 +728,7 @@ pub fn prepare_in_project(
                         deferred: deferred(assembled)?,
                         preparation,
                         timings,
-                        original: inputs.cloned(),
+                        original,
                         profile,
                     },
                 });
@@ -739,7 +798,7 @@ pub fn prepare_in_project(
                 })
                 .collect::<Result<_, _>>()?,
             execution_purpose: BuildExecutionPurpose::Source,
-            root_path: request.root,
+            root_path: root,
             interval: &interval,
             check_only_subject: check_only_subject.as_ref(),
             build_source: assembled.build_source,
@@ -749,7 +808,7 @@ pub fn prepare_in_project(
             generated_source_custody: &assembled.generated_source_custody,
             execution,
             source_acquisition: assembled.build_source_acquisition.as_ref(),
-            artifact_only: request.artifact_only,
+            artifact_only,
         },
         &mut timings,
     )
@@ -792,7 +851,7 @@ pub fn prepare_in_project(
             deferred: deferred(assembled)?,
             preparation,
             timings,
-            original: inputs.cloned(),
+            original,
             profile,
         },
     })
