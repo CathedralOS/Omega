@@ -30,6 +30,7 @@ public const IMP_STATUS_OK: u64 = 0u64;
 public const IMP_STATUS_TARGET_MISMATCH: u64 = 1u64;
 public const IMP_STATUS_WASM_UNSUPPORTED: u64 = 2u64;
 public const IMP_STATUS_CAPACITY_EXCEEDED: u64 = 3u64;
+public const IMP_STATUS_UNSUPPORTED_TARGET: u64 = 4u64;
 
 public data ImportLocatorRow [copy] {
     target_key: u64;
@@ -76,6 +77,20 @@ machine make_import_resources(
         reg_writes: writes,
         state_mask: state_mask,
         local_stack_bytes: stack_bytes
+    }
+}
+
+machine fail_import_plan(
+    status: u64,
+    retained_count: u64
+) -> ImportProgramPlanResult {
+    ImportProgramPlanResult {
+        status: status,
+        retained_count: retained_count,
+        recipe: RECIPE_EMPTY,
+        entry_resources: empty_import_resources(),
+        has_resolver: false,
+        resolver_resources: empty_import_resources()
     }
 }
 
@@ -151,91 +166,82 @@ public machine plan_import_program(
     inputs: @[ImportLocatorRow],
     out_retained: @mutable [u64]
 ) -> ImportProgramPlanResult {
-    let dedup: DedupImportsResult = dedup_imports_step(expected_target_key, inputs, 0u64, inputs.length, 0u64, out_retained);
-    match dedup.status == IMP_STATUS_OK {
-        false ->
-            ImportProgramPlanResult {
-                status: dedup.status,
-                retained_count: dedup.count,
-                recipe: RECIPE_EMPTY,
-                entry_resources: empty_import_resources(),
-                has_resolver: false,
-                resolver_resources: empty_import_resources()
-            },
+    // Reject unknown format or architecture tags before selecting any recipe so
+    // callers cannot fall through into an unrelated target's thunk layout.
+    match object_format <= FMT_WASM && arch <= IMP_ARCH_WASM64 {
+        false -> fail_import_plan(IMP_STATUS_UNSUPPORTED_TARGET, 0u64),
         true -> {
-            match dedup.count == 0u64 {
-                true ->
-                    ImportProgramPlanResult {
-                        status: IMP_STATUS_OK,
-                        retained_count: 0u64,
-                        recipe: RECIPE_EMPTY,
-                        entry_resources: make_import_resources(0u64, 0u64, 0u64),
-                        has_resolver: false,
-                        resolver_resources: empty_import_resources()
-                    },
-                false -> {
-                    match object_format == FMT_WASM || arch == IMP_ARCH_WASM32 || arch == IMP_ARCH_WASM64 {
+            let dedup: DedupImportsResult = dedup_imports_step(expected_target_key, inputs, 0u64, inputs.length, 0u64, out_retained);
+            match dedup.status == IMP_STATUS_OK {
+                false -> fail_import_plan(dedup.status, dedup.count),
+                true -> {
+                    match dedup.count == 0u64 {
                         true ->
                             ImportProgramPlanResult {
-                                status: IMP_STATUS_WASM_UNSUPPORTED,
-                                retained_count: dedup.count,
+                                status: IMP_STATUS_OK,
+                                retained_count: 0u64,
                                 recipe: RECIPE_EMPTY,
-                                entry_resources: empty_import_resources(),
+                                entry_resources: make_import_resources(0u64, 0u64, 0u64),
                                 has_resolver: false,
                                 resolver_resources: empty_import_resources()
                             },
                         false -> {
-                            match object_format {
-                                0u64 -> {
-                                    match arch {
-                                        0u64 ->
-                                            ImportProgramPlanResult {
-                                                status: IMP_STATUS_OK,
-                                                retained_count: dedup.count,
-                                                recipe: RECIPE_X86_ELF,
-                                                entry_resources: make_import_resources(IMP_REG_X86_RSP, IMP_REG_X86_RSP, 8u64),
-                                                has_resolver: true,
-                                                resolver_resources: make_import_resources(IMP_REG_X86_RSP, IMP_REG_X86_RSP, 8u64)
-                                            },
-                                        _ ->
-                                            ImportProgramPlanResult {
-                                                status: IMP_STATUS_OK,
-                                                retained_count: dedup.count,
-                                                recipe: RECIPE_AARCH64_ELF,
-                                                entry_resources: make_import_resources(
-                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
-                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
-                                                    0u64
-                                                ),
-                                                has_resolver: true,
-                                                resolver_resources: make_import_resources(
-                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17 | IMP_REG_AARCH64_X30,
-                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
-                                                    16u64
-                                                )
+                            match object_format == FMT_WASM || arch == IMP_ARCH_WASM32 || arch == IMP_ARCH_WASM64 {
+                                true -> fail_import_plan(IMP_STATUS_WASM_UNSUPPORTED, dedup.count),
+                                false -> {
+                                    match object_format == FMT_ELF {
+                                        true -> {
+                                            match arch == IMP_ARCH_X86_64 {
+                                                true ->
+                                                    ImportProgramPlanResult {
+                                                        status: IMP_STATUS_OK,
+                                                        retained_count: dedup.count,
+                                                        recipe: RECIPE_X86_ELF,
+                                                        entry_resources: make_import_resources(IMP_REG_X86_RSP, IMP_REG_X86_RSP, 8u64),
+                                                        has_resolver: true,
+                                                        resolver_resources: make_import_resources(IMP_REG_X86_RSP, IMP_REG_X86_RSP, 8u64)
+                                                    },
+                                                false ->
+                                                    ImportProgramPlanResult {
+                                                        status: IMP_STATUS_OK,
+                                                        retained_count: dedup.count,
+                                                        recipe: RECIPE_AARCH64_ELF,
+                                                        entry_resources: make_import_resources(
+                                                            IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
+                                                            IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
+                                                            0u64
+                                                        ),
+                                                        has_resolver: true,
+                                                        resolver_resources: make_import_resources(
+                                                            IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17 | IMP_REG_AARCH64_X30,
+                                                            IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
+                                                            16u64
+                                                        )
+                                                    }
                                             }
-                                    }
-                                },
-                                _ -> {
-                                    match arch {
-                                        0u64 ->
-                                            ImportProgramPlanResult {
-                                                status: IMP_STATUS_OK,
-                                                retained_count: dedup.count,
-                                                recipe: RECIPE_X86_INDIRECT,
-                                                entry_resources: make_import_resources(0u64, 0u64, 0u64),
-                                                has_resolver: false,
-                                                resolver_resources: empty_import_resources()
-                                            },
-                                        _ ->
-                                            ImportProgramPlanResult {
-                                                status: IMP_STATUS_OK,
-                                                retained_count: dedup.count,
-                                                recipe: RECIPE_AARCH64_INDIRECT,
-                                                entry_resources: make_import_resources(IMP_REG_AARCH64_X16, IMP_REG_AARCH64_X16, 0u64),
-                                                has_resolver: false,
-                                                resolver_resources: empty_import_resources()
+                                        },
+                                        false -> {
+                                            match arch == IMP_ARCH_X86_64 {
+                                                true ->
+                                                    ImportProgramPlanResult {
+                                                        status: IMP_STATUS_OK,
+                                                        retained_count: dedup.count,
+                                                        recipe: RECIPE_X86_INDIRECT,
+                                                        entry_resources: make_import_resources(0u64, 0u64, 0u64),
+                                                        has_resolver: false,
+                                                        resolver_resources: empty_import_resources()
+                                                    },
+                                                false ->
+                                                    ImportProgramPlanResult {
+                                                        status: IMP_STATUS_OK,
+                                                        retained_count: dedup.count,
+                                                        recipe: RECIPE_AARCH64_INDIRECT,
+                                                        entry_resources: make_import_resources(IMP_REG_AARCH64_X16, IMP_REG_AARCH64_X16, 0u64),
+                                                        has_resolver: false,
+                                                        resolver_resources: empty_import_resources()
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }

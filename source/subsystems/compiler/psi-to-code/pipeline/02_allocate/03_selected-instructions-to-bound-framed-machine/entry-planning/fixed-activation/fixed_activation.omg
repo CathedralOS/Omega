@@ -379,6 +379,50 @@ machine may_suspend_fixpoint_step(
     }
 }
 
+public data MaySuspendMaskResult [copy] {
+    status: u64;
+    mask: u64;
+}
+
+machine edges_fit_bitmask_step(
+    edges: @[CallEdgeRow],
+    cursor: u64,
+    end: u64
+) -> bool
+    requires end <= edges.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> true,
+        true -> {
+            let edge: CallEdgeRow = edges[cursor];
+            match edge.caller < 64u64 && edge.callee < 64u64 {
+                false -> false,
+                true -> edges_fit_bitmask_step(edges, cursor + 1u64, end)
+            }
+        }
+    }
+}
+
+// Computes transitive may-suspend machine bitmask and fails closed when any
+// call edge references a machine ID outside the 64-bit mask capacity.
+public machine compute_may_suspend_mask_checked(
+    direct_park_mask: u64,
+    edges: @[CallEdgeRow]
+) -> MaySuspendMaskResult {
+    match edges_fit_bitmask_step(edges, 0u64, edges.length) {
+        false -> MaySuspendMaskResult { status: FIX_STATUS_CAPACITY_EXCEEDED, mask: 0u64 },
+        true -> {
+            let mask: u64 = match direct_park_mask == 0u64 {
+                true -> 0u64,
+                false -> may_suspend_fixpoint_step(edges, direct_park_mask, 64u64)
+            };
+            MaySuspendMaskResult { status: FIX_STATUS_OK, mask: mask }
+        }
+    }
+}
+
 // Computes transitive may-suspend machine bitmask with empty-park fast path.
 public machine compute_may_suspend_mask(
     direct_park_mask: u64,
@@ -463,29 +507,18 @@ machine collect_split_switches_step(
             },
         true -> {
             let row: SplitCalleeDemandRow = demands[cursor];
-            let caller_suspends: bool = (may_suspend_mask & machine_bit(row.caller)) != 0u64;
-            let callee_suspends: bool = (may_suspend_mask & machine_bit(row.callee)) != 0u64;
-            match !caller_suspends || callee_suspends {
-                true ->
-                    collect_split_switches_step(
-                        arch,
-                        shadow_bytes,
-                        may_suspend_mask,
-                        demands,
-                        cursor + 1u64,
-                        end,
-                        max_exec,
-                        exec_align,
-                        written,
-                        seen_callees_by_caller,
-                        out_sites
-                    ),
-                false -> {
-                    let already_seen: bool = match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
-                        true -> (seen_callees_by_caller[row.caller] & machine_bit(row.callee)) != 0u64,
-                        false -> site_already_recorded_step(out_sites, 0u64, written, row.caller, row.callee)
-                    };
-                    match already_seen {
+            // A caller outside the 64-bit may-suspend mask cannot be classified safely.
+            match row.caller < 64u64 {
+                false -> CollectSwitchesResult {
+                        status: FIX_STATUS_CAPACITY_EXCEEDED,
+                        switch_count: written,
+                        max_exec_bytes: max_exec,
+                        exec_align: exec_align
+                    },
+                true -> {
+                    let caller_suspends: bool = (may_suspend_mask & machine_bit(row.caller)) != 0u64;
+                    let callee_suspends: bool = (may_suspend_mask & machine_bit(row.callee)) != 0u64;
+                    match !caller_suspends || callee_suspends {
                         true ->
                             collect_split_switches_step(
                                 arch,
@@ -501,88 +534,110 @@ machine collect_split_switches_step(
                                 out_sites
                             ),
                         false -> {
-                            match is_power_of_two_u64(row.callee_stack_alignment) {
-                                false ->
-                                    CollectSwitchesResult {
-                                        status: FIX_STATUS_INVALID_ALIGNMENT,
-                                        switch_count: written,
-                                        max_exec_bytes: max_exec,
-                                        exec_align: exec_align
-                                    },
+                            let already_seen: bool = match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
+                                true -> (seen_callees_by_caller[row.caller] & machine_bit(row.callee)) != 0u64,
+                                false -> site_already_recorded_step(out_sites, 0u64, written, row.caller, row.callee)
+                            };
+                            match already_seen {
                                 true ->
-                                    match row.outgoing_copy_bytes <= MAX_U32_U64 {
+                                    collect_split_switches_step(
+                                        arch,
+                                        shadow_bytes,
+                                        may_suspend_mask,
+                                        demands,
+                                        cursor + 1u64,
+                                        end,
+                                        max_exec,
+                                        exec_align,
+                                        written,
+                                        seen_callees_by_caller,
+                                        out_sites
+                                    ),
+                                false -> {
+                                    match is_power_of_two_u64(row.callee_stack_alignment) {
                                         false ->
                                             CollectSwitchesResult {
-                                                status: FIX_STATUS_OVERFLOW,
+                                                status: FIX_STATUS_INVALID_ALIGNMENT,
                                                 switch_count: written,
                                                 max_exec_bytes: max_exec,
                                                 exec_align: exec_align
                                             },
-                                        true -> {
-                                            let stub: CheckedU64 = split_switch_stub_overhead(arch, shadow_bytes, row.outgoing_copy_bytes);
-                                            match stub.ok {
+                                        true ->
+                                            match row.outgoing_copy_bytes <= MAX_U32_U64 {
                                                 false ->
                                                     CollectSwitchesResult {
-                                                        status: match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
-                                                            true -> FIX_STATUS_OVERFLOW,
-                                                            false -> FIX_STATUS_UNSUPPORTED_ARCH
-                                                        },
+                                                        status: FIX_STATUS_OVERFLOW,
                                                         switch_count: written,
                                                         max_exec_bytes: max_exec,
                                                         exec_align: exec_align
                                                     },
                                                 true -> {
-                                                    let callee_total: CheckedU64 = checked_add_u64(row.callee_ceiling_bytes, stub.value);
-                                                    match callee_total.ok {
+                                                    let stub: CheckedU64 = split_switch_stub_overhead(arch, shadow_bytes, row.outgoing_copy_bytes);
+                                                    match stub.ok {
                                                         false ->
                                                             CollectSwitchesResult {
-                                                                status: FIX_STATUS_OVERFLOW,
+                                                                status: match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
+                                                                    true -> FIX_STATUS_OVERFLOW,
+                                                                    false -> FIX_STATUS_UNSUPPORTED_ARCH
+                                                                },
                                                                 switch_count: written,
                                                                 max_exec_bytes: max_exec,
                                                                 exec_align: exec_align
                                                             },
                                                         true -> {
-                                                            match written < out_sites.length {
+                                                            let callee_total: CheckedU64 = checked_add_u64(row.callee_ceiling_bytes, stub.value);
+                                                            match callee_total.ok {
                                                                 false ->
                                                                     CollectSwitchesResult {
-                                                                        status: FIX_STATUS_CAPACITY_EXCEEDED,
+                                                                        status: FIX_STATUS_OVERFLOW,
                                                                         switch_count: written,
                                                                         max_exec_bytes: max_exec,
                                                                         exec_align: exec_align
                                                                     },
                                                                 true -> {
-                                                                    match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
+                                                                    match written < out_sites.length {
+                                                                        false ->
+                                                                            CollectSwitchesResult {
+                                                                                status: FIX_STATUS_CAPACITY_EXCEEDED,
+                                                                                switch_count: written,
+                                                                                max_exec_bytes: max_exec,
+                                                                                exec_align: exec_align
+                                                                            },
                                                                         true -> {
-                                                                            seen_callees_by_caller[row.caller] = seen_callees_by_caller[row.caller] | machine_bit(row.callee);
-                                                                        },
-                                                                        false -> {}
-                                                                    };
-                                                                    out_sites[written] = SplitSwitchSiteRow {
-                                                                        caller: row.caller,
-                                                                        callee: row.callee,
-                                                                        outgoing_copy_bytes: row.outgoing_copy_bytes as u32
-                                                                    };
-                                                                    collect_split_switches_step(
-                                                                        arch,
-                                                                        shadow_bytes,
-                                                                        may_suspend_mask,
-                                                                        demands,
-                                                                        cursor + 1u64,
-                                                                        end,
-                                                                        max_u64(max_exec, callee_total.value),
-                                                                        max_u64(exec_align, row.callee_stack_alignment),
-                                                                        written + 1u64,
-                                                                        seen_callees_by_caller,
-                                                                        out_sites
-                                                                    )
+                                                                            match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
+                                                                                true -> {
+                                                                                    seen_callees_by_caller[row.caller] = seen_callees_by_caller[row.caller] | machine_bit(row.callee);
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                            out_sites[written] = SplitSwitchSiteRow {
+                                                                                caller: row.caller,
+                                                                                callee: row.callee,
+                                                                                outgoing_copy_bytes: row.outgoing_copy_bytes as u32
+                                                                            };
+                                                                            collect_split_switches_step(
+                                                                                arch,
+                                                                                shadow_bytes,
+                                                                                may_suspend_mask,
+                                                                                demands,
+                                                                                cursor + 1u64,
+                                                                                end,
+                                                                                max_u64(max_exec, callee_total.value),
+                                                                                max_u64(exec_align, row.callee_stack_alignment),
+                                                                                written + 1u64,
+                                                                                seen_callees_by_caller,
+                                                                                out_sites
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
+                                }
                             }
                         }
                     }
@@ -604,6 +659,40 @@ machine fail_split_plan(
         execution_alignment: 16u32,
         switch_count: 0u64,
         layout: empty_layout()
+    }
+}
+
+machine finalize_split_plan(
+    packed: PackLayoutResult,
+    root_may_suspend: bool,
+    retained_stack: u64,
+    retained_alignment: u64,
+    execution_stack_bytes: u32,
+    execution_alignment: u32,
+    switch_count: u64
+) -> SplitPlanResult {
+    match packed.status == FIX_STATUS_OK {
+        false -> fail_split_plan(packed.status),
+        true ->
+            match packed.layout.stack_top <= MAX_I32_U64 {
+                false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
+                true ->
+                    // Match Rust FixedTransfer's u32 alignment limit even when stack_top == 0.
+                    match packed.layout.alignment <= MAX_U32_U64 {
+                        false -> fail_split_plan(FIX_STATUS_INVALID_ALIGNMENT),
+                        true ->
+                            SplitPlanResult {
+                                status: FIX_STATUS_OK,
+                                root_may_suspend: root_may_suspend,
+                                retained_stack: retained_stack,
+                                retained_alignment: retained_alignment,
+                                execution_stack_bytes: execution_stack_bytes,
+                                execution_alignment: execution_alignment,
+                                switch_count: switch_count,
+                                layout: packed.layout
+                            }
+                    }
+            }
     }
 }
 
@@ -651,25 +740,7 @@ public machine measure_activation_storage(
                                                 full_stack_sum.value,
                                                 full_align
                                             );
-                                            match packed.status == FIX_STATUS_OK {
-                                                false -> fail_split_plan(packed.status),
-                                                true -> {
-                                                    match packed.layout.stack_top <= MAX_I32_U64 {
-                                                        false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
-                                                        true ->
-                                                            SplitPlanResult {
-                                                                status: FIX_STATUS_OK,
-                                                                root_may_suspend: true,
-                                                                retained_stack: full_stack_sum.value,
-                                                                retained_alignment: full_align,
-                                                                execution_stack_bytes: 0u32,
-                                                                execution_alignment: 16u32,
-                                                                switch_count: 0u64,
-                                                                layout: packed.layout
-                                                            }
-                                                    }
-                                                }
-                                            }
+                                            finalize_split_plan(packed, true, full_stack_sum.value, full_align, 0u32, 16u32, 0u64)
                                         },
                                         1u64 ->
                                             match entry_machine < 64u64 {
@@ -689,25 +760,15 @@ public machine measure_activation_storage(
                                                                         0u64,
                                                                         call_stack_alignment
                                                                     );
-                                                                    match packed.status == FIX_STATUS_OK {
-                                                                        false -> fail_split_plan(packed.status),
-                                                                        true -> {
-                                                                            match packed.layout.stack_top <= MAX_I32_U64 {
-                                                                                false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
-                                                                                true ->
-                                                                                    SplitPlanResult {
-                                                                                        status: FIX_STATUS_OK,
-                                                                                        root_may_suspend: false,
-                                                                                        retained_stack: 0u64,
-                                                                                        retained_alignment: call_stack_alignment,
-                                                                                        execution_stack_bytes: aligned_exec.value as u32,
-                                                                                        execution_alignment: full_align as u32,
-                                                                                        switch_count: 0u64,
-                                                                                        layout: packed.layout
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
+                                                                    finalize_split_plan(
+                                                                        packed,
+                                                                        false,
+                                                                        0u64,
+                                                                        call_stack_alignment,
+                                                                        aligned_exec.value as u32,
+                                                                        full_align as u32,
+                                                                        0u64
+                                                                    )
                                                                 }
                                                             }
                                                         },
@@ -757,26 +818,15 @@ public machine measure_activation_storage(
                                                                                                 ret_stack_sum.value,
                                                                                                 ret_align
                                                                                             );
-                                                                                            match packed.status == FIX_STATUS_OK {
-                                                                                                false -> fail_split_plan(packed.status),
-                                                                                                true -> {
-                                                                                                    match packed.layout.stack_top <= MAX_I32_U64 {
-                                                                                                        false ->
-                                                                                                            fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
-                                                                                                        true ->
-                                                                                                            SplitPlanResult {
-                                                                                                                status: FIX_STATUS_OK,
-                                                                                                                root_may_suspend: true,
-                                                                                                                retained_stack: ret_stack_sum.value,
-                                                                                                                retained_alignment: ret_align,
-                                                                                                                execution_stack_bytes: exec_rounded.value as u32,
-                                                                                                                execution_alignment: collected.exec_align as u32,
-                                                                                                                switch_count: collected.switch_count,
-                                                                                                                layout: packed.layout
-                                                                                                            }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
+                                                                                            finalize_split_plan(
+                                                                                                packed,
+                                                                                                true,
+                                                                                                ret_stack_sum.value,
+                                                                                                ret_align,
+                                                                                                exec_rounded.value as u32,
+                                                                                                collected.exec_align as u32,
+                                                                                                collected.switch_count
+                                                                                            )
                                                                                         }
                                                                                     }
                                                                                 }
