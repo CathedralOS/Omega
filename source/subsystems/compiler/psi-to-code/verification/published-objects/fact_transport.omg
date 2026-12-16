@@ -290,21 +290,16 @@ public machine report_denominators_conserved(
     let s1: u64 = sat_add_u64(report_supported_count(report), report.unsupported_facts);
     let s2: u64 = sat_add_u64(s1, report_unresolved_count(report));
     let total_categorized: u64 = sat_add_u64(s2, report.inapplicable_facts);
-    total_categorized == report_total_facts_in(report)
+    // A saturated total cannot distinguish equality from a lost occurrence.
+    total_categorized < U64_MAX && total_categorized == report_total_facts_in(report)
 }
 
 public machine report_is_clean(
     report: @FactTransportAuditReport,
     strict: bool
 ) -> bool {
-    match report_total_violations(report) > 0u64 {
-        true -> false,
-        _ ->
-            match strict && (report.exact_tokens_absent > 0u64 || report.provenance_obligations_absent > 0u64) {
-                true -> false,
-                _ -> true
-            }
-    }
+    report_total_violations(report) == 0u64 && report.invalidated_reused == 0u64 && report.exact_tokens_commuted <= report.exact_tokens_retained
+        && report_denominators_conserved(report) && (!strict || (report.unsupported_facts == 0u64 && report_unresolved_count(report) == 0u64))
 }
 
 machine signed_128_less(

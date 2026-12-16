@@ -836,6 +836,34 @@ public machine test_fact_transport_provenance_and_sealed_index_orders()
     mutable merged: |ft|::FactTransportAuditReport = seal_ok;
     |ft|::merge_fact_transport_reports(@mutable merged, @prov_report);
     require_true(|ft|::report_denominators_conserved(@merged));
+
+    // Check the report independently of the producer's violation counters.
+    mutable counts: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    counts.inapplicable_facts = 1u64;
+    require_true(|ft|::report_is_clean(@counts, true));
+    counts.unsupported_facts = 1u64;
+    require_true(|ft|::report_is_clean(@counts, false) && !|ft|::report_is_clean(@counts, true));
+    counts.unsupported_facts = 0u64;
+    counts.entry_ranges_in = 1u64;
+    require_true(!|ft|::report_is_clean(@counts, false) && !|ft|::report_is_clean(@counts, true));
+    counts.entry_ranges_lost = 1u64;
+    require_true(|ft|::report_is_clean(@counts, false) && !|ft|::report_is_clean(@counts, true));
+    counts.entry_ranges_lost = 0u64;
+    counts.entry_ranges_preserved = 1u64;
+    require_true(|ft|::report_is_clean(@counts, true));
+    counts.invalidated_reused = 1u64;
+    require_true(!|ft|::report_is_clean(@counts, false) && !|ft|::report_is_clean(@counts, true));
+    counts.invalidated_reused = 0u64;
+    counts.exact_tokens_in = 1u64;
+    counts.exact_tokens_commuted = 1u64;
+    require_true(|ft|::report_denominators_conserved(@counts));
+    require_true(!|ft|::report_is_clean(@counts, false) && !|ft|::report_is_clean(@counts, true));
+    counts.exact_tokens_retained = 1u64;
+    require_true(|ft|::report_is_clean(@counts, true));
+    // Saturation must not hide a missing occurrence.
+    counts.inapplicable_facts = 18446744073709551615u64;
+    counts.exact_tokens_in = 2u64;
+    require_true(!|ft|::report_denominators_conserved(@counts) && !|ft|::report_is_clean(@counts, false));
     require_true(|ft|::report_total_facts_in(@merged) == 5u64);
 }
 
