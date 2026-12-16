@@ -1,0 +1,105 @@
+use publication/canonical_publish.omg as publish;
+use codec_test.omg as fixtures;
+use integer_evidence.omg as integer;
+use subslice_evidence.omg as suffix;
+use measured_index_evidence_test.omg as measured;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+
+public trait SuffixEvidenceTests {
+    machine run(
+        buffers: @mutable |fixtures|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine read_goal(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+)
+    crashes? Trap
+{
+    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 3);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 6);
+    |measured|::read_value(reader, bytes, 4294967301);
+    |measured|::read_value(reader, bytes, 4294967302);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 6);
+    |measured|::read_value(reader, bytes, 4294967302);
+    |measured|::read_value(reader, bytes, 4294967302);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 7);
+    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 2);
+    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 0);
+    |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
+}
+
+machine read_proof(
+    input: @|publish|::CanonicalPublishInput,
+    hypotheses: u64,
+    definitions: u64
+)
+    crashes? Trap
+{
+    |fixtures|::require_ok(input.evidence_seal_count == 1);
+    let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
+    |fixtures|::require_ok(seal.machine_id == 5 && seal.obligation_id == 11 && seal.payload_offset == 0);
+    let size: u64 = input.evidence_payload_len;
+    |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
+    let bytes: @[u8] = @input.evidence_payload_bytes[..size];
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    read_goal(@mutable reader, bytes);
+    let width: u64 = reader.offset;
+    reader.offset = 0;
+    |fixtures|::require_ok(|contracts|::decode_proposition_stream(@mutable reader, bytes) == |codec|::CODEC_OK && reader.offset == width);
+    let assumptions: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+    let axioms: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+    |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == hypotheses);
+    |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == definitions);
+    |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes).status == |codec|::CODEC_OK && reader.offset == size);
+    // The final conjunction uses the order proof and weakened equality.
+    |fixtures|::require_ok(size >= 13 && width <= size - 13);
+    reader.offset = size - 13 - width;
+    |fixtures|::require_ok(|wire|::read_u8(@mutable reader, bytes).value == 5);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 2);
+    read_goal(@mutable reader, bytes);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 4);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 6 && reader.offset == size);
+}
+
+public machine test_suffix_may_be_empty(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
+    let extent: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 18446744073709551615, .. };
+    let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 1, .. };
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4294967301, 4294967302, literal, extent));
+    read_proof(@buffers.input, 1, 1);
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4294967301, 4294967302, bounded, extent));
+    read_proof(@buffers.input, 2, 0);
+}
+
+public machine test_suffix_needs_a_distinct_measurement_and_consistent_facts(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
+    let unknown: |integer|::OperandFact = |publish|::operand_fact_unknown();
+    mutable extent: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 13, .. };
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(!|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4, 4, literal, extent));
+    |fixtures|::require_ok(!|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4, 0, literal, extent));
+    |fixtures|::require_ok(!|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4, 5, unknown, extent));
+    |fixtures|::require_ok(!|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4, 5, literal, literal));
+    extent.lo_mag = 0;
+    |fixtures|::require_ok(!|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4, 5, literal, extent));
+    extent.lo_mag = 14;
+    |fixtures|::require_ok(!|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4, 5, literal, extent));
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
+}
