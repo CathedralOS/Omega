@@ -12,6 +12,43 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use stored_views.omg as views;
 use applied_storage.omg as applications;
 
+// A record result is independent of input lifetimes only when each
+// field is a scalar and the layout has no erased lifetimes.
+public machine scalar_record(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    id: u64
+) -> bool {
+    transition {
+        id == 0 -> false,
+        id > input.structural_type_count || id > input.structural_types.length -> false,
+        _ -> {
+            let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+            row.id == id && row.shape_tag == |type_wire|::TAG_RECORD_PACKED && !row.has_erased_lifetimes && scalar_fields(
+                input,
+                row.first_field,
+                row.field_count
+            )
+        }
+    }
+}
+
+machine scalar_fields(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    start: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        input.structural_field_count > input.structural_fields.length || start > input.structural_field_count -> false,
+        count > input.structural_field_count - start -> false,
+        count == 0 -> true,
+        start >= input.structural_fields.length -> false,
+        !(input.structural_fields[start].field_type in |field_wire|::FieldType::Scalar) -> false,
+        _ -> scalar_fields(input, start + 1, count - 1)
+    }
+}
+
 public machine scalar_type_for_type_id(
     typed: @|typed_table|::TypedSyntaxSideTable,
     type_id: u32
