@@ -11,6 +11,7 @@ use production/provider_bindings.omg as providers;
 
 public data Request [copy] {
     case Unsupported;
+    case ExtendReach;
     case RegisterPath;
     case RegisterBundled;
     case RegisterGit;
@@ -287,20 +288,29 @@ public machine classify(
             Request::Unsupported,
         resolved.symbol_parent[slot] != owner || typed.boundary_owner[slot] != owner || resolved.symbol_kind[slot] != |symbols|::KIND_STATE ->
             Request::Unsupported,
-        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || (count != 6 && count != 9) -> Request::Unsupported,
+        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || count == 0 -> Request::Unsupported,
         first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first -> Request::Unsupported,
-        !installed_record(resolved, typed, result, "DependencyRegistration") -> Request::Unsupported,
         _ -> {
             let name: u32 = resolved.symbol_name[slot];
             let formals: @[u32] = @typed.pool.args[first..first + count];
-            transition formals.length == 6 || formals.length == 9 {
-                false -> Request::Unsupported,
-                true -> {
-                    let plan: u32 = shared(@typed.pool, formals[0]);
+            let plan: u32 = shared(@typed.pool, formals[0]);
+            transition {
+                !installed_record(resolved, typed, plan, "BuildPlan") || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan -> Request::Unsupported,
+                // Each extension returns the next options handle. The host
+                // checks the issued identities of the prior set and service.
+                formals.length == 3 ->
+                    match |symbols|::name_equals(@resolved.names, name, "extend_reach") && formals[1] == result && installed_record(
+                            resolved,
+                            typed,
+                            result,
+                            "DependencyOptions"
+                        ) && installed_record(resolved, typed, formals[2], "BoundaryServiceReference") {
+                        true -> Request::ExtendReach,
+                        false -> Request::Unsupported
+                    },
+                (formals.length == 6 || formals.length == 9) && installed_record(resolved, typed, result, "DependencyRegistration") -> {
                     let filesystem: u32 = shared(@typed.pool, formals[formals.length - 1]);
                     transition {
-                        !installed_record(resolved, typed, plan, "BuildPlan") || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
-                            Request::Unsupported,
                         formals[1] != |types|::TYPE_BOOL || !|views|::shared_bytes(@typed.pool, formals[2]) || !|views|::shared_bytes(@typed.pool, formals[3]) ->
                             Request::Unsupported,
                         !installed_record(resolved, typed, formals[formals.length - 2], "DependencyOptions") || !installed_record(resolved, typed, filesystem, "ChildFilesystem") ->
@@ -311,7 +321,8 @@ public machine classify(
                             Request::RegisterGit,
                         _ -> Request::Unsupported
                     }
-                }
+                },
+                _ -> Request::Unsupported
             }
         }
     }
