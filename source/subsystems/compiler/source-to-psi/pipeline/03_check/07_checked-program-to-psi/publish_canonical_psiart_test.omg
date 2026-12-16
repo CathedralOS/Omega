@@ -5,6 +5,7 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
 use production/build_requests.omg as requests;
+use production/root_bindings.omg as roots;
 use production/boundary_calls.omg as boundaries;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {syntax_trees_text}/storage/relocation.omg as handles;
@@ -2342,6 +2343,95 @@ public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars(
     require_ok(bufs.workspace.input.arg_count == 1 && bufs.workspace.input.args[0] == bufs.workspace.input.ops[2].result.id);
     program.args[0] = 3;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_path_bindings_pair_only_their_own_activations(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
+    let plan: u32 = record(@mutable resolved, @mutable typed, "BuildPlan");
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_receiver");
+    resolved.selection_receiver = helper;
+    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
+    resolved.selection_protocol = owner;
+    let borrow: u32 = shared(@mutable typed, plan);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
+    let prepare: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "prepare", first, |typed_table|::TYPE_U64);
+    let second: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let bind: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "bind", second, |typed_table|::TYPE_UNIT);
+    mutable row: |typed_table|::BuildSelection;
+    row.prepare = prepare;
+    row.commit = bind;
+    row.protocol = |build_ops|::SEL_PROTO_BIND;
+    row.receiver = |typed_table|::SelectionReceiver::Helper { symbol: helper };
+    row.route.kind = |resolved_table|::CALL_ROOT_PATH;
+    row.names.count = 2;
+    row.root.source_span.source_id = 9;
+    row.root.source_span.span.start = 2;
+    row.root.source_span.span.end = 6;
+    row.root.slot = |resolved_table|::intern_name(@mutable typed.selection_names, "linux_x86_64::ProgramEntry");
+    row.root.implementation = |resolved_table|::intern_name(@mutable typed.selection_names, "|app|::entry_start");
+    typed.selections[0] = row;
+    typed.selections[1] = row;
+    typed.selection_count = 2;
+    require_ok(|requests|::path_binding(@resolved, @typed, 1, prepare));
+    require_ok(|requests|::path_binding(@resolved, @typed, 1, bind));
+    typed.selections[0].commit = prepare;
+    require_ok(!|requests|::path_binding(@resolved, @typed, 1, prepare));
+    typed.selections[0] = row;
+    resolved.selection_protocol = helper;
+    require_ok(!|requests|::path_binding(@resolved, @typed, 1, bind));
+    resolved.selection_protocol = owner;
+    program.inst_count = 2;
+    program.arg_count = 2;
+    program.args[1] = 1;
+    program.insts[0] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_BOUNDARY_CALL,
+        selection: 1,
+        arg_a: prepare,
+        imm_u64: 1,
+        type_id: |typed_table|::TYPE_U64,
+        ..
+    };
+    program.insts[1] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_BOUNDARY_CALL,
+        selection: 1,
+        arg_a: bind,
+        arg_b: 1,
+        imm_u64: 1,
+        type_id: |typed_table|::TYPE_UNIT
+    };
+    let setup: |roots|::Site = |roots|::Site { machine_id: 3, operation_id: 5, boundary_id: 1 };
+    let commit: |roots|::Site = |roots|::Site { machine_id: 3, operation_id: 7, boundary_id: 2 };
+    mutable pending: |roots|::Pending;
+    bufs.workspace.boundaries.requests.roots = zero_value::<|roots|::Bindings>();
+    require_ok(!|roots|::retain(@typed, @program, 1, commit, @mutable pending, @mutable bufs.workspace.boundaries.requests.roots));
+    typed.selections[0].root.implementation = 0;
+    require_ok(!|roots|::retain(@typed, @program, 0, setup, @mutable pending, @mutable bufs.workspace.boundaries.requests.roots));
+    typed.selections[0] = row;
+    require_ok(|roots|::retain(@typed, @program, 0, setup, @mutable pending, @mutable bufs.workspace.boundaries.requests.roots));
+    require_ok(pending.count == 1);
+    program.insts[1].selection = 2;
+    require_ok(!|roots|::retain(@typed, @program, 1, commit, @mutable pending, @mutable bufs.workspace.boundaries.requests.roots));
+    program.insts[1].selection = 1;
+    require_ok(|roots|::retain(@typed, @program, 1, commit, @mutable pending, @mutable bufs.workspace.boundaries.requests.roots));
+    require_ok(pending.count == 0 && bufs.workspace.boundaries.requests.roots.count == 1);
+    require_ok(!|roots|::retain(@typed, @program, 1, commit, @mutable pending, @mutable bufs.workspace.boundaries.requests.roots));
+    typed.selection_names = zero_value::<|resolved_table|::NamePool>();
+    let saved: |roots|::Binding = bufs.workspace.boundaries.requests.roots.rows[0];
+    require_ok(saved.prepare.operation_id == 5 && saved.bind.operation_id == 7 && saved.request.source_span.source_id == 9);
+    require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.roots.names, saved.request.slot, "linux_x86_64::ProgramEntry"));
+    require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.roots.names, saved.request.implementation, "|app|::entry_start"));
 }
 
 public machine test_dependency_requests_require_the_installed_signature(

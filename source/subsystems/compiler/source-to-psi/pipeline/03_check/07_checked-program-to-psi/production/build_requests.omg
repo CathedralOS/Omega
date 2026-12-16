@@ -6,6 +6,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
+use production/root_bindings.omg as roots;
 
 public data Request [copy] {
     case Unsupported;
@@ -30,6 +31,7 @@ public data Call [copy] {
 public data Companions {
     entry_id: u64;
     fingerprint: [u8; 32];
+    roots: |roots|::Bindings;
     count: u64;
     calls: [Call; |codec|::CANONICAL_MAX_STRUCT_OPS];
     refused: bool;
@@ -93,18 +95,44 @@ public machine service_requirement(
                 owner == 0 || owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> 0,
                 resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
                 resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> 0,
-                !service_member(resolved, typed, row.prepare, true) || !service_member(resolved, typed, row.commit, false) -> 0,
+                !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) || !selection_member(resolved, typed, row.commit, row.protocol) -> 0,
                 _ -> owner
             }
         }
     }
 }
 
-machine service_member(
+public machine path_binding(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    occurrence: u32,
+    application: u32
+) -> bool {
+    let id: u64 = occurrence as u64;
+    transition {
+        id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> false,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let installed: bool = match row.receiver {
+                |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
+                _ -> false
+            };
+            installed && row.route.kind == |symbols|::CALL_ROOT_PATH && row.protocol == |ops|::SEL_PROTO_BIND && row.target == 0 && row.names.count == 2
+                && row.values.count == 0 && (application == row.prepare || application == row.commit) && selection_member(
+                resolved,
+                typed,
+                row.prepare,
+                |ops|::SEL_PROTO_PREPARE
+            ) && selection_member(resolved, typed, row.commit, row.protocol)
+        }
+    }
+}
+
+machine selection_member(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     application: u32,
-    prepare: bool
+    protocol: u8
 ) -> bool {
     let id: u64 = application as u64;
     let signature: u32 = |types|::applied_boundary_signature(typed, application);
@@ -122,17 +150,20 @@ machine service_member(
                 member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> false,
                 resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
                     false,
-                prepare -> {
+                protocol == |ops|::SEL_PROTO_PREPARE -> {
                     let plan: u32 = shared(@typed.pool, argument);
                     result == |types|::TYPE_U64 && installed_record(resolved, typed, plan, "BuildPlan") && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
                         && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], "prepare")
                 },
-                _ ->
+                protocol == |ops|::SEL_PROTO_BIND ->
+                    argument == |types|::TYPE_U64 && result == |types|::TYPE_UNIT && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], "bind"),
+                protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE ->
                     argument == |types|::TYPE_U64 && installed_record(resolved, typed, result, "BoundaryServiceReference") && |symbols|::name_equals(
                         @resolved.names,
                         resolved.symbol_name[slot],
                         "describe_service"
-                    )
+                    ),
+                _ -> false
             }
         }
     }
