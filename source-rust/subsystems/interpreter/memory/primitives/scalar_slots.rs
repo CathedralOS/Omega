@@ -262,7 +262,6 @@ impl ScalarSlots {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn remove(&mut self, key: &ValueId) -> Option<TerminalScalarValue> {
         let removed = if let Some(idx) = Self::dense_index(*key) {
             self.slots.get_mut(idx).and_then(Option::take)
@@ -275,14 +274,6 @@ impl ScalarSlots {
             self.retire_removed_rows();
         }
         removed
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn clear(&mut self) {
-        self.slots.clear();
-        self.overflow.clear();
-        self.live_count = 0;
-        self.lease = None;
     }
 
     pub(crate) fn append_sparse(

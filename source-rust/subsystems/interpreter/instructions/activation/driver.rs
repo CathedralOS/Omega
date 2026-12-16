@@ -57,11 +57,6 @@ impl OwnedActivations {
         }
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn has_retained_backing(&self) -> bool {
-        !self.parked.is_empty() || !self.running.is_empty()
-    }
-
     fn insert(&mut self, parked: Parked) -> Result<u64, TerminalInterpretError> {
         self.next_token = self.next_token.checked_add(1).ok_or(malformed())?;
         self.parked.insert_vacant(self.next_token, parked)?;
