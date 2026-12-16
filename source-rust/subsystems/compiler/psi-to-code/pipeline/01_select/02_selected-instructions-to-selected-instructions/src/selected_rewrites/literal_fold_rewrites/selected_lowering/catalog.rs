@@ -264,3 +264,6 @@ pub(crate) enum SelectedLoweringRuleCatalogError {
     MissingSelection,
     UnsupportedSelection(Optimization),
 }
+
+#[cfg(test)]
+mod tests;
