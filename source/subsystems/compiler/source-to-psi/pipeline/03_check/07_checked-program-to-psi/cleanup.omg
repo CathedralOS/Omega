@@ -1,5 +1,6 @@
 // Normal returns settle live affine subtrees in reverse establishment
 // order. Operation results precede the parameters that were live on entry.
+use production/field_projection.omg as projection;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -13,6 +14,8 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 public machine branch_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     program: @|ir|::LoweredProgram,
+    locals: @[|projection|::Place],
+    moves: @[u32],
     first: u64,
     block_index: u64,
     base: u64,
@@ -25,8 +28,111 @@ public machine branch_discards(
     transition {
         first > end || end > input.ops.length || !collect(input, first, end) -> false,
         start == input.cleanup_action_count -> true,
+        transfers(program, locals, moves, input, base, yes, start) && transfers(program, locals, moves, input, base, no, start) -> {
+            input.cleanup_action_count = start;
+            true
+        },
         !scalar_or_unit || !terminal(program, base, yes) || !terminal(program, base, no) -> false,
         _ -> write_discards(input, block_index, start, false, true)
+    }
+}
+
+// A root live at the branch can leave by a different call in each
+// successor. Require a checked transfer of the same resident on both
+// edges. The calls themselves retain the owned argument on the wire.
+machine transfers(
+    program: @|ir|::LoweredProgram,
+    locals: @[|projection|::Place],
+    moves: @[u32],
+    input: @|codec|::CanonicalPublishInput,
+    base: u64,
+    target: u64,
+    first: u64
+) -> bool {
+    transition {
+        base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
+        _ -> {
+            let block: |ir|::LoweredBlock = program.blocks[base + target -1];
+            let start: u64 = block.inst_start as u64;
+            let end: u64 = start + (block.inst_count as u64);
+            let last: u64 = end -| 1;
+            transition {
+                block.terminator_kind != |ir|::TERM_RETURN || (block.term_val_a as u64) != end -> false,
+                start > last || end == 0 || last >= program.insts.length || end > program.inst_count -> false,
+                _ -> {
+                    let call: |ir|::LoweredInst = program.insts[last];
+                    let args: u64 = call.arg_b as u64;
+                    first <= input.cleanup_actions.length && call.op == |ir|::OP_CALL && args +| call.imm_u64 <= (program.arg_count as u64) && consumed(
+                        program,
+                        locals,
+                        moves,
+                        input,
+                        start,
+                        last,
+                        args,
+                        args +| call.imm_u64,
+                        first
+                    )
+                }
+            }
+        }
+    }
+
+    machine consumed(
+        program: @|ir|::LoweredProgram,
+        locals: @[|projection|::Place],
+        moves: @[u32],
+        input: @|codec|::CanonicalPublishInput,
+        start: u64,
+        call: u64,
+        args: u64,
+        limit: u64,
+        index: u64
+    ) -> bool
+        requires index <= input.cleanup_actions.length
+        terminates by input.cleanup_actions.length - index
+    {
+        transition {
+            index == input.cleanup_action_count -> true,
+            index >= input.cleanup_actions.length || start > call -> false,
+            _ -> {
+                let root: u64 = input.cleanup_actions[index].place_id;
+                transition consumes_root(program, locals, moves, root, start, call, args, limit) {
+                    false -> false,
+                    true -> consumed(program, locals, moves, input, start, call, args, limit, index + 1)
+                }
+            }
+        }
+    }
+
+    machine consumes_root(
+        program: @|ir|::LoweredProgram,
+        locals: @[|projection|::Place],
+        moves: @[u32],
+        root: u64,
+        index: u64,
+        call: u64,
+        args: u64,
+        limit: u64
+    ) -> bool
+        requires index <= call
+        terminates by call - index
+    {
+        transition {
+            index >= call || index >= moves.length || index >= program.insts.length -> false,
+            _ -> {
+                let load: |ir|::LoweredInst = program.insts[index];
+                let local: u64 = load.arg_a as u64;
+                let position: u64 = moves[index] as u64;
+                let resident: u64 = local -| 1;
+                let argument: u64 = position -| 1;
+                transition {
+                    load.op == |ir|::OP_LOAD_LOCAL && local != 0 && resident < locals.length && |projection|::whole(locals[resident]) == root && locals[resident].access == |tags|::ACCESS_OWNED && position != 0 && argument >= args && argument < limit && argument < program.args.length && (program.args[argument] as u64) == index + 1 ->
+                        true,
+                    _ -> consumes_root(program, locals, moves, root, index + 1, call, args, limit)
+                }
+            }
+        }
     }
 }
 
