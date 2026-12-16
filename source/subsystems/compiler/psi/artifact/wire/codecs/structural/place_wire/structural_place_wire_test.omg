@@ -116,8 +116,10 @@ public machine test_owned_obligation_advances_past_identity()
 // Rust owned_cleanup_round_trip_retains_source_path_transfers_and_proofs,
 // with Field(14), FixedIndex(1) on the subject and FixedIndex(2) on claim 4.
 machine owned_fixture(
-    bytes: @mutable [u8; 85]
-) {
+    bytes: @mutable [u8]
+)
+    requires bytes.length >= 85
+{
     bytes[0] = 6;
     bytes[1] = 1;
     bytes[9] = 1;
@@ -142,7 +144,7 @@ public machine test_owned_path_transfer_and_proof_bytes()
     crashes? Trap
 {
     mutable bytes: [u8; 85];
-    owned_fixture(@mutable bytes);
+    owned_fixture(@mutable bytes[..]);
     mutable output: [u8; 112];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
@@ -195,7 +197,7 @@ public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
     crashes? Trap
 {
     mutable bytes: [u8; 85];
-    owned_fixture(@mutable bytes);
+    owned_fixture(@mutable bytes[..]);
     assert_true(reject_prefixes(@bytes[..], 85));
     assert_true(reject(@bytes[..], 0, 1, |codec|::CODEC_ERR_COLLECTION_TOO_LONG));
     assert_true(reject(@bytes[..], 1, 0, |codec|::CODEC_ERR_COLLECTION_TOO_LONG));

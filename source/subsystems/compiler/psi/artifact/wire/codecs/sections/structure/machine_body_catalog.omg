@@ -6195,18 +6195,18 @@ machine sync_write_u64(
         true -> sync_write_byte(state, out, 48u8),
         false -> {
             mutable digits: [u8; 24];
-            let start: u64 = fill_digits(@mutable digits, value, 24u64);
+            let start: u64 = fill_digits(@mutable digits[..], value, 24u64);
             sync_write_slice(state, out, @digits[start..24u64]);
         }
     }
 
     machine fill_digits(
-        digits: @mutable [u8; 24],
+        digits: @mutable [u8],
         rem: u64,
         pos: u64
     ) -> u64
-        requires pos <= 24u64
-        ensures result <= 24u64
+        requires pos <= digits.length
+        ensures result <= pos
         terminates by pos
     {
         transition rem > 0u64 && pos > 0u64 {

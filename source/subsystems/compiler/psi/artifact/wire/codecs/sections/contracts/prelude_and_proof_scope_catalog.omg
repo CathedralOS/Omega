@@ -4322,9 +4322,9 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         node_index: u64,
         node_count: u64,
-        node_is_boolean: @mutable [bool; 256]
+        node_is_boolean: @mutable [bool]
     ) -> u8
-        requires node_index <= node_count
+        requires node_index <= node_count && node_is_boolean.length >= PREDICATE_KIND_CAP
         terminates by node_count - node_index
     {
         match node_index == node_count {
@@ -4486,7 +4486,7 @@ public machine decode_scalar_applications(
                     true -> node_count.status,
                     false -> {
                         mutable node_is_boolean: [bool; 256];
-                        let nodes_status: u8 = read_predicate_nodes(reader, bytes, 0u64, node_count.value, @mutable node_is_boolean);
+                        let nodes_status: u8 = read_predicate_nodes(reader, bytes, 0u64, node_count.value, @mutable node_is_boolean[..]);
                         let root_idx: |wire|::ReadU32Result = match nodes_status == |codec|::CODEC_OK {
                             true -> |wire|::read_u32(reader, bytes),
                             false -> |wire|::ReadU32Result { status: nodes_status, value: 0u32 }

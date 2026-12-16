@@ -288,7 +288,7 @@ public machine validate_observation_terms(
                 true -> ERR_WORKSTACK_OVERFLOW,
                 false -> {
                     mutable visited: [u64; 16];
-                    zero_visited(@mutable visited, 0u64);
+                    zero_visited(@mutable visited[..], 0u64);
                     walk(
                         nodes,
                         child_indices,
@@ -299,7 +299,7 @@ public machine validate_observation_terms(
                         written_field_pool,
                         @mutable stack[..],
                         init_sp,
-                        @mutable visited,
+                        @mutable visited[..],
                         1024u64
                     )
                 }
@@ -308,13 +308,13 @@ public machine validate_observation_terms(
     }
 
     machine zero_visited(
-        visited: @mutable [u64; 16],
+        visited: @mutable [u64],
         idx: u64
     )
-        requires idx <= 16u64
-        terminates by 16u64 - idx
+        requires idx <= visited.length
+        terminates by visited.length - idx
     {
-        match idx < 16u64 {
+        match idx < visited.length {
             false -> {},
             true -> {
                 visited[idx] = 0u64;
@@ -441,12 +441,13 @@ public machine validate_observation_terms(
         written_field_pool: @[u64],
         stack: @mutable [WorkItem],
         sp: u64,
-        visited: @mutable [u64; 16],
+        visited: @mutable [u64],
         rem_unvisited: u64
     ) -> u32
         requires stack.length <= 64u64
         requires sp <= stack.length
         requires sp <= 64u64
+        requires visited.length >= 16u64
         requires rem_unvisited <= 1024u64
         terminates by 65u64 * rem_unvisited + sp
     {

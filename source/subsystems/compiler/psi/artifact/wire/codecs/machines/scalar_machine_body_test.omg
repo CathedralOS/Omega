@@ -25,51 +25,51 @@ machine require_true(
 }
 
 machine tick_bytes(
-    output: @mutable [u8; 466]
+    output: @mutable [u8]
 )
     crashes? Trap
 {
     // Checked declaration.
     require_true(|bytes|::write_bytes(
-        @mutable output[..],
+        output,
         0,
         "\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\x69\xa9\xe7\x26\x51\x87\x01\xfe\x73\xe1\x6d\x5f\x4a\x7e\x97\xc5\xea\xbe\x9d\x26\xb6\x04\x08\x4b\x0d\x7a\xe5\x2e\x2a\xd3\xa9\x46\0\0\0"
     ).ok);
     // Machine header and BlockRow.
     require_true(|bytes|::write_bytes(
-        @mutable output[..],
+        output,
         63,
         "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
     ).ok);
     // IntegerConstant operation.
     require_true(|bytes|::write_bytes(
-        @mutable output[..],
+        output,
         138,
         "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     // WrappingIntegerAdd operation.
     require_true(|bytes|::write_bytes(
-        @mutable output[..],
+        output,
         188,
         "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
     ).ok);
     // Return and assembly exit.
-    require_true(|bytes|::write_bytes(@mutable output[..], 237, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_bytes(output, 237, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0").ok);
     // MachineContract through its embedded checked declaration.
     require_true(|bytes|::write_bytes(
-        @mutable output[..],
+        output,
         259,
         "\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\x69\xa9\xe7\x26\x51\x87\x01\xfe\x73\xe1\x6d\x5f\x4a\x7e\x97\xc5\xea\xbe\x9d\x26\xb6\x04\x08\x4b\x0d\x7a\xe5\x2e\x2a\xd3\xa9\x46\0\0\0"
     ).ok);
     // Scalar runtime signature.
     require_true(|bytes|::write_bytes(
-        @mutable output[..],
+        output,
         331,
         "\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0"
     ).ok);
     // Contract promises and postcondition lists.
     require_true(|bytes|::write_bytes(
-        @mutable output[..],
+        output,
         386,
         "\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
@@ -104,7 +104,7 @@ public machine test_unit_result_matches_the_terminator()
     crashes? Trap
 {
     mutable scalar_bytes: [u8; 466];
-    tick_bytes(@mutable scalar_bytes);
+    tick_bytes(@mutable scalar_bytes[..]);
     mutable unit_bytes: [u8; 438];
     require_true(|bytes|::write_bytes(@mutable unit_bytes[..], 0, @scalar_bytes[0..237]).ok);
     // Replace the return and contract result while retaining the machine's scalar operations.
@@ -169,7 +169,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     ).ok);
     mutable operations: [|body|::ScalarOperation; 3];
     mutable table: |body|::ScalarBlocks;
-    let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations, @mutable table);
+    let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations[..], @mutable table);
     require_true(row.ok && row.next_offset == encoded.length && row.operation_count == 3 && row.has_trapping_integer && !row.has_crash_exit && row.crash_mask == |body|::CRASH_MASK_TRAP);
     require_true(!row.has_empty_write_frame && !|body|::supports_scalar_output(@row));
     require_true(|body|::supports_native_output(@row));
@@ -190,44 +190,44 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     require_true(|bytes|::write_bytes(@mutable explicit[..], 0, @encoded[0..416]).ok);
     require_true(|bytes|::write_bytes(@mutable explicit[..], 416, "\x01\0\0\0\0").ok);
     require_true(|bytes|::write_bytes(@mutable explicit[..], 421, @encoded[417..]).ok);
-    let framed: |body|::ScalarBodyResult = read(@explicit[..], @mutable operations, @mutable table);
+    let framed: |body|::ScalarBodyResult = read(@explicit[..], @mutable operations[..], @mutable table);
     require_true(framed.ok && framed.has_empty_write_frame && !|body|::supports_scalar_output(@framed));
     explicit[417] = 1;
-    require_true(!read(@explicit[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@explicit[..], @mutable operations[..], @mutable table).ok);
     encoded[416] = 2;
-    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
     encoded[416] = 0;
 
     // Left shifts use the same operand order. The count has its own width.
     encoded[266] = 6;
     encoded[205] = 8;
-    require_true(read(@encoded[..], @mutable operations, @mutable table).ok && operations[2].constant == 6);
+    require_true(read(@encoded[..], @mutable operations[..], @mutable table).ok && operations[2].constant == 6);
     // The result must still have the shifted value's carrier.
     encoded[255] = 8;
-    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
     encoded[255] = 64;
     encoded[267] = 0;
-    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
     encoded[267] = 1;
     encoded[275] = 3;
-    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
     encoded[275] = 2;
-    require_true(!read(@encoded[0..282], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[0..282], @mutable operations[..], @mutable table).ok);
     encoded[266] = 5;
-    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
     // Remainder requires a matching second operand, unlike shifts.
     encoded[205] = 64;
-    require_true(read(@encoded[..], @mutable operations, @mutable table).ok && operations[2].constant == 5);
+    require_true(read(@encoded[..], @mutable operations[..], @mutable table).ok && operations[2].constant == 5);
     encoded[266] = 1;
-    require_true(read(@encoded[..], @mutable operations, @mutable table).ok && operations[2].constant == 1);
+    require_true(read(@encoded[..], @mutable operations[..], @mutable table).ok && operations[2].constant == 1);
     encoded[266] = 0;
-    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
     encoded[266] = 8;
-    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
 
     machine read(
         raw: @[u8],
-        operations: @mutable [|body|::ScalarOperation; 3],
+        operations: @mutable [|body|::ScalarOperation],
         table: @mutable |body|::ScalarBlocks
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
@@ -235,7 +235,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
         mutable sites: [|body|::DirectCallSite; 0];
         mutable arguments: [u64; 0];
         |body|::reset_blocks(table);
-        |body|::read(raw, 59, 1, 0, 59, @mutable types[..], @mutable parameters[..], @mutable operations[..], @sites[..], @mutable arguments[..], 0, table)
+        |body|::read(raw, 59, 1, 0, 59, @mutable types[..], @mutable parameters[..], operations, @sites[..], @mutable arguments[..], 0, table)
     }
 }
 
@@ -367,32 +367,32 @@ public machine test_integer_operations_keep_their_safety_obligations()
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     ).ok);
     mutable operations: [|body|::ScalarOperation; 14];
-    let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations);
+    let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations[..]);
     require_true(row.ok && row.next_offset == encoded.length && row.operation_count == operations.length);
     require_true(row.has_empty_write_frame && row.has_safety_obligations && !|body|::supports_scalar_output(@row));
     require_true(operations[0].obligation == 0 && operations[1].obligation == 0);
     require_true(operations[2].result.scalar_type.width == 8 && operations[2].right == 0);
-    check_operations(@operations, 2);
+    check_operations(@operations[..], 2);
 
     // Neither a missing proof identity nor a malformed value reference
     // can be interpreted as the next operation or terminator.
     encoded[274] = 0;
-    require_true(!read(@encoded[..], @mutable operations).ok);
+    require_true(!read(@encoded[..], @mutable operations[..]).ok);
     encoded[274] = 1;
     encoded[616] = 0;
-    require_true(!read(@encoded[..], @mutable operations).ok);
+    require_true(!read(@encoded[..], @mutable operations[..]).ok);
     encoded[616] = 7;
-    require_true(!read(@encoded[..623], @mutable operations).ok);
+    require_true(!read(@encoded[..623], @mutable operations[..]).ok);
     encoded[608] = 3;
-    require_true(!read(@encoded[..], @mutable operations).ok);
+    require_true(!read(@encoded[..], @mutable operations[..]).ok);
     encoded[608] = 9;
-    require_true(!read(@encoded[..], @mutable operations).ok);
+    require_true(!read(@encoded[..], @mutable operations[..]).ok);
     encoded[608] = 0;
-    require_true(!read(@encoded[..], @mutable operations).ok);
+    require_true(!read(@encoded[..], @mutable operations[..]).ok);
 
     machine read(
         raw: @[u8],
-        operations: @mutable [|body|::ScalarOperation; 14]
+        operations: @mutable [|body|::ScalarOperation]
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
         mutable parameters: [|body|::ScalarValue; 0];
@@ -400,27 +400,14 @@ public machine test_integer_operations_keep_their_safety_obligations()
         mutable arguments: [u64; 0];
         mutable table: |body|::ScalarBlocks;
         |body|::reset_blocks(@mutable table);
-        |body|::read(
-            raw,
-            59,
-            1,
-            0,
-            59,
-            @mutable types[..],
-            @mutable parameters[..],
-            @mutable operations[..],
-            @sites[..],
-            @mutable arguments[..],
-            0,
-            @mutable table
-        )
+        |body|::read(raw, 59, 1, 0, 59, @mutable types[..], @mutable parameters[..], operations, @sites[..], @mutable arguments[..], 0, @mutable table)
     }
 
     machine check_operations(
-        operations: @[|body|::ScalarOperation; 14],
+        operations: @[|body|::ScalarOperation],
         index: u64
     )
-        requires index >= 2 && index <= 14
+        requires operations.length >= 14 && index >= 2 && index <= 14
         terminates by 14 - index
         crashes? Trap
     {
@@ -483,7 +470,7 @@ public machine test_rust_termination_opt_out()
     crashes? Trap
 {
     mutable encoded: [u8; 466];
-    tick_bytes(@mutable encoded);
+    tick_bytes(@mutable encoded[..]);
     let commitment: [u8; 32] = "\xce\xae\x38\x5e\x80\x4a\xec\x24\xd1\x59\x10\x1f\x23\x54\x42\x56\x22\x14\xd8\xb7\xb9\x56\x70\xc2\x91\xb2\xf1\x40\x90\x63\xc1\xbf";
     encoded[421] = 0;
     require_true(|bytes|::write_bytes(@mutable encoded[..], 28, @commitment[..]).ok);
@@ -705,7 +692,7 @@ public machine test_checked_rust_machine()
     crashes? Trap
 {
     mutable encoded: [u8; 466];
-    tick_bytes(@mutable encoded);
+    tick_bytes(@mutable encoded[..]);
     mutable table: |body|::ScalarBlocks;
     mutable types: [u32; 1];
     mutable parameters: [|body|::ScalarValue; 1];

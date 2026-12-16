@@ -636,7 +636,7 @@ public machine validate_catalog_type_shape(
                                     sorted_type_ids,
                                     fields,
                                     scratch_bits,
-                                    @mutable dest_count,
+                                    @mutable dest_count[..],
                                     0u64
                                 );
                                 match f_err != ERR_OK {
@@ -672,9 +672,10 @@ public machine validate_catalog_type_shape(
         sorted_type_ids: @[u64],
         fields: @[FieldDeclSpec],
         scratch_bits: @mutable [BitRangeSpec],
-        dest_count: @mutable [u64; 1],
+        dest_count: @mutable [u64],
         idx: u64
     ) -> u32
+        requires dest_count.length >= 1u64
         requires idx <= fields.length
         terminates by fields.length - idx
     {

@@ -363,22 +363,22 @@ machine read_bytes32(
 
 machine magic_matches(
     encoded: @[u8],
-    expected: @[u8; 8]
+    expected: @[u8]
 ) -> bool {
-    match encoded.length < 8u64 {
+    match encoded.length < expected.length {
         true -> false,
         _ -> cmp_loop(encoded, expected, 0u64)
     }
 
     machine cmp_loop(
         encoded: @[u8],
-        expected: @[u8; 8],
+        expected: @[u8],
         byte_index: u64
     ) -> bool
-        requires encoded.length >= 8u64 && byte_index <= 8u64
-        terminates by 8u64 - byte_index
+        requires encoded.length >= expected.length && byte_index <= expected.length
+        terminates by expected.length - byte_index
     {
-        transition byte_index < 8u64 {
+        transition byte_index < expected.length {
             true ->
                 match encoded[byte_index] == expected[byte_index] {
                     true -> cmp_loop(encoded, expected, byte_index + 1u64),
@@ -903,7 +903,7 @@ public machine peek_interface_summary_counts(
                 decl_count: 0u32,
                 type_count: 0u32
             },
-        !magic_matches(encoded, @INTERFACE_SUMMARY_MAGIC) ->
+        !magic_matches(encoded, @INTERFACE_SUMMARY_MAGIC[..]) ->
             InterfaceSummaryCounts {
                 status: SUMMARY_ERR_INVALID_MAGIC,
                 compat_flags: 0u8,
@@ -1348,7 +1348,7 @@ public machine locate_section_in_container(
 ) -> SectionSpanResult {
     transition {
         container_bytes.length < 8u64 -> SectionSpanResult { status: SUMMARY_ERR_TRUNCATED, offset: 0u64, length: 0u64 },
-        !magic_matches(container_bytes, @MODULAR_PSI_MAGIC) -> SectionSpanResult {
+        !magic_matches(container_bytes, @MODULAR_PSI_MAGIC[..]) -> SectionSpanResult {
                 status: SUMMARY_ERR_INVALID_MAGIC,
                 offset: 0u64,
                 length: 0u64
