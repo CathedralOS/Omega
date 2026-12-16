@@ -14,6 +14,8 @@ public data Text {
 }
 
 public data Receiver {
+    proof_declaration: Text;
+    callable_length: u64;
     argument: Text;
     application: Text;
 }
@@ -21,6 +23,8 @@ public data Receiver {
 public machine clear(
     receiver: @mutable Receiver
 ) {
+    receiver.proof_declaration.writer = |enc|::start();
+    receiver.callable_length = 0;
     receiver.argument.writer = |enc|::start();
     receiver.application.writer = |enc|::start();
 }
@@ -220,10 +224,21 @@ machine encode(
     nominal(@mutable owner, text(@path));
     start(@mutable implementation, "");
     |enc|::named_callable(@mutable implementation.bytes[..], @mutable implementation.writer, text(@owner), text(@param), "");
+    // The proof names the source path. The receiver below uses the nominal
+    // owner instead. Both embed the same named callable.
+    start(@mutable receiver.proof_declaration, "toolchain-contract::");
+    |enc|::callable_declaration_path(
+        @mutable receiver.proof_declaration.bytes[..],
+        @mutable receiver.proof_declaration.writer,
+        text(@path),
+        text(@implementation)
+    );
+    receiver.callable_length = implementation.writer.length;
     mutable declaration: Text;
     start(@mutable declaration, "");
     |enc|::callable_declaration_path(@mutable declaration.bytes[..], @mutable declaration.writer, text(@owner), text(@implementation));
-    transition path.writer.ok && owner.writer.ok && implementation.writer.ok && declaration.writer.ok && requirement.writer.ok && param.writer.ok {
+    transition receiver.proof_declaration.writer.ok && path.writer.ok && owner.writer.ok && implementation.writer.ok && declaration.writer.ok
+            && requirement.writer.ok && param.writer.ok {
         true -> record(text(@declaration), text(@requirement), receiver),
         false -> false
     }

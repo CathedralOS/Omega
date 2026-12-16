@@ -18,6 +18,8 @@ public data ServiceSchema [copy] {
     // They identify the required body, never authority to execute it.
     policy_machine: |wire|::ByteSpan;
     policy_entry: |wire|::ByteSpan;
+    policy_declaration: |wire|::ByteSpan;
+    policy_callable: |wire|::ByteSpan;
     declaration: |wire|::ByteSpan;
     application: |wire|::ByteSpan;
     surface: |wire|::ByteSpan;

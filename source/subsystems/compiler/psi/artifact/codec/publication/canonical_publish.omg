@@ -793,6 +793,8 @@ public machine append_toolchain_entry(
     surface: @[u8],
     policy_machine: @[u8],
     policy_entry: @[u8],
+    policy_declaration: @[u8],
+    callable_length: u64,
     physical: |entry_signatures|::Formals,
     storage: |entry_signatures|::Formals
 ) -> bool {
@@ -801,10 +803,12 @@ public machine append_toolchain_entry(
     let applied_start: u64 = reserved_end(owner_start, declaration.length);
     let machine_start: u64 = reserved_end(applied_start, application.length);
     let entry_start: u64 = reserved_end(machine_start, policy_machine.length);
-    let surface_start: u64 = reserved_end(entry_start, policy_entry.length);
+    let proof_start: u64 = reserved_end(entry_start, policy_entry.length);
+    let surface_start: u64 = reserved_end(proof_start, policy_declaration.length);
     transition {
         index >= input.interfaces.schemas.length || declaration.length == 0 || application.length == 0 -> false,
         policy_machine.length == 0 || policy_entry.length == 0 -> false,
+        callable_length == 0 || callable_length >= policy_declaration.length || surface_start <= callable_length -> false,
         surface_start >= CANONICAL_MAX_NAMES || surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - surface_start -> false,
         _ -> {
             let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start, physical, storage);
@@ -821,11 +825,16 @@ public machine append_toolchain_entry(
                     let applied: u64 = push_name_bytes(input, application);
                     let machine_name: u64 = push_name_bytes(input, policy_machine);
                     let entry_name: u64 = push_name_bytes(input, policy_entry);
+                    let proof_name: u64 = push_name_bytes(input, policy_declaration);
+                    // callable_declaration_path ends with the callable and one closing parenthesis.
+                    let callable_start: u64 = surface_start - callable_length - 1;
                     let data_start: u64 = push_name_bytes(input, surface);
                     input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
                         entry_signatures: signatures,
                         policy_machine: |entry_wire|::ByteSpan { start: machine_name, len: policy_machine.length },
                         policy_entry: |entry_wire|::ByteSpan { start: entry_name, len: policy_entry.length },
+                        policy_declaration: |entry_wire|::ByteSpan { start: proof_name, len: policy_declaration.length },
+                        policy_callable: |entry_wire|::ByteSpan { start: callable_start, len: callable_length },
                         declaration: |entry_wire|::ByteSpan { start: owner, len: declaration.length },
                         application: |entry_wire|::ByteSpan { start: applied, len: application.length },
                         surface: |entry_wire|::ByteSpan { start: data_start, len: surface.length },
