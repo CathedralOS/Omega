@@ -936,3 +936,51 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
     require_true(func.blocks[0u64].instructions[8u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func.blocks[0u64].instructions[8u64].operand_1 == 5u32);
     require_true(func.blocks[0u64].instructions[9u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func.blocks[0u64].instructions[9u64].operand_1 == 9u32);
 }
+
+public machine test_known_widths_integer_add_and_sub_preservation()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+{
+    let w8_both: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: true, cb: 8u8, has_sb: true, sb: 9u8 };
+    let w16_signed: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: false, cb: 0u8, has_sb: true, sb: 16u8 };
+    let w15_both: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: true, cb: 15u8, has_sb: true, sb: 16u8 };
+    let w63_edge: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: true, cb: 63u8, has_sb: true, sb: 63u8 };
+    let w62_ok: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: true, cb: 62u8, has_sb: true, sb: 62u8 };
+
+    // 1. Register add preserves both cb and sb with max(a, b) + 1 (< 64);
+    //    proves SignExtendI32 redundant on sum of two 16-bit signed values (sb = 17 <= 32).
+    let sum1: |cp|::KnownWidths = |cp|::known_widths_binary_arith(true, w8_both, w15_both);
+    require_true(sum1.has_cb && sum1.cb == 16u8 && sum1.has_sb && sum1.sb == 17u8);
+    require_true(|cp|::is_extension_redundant(|cp|::EXT_ZERO_U16, 0u64, sum1.has_cb, sum1.cb, sum1.has_sb, sum1.sb));
+    require_true(|cp|::is_extension_redundant(|cp|::EXT_SIGN_I32, 0u64, sum1.has_cb, sum1.cb, sum1.has_sb, sum1.sb));
+    require_true(!|cp|::is_extension_redundant(|cp|::EXT_SIGN_I16, 0u64, sum1.has_cb, sum1.cb, sum1.has_sb, sum1.sb));
+
+    // Missing rhs cb drops cb while keeping sb.
+    let sum2: |cp|::KnownWidths = |cp|::known_widths_binary_arith(true, w8_both, w16_signed);
+    require_true(!sum2.has_cb && sum2.has_sb && sum2.sb == 17u8);
+
+    // 2. Register subtract preserves sb = max(a, b) + 1 but NEVER preserves cb (unsigned borrow can wrap).
+    let diff1: |cp|::KnownWidths = |cp|::known_widths_binary_arith(false, w8_both, w15_both);
+    require_true(!diff1.has_cb && diff1.has_sb && diff1.sb == 17u8);
+
+    // 3. Overflow boundary: max == 62 yields 63 (< 64); max == 63 yields None (fails closed).
+    let sum62: |cp|::KnownWidths = |cp|::known_widths_binary_arith(true, w62_ok, w62_ok);
+    require_true(sum62.has_cb && sum62.cb == 63u8 && sum62.has_sb && sum62.sb == 63u8);
+    let sum63: |cp|::KnownWidths = |cp|::known_widths_binary_arith(true, w63_edge, w8_both);
+    require_true(!sum63.has_cb && !sum63.has_sb);
+
+    // 4. Immediate add: non-negative offset preserves cb and sb; negative offset drops cb, keeps sb.
+    let add_pos: |cp|::KnownWidths = |cp|::known_widths_add_imm(w8_both, 255u64);
+    require_true(add_pos.has_cb && add_pos.cb == 9u8 && add_pos.has_sb && add_pos.sb == 10u8);
+    let add_neg: |cp|::KnownWidths = |cp|::known_widths_add_imm(w8_both, |cp|::ALL_BITS_U64); // -1
+    require_true(!add_neg.has_cb && add_neg.has_sb && add_neg.sb == 10u8);
+
+    // 5. Immediate subtract (`ExactSubtractI64Immediate` / `WrappingSubtractI64Immediate`):
+    //    never preserves cb, negates immediate, fails closed on i64::MIN (`SIGN_BIT_U64`).
+    let sub_imm: |cp|::KnownWidths = |cp|::known_widths_sub_imm(w16_signed, 128u64); // -128 -> signed_bits = 8
+    require_true(!sub_imm.has_cb && sub_imm.has_sb && sub_imm.sb == 17u8);
+    let sub_zero: |cp|::KnownWidths = |cp|::known_widths_sub_imm(w8_both, 0u64);
+    require_true(!sub_zero.has_cb && sub_zero.has_sb && sub_zero.sb == 10u8);
+    let sub_min: |cp|::KnownWidths = |cp|::known_widths_sub_imm(w16_signed, |cp|::SIGN_BIT_U64);
+    require_true(!sub_min.has_cb && !sub_min.has_sb);
+}
