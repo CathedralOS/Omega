@@ -1,5 +1,7 @@
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use frame.omg;
+use operations.omg;
 use tape.omg;
 
 public trait AlphaFrameTests {
@@ -86,4 +88,41 @@ machine test_call_captures_all_arguments_before_permuting()
     call.call_arg_count = 9;
     require_true(!|frame|::marshal(@mutable t, @mutable out[..], @func, @call, 0));
     require_true(t.length == 48);
+}
+
+machine test_saturating_branches_target_the_final_store()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable op: |bound|::BoundInstructionEntry;
+    op.opcode = |selected|::SEL_OP_SUB_RR;
+    op.auxiliary_kind = |selected|::SEL_ARITH_SAT_I64;
+    op.source_left_preg = 16;
+    op.source_right_preg = 17;
+    op.destination_preg = 17;
+    mutable t: |tape|::Tape;
+    mutable out: [u8; 384];
+    // Cross a byte boundary. Forward offsets are absolute, and neither
+    // the sizing pass nor a rejected encoding may publish a partial tape.
+    t.length = 247;
+    out[272] = 77;
+    require_true(|operations|::emit(@mutable t, @mutable out[..], @func, @op));
+    require_true(t.length == 343 && out[272] == 77);
+    t.length = 247;
+    t.writing = true;
+    require_true(|operations|::emit(@mutable t, @mutable out[..], @func, @op));
+    require_true(t.length == 343 && out[256] == |tape|::SUB);
+    require_true(out[269] == |tape|::JLT && out[272] == 63 && out[273] == 1);
+    require_true(out[280] == |tape|::JLT && out[281] == 5 && out[282] == 7 && out[283] == 44 && out[284] == 1);
+    require_true(out[300] == |tape|::IMM && out[309] == 128);
+    require_true(out[330] == |tape|::IMM && out[339] == 127);
+    // Every path writes the aliased destination once, at byte 340.
+    require_true(out[292] == 84 && out[293] == 1 && out[311] == 84 && out[312] == 1 && out[322] == 84 && out[323] == 1);
+    require_true(out[340] == |tape|::MOV && out[341] == 17 && out[342] == 7);
+    t.writing = false;
+    t.length = 0;
+    op.opcode = |selected|::SEL_OP_ALPHA_MIN_MAX;
+    op.auxiliary_kind = 7;
+    require_true(!|operations|::emit(@mutable t, @mutable out[..], @func, @op));
 }

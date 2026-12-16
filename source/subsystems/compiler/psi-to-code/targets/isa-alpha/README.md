@@ -13,7 +13,7 @@ Each value already has a register or spill slot.
 | [Tape layout](encoding.omg) | Start at `encode`. Resolve machine entries and local jumps in a sizing pass, then emit the program. |
 | [Calling convention](../target/alpha_abi.omg) | R0 carries results. R16 through R23 carry arguments. R24 through R31 survive calls. |
 | [Frames and calls](frame.omg) | Address spills, preserve live registers and stage simultaneous arguments. |
-| [Instruction forms](operations.omg) | Emit wrapping arithmetic, width conversions and flag-free Boolean comparisons. |
+| [Instruction forms](operations.omg) | Emit wrapping and saturating arithmetic, width conversions and flag-free comparisons. |
 | [Tape writer](tape.omg) | Encode little-endian operands and absolute offsets for the [Alpha VM](../../../../../../bootstrap/alpha/SEMANTICS.md). |
 
 ## Try it
@@ -55,9 +55,11 @@ adds the length when stamping a seed.
 
 The hosted source path handles standalone files with a zero-argument unit
 `main`. This backend accepts verified scalar blocks and direct calls. It
-supports same-signedness comparisons and wrapping add, subtract and multiply
-on standard integer widths up to 64 bits. Unsupported operations such as
-saturating arithmetic, records, service calls and Abort exits fail emission.
+supports same-signedness comparisons, wrapping arithmetic and saturating
+addition and subtraction on standard integer widths up to 64 bits. Narrow
+saturating products use the same minimum and maximum instructions as narrow
+sums. Saturating 64-bit multiplication, records, service calls and Abort
+exits fail emission.
 
 The hosted register pipeline currently admits up to eight functions, eight
 register arguments per call, 64 parameter and argument references in each

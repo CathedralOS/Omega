@@ -47,6 +47,43 @@ machine skip_if_less(
     |tape|::word(t, out, next);
 }
 
+// Bias unsigned words by 2^63 for Alpha's signed JLT.
+machine bias(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8]
+) {
+    |tape|::immediate(t, out, 3, 9223372036854775808u64);
+    |tape|::pair(t, out, |tape|::ADD, 5, 3);
+    |tape|::pair(t, out, |tape|::ADD, 6, 3);
+}
+
+// The narrow arithmetic expansion clamps the widened result with MIN
+// and MAX. Preserve the original values in R7 and R4 before biasing.
+machine min_max(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    predicate: u8
+) -> bool {
+    |tape|::pair(t, out, |tape|::MOV, 4, 6);
+    match predicate == 4 || predicate == 9 {
+        true -> bias(t, out),
+        false -> {}
+    };
+    transition {
+        predicate == 4 || predicate == 5 -> {
+            skip_if_less(t, out, 5, 6);
+            |tape|::pair(t, out, |tape|::MOV, 7, 4);
+            true
+        },
+        predicate == 9 || predicate == 11 -> {
+            skip_if_less(t, out, 6, 5);
+            |tape|::pair(t, out, |tape|::MOV, 7, 4);
+            true
+        },
+        _ -> false
+    }
+}
+
 // R5 and R6 hold copied operands. The operation may alias either input
 // with its destination, so all destructive work precedes the final store.
 machine compare(
@@ -57,12 +94,7 @@ machine compare(
     // Selection assigns EQ, signed LT, unsigned LT, signed LE, unsigned LE.
     let invert: bool = predicate == 3 || predicate == 4;
     match predicate == 2 || predicate == 4 {
-        true -> {
-            // Bias unsigned words by 2^63 for Alpha's signed JLT.
-            |tape|::immediate(t, out, 3, 9223372036854775808u64);
-            |tape|::pair(t, out, |tape|::ADD, 5, 3);
-            |tape|::pair(t, out, |tape|::ADD, 6, 3);
-        },
+        true -> bias(t, out),
         false -> {}
     };
     let taken: u64 = match invert {
@@ -102,13 +134,11 @@ machine saturate(
     match signed {
         false -> {
             // Bias a copy of the result so the in-range path keeps R7.
-            |tape|::pair(t, out, |tape|::MOV, 4, 7);
-            |tape|::immediate(t, out, 3, 9223372036854775808u64);
-            |tape|::pair(t, out, |tape|::ADD, 4, 3);
-            |tape|::pair(t, out, |tape|::ADD, 5, 3);
+            |tape|::pair(t, out, |tape|::MOV, 6, 7);
+            bias(t, out);
             match subtract {
-                true -> |tape|::pair(t, out, |tape|::JLT, 5, 4),
-                false -> |tape|::pair(t, out, |tape|::JLT, 4, 5)
+                true -> |tape|::pair(t, out, |tape|::JLT, 5, 6),
+                false -> |tape|::pair(t, out, |tape|::JLT, 6, 5)
             };
             let clamp: u64 = |tape|::forward(t, out);
             |tape|::byte(t, out, |tape|::JMP);
@@ -188,6 +218,7 @@ machine calculate(
                     };
                     transition {
                         !ready -> false,
+                        code == |selected|::SEL_OP_ALPHA_MIN_MAX -> min_max(t, out, op.auxiliary_kind),
                         code == |selected|::SEL_OP_ALPHA_COMPARE_RR || code == |selected|::SEL_OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
                         (op.auxiliary_kind == |selected|::SEL_ARITH_SAT_I64 || op.auxiliary_kind == |selected|::SEL_ARITH_SAT_U64) && (code == |selected|::SEL_OP_ADD_RR || code == |selected|::SEL_OP_SUB_RR) -> {
                             let subtract: bool = code == |selected|::SEL_OP_SUB_RR;

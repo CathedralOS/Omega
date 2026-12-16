@@ -537,6 +537,18 @@ public machine test_select_min_max_to_cmp_and_csel(
     require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[3u64].auxiliary_kind == 5u8); // I64_LT
     require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[5u64].auxiliary_kind == 9u8); // U64_GT
     require_ok(bufs.selected_program.instructions[7u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[7u64].auxiliary_kind == 11u8); // I64_GT
+
+    // Alpha compares the two sources directly and preserves both until
+    // the choice is made. It has no flags for a separate CMP and CSEL.
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_ALPHA;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.admitted && bufs.selected_program.instruction_count == 4);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[0].auxiliary_kind == 4);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[1].auxiliary_kind == 5);
+    require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[2].auxiliary_kind == 9);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[3].auxiliary_kind == 11);
+    require_ok(!bufs.selected_program.instructions[3].reads_flags && !bufs.selected_program.instructions[3].writes_flags);
+    require_ok(bufs.selected_program.instructions[3].source_left_vreg == 4 && bufs.selected_program.instructions[3].source_right_vreg == 1);
 }
 
 public machine test_fused_inclusive_comparison_keeps_rewritten_operands(

@@ -68,6 +68,8 @@ public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
 public const SEL_OP_ALPHA_COMPARE_RR: u8 = 49u8;
 public const SEL_OP_ALPHA_COMPARE_RI: u8 = 50u8;
 public const SEL_OP_ALPHA_BOOL_NOT: u8 = 51u8;
+// Select one of the two compared values using the CSEL less/greater predicate.
+public const SEL_OP_ALPHA_MIN_MAX: u8 = 52u8;
 
 // Auxiliary tags (`auxiliary_kind`) for saturating 64-bit arithmetic and signed/unsigned division.
 public const SEL_ARITH_WRAPPING: u8 = 0u8;
