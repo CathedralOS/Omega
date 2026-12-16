@@ -1,11 +1,13 @@
 //! Declaration identities, kinds and retained spellings. Resolution belongs to source-compiler.
 #![forbid(unsafe_code)]
 mod builtin;
+pub mod fnv_table;
 mod primitive;
 mod symbol;
 pub use builtin::{
     BUILTIN_TYPE_COUNT, BuiltinType, BuiltinTypeAtom, BuiltinTypeMember, FixedCoreDeclaration,
 };
+pub use fnv_table::{SpanDeclHashTable, SpanDeclKey};
 pub use language_core::BuiltinFunction;
 pub use primitive::PrimitiveType;
 pub mod root_grants;

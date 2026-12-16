@@ -21,7 +21,9 @@ macro_rules! numbered_constructor {
 mod geometry;
 pub mod overlay;
 pub mod packing;
+pub mod properties;
 pub mod tagged;
+pub use properties::{LayoutPropertyFlags, LayoutSummary, TYF_ALL_BITS_VALID, TYF_NO_PADDING};
 
 mod layout_reports;
 mod materialization_records;
