@@ -66,8 +66,8 @@ impl PropositionBinderArgument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NormalizedPropositionFormula {
-    Proposition { label: String },
+pub struct NormalizedPropositionFormula {
+    pub label: String,
 }
 
 impl crate::source_state::TypedTrees {
@@ -537,9 +537,7 @@ pub struct NormalizedPropositionBinderArgument {
 
 impl NormalizedPropositionFormula {
     pub fn identity_label(&self) -> String {
-        match self {
-            Self::Proposition { label } => format!("proposition:fact:{label}"),
-        }
+        format!("proposition:fact:{}", self.label)
     }
 }
 
@@ -741,7 +739,7 @@ impl crate::source_state::TypedTrees {
             if !binder_labels.is_empty() || parameter_count != argument_labels.len() {
                 return Ok(None);
             }
-            return Ok(Some(NormalizedPropositionFormula::Proposition {
+            return Ok(Some(NormalizedPropositionFormula {
                 label: canonical_application_label(
                     application.name.as_str(),
                     binder_labels,
@@ -761,7 +759,7 @@ impl crate::source_state::TypedTrees {
             return Ok(None);
         }
 
-        Ok(Some(NormalizedPropositionFormula::Proposition {
+        Ok(Some(NormalizedPropositionFormula {
             label: canonical_application_label(
                 declaration.name.as_str(),
                 binder_labels,
