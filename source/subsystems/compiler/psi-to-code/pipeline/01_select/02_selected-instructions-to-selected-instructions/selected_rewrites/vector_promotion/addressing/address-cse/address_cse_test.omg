@@ -455,3 +455,122 @@ public machine test_large_offset_split_and_cse_fail_closed_hardening(
     );
     require_true(!ud_res.changed && ud_res.kept_len == 3u64);
 }
+
+// Mirrors Rust `#19184`: spill-referenced registers block both large-offset
+// splitting and same-block CSE, and settled blocks skip same-block CSE.
+machine test_address_cse_spill_ref_and_settlement_guards(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressCseTests::run
+    crashes? Trap
+{
+    _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
+    _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
+
+    // 1. Large-offset split: positive twin splits without spill ref; negative twin refuses when v1 is spill-referenced.
+    let empty_spills: [u64; 0] = [];
+    let spill_v1: [u64; 1] = [1u64];
+
+    bufs.insts[0u64] = make_addr(0u64, 1u64, 98312u32, 0u64);
+    bufs.insts[1u64] = make_load64(1u64, 10u64, 0u32, 0u64);
+    require_true(!|los|::split_aarch64_large_address_offsets_with_spills(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        2u64,
+        @bufs.is_multi_def[..],
+        @bufs.term_edges[..],
+        0u64,
+        @spill_v1[..],
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+    require_true(bufs.insts[0u64].byte_offset == 98312u32 && bufs.insts[1u64].byte_offset == 0u32);
+
+    require_true(|los|::split_aarch64_large_address_offsets_with_spills(
+        |los|::ARCH_AARCH64,
+        @mutable bufs.insts[..],
+        2u64,
+        @bufs.is_multi_def[..],
+        @bufs.term_edges[..],
+        0u64,
+        @empty_spills[..],
+        @mutable bufs.cands[..],
+        @mutable bufs.users[..]
+    ));
+    require_true(bufs.insts[0u64].byte_offset == 98304u32 && bufs.insts[1u64].byte_offset == 8u32);
+
+    // 2. Same-block CSE: duplicate MaterializeI64 (v1, v2) with local use of v2.
+    let spill_v2: [u64; 1] = [2u64];
+    bufs.insts[0u64] = make_mat(1u64, 77u64, 0u64);
+    bufs.insts[1u64] = make_mat(2u64, 77u64, 0u64);
+    bufs.insts[2u64] = make_load64(2u64, 3u64, 0u32, 0u64);
+
+    // Negative twin A: spill-referenced v2 is marked SCOPE_NONLOCAL -> no CSE deletion.
+    _ = |cse|::compute_use_scopes_with_spills(
+        @bufs.insts[..],
+        3u64,
+        @bufs.term_edges[..],
+        0u64,
+        @spill_v2[..],
+        @mutable bufs.use_scope[..],
+        @mutable bufs.use_block[..]
+    );
+    let spill_res: |cse|::CseResult = |cse|::cse_same_block_guarded(
+        0u64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.is_multi_def[..],
+        @bufs.vreg_meta[..],
+        @bufs.use_scope[..],
+        @bufs.use_block[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(!spill_res.changed && spill_res.kept_len == 3u64);
+
+    // Negative twin B: unspilled v2 in a settled block -> skipped without deletion.
+    _ = |cse|::compute_use_scopes_with_spills(
+        @bufs.insts[..],
+        3u64,
+        @bufs.term_edges[..],
+        0u64,
+        @empty_spills[..],
+        @mutable bufs.use_scope[..],
+        @mutable bufs.use_block[..]
+    );
+    let settled_res: |cse|::CseResult = |cse|::cse_same_block_guarded(
+        0u64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.is_multi_def[..],
+        @bufs.vreg_meta[..],
+        @bufs.use_scope[..],
+        @bufs.use_block[..],
+        true,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(!settled_res.changed && settled_res.kept_len == 3u64);
+
+    // Positive twin: unspilled v2 in an unsettled block -> CSE deletes duplicate and remaps v2 -> v1.
+    let pos_res: |cse|::CseResult = |cse|::cse_same_block_guarded(
+        0u64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.is_multi_def[..],
+        @bufs.vreg_meta[..],
+        @bufs.use_scope[..],
+        @bufs.use_block[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(pos_res.changed && pos_res.kept_len == 2u64 && bufs.insts[1u64].op0 == 1u64);
+}
