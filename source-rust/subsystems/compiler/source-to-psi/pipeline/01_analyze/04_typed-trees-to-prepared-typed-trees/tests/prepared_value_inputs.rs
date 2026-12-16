@@ -423,3 +423,52 @@ machine capacity() -> u64 { 4 }
     assert_eq!(prepare(&mut program, envelope), Ok(true));
     assert_eq!(sizes(&program), before);
 }
+
+#[test]
+fn side_table_prepares_aliased_constants_and_record_literals_without_typed_trees() {
+    use prepared_source::side_table::PreparedConstValue;
+    use syntax_trees::item::Item;
+
+    let program = "data Pair [copy] { zeta: u8; alpha: u8; }
+        const FIRST: u8 = 7u8;
+        const OTHER: u8 = 9u8;
+        const COPY: u8 = FIRST;
+        const PAIR: Pair = Pair { alpha: 2u8, zeta: 1u8 };
+        const ZETA: u8 = PAIR.zeta;
+        machine main() -> u8 { COPY }";
+    let side = package::prepare_side_table(&[("main.omg", program)]);
+    assert!(
+        side.prepared.is_ok(),
+        "expected side-table preparation to succeed, got {:?}",
+        side.prepared.refusals()
+    );
+    let const_value = |name: &str| {
+        side.typed
+            .ast
+            .roots
+            .items
+            .iter()
+            .find_map(|&item_handle| {
+                let Item::Const(constant) = side.typed.ast.items.item(item_handle) else {
+                    return None;
+                };
+                if constant.name.as_str(&side.typed.ast) != name {
+                    return None;
+                }
+                let sym = side
+                    .typed
+                    .resolved
+                    .item_symbol(&side.typed.dense_index, item_handle)?;
+                side.prepared.symbol_const_value(sym.raw())
+            })
+            .unwrap_or_else(|| panic!("missing constant `{name}`"))
+    };
+    assert_eq!(const_value("FIRST"), PreparedConstValue::Uint(7));
+    assert_eq!(const_value("OTHER"), PreparedConstValue::Uint(9));
+    assert_eq!(const_value("COPY"), PreparedConstValue::Uint(7));
+    assert!(matches!(
+        const_value("PAIR"),
+        PreparedConstValue::EvaluatedRef { .. }
+    ));
+    assert_eq!(const_value("ZETA"), PreparedConstValue::Uint(1));
+}

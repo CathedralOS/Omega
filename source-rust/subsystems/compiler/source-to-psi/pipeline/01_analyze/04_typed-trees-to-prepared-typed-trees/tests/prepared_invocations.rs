@@ -289,3 +289,47 @@ machine entry() reaches Runner invokes Runner {
         member.conformance_bounds.len(),
     );
 }
+
+#[test]
+fn side_table_prepares_nested_generic_helpers_and_selected_provider_evidence() {
+    let source = r#"
+trait Step {
+    machine next(x: u64) -> u64 reaches none;
+}
+AddOne satisfies Step {
+    machine next(x: u64) -> u64 reaches none { x }
+}
+boundary trait Runner {
+    machine twice<const S: Step>(x: u64) -> u64 reaches none;
+}
+TwiceRunner satisfies Runner {
+    machine twice<const S: Step>(x: u64) -> u64 reaches none {
+        S::next(S::next(x))
+    }
+}
+machine outer<const N: u64>(input: u64) -> u64 {
+    helper(input)
+    machine helper(n: u64) -> u64 { N +% n }
+}
+machine entry() reaches Runner invokes Runner {
+    let a: u64 = outer::<3>(2u64);
+    let b: u64 = outer::<9>(2u64);
+    let c: u64 = Runner::twice::<AddOne>(5u64);
+}
+"#;
+    let side = package::prepare_side_table(&[("main.omg", source)]);
+    assert!(
+        side.prepared.is_ok(),
+        "expected side-table preparation to close generic helpers and provider evidence, got {:?}",
+        side.prepared.refusals()
+    );
+    assert!(
+        side.prepared.specialization_count() >= 3,
+        "expected entry + specialized outer<3> / outer<9>, got {}",
+        side.prepared.specialization_count()
+    );
+    assert!(
+        !side.prepared.closed_calls.is_empty(),
+        "expected closed call targets in PreparedSideTable"
+    );
+}

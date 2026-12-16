@@ -884,3 +884,126 @@ fn an_installed_plan_does_not_make_its_record_wait_on_its_own_layout() {
     .unwrap_or_else(|diagnostics| panic!("{}", diagnostics::join_messages(&diagnostics)));
     assert!(specialized.is_none());
 }
+
+#[test]
+fn side_table_discovers_and_validates_fixed_layout_without_typed_trees() {
+    use crate::compile_time_invocations::BuildTimeValue;
+    use crate::compile_time_invocations::fixed_layouts::side_table::{
+        build_schema_argument_from_side_tables, discover_fixed_layouts_from_side_tables,
+        validate_returned_layout_from_side_tables,
+    };
+    use crate::compile_time_invocations::side_table::SideTableContext;
+    use source_text::SourceId;
+    use symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program;
+    use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
+    use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
+
+    let source = "data Pair { left: u32; right: u64; }";
+    let tokens = crate::test_support::frontend_fixture::Lexer::new(source)
+        .tokenize()
+        .unwrap();
+    let syntax =
+        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(SourceId(41), &tokens)
+            .unwrap();
+    let resolved = resolve_to_side_table(ResolutionRequest::new(syntax));
+    assert!(resolved.is_ok());
+    let typed = type_resolved_syntax_program(resolved);
+    assert!(typed.is_ok());
+    let prepared = prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    assert!(prepared.is_ok());
+
+    let context = SideTableContext {
+        syntax: &typed.ast,
+        dense_index: &typed.dense_index,
+        resolved: &typed.resolved,
+        typed: &typed.typed,
+        prepared: &prepared,
+    };
+    let target = layout_plans::LayoutTargetFacts {
+        profile: "linux_x86_64".into(),
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true,
+    };
+    let demands = discover_fixed_layouts_from_side_tables(&context, &target).unwrap();
+    assert_eq!(demands.len(), 1);
+    assert_eq!(demands[0].data_name, "Pair");
+    assert_eq!(demands[0].schema.fields.len(), 2);
+    let _schema_arg = build_schema_argument_from_side_tables(&demands[0].schema).unwrap();
+
+    let mut entries = vec![
+        BuildTimeValue::Struct {
+            type_name: "LayoutFieldEntry".into(),
+            fields: vec![
+                ("key".into(), BuildTimeValue::Int(1)),
+                (
+                    "representation".into(),
+                    BuildTimeValue::Case {
+                        variant: "At".into(),
+                        payload: vec![("offset".into(), BuildTimeValue::Int(0))],
+                    },
+                ),
+            ],
+        },
+        BuildTimeValue::Struct {
+            type_name: "LayoutFieldEntry".into(),
+            fields: vec![
+                ("key".into(), BuildTimeValue::Int(2)),
+                (
+                    "representation".into(),
+                    BuildTimeValue::Case {
+                        variant: "At".into(),
+                        payload: vec![("offset".into(), BuildTimeValue::Int(8))],
+                    },
+                ),
+            ],
+        },
+    ];
+    entries.resize(64, entries[0].clone());
+    let valid_plan = BuildTimeValue::Struct {
+        type_name: "LayoutPlan".into(),
+        fields: vec![
+            ("entry_count".into(), BuildTimeValue::Int(2)),
+            ("entries".into(), BuildTimeValue::Array(entries.clone())),
+            ("size_is_dynamic".into(), BuildTimeValue::Bool(false)),
+            ("size_fixed".into(), BuildTimeValue::Int(16)),
+            ("align".into(), BuildTimeValue::Int(8)),
+        ],
+    };
+    let validated = validate_returned_layout_from_side_tables(
+        &demands[0].schema,
+        &demands[0].field_names,
+        &valid_plan,
+    )
+    .unwrap();
+    assert_eq!(validated.byte_size, 16);
+    assert_eq!(validated.byte_alignment, 8);
+
+    // Negative twin: undersized layout plan must fail closed.
+    let undersized_plan = BuildTimeValue::Struct {
+        type_name: "LayoutPlan".into(),
+        fields: vec![
+            ("entry_count".into(), BuildTimeValue::Int(2)),
+            ("entries".into(), BuildTimeValue::Array(entries)),
+            ("size_is_dynamic".into(), BuildTimeValue::Bool(false)),
+            ("size_fixed".into(), BuildTimeValue::Int(4)),
+            ("align".into(), BuildTimeValue::Int(8)),
+        ],
+    };
+    assert!(
+        validate_returned_layout_from_side_tables(
+            &demands[0].schema,
+            &demands[0].field_names,
+            &undersized_plan,
+        )
+        .is_err(),
+        "undersized fixed-layout plan must fail closed"
+    );
+}

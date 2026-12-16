@@ -390,3 +390,42 @@ machine main() crashes? Trap {
         "expected schema mismatch refusal, got: {refusal:?}"
     );
 }
+
+#[test]
+fn side_table_prepares_applied_generic_implementations_and_cross_file_const_projections() {
+    let dep = r#"
+public data Configuration [copy] { minimum: u64; }
+data PrivateOffset [copy] { amount: u64; }
+const SECRET: PrivateOffset = PrivateOffset { amount: 4 };
+public const BASE_CONFIG: Configuration = Configuration { minimum: 3 };
+public trait Reading<const Required: Configuration> {
+    machine read() -> u64 ensures result >= Required.minimum;
+}
+public Selected<const Setting: Configuration> satisfies Reading<Setting> {
+    machine read() -> u64 ensures result == Setting.minimum { Setting.minimum }
+}
+public machine selected<const Required: Configuration, const Implementation: Reading<Required>>() -> u64
+ensures result >= Required.minimum
+{ Implementation::read() }
+"#;
+    let main = r#"
+use dep.omg;
+machine main() -> u64 {
+    let min: u64 = |dep|::BASE_CONFIG.minimum;
+    min
+}
+"#;
+    let side = package::prepare_side_table_with_imports(
+        &[("main.omg", main), ("dep.omg", dep)],
+        &[("product/main.omg", "product/dep.omg", "dep")],
+    );
+    assert!(
+        side.prepared.is_ok(),
+        "expected cross-file applied generic impl & struct consts to prepare via side-tables, got {:?}",
+        side.prepared.refusals()
+    );
+    assert!(
+        side.prepared.specialization_count() >= 1,
+        "expected main specialization in PreparedSideTable"
+    );
+}

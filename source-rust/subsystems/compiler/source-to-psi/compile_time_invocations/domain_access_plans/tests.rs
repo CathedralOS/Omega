@@ -5570,3 +5570,82 @@ machine main() {}
         "bad_leak parameter Vec<Token> requires_facts must evaluate Run::Live's access plan, got {live_plan:?}"
     );
 }
+
+#[test]
+fn side_table_discovers_and_decodes_domain_access_plan_without_typed_trees() {
+    use crate::compile_time_invocations::domain_access_plans::side_table::{
+        SideTableIssuanceRule, decode_returned_access_plan_from_side_tables,
+        discover_domain_access_plans_from_side_tables,
+    };
+    use crate::compile_time_invocations::side_table::SideTableContext;
+    use source_text::SourceId;
+    use symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program;
+    use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
+    use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
+
+    let source = "data Secret { value: u64; }
+                  domain Secret::Sealed access SealPolicy;";
+    let tokens = crate::test_support::frontend_fixture::Lexer::new(source)
+        .tokenize()
+        .unwrap();
+    let syntax =
+        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(SourceId(42), &tokens)
+            .unwrap();
+    let resolved = resolve_to_side_table(ResolutionRequest::new(syntax));
+    assert!(resolved.is_ok());
+    let typed = type_resolved_syntax_program(resolved);
+    assert!(typed.is_ok());
+    let prepared = prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    assert!(prepared.is_ok());
+
+    let context = SideTableContext {
+        syntax: &typed.ast,
+        dense_index: &typed.dense_index,
+        resolved: &typed.resolved,
+        typed: &typed.typed,
+        prepared: &prepared,
+    };
+    let demands = discover_domain_access_plans_from_side_tables(&context);
+    assert_eq!(demands.len(), 1);
+    assert_eq!(demands[0].domain_name, "Secret::Sealed");
+    assert_eq!(demands[0].policy_name, "SealPolicy");
+
+    let returned = BuildTimeValue::Struct {
+        type_name: "AccessPlan".into(),
+        fields: vec![
+            (
+                "issuance".into(),
+                BuildTimeValue::Case {
+                    variant: "Only".into(),
+                    payload: vec![("routes".into(), BuildTimeValue::Array(Vec::new()))],
+                },
+            ),
+            ("allows_direct_read".into(), BuildTimeValue::Bool(true)),
+            ("allows_direct_write".into(), BuildTimeValue::Bool(false)),
+        ],
+    };
+    let decoded =
+        decode_returned_access_plan_from_side_tables(demands[0].domain_symbol_id, &returned)
+            .unwrap();
+    assert_eq!(
+        decoded.issuance,
+        SideTableIssuanceRule::Only { route_count: 0 }
+    );
+    assert!(decoded.allows_direct_read);
+    assert!(!decoded.allows_direct_write);
+
+    // Negative twin: non-AccessPlan return value must fail closed.
+    assert!(
+        decode_returned_access_plan_from_side_tables(
+            demands[0].domain_symbol_id,
+            &BuildTimeValue::Int(0),
+        )
+        .is_err(),
+        "malformed domain access plan return value must fail closed"
+    );
+}

@@ -208,3 +208,41 @@ fn a_request_that_reaches_one_extent_leaves_the_other_constant_unevaluated() {
     assert_eq!(path(trees, decoy.symbol), "west/value.omg:N");
     assert_eq!(declared_value(decoy), None);
 }
+
+#[test]
+fn side_table_preparation_distinguishes_qualified_array_extents() {
+    use prepared_source::side_table::PreparedConstValue;
+    use syntax_trees::item::Item;
+
+    for (east, west) in [(2u64, 3u64), (3u64, 2u64)] {
+        let (typed, prepared) = program::prepare_side_table_literal(east, west);
+        let mut const_values: Vec<(u32, PreparedConstValue)> = typed
+            .ast
+            .roots
+            .items
+            .iter()
+            .filter_map(|&item_handle| {
+                let Item::Const(constant) = typed.ast.items.item(item_handle) else {
+                    return None;
+                };
+                if constant.name.as_str(&typed.ast) != "N" {
+                    return None;
+                }
+                let symbol = typed
+                    .resolved
+                    .item_symbol(&typed.dense_index, item_handle)?;
+                let value = prepared.symbol_const_value(symbol.raw())?;
+                Some((symbol.raw(), value))
+            })
+            .collect();
+        const_values.sort_unstable_by_key(|(sym, _)| *sym);
+        assert_eq!(
+            const_values.len(),
+            2,
+            "expected distinct side-table symbols for east::N and west::N"
+        );
+        assert_ne!(const_values[0].0, const_values[1].0);
+        assert_eq!(const_values[0].1, PreparedConstValue::Uint(east));
+        assert_eq!(const_values[1].1, PreparedConstValue::Uint(west));
+    }
+}
