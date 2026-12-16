@@ -216,16 +216,13 @@ fn bypass_inner_extension(
     alternatives: &mut Vec<(EClassId, ENode)>,
 ) {
     for &child in graph.class_nodes(source) {
-        let (original, preserved) = match graph.node(child) {
-            ENode::Zext(original, bits) | ENode::Sext(original, bits)
-                if super::egraph::valid_extension_width(bits) =>
-            {
-                (original, bits)
-            }
-            ENode::AndMask(original, bits) => (original, bits),
-            _ => continue,
-        };
-        if width <= preserved {
+        let producer = graph.node(child);
+        if let ENode::Zext(original, preserved)
+        | ENode::Sext(original, preserved)
+        | ENode::AndMask(original, preserved) = producer
+            && producer.valid_projection_width()
+            && width <= preserved
+        {
             alternatives.push((class, extend(original, width)));
         }
     }
@@ -244,8 +241,8 @@ fn collect_node_rewrites(
 ) {
     match node {
         ENode::External(_) | ENode::Const(_) => {}
-        ENode::Zext(_, width) | ENode::Sext(_, width)
-            if !super::egraph::valid_extension_width(width) => {}
+        ENode::Zext(..) | ENode::Sext(..) | ENode::AndMask(..)
+            if !node.valid_projection_width() => {}
         // Wrapping shifts mask the count. An invalid immediate cannot justify a rewrite.
         ENode::ShlImm(_, 64..)
         | ENode::ShrUImm(_, 64..)
@@ -971,11 +968,7 @@ fn collect_node_rewrites(
         }
         ENode::AndMask(a, bits) | ENode::Zext(a, bits) => {
             if let Some(ca) = eg.const_val(a) {
-                let mask = if bits >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << bits) - 1
-                };
+                let mask = u64::MAX >> (64 - bits);
                 equivs.push((class, ENode::Const(ca & mask)));
                 return;
             }
@@ -1689,6 +1682,51 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn saturation_requires_valid_mask_and_extension_widths() {
+        let target = NativeTarget::linux_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        for width in 0..=u8::MAX {
+            let mut graph = AeGraph::with_capacity(16);
+            let word = graph.add(ENode::Const(u64::MAX));
+            let one = graph.add(ENode::Const(1));
+            let mask = graph.add(ENode::AndMask(word, width));
+            let extension = graph.add(ENode::Zext(one, width));
+            let input = graph.add(ENode::External(VirtualRegisterId(1)));
+            let inner = graph.add(ENode::AndMask(input, width));
+            let outer = graph.add(ENode::Zext(inner, 8));
+            let bypass = graph.add(ENode::Zext(input, 8));
+            saturate(&mut graph, caps, 4);
+
+            let extended = matches!(width, 8 | 16 | 32).then_some(1);
+            assert_eq!(
+                graph.const_val(graph.find_const(extension)),
+                extended,
+                "extension {width}"
+            );
+            let masked = (1..=64)
+                .contains(&width)
+                .then(|| ((1u128 << width) - 1) as u64);
+            assert_eq!(
+                graph.const_val(graph.find_const(mask)),
+                masked,
+                "mask {width}"
+            );
+            assert_eq!(
+                graph.find_const(outer) == graph.find_const(bypass),
+                (8..=64).contains(&width),
+                "bypass {width}"
+            );
         }
     }
 

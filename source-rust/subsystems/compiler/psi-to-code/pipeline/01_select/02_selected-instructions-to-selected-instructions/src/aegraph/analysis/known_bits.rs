@@ -120,7 +120,7 @@ impl KnownBits {
                     known_ones: (source.known_ones >> shift) & mask,
                 }
             }
-            ENode::AndMask(a, w) | ENode::Zext(a, w) if (1..=64).contains(&w) => {
+            ENode::AndMask(a, w) | ENode::Zext(a, w) if node.valid_projection_width() => {
                 let mask = u64::MAX >> (64 - w);
                 Self {
                     known_zeros: get(a).known_zeros | !mask,
@@ -280,7 +280,8 @@ fn collect_identities(
             equivs.push((class, ENode::Or(a, b)));
         }
     } else if let ENode::AndMask(a, w) | ENode::Zext(a, w) = node
-        && (1..64).contains(&w)
+        && node.valid_projection_width()
+        && w < 64
         && !get(a).known_zeros >> w == 0
     {
         unions.push((class, a))
