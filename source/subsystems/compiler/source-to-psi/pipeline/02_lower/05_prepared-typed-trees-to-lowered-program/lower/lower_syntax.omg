@@ -1370,7 +1370,12 @@ machine finish_lower_expr(
                                                         true -> resolved.symbol_kind[(sym - 1u32) as u64],
                                                         false -> 0u8
                                                     };
-                                                    match kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_STATE {
+                                                    let is_callable_type_param: bool = kind == |rside|::KIND_GENERIC_PARAM && |tside|::type_kind(
+                                                        @typed.pool,
+                                                        expr_ty
+                                                    ) == |tside|::TY_KIND_MACHINE;
+                                                    match kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT
+                                                            || is_callable_type_param {
                                                         true -> |lpir|::VALUE_NONE,
                                                         false -> {
                                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_LOCAL, span_start, span_end, sym);
@@ -1409,7 +1414,7 @@ machine finish_lower_expr(
                                     match id > 0 && id <= program.insts.length && program.insts[id - 1].op == |lpir|::OP_COLLECTION_WINDOW {
                                         false -> |lpir|::append_inst(program, block_id, |lpir|::OP_BORROW, expr_ty, target_val, expression.access as u32, 0u64),
                                         true ->
-                                            match expression.access == 0 && program.insts[id - 1].type_id == expr_ty {
+                                            match (expression.access == 0 || expression.access == 1) && program.insts[id - 1].type_id == expr_ty {
                                                 true -> target_val,
                                                 false -> {
                                                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0);
@@ -1971,6 +1976,12 @@ machine expand_assign_target(
                             push_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, program);
                             push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
                         },
+                        |exprs|::ExpressionNode::Unary { expression } -> {
+                            match expression.operator {
+                                |exprs|::UnaryOperator::Dereference -> push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
+                                _ -> {}
+                            };
+                        },
                         _ -> {}
                     };
                 },
@@ -2038,6 +2049,45 @@ machine emit_assign_store(
                                     let index_val: u32 = get_expr_val(val_map, expression.index);
                                     _ = |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_WRITE, rhs_ty, coll_val, index_val, rhs_val as u64);
                                 }
+                            };
+                        },
+                        |exprs|::ExpressionNode::Unary { expression } -> {
+                            match expression.operator {
+                                |exprs|::UnaryOperator::Dereference -> {
+                                    let operand_type: u32 = get_expr_type(typed, expression.operand);
+                                    match is_shared_reference_type(typed, operand_type) {
+                                        true -> {
+                                            let refusal_kind: u64 = |s5_stmt|::classify_write_refusal(false, |s5_stmt|::BORROW_SHARED);
+                                            let refusal_code: u32 = match refusal_kind <= 255u64 {
+                                                true -> refusal_kind as u32,
+                                                false -> 0u32
+                                            };
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE, 0u64, 0u64, refusal_code);
+                                        },
+                                        false -> {
+                                            let operand_slot: u64 = match expression.operand.arena_index > 0u32 {
+                                                true -> (expression.operand.arena_index - 1u32) as u64,
+                                                false -> |rside|::MAX_EXPR_SYMS
+                                            };
+                                            let operand_sym: u32 = match operand_slot < |rside|::MAX_EXPR_SYMS {
+                                                true -> resolved.expr_syms[operand_slot],
+                                                false -> |rside|::SYMBOL_NONE
+                                            };
+                                            let cur_local_count: u32 = match program.local_count >= local_start {
+                                                true -> program.local_count - local_start,
+                                                false -> 0u32
+                                            };
+                                            let local_id: u32 = |lpir|::find_local_by_sym(program, local_start, cur_local_count, operand_sym);
+                                            match local_id == |lpir|::LOCAL_NONE || (local_id as u64) > program.locals.length {
+                                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_LOCAL, 0u64, 0u64, operand_sym),
+                                                false -> {
+                                                    _ = |lpir|::append_inst(program, block_id, |lpir|::OP_STORE_LOCAL, rhs_ty, local_id, rhs_val, 0u64);
+                                                }
+                                            };
+                                        }
+                                    };
+                                },
+                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_LOCAL, 0u64, 0u64, 0u32)
                             };
                         },
                         _ -> {
@@ -2620,6 +2670,8 @@ machine drain_lower_worklist(
                                                     };
                                                     push_work(stack, WORK_SUSPENSION_ROOT, value.expression, 0, program);
                                                 },
+                                                |flow|::StatementNode::ProofOutputBindingStatement { value } ->
+                                                    push_work(stack, WORK_SUSPENSION_ROOT, value.call, 0u32, program),
                                                 |flow|::StatementNode::Expression { expression } ->
                                                     push_work(stack, WORK_SUSPENSION_ROOT, expression, 0u32, program),
                                                 |flow|::StatementNode::Dispatch { handle } -> {
@@ -3441,7 +3493,9 @@ machine lower_instance(
                 transition |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {
                     true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
                     false -> {
-                        let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, param.is_mutable);
+                        let writable_param: bool = param.is_mutable || (|tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_REFERENCE
+                            && !is_shared_reference_type(typed, param_ty));
+                        let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, writable_param);
                         _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, 0u32, 0u64);
                         lower_params(resolved, typed, bindings, parameters, machine_sym, entry_block, base, offset + 1u64, count, program)
                     }

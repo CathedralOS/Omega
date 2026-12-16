@@ -1652,3 +1652,102 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }
+
+public machine test_const_callable_param_and_machine_static_arg()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let observe_name: u32 = |rside|::intern_name(@mutable resolved.names, "Observe");
+    let witness_name: u32 = |rside|::intern_name(@mutable resolved.names, "witness");
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 0u32, 0u64, 5u64);
+    let observe_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, apply_sym, observe_name, false, 0u32, 6u64, 13u64);
+    let witness_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, witness_name, true, 1u32, 14u64, 21u64);
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 2u32, 22u64, 26u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let observe_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+    match apply_sym > 0u32 && (apply_sym as u64) <= resolved.type_parameters.length && observe_sym > 0u32 && (observe_sym as u64) <= typed.sym_types.length
+            && witness_sym > 0u32 && (witness_sym as u64) <= typed.sym_types.length {
+        false -> require_ok(false),
+        true -> {
+            resolved.type_parameters[(apply_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            typed.sym_types[(observe_sym - 1u32) as u64] = observe_fn_ty;
+            typed.sym_types[(witness_sym - 1u32) as u64] = observe_fn_ty;
+        }
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.type_count = 1u32;
+
+    // Expr 0: Name(Observe), Expr 1: Call Observe() inside generic `apply`
+    tables.expressions.nodes[0] = make_name_node();
+    resolved.expr_syms[0] = observe_sym;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(0u64), .. }
+    };
+    // Expr 2: Name(apply), Expr 3: Call apply::<witness>() inside `main`
+    tables.expressions.nodes[2] = make_name_node();
+    resolved.expr_syms[2] = apply_sym;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name {
+        path: make_span(0u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.static_syms[0] = witness_sym;
+    tables.expressions.static_count = 1u32;
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(2u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.count = 4u64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+
+    let apply_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+    let main_decl: |machines|::Machine = |machines|::Machine { statements: make_span(1u64, 1u64), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.open_count == 1u32);
+
+    // Positive: passing `witness` (`KIND_MACHINE`) via StaticMachineArgument::Name specializes `apply`.
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && |pside|::machine_spec(prepared.calls[3]) != |pside|::SPEC_NONE);
+
+    // Negative twin: calling a non-callable generic parameter fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
+    match observe_sym > 0u32 && (observe_sym as u64) <= typed.sym_types.length {
+        false -> require_ok(false),
+        true -> {
+            typed.sym_types[(observe_sym - 1u32) as u64] = |tside|::TYPE_U64;
+        }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
