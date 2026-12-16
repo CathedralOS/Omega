@@ -1,3 +1,4 @@
+use abstract_operation_program.omg as ir;
 use atomic_coherence.omg as ac;
 use calls.omg;
 use control_flow.omg as cf;
@@ -1297,4 +1298,36 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 13u64, 0u64, 0u64, 2u64));
     require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 11u64, 2u64));
     bufs.ws.visited_block[0u64] = false;
+}
+
+machine test_integer_result_types(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    require_ok(!|ir|::is_integer(|ir|::SCALAR_TYPE_UNIT) && !|ir|::is_integer(|ir|::SCALAR_TYPE_BOOL));
+    require_ok(!|ir|::is_integer(|ir|::integer_type(24, true)));
+    check(8);
+    check(16);
+    check(32);
+    check(64);
+
+    machine check(
+        bits: u16
+    )
+        crashes? Trap
+    {
+        let i: u8 = |ir|::integer_type(bits, true);
+        let u: u8 = |ir|::integer_type(bits, false);
+        require_ok(|ir|::integer_bits(i) == bits && |ir|::signed_integer(i));
+        require_ok(|ir|::integer_bits(u) == bits && !|ir|::signed_integer(u));
+        let add: |ir|::TrappingInteger = |ir|::TrappingInteger {
+            psi_operation: 1,
+            primitive: |ir|::TRAPPING_ADD,
+            operand_type: i
+        };
+        require_ok(|ir|::valid_trapping_integer(add, i, 2));
+        require_ok(!|ir|::valid_trapping_integer(add, u, 2));
+    }
 }

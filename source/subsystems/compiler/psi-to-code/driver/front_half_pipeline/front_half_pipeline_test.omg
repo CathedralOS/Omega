@@ -220,9 +220,7 @@ machine seed_shifted_alu_and_logical_imm_program(
         operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
         shift_site: |abstract_ir|::IntegerShiftSite {
             psi_operation: 1,
-            value_bits: 64,
-            count_bits: 16,
-            count_signed: true,
+            count_type: |abstract_ir|::SCALAR_TYPE_I16,
             right: false
         },
         result_value_id: 2u64,

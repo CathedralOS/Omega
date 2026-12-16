@@ -1,3 +1,4 @@
+use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_abstract_operations}/control_flow.omg as abstract_cf;
@@ -81,9 +82,7 @@ machine seed_shifted_add_abstract(
         operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
         shift_site: |abstract_ir|::IntegerShiftSite {
             psi_operation: 1,
-            value_bits: 64,
-            count_bits: 16,
-            count_signed: true,
+            count_type: |abstract_ir|::SCALAR_TYPE_I16,
             right: false
         },
         result_value_id: 2u64,
@@ -352,6 +351,28 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     require_ok(sat_div == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
+public machine test_constant_normalization_preserves_narrow_integer_types(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I8,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: 3,
+        ..
+    };
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].auxiliary_kind as u64 == |arith_policy|::NORM_SEXT_I8);
+    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].auxiliary_kind as u64 == |arith_policy|::NORM_ZEXT_U16);
+}
+
 public machine test_immediate_count_uses_the_shifted_value_width(
     bufs: @mutable SelectTestBufs
 )
@@ -360,7 +381,6 @@ public machine test_immediate_count_uses_the_shifted_value_width(
 {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
-    bufs.abstract_program.operations[0].shift_site.value_bits = 32;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.abstract_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.abstract_program.operations[0].immediate_magnitude = 35;
@@ -377,9 +397,8 @@ public machine test_immediate_count_uses_the_shifted_value_width(
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 31);
 
-    // The 32-bit carrier also represents 8-bit values. Exact counts must
-    // fit the logical width, while wrapping counts reduce modulo it.
-    bufs.abstract_program.operations[0].shift_site.value_bits = 8;
+    // The register class stays the same as the logical width changes.
+    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
     bufs.abstract_program.operations[0].immediate_magnitude = 8;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_wrapping();
@@ -387,7 +406,7 @@ public machine test_immediate_count_uses_the_shifted_value_width(
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 3);
     bufs.abstract_program.operations[0].immediate_negative = true;
-    bufs.abstract_program.operations[0].shift_site.count_signed = false;
+    bufs.abstract_program.operations[0].shift_site.count_type = |abstract_ir|::SCALAR_TYPE_U16;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
     bufs.abstract_program.operations[0].immediate_negative = false;
     bufs.abstract_program.operations[0].immediate_magnitude = 65536;

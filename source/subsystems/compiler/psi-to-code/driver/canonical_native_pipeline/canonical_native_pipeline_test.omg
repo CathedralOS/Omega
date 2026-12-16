@@ -365,9 +365,7 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
     bufs.bridge_workspace.input_program.operations[2].shift_site = |abstract_ir|::IntegerShiftSite {
         psi_operation: 3,
-        value_bits: 64,
-        count_bits: 64,
-        count_signed: true,
+        count_type: |abstract_ir|::SCALAR_TYPE_I64,
         right: true
     };
     bufs.bridge_workspace.input_program.operations[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;

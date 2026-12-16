@@ -102,32 +102,13 @@ machine register_class_valid(
     register_class <= |selected_ir|::SEL_REG_CLASS_VEC128
 }
 
-machine scalar_bit_width(
-    scalar_type: u8
-) -> u64
-    ensures result >= 1 && result <= 64
-{
-    match scalar_type {
-        1u8 -> 8u64,
-        4u8 -> 32u64,
-        5u8 -> 32u64,
-        _ -> 64u64
-    }
-}
-
-machine scalar_is_signed(
-    scalar_type: u8
-) -> bool {
-    scalar_type == |abstract_ir|::SCALAR_TYPE_I64 || scalar_type == |abstract_ir|::SCALAR_TYPE_I32
-}
-
 machine to_bool_conv_scalar_tag(
     scalar_type: u8
 ) -> u64 {
     match scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL {
         true -> |bool_conv|::SCALAR_BOOL,
         false ->
-            match scalar_type >= |abstract_ir|::SCALAR_TYPE_U64 && scalar_type <= |abstract_ir|::SCALAR_TYPE_I32 {
+            match |abstract_ir|::is_integer(scalar_type) {
                 true -> |bool_conv|::SCALAR_INT,
                 false -> |bool_conv|::SCALAR_OTHER
             }
@@ -312,18 +293,17 @@ machine emit_instruction(
     }
 }
 
-machine trapping_carrier(
-    bits: u16,
-    signed: bool
+machine integer_carrier(
+    ty: u8
 ) -> |arithmetic|::OptSaturatingCarrier {
     |arithmetic|::saturating_carrier_from_integer(
         |arithmetic|::ClosedIntegerDesc {
             carrier: |arithmetic|::CARRIER_FIXED,
-            sign: match signed {
+            sign: match |abstract_ir|::signed_integer(ty) {
                 true -> |arithmetic|::SIGN_SIGNED,
                 false -> |arithmetic|::SIGN_UNSIGNED
             },
-            bits: bits
+            bits: |abstract_ir|::integer_bits(ty)
         }
     )
 }
@@ -338,8 +318,8 @@ machine select_trapping_integer(
 ) -> u32 {
     let form: |abstract_ir|::TrappingInteger = operation.trapping;
     let ty: u8 = operation.result_scalar_type;
-    let value: |arithmetic|::OptSaturatingCarrier = trapping_carrier(form.result_bits, scalar_is_signed(ty));
-    let operand: |arithmetic|::OptSaturatingCarrier = trapping_carrier(form.operand_bits, form.operand_signed);
+    let value: |arithmetic|::OptSaturatingCarrier = integer_carrier(ty);
+    let operand: |arithmetic|::OptSaturatingCarrier = integer_carrier(form.operand_type);
     let pos: u64 = out_selected.instruction_count;
     transition {
         target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 ->
@@ -353,7 +333,7 @@ machine select_trapping_integer(
             // operation by the source sign, independently of the result.
             let opcode: u8 = match {
                 form.primitive != |abstract_ir|::TRAPPING_CONVERT -> form.primitive - 1,
-                form.operand_signed -> |arithmetic|::TRAP_OP_CONVERT_SIGNED,
+                |abstract_ir|::signed_integer(form.operand_type) -> |arithmetic|::TRAP_OP_CONVERT_SIGNED,
                 _ -> |arithmetic|::TRAP_OP_CONVERT_UNSIGNED
             };
             let emitted: bool = emit_instruction(
@@ -394,8 +374,7 @@ machine valid_integer_operands(
         false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
     };
     let site_valid: bool = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
-        true ->
-            site.psi_operation != 0 && |abstract_ir|::integer_carrier_matches(operation.result_scalar_type, site.value_bits) && |abstract_ir|::integer_width(site.count_bits),
+        true -> site.psi_operation != 0 && |abstract_ir|::is_integer(operation.result_scalar_type) && |abstract_ir|::is_integer(site.count_type),
         false -> |abstract_ir|::empty_shift_site(site) && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
     };
     arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid
@@ -408,10 +387,10 @@ machine count_fits(
     negative: bool,
     magnitude: u64
 ) -> bool {
-    let bits: u64 = site.count_bits as u64;
+    let bits: u64 = |abstract_ir|::integer_bits(site.count_type) as u64;
     match {
         bits == 0 || bits > 64 -> false,
-        !site.count_signed -> !negative && (bits == 64 || magnitude < (1u64 <<% bits)),
+        !|abstract_ir|::signed_integer(site.count_type) -> !negative && (bits == 64 || magnitude < (1u64 <<% bits)),
         negative -> magnitude <= (1u64 <<% (bits - 1)),
         _ -> magnitude < (1u64 <<% (bits - 1))
     }
@@ -425,7 +404,7 @@ machine select_integer_shift(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
-    let width: u64 = site.value_bits as u64;
+    let width: u64 = |abstract_ir|::integer_bits(operation.result_scalar_type) as u64;
     let pos: u64 = out_selected.instruction_count;
     let immediate: bool = operation.has_immediate;
     let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, pos);
@@ -459,7 +438,7 @@ machine select_integer_shift(
                                 true -> |selected_ir|::SEL_OP_SHL_RI,
                                 false -> |selected_ir|::SEL_OP_SHL_RR
                             },
-                        scalar_is_signed(operation.result_scalar_type) ->
+                        |abstract_ir|::signed_integer(operation.result_scalar_type) ->
                             match immediate {
                                 true -> |selected_ir|::SEL_OP_SHR_S_RI,
                                 false -> |selected_ir|::SEL_OP_SHR_S_RR
@@ -518,9 +497,12 @@ machine select_single_operation(
             match op_kind == |abstract_ir|::ADMIT_OP_CONST_INT {
                 true -> {
                     let scalar_desc: |arith_policy|::ScalarTypeDesc = |arith_policy|::ScalarTypeDesc {
-                        tag: |arith_policy|::SCALAR_INT,
-                        signed: scalar_is_signed(operation.result_scalar_type),
-                        bits: scalar_bit_width(operation.result_scalar_type)
+                        tag: match operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL {
+                            true -> |arith_policy|::SCALAR_BOOL,
+                            false -> |arith_policy|::SCALAR_INT
+                        },
+                        signed: |abstract_ir|::signed_integer(operation.result_scalar_type),
+                        bits: |abstract_ir|::integer_bits(operation.result_scalar_type) as u64
                     };
                     let norm_kind: u64 = |arith_policy|::integer_carrier_normalization(scalar_desc);
                     let emitted: bool = emit_instruction(
@@ -586,7 +568,7 @@ machine select_single_operation(
                                     match left_ok && right_ok {
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                         true -> {
-                                            let is_signed: bool = scalar_is_signed(operation.result_scalar_type);
+                                            let is_signed: bool = |abstract_ir|::signed_integer(operation.result_scalar_type);
                                             let is_min: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN;
                                             // Branch/CSEL condition codes: 4=U64_LT, 5=I64_LT, 9=U64_GT, 11=I64_GT.
                                             let csel_cond: u8 = match {
@@ -743,7 +725,7 @@ machine select_single_operation(
                                                                                     }
                                                                             },
                                                                         false ->
-                                                                            match scalar_is_signed(operation.result_scalar_type) {
+                                                                            match |abstract_ir|::signed_integer(operation.result_scalar_type) {
                                                                                 true -> |selected_ir|::SEL_DIV_SIGNED,
                                                                                 false -> |selected_ir|::SEL_DIV_UNSIGNED
                                                                             }
@@ -939,7 +921,7 @@ machine select_single_operation(
                                                                                     let pred: u64 = to_bool_conv_predicate(op_kind);
                                                                                     let sign_res: |bool_conv|::SignednessResult = |bool_conv|::comparison_signedness(
                                                                                         to_bool_conv_scalar_tag(operation.result_scalar_type),
-                                                                                        scalar_is_signed(operation.result_scalar_type),
+                                                                                        |abstract_ir|::signed_integer(operation.result_scalar_type),
                                                                                         true,
                                                                                         pred
                                                                                     );

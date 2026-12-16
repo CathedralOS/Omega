@@ -498,7 +498,7 @@ public machine test_zeroed_array_projection_preserves_element_type(
 {
     prepare_array(bufs, |scalar_body|::signed_type(8));
     require_ok(admit(bufs));
-    require_ok(bufs.bridge_workspace.input_program.operations[0].result_scalar_type == |abstract_ir|::SCALAR_TYPE_I32);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].result_scalar_type == |abstract_ir|::SCALAR_TYPE_I8);
     bufs.publish_input.structural_types[0].primitive_scalar = |scalar_body|::scalar_type_to_wire(|scalar_body|::signed_type(16));
     require_ok(!admit(bufs));
     prepare_array(bufs, |scalar_body|::boolean_type());

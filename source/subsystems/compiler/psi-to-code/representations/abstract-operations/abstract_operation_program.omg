@@ -24,6 +24,65 @@ public const SCALAR_TYPE_U64: u8 = 2u8;
 public const SCALAR_TYPE_I64: u8 = 3u8;
 public const SCALAR_TYPE_U32: u8 = 4u8;
 public const SCALAR_TYPE_I32: u8 = 5u8;
+public const SCALAR_TYPE_U16: u8 = 6;
+public const SCALAR_TYPE_I16: u8 = 7;
+public const SCALAR_TYPE_U8: u8 = 8;
+public const SCALAR_TYPE_I8: u8 = 9;
+public const SCALAR_TYPE_INVALID: u8 = 255;
+
+// The scalar type describes the value. Register class is a separate choice.
+public machine integer_type(
+    bits: u16,
+    signed: bool
+) -> u8 {
+    match bits {
+        8 ->
+            match signed {
+                true -> SCALAR_TYPE_I8,
+                false -> SCALAR_TYPE_U8
+            },
+        16 ->
+            match signed {
+                true -> SCALAR_TYPE_I16,
+                false -> SCALAR_TYPE_U16
+            },
+        32 ->
+            match signed {
+                true -> SCALAR_TYPE_I32,
+                false -> SCALAR_TYPE_U32
+            },
+        64 ->
+            match signed {
+                true -> SCALAR_TYPE_I64,
+                false -> SCALAR_TYPE_U64
+            },
+        _ -> SCALAR_TYPE_INVALID
+    }
+}
+
+public machine integer_bits(
+    ty: u8
+) -> u16 {
+    match {
+        ty == SCALAR_TYPE_I8 || ty == SCALAR_TYPE_U8 -> 8,
+        ty == SCALAR_TYPE_I16 || ty == SCALAR_TYPE_U16 -> 16,
+        ty == SCALAR_TYPE_I32 || ty == SCALAR_TYPE_U32 -> 32,
+        ty == SCALAR_TYPE_I64 || ty == SCALAR_TYPE_U64 -> 64,
+        _ -> 0
+    }
+}
+
+public machine is_integer(
+    ty: u8
+) -> bool {
+    integer_bits(ty) != 0
+}
+
+public machine signed_integer(
+    ty: u8
+) -> bool {
+    ty == SCALAR_TYPE_I8 || ty == SCALAR_TYPE_I16 || ty == SCALAR_TYPE_I32 || ty == SCALAR_TYPE_I64
+}
 
 // Register classes carried across abstract-to-selected lowering.
 public const REG_CLASS_GPR64: u8 = 0u8;
@@ -73,43 +132,21 @@ public const TRAPPING_CONVERT: u8 = 8;
 public data TrappingInteger [copy] {
     psi_operation: u64;
     primitive: u8;
-    result_bits: u16;
-    // The last source can have its own carrier on shifts and conversion.
-    operand_bits: u16;
-    operand_signed: bool;
+    // For conversion this is the source. For shifts it is the count.
+    operand_type: u8;
 }
 
-// The register carrier alone loses 8- and 16-bit widths. As in Rust's
-// IntegerShift, only the shifted value determines the result and direction
-// of sign extension. The count has its own type.
+// The result supplies the shifted value type. The count is independent.
 public data IntegerShiftSite [copy] {
     psi_operation: u64;
-    value_bits: u16;
-    count_bits: u16;
-    count_signed: bool;
+    count_type: u8;
     right: bool;
-}
-
-public machine integer_width(
-    bits: u16
-) -> bool {
-    bits == 8 || bits == 16 || bits == 32 || bits == 64
-}
-
-public machine integer_carrier_matches(
-    scalar_type: u8,
-    bits: u16
-) -> bool {
-    match bits == 64 {
-        true -> scalar_type == SCALAR_TYPE_I64 || scalar_type == SCALAR_TYPE_U64,
-        false -> integer_width(bits) && (scalar_type == SCALAR_TYPE_I32 || scalar_type == SCALAR_TYPE_U32)
-    }
 }
 
 public machine empty_shift_site(
     site: IntegerShiftSite
 ) -> bool {
-    site.psi_operation == 0 && site.value_bits == 0 && site.count_bits == 0 && !site.count_signed && !site.right
+    site.psi_operation == 0 && site.count_type == SCALAR_TYPE_UNIT && !site.right
 }
 
 public machine valid_trapping_integer(
@@ -117,13 +154,10 @@ public machine valid_trapping_integer(
     result_type: u8,
     right_value_id: u64
 ) -> bool {
-    let signed: bool = result_type == SCALAR_TYPE_I32 || result_type == SCALAR_TYPE_I64;
     let convert: bool = site.primitive == TRAPPING_CONVERT;
     let shift: bool = site.primitive == TRAPPING_SHIFT_LEFT || site.primitive == TRAPPING_SHIFT_RIGHT;
-    site.psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && integer_carrier_matches(
-        result_type,
-        site.result_bits
-    ) && integer_width(site.operand_bits) && (convert || shift || (site.operand_bits == site.result_bits && site.operand_signed == signed))
+    site.psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && is_integer(result_type)
+        && is_integer(site.operand_type) && (convert || shift || site.operand_type == result_type)
 }
 
 // Block terminator kinds.
