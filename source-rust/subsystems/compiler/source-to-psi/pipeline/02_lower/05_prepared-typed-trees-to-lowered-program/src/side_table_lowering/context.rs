@@ -145,6 +145,8 @@ pub(crate) struct SideTableContext<'a> {
     pub records: IdTable<StructuralTypeId, RecordType>,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
+    /// Interned service names indexed by 1-based `ServiceId`.
+    service_names: Vec<String>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -190,7 +192,52 @@ impl<'a> SideTableContext<'a> {
             record_metadata: IdTable::default(),
             records: IdTable::default(),
             machine_plans: Vec::new(),
+            service_names: Vec::new(),
         }
+    }
+
+    pub(crate) fn intern_service(&mut self, name: &str) -> semantic_vocabulary::ServiceId {
+        if let Some(pos) = self.service_names.iter().position(|entry| entry == name) {
+            return semantic_vocabulary::ServiceId::new((pos + 1) as u64)
+                .expect("nonzero service id");
+        }
+        self.service_names.push(name.to_owned());
+        semantic_vocabulary::ServiceId::new(self.service_names.len() as u64)
+            .expect("nonzero service id")
+    }
+
+    pub(crate) fn lower_service_reaches(
+        &mut self,
+        reaches: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Vec<semantic_vocabulary::ServiceId> {
+        let handles: Vec<TypeReferenceHandle> = self
+            .syntax
+            .type_references
+            .type_reference_handles(reaches)
+            .to_vec();
+        let mut services = Vec::with_capacity(handles.len());
+        for handle in handles {
+            let service_name = match self.syntax.type_references.type_reference(handle) {
+                syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                    Some(ident.as_str(self.syntax).to_owned())
+                }
+                syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                    Some(base_name.as_str(self.syntax).to_owned())
+                }
+                _ => None,
+            };
+            if let Some(name) = service_name {
+                let leaf = name.rsplit("::").next().unwrap_or(&name);
+                if leaf != "none" && !leaf.is_empty() {
+                    let id = self.intern_service(leaf);
+                    if !services.contains(&id) {
+                        services.push(id);
+                    }
+                }
+            }
+        }
+        services.sort_unstable();
+        services
     }
 
     #[inline]
@@ -503,10 +550,16 @@ impl<'a> SideTableContext<'a> {
         {
             return Some(ResolvedSideTableCall::Boundary(boundary_id));
         }
-        if !target_name.is_empty()
-            && let Some(boundary_id) = self.boundary_for_name(target_name)
-        {
-            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+        if !target_name.is_empty() {
+            if let Some(boundary_id) = self.boundary_for_name(target_name) {
+                return Some(ResolvedSideTableCall::Boundary(boundary_id));
+            }
+            if let Some(stripped) = target_name.strip_prefix('|')
+                && let Some((_, rest)) = stripped.split_once("|::")
+                && let Some(boundary_id) = self.boundary_for_name(rest)
+            {
+                return Some(ResolvedSideTableCall::Boundary(boundary_id));
+            }
         }
         if callee_expression.is_valid()
             && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
@@ -1346,6 +1399,15 @@ impl<'a> SideTableContext<'a> {
                     ranking: None,
                 };
                 if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+                    let reaches_span = self
+                        .syntax
+                        .items
+                        .state_signature(sig_handle)
+                        .service_reaches;
+                    if !reaches_span.is_empty() {
+                        contract_sig.reaches =
+                            Ceiling::Authored(self.lower_service_reaches(reaches_span));
+                    }
                     super::contracts::lower_state_signature_contracts(
                         self,
                         machine_id,

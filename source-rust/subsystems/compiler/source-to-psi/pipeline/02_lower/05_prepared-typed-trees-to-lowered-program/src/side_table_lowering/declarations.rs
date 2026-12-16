@@ -32,7 +32,7 @@ pub(crate) fn lower_declarations_and_signatures(
     let mut boundary_items: Vec<(u32, ItemHandle)> = Vec::new();
 
     let root_items: Vec<ItemHandle> = context.syntax.roots.items.clone();
-    for item_handle in root_items {
+    for &item_handle in &root_items {
         index_item_tree(
             context,
             item_handle,
@@ -157,6 +157,147 @@ pub(crate) fn lower_declarations_and_signatures(
         }
         let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
         context.register_boundary(symbol_id, None, boundary_name, signature);
+    }
+
+    // Pass 3c: Register monomorphic `boundary trait` methods into `context.boundaries` so
+    // static boundary calls (`Io::acquire(...)`, `Journal::note(...)`, `ProcessExit::exit_process(...)`)
+    // resolve with their authored `requires`/`ensures`/`reaches`/`crashes` contracts.
+    for item_handle in &root_items {
+        let Item::Trait(trait_def) = context.syntax.items.item(*item_handle) else {
+            continue;
+        };
+        if !trait_def.is_boundary || !trait_def.type_parameters.is_empty() {
+            continue;
+        }
+        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .to_vec();
+        for sig_handle in sig_handles {
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            if !state_sig.type_parameters.is_empty() {
+                continue;
+            }
+            let method_name = state_sig.name.as_str(context.syntax).to_owned();
+            let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+                .syntax
+                .items
+                .state_parameters(state_sig.parameters)
+                .to_vec();
+            let ret_ref = state_sig.return_type;
+            let reaches_span = state_sig.service_reaches;
+            let suspends = state_sig.suspends;
+            let blocks = state_sig.blocks;
+            let mut parameters = Vec::with_capacity(param_handles.len());
+            let mut erased = Vec::new();
+            let mut borrowed = Vec::new();
+            let mut ok = true;
+            for param_handle in param_handles {
+                let param = context.syntax.items.state_parameter(param_handle);
+                let Some(raw_ty) = context.type_reference_type(param.type_reference) else {
+                    ok = false;
+                    break;
+                };
+                let Ok(Some(value_type)) = context.lower_type(bootstrap_machine, raw_ty, &[])
+                else {
+                    ok = false;
+                    break;
+                };
+                let position = parameters.len();
+                if param.relevance == language_core::BindingRelevance::Erased {
+                    erased.push(position);
+                }
+                let access = if let syntax_trees::types::TypeReferenceNode::Reference {
+                    access,
+                    referee,
+                    ..
+                } = context
+                    .syntax
+                    .type_references
+                    .type_reference(param.type_reference)
+                {
+                    if matches!(
+                        context.syntax.type_references.type_reference(*referee),
+                        syntax_trees::types::TypeReferenceNode::Slice { .. }
+                    ) {
+                        None
+                    } else {
+                        Some(*access)
+                    }
+                } else {
+                    context.reference_access(raw_ty)
+                };
+                if let Some(access) = access {
+                    let home = match value_type {
+                        crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                        _ => None,
+                    };
+                    borrowed.push(Borrowed {
+                        position,
+                        proof_fields: Vec::new(),
+                        access,
+                        referent: BorrowedReferent::Value,
+                        regions: Regions::NONE,
+                        home,
+                    });
+                }
+                parameters.push(value_type);
+            }
+            if !ok {
+                continue;
+            }
+            let result = if ret_ref.is_valid() {
+                match context
+                    .type_reference_type(ret_ref)
+                    .map(|raw_ty| context.lower_type(bootstrap_machine, raw_ty, &[]))
+                {
+                    Some(Ok(val)) => val,
+                    _ => continue,
+                }
+            } else {
+                None
+            };
+            let reaches = Ceiling::Authored(context.lower_service_reaches(reaches_span));
+            let mut signature = Signature {
+                operational: OperationalCeilings {
+                    suspension: Some(suspends),
+                    blocking: Some(blocks),
+                    must_suspend: false,
+                    must_block: false,
+                    must_crash: false,
+                },
+                parameters,
+                erased,
+                borrowed,
+                result,
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
+                content_ensures: Vec::new(),
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                crashes: CrashCeiling::DeclaredNone,
+                reaches,
+                invokes: Ceiling::Authored(Vec::new()),
+                termination: Termination::Promised,
+                ranking: None,
+            };
+            if super::contracts::lower_state_signature_contracts(
+                context,
+                bootstrap_machine,
+                &[],
+                sig_handle,
+                &mut signature,
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let qualified = format!("{trait_name}::{method_name}");
+            context.register_boundary(0, None, qualified, signature);
+        }
     }
 
     // Pass 4: Plan MachineIds for every state of every registered Stage 04 specialization
@@ -727,6 +868,15 @@ fn lower_machine_signature(
         Ceiling::Authored(Vec::new())
     };
 
+    let reaches = if !machine_decl.service_reaches.is_empty() {
+        Ceiling::Authored(context.lower_service_reaches(machine_decl.service_reaches))
+    } else if !machine_decl.service_reach_keyword_source_spans.is_empty() || machine_decl.is_public
+    {
+        Ceiling::Authored(Vec::new())
+    } else {
+        Ceiling::Inferred
+    };
+
     let mut signature = Signature {
         operational,
         parameters,
@@ -740,7 +890,7 @@ fn lower_machine_signature(
         requires: Vec::new(),
         ensures: Vec::new(),
         crashes,
-        reaches: Ceiling::Authored(Vec::new()),
+        reaches,
         invokes,
         termination,
         ranking: None,
