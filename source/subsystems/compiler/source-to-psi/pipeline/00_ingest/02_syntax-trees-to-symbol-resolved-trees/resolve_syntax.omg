@@ -90,6 +90,7 @@ const WORK_PATTERN_HEAD: u8 = 8u8;
 const WORK_BLOCK_STMT: u8 = 9u8;
 const WORK_STATIC_ARGUMENT: u8 = 10u8;
 const WORK_SHARED_REFEREE: u8 = 11u8;
+const WORK_CALLEE: u8 = 12u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -1917,6 +1918,9 @@ machine visible_member(
 data BodyDemand [copy] {
     case Reference;
     case Call(count: u32);
+    // A free call without an overload group is resolved via its callee
+    // expression. It still has a typed call site in the caller's body.
+    case Callee;
 }
 
 // A recursive edge cannot enqueue a machine a second time.
@@ -1975,6 +1979,7 @@ machine request_body(
                 let header: |rside|::MachineOverload = resolved.machine_overloads[slot];
                 let applicable: bool = match demand {
                     BodyDemand::Reference -> true,
+                    BodyDemand::Callee -> true,
                     BodyDemand::Call { count } -> header.parameter_count == count
                 };
                 match header.group == owner && applicable && (!public_only || resolved.symbol_is_public[slot]) {
@@ -3353,11 +3358,11 @@ machine drain_worklist(
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
-                            item.kind == WORK_EXPR && stack.postcondition_owner != 0 && !scalar_contract_node(tables, item.handle) -> {
+                            (item.kind == WORK_EXPR || item.kind == WORK_CALLEE) && stack.postcondition_owner != 0 && !scalar_contract_node(tables, item.handle) -> {
                                 stack.deferred_guarantee = true;
                             },
-                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD ->
-                                process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_PATTERN_HEAD, stack, resolved),
+                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD || item.kind == WORK_CALLEE ->
+                                process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved),
                             item.kind == WORK_STMT || item.kind == WORK_BLOCK_STMT ->
                                 process_stmt_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_BLOCK_STMT, stack, resolved),
                             item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
@@ -3578,7 +3583,7 @@ machine drain_worklist(
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle,
         scope_symbol: u32,
-        pattern_head: bool,
+        role: u8,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
@@ -3608,7 +3613,7 @@ machine drain_worklist(
                                 // start at the opening | in the authored source. Resolve their full
                                 // spelling through the same visible owner as a constructor.
                                 let start: u64 = name.source_span.span.start;
-                                let imported: bool = pattern_head && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
+                                let imported: bool = role == WORK_PATTERN_HEAD && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
                                 let owner: u32 = stack.postcondition_owner;
                                 let subject: bool = match owner != 0 && !imported {
                                     false -> false,
@@ -3652,7 +3657,11 @@ machine drain_worklist(
                                     }
                                 };
                                 let target: u32 = resolved.expr_syms[slot];
-                                request_body(resolved, target, false, BodyDemand::Reference);
+                                let demand: BodyDemand = match role == WORK_CALLEE {
+                                    true -> BodyDemand::Callee,
+                                    false -> BodyDemand::Reference
+                                };
+                                request_body(resolved, target, false, demand);
                             },
                             |exprs|::ExpressionNode::Call { value } -> {
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
@@ -3683,7 +3692,7 @@ machine drain_worklist(
                                                 resolve_tests_facet(source, tables, value, slot, resolved);
                                                 push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved);
                                             },
-                                            choice.symbol == SYMBOL_NONE -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
+                                            choice.symbol == SYMBOL_NONE -> push_work(stack, WORK_CALLEE, value.callee, scope_symbol, resolved),
                                             _ -> {
                                                 record_call(resolved, slot, choice, value.arguments.count);
                                                 resolve_call_types(tables, value, choice.symbol, handle.generation, scope_symbol, stack, resolved);
