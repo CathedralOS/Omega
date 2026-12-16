@@ -367,22 +367,30 @@ const MAX_DIRECT_CONSTANTS: usize = 8192;
 #[derive(Clone, Copy)]
 struct BindingSummary {
     required_bindings: u32,
-    /// `0` when absent/invalid. Otherwise bits `0..31` hold the 1-based handle
-    /// generation (`< 2^31`) and bit 31 holds `has_level_params`.
+    /// `0` when absent/invalid. Otherwise bits `0..30` hold the 1-based handle
+    /// generation (`< 2^30`), bit 30 holds `has_constants`, and bit 31 holds
+    /// `has_level_params`.
     meta: u32,
 }
 
 impl BindingSummary {
     const HAS_LEVEL_PARAMS_BIT: u32 = 1u32 << 31;
-    const GENERATION_MASK: u32 = !Self::HAS_LEVEL_PARAMS_BIT;
+    const HAS_CONSTANTS_BIT: u32 = 1u32 << 30;
+    const FLAGS_MASK: u32 = Self::HAS_LEVEL_PARAMS_BIT | Self::HAS_CONSTANTS_BIT;
+    const GENERATION_MASK: u32 = !Self::FLAGS_MASK;
     const NONE: Self = Self {
         required_bindings: 0,
         meta: 0,
     };
 
     #[inline]
-    const fn new(generation: u32, required_bindings: u32, has_level_params: bool) -> Self {
-        if generation == 0 || (generation & Self::HAS_LEVEL_PARAMS_BIT) != 0 {
+    const fn new(
+        generation: u32,
+        required_bindings: u32,
+        has_level_params: bool,
+        has_constants: bool,
+    ) -> Self {
+        if generation == 0 || (generation & Self::FLAGS_MASK) != 0 {
             Self::NONE
         } else {
             Self {
@@ -392,17 +400,23 @@ impl BindingSummary {
                         Self::HAS_LEVEL_PARAMS_BIT
                     } else {
                         0
+                    }
+                    | if has_constants {
+                        Self::HAS_CONSTANTS_BIT
+                    } else {
+                        0
                     },
             }
         }
     }
 
     #[inline]
-    const fn for_generation(self, generation: u32) -> Option<(u32, bool)> {
+    const fn for_generation(self, generation: u32) -> Option<(u32, bool, bool)> {
         if self.meta != 0 && (self.meta & Self::GENERATION_MASK) == generation {
             Some((
                 self.required_bindings,
                 (self.meta & Self::HAS_LEVEL_PARAMS_BIT) != 0,
+                (self.meta & Self::HAS_CONSTANTS_BIT) != 0,
             ))
         } else {
             None
@@ -410,11 +424,12 @@ impl BindingSummary {
     }
 
     #[inline]
-    const fn for_gen1(self) -> Option<(u32, bool)> {
+    const fn for_gen1(self) -> Option<(u32, bool, bool)> {
         if (self.meta & Self::GENERATION_MASK) == 1 {
             Some((
                 self.required_bindings,
                 (self.meta & Self::HAS_LEVEL_PARAMS_BIT) != 0,
+                (self.meta & Self::HAS_CONSTANTS_BIT) != 0,
             ))
         } else {
             None
@@ -1180,11 +1195,16 @@ impl TermArena {
     }
 
     #[inline]
-    fn record_summary(&mut self, handle: TermHandle, summary: Option<(u32, u32, bool)>) {
+    fn record_summary(&mut self, handle: TermHandle, summary: Option<(u32, u32, bool, bool)>) {
         let local_slot = (handle.arena_index() as usize) - self.base_len();
         let entry = match summary {
-            Some((generation, required_bindings, has_level_params)) => {
-                BindingSummary::new(generation, required_bindings, has_level_params)
+            Some((generation, required_bindings, has_level_params, has_constants)) => {
+                BindingSummary::new(
+                    generation,
+                    required_bindings,
+                    has_level_params,
+                    has_constants,
+                )
             }
             None => BindingSummary::NONE,
         };
@@ -1230,7 +1250,7 @@ impl TermArena {
             self.child_summary_for_insert(first),
             self.child_summary_for_insert(second),
         ) {
-            (Ok(Some((fr, fl))), Ok(Some((sr, sl)))) => {
+            (Ok(Some((fr, fl, fc))), Ok(Some((sr, sl, sc)))) => {
                 let handle = self.push_term(term);
                 let local_terms = self.terms.storage_slice();
                 self.intern
@@ -1243,6 +1263,7 @@ impl TermArena {
                         handle.generation(),
                         fr.max(sr.saturating_sub(second_binders)),
                         fl || sl,
+                        fc || sc,
                     )),
                 );
                 return handle;
@@ -1373,7 +1394,11 @@ impl TermArena {
                         self.child_summary_for_insert(left),
                         self.child_summary_for_insert(right),
                     ) {
-                        (Ok(Some((tr, tl))), Ok(Some((lr, ll))), Ok(Some((rr, rl)))) => {
+                        (
+                            Ok(Some((tr, tl, tc))),
+                            Ok(Some((lr, ll, lc))),
+                            Ok(Some((rr, rl, rc))),
+                        ) => {
                             let handle = self.push_term(term);
                             let local_terms = self.terms.storage_slice();
                             self.intern.insert_at_or_grow(
@@ -1384,7 +1409,12 @@ impl TermArena {
                             );
                             self.record_summary(
                                 handle,
-                                Some((handle.generation(), tr.max(lr).max(rr), tl || ll || rl)),
+                                Some((
+                                    handle.generation(),
+                                    tr.max(lr).max(rr),
+                                    tl || ll || rl,
+                                    tc || lc || rc,
+                                )),
                             );
                             return handle;
                         }
@@ -1413,7 +1443,7 @@ impl TermArena {
                         return handle;
                     }
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     self.cached_two = Some(handle);
                     return handle;
                 }
@@ -1422,7 +1452,7 @@ impl TermArena {
                         return handle;
                     }
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     self.cached_two_zero = Some(handle);
                     return handle;
                 }
@@ -1431,7 +1461,7 @@ impl TermArena {
                         return handle;
                     }
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     self.cached_two_one = Some(handle);
                     return handle;
                 }
@@ -1440,7 +1470,7 @@ impl TermArena {
                         return handle;
                     }
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     self.cached_empty = Some(handle);
                     return handle;
                 }
@@ -1449,7 +1479,7 @@ impl TermArena {
                         return handle;
                     }
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     self.cached_type_zero = Some(handle);
                     return handle;
                 }
@@ -1458,7 +1488,7 @@ impl TermArena {
                         return handle;
                     }
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     self.cached_strict_zero = Some(handle);
                     return handle;
                 }
@@ -1468,7 +1498,10 @@ impl TermArena {
                         return handle;
                     }
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), index + 1, false)));
+                    self.record_summary(
+                        handle,
+                        Some((handle.generation(), index + 1, false, false)),
+                    );
                     self.cached_vars[slot] = Some(handle);
                     return handle;
                 }
@@ -1500,7 +1533,7 @@ impl TermArena {
                             return handle;
                         }
                         let handle = self.push_term(term);
-                        self.record_summary(handle, Some((handle.generation(), 0, false)));
+                        self.record_summary(handle, Some((handle.generation(), 0, false, true)));
                         if local_slot >= self.zero_level_constants.len() {
                             self.zero_level_constants.resize(local_slot + 1, None);
                         }
@@ -1512,7 +1545,7 @@ impl TermArena {
                     self.all_valid_and_interned = false;
                     self.prefix_id = 0;
                     let handle = self.push_term(term);
-                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    self.record_summary(handle, Some((handle.generation(), 0, false, false)));
                     return handle;
                 }
                 _ => {
@@ -1538,11 +1571,11 @@ impl TermArena {
             }
         } else if matches!(term, Term::Dummy) {
             let handle = self.push_term(term);
-            self.record_summary(handle, Some((handle.generation(), 0, false)));
+            self.record_summary(handle, Some((handle.generation(), 0, false, false)));
             return handle;
         }
 
-        let (all_children_valid, required, has_level_params) =
+        let (all_children_valid, required, has_level_params, has_constants) =
             self.inspect_children_for_insert(&term);
         if !all_children_valid {
             self.all_valid_and_interned = false;
@@ -1560,10 +1593,13 @@ impl TermArena {
                     local_terms[(idx - base_len - 1) as usize].fast_hash()
                 });
         }
-        let summary = match (required, has_level_params) {
-            (Some(required), Some(has_level_params)) => {
-                Some((handle.generation(), required, has_level_params))
-            }
+        let summary = match (required, has_level_params, has_constants) {
+            (Some(required), Some(has_level_params), Some(has_constants)) => Some((
+                handle.generation(),
+                required,
+                has_level_params,
+                has_constants,
+            )),
             _ => None,
         };
         self.record_summary(handle, summary);
@@ -1571,7 +1607,7 @@ impl TermArena {
     }
 
     #[inline]
-    fn child_summary_for_insert(&self, child: TermHandle) -> Result<Option<(u32, bool)>, ()> {
+    fn child_summary_for_insert(&self, child: TermHandle) -> Result<Option<(u32, bool, bool)>, ()> {
         let idx = child.arena_index();
         if idx == 0 {
             return Err(());
@@ -1601,7 +1637,7 @@ impl TermArena {
 
     #[cold]
     #[inline(never)]
-    fn child_summary_slow(&self, child: TermHandle) -> Result<Option<(u32, bool)>, ()> {
+    fn child_summary_slow(&self, child: TermHandle) -> Result<Option<(u32, bool, bool)>, ()> {
         let idx = child.arena_index();
         let base_len = self.base_len;
         if self
@@ -1615,29 +1651,37 @@ impl TermArena {
     }
 
     #[inline]
-    fn inspect_children_for_insert(&self, term: &Term) -> (bool, Option<u32>, Option<bool>) {
+    fn inspect_children_for_insert(
+        &self,
+        term: &Term,
+    ) -> (bool, Option<u32>, Option<bool>, Option<bool>) {
         macro_rules! check_children {
             ($(($child:expr, $binders:expr)),+ $(,)?) => {{
                 let mut required = Some(0u32);
                 let mut has_level_params = Some(false);
+                let mut has_constants = Some(false);
                 $(
                     match self.child_summary_for_insert($child) {
-                        Err(()) => return (false, None, None),
-                        Ok(Some((child_required, child_has_levels))) => {
+                        Err(()) => return (false, None, None, None),
+                        Ok(Some((child_required, child_has_levels, child_has_constants))) => {
                             if let Some(acc) = required {
                                 required = Some(acc.max(child_required.saturating_sub($binders)));
                             }
                             if let Some(acc) = has_level_params {
                                 has_level_params = Some(acc || child_has_levels);
                             }
+                            if let Some(acc) = has_constants {
+                                has_constants = Some(acc || child_has_constants);
+                            }
                         }
                         Ok(None) => {
                             required = None;
                             has_level_params = None;
+                            has_constants = None;
                         }
                     }
                 )+
-                (true, required, has_level_params)
+                (true, required, has_level_params, has_constants)
             }};
         }
         match term {
@@ -1681,23 +1725,27 @@ impl TermArena {
                 endpoint,
                 proof,
             } => check_children!((*motive, 0), (*base, 0), (*endpoint, 0), (*proof, 0)),
-            Term::Variable(index) => (true, index.checked_add(1), Some(false)),
-            Term::Sort(Sort::Type(level) | Sort::Strict(level)) => {
-                (true, Some(0), Some(level.parameter_arity() > 0))
-            }
+            Term::Variable(index) => (true, index.checked_add(1), Some(false), Some(false)),
+            Term::Sort(Sort::Type(level) | Sort::Strict(level)) => (
+                true,
+                Some(0),
+                Some(level.parameter_arity() > 0),
+                Some(false),
+            ),
             Term::Constant { levels, .. } => (
                 true,
                 Some(0),
                 Some(levels.iter().any(|level| level.parameter_arity() > 0)),
+                Some(true),
             ),
             Term::Dummy | Term::Two | Term::TwoZero | Term::TwoOne | Term::Empty => {
-                (true, Some(0), Some(false))
+                (true, Some(0), Some(false), Some(false))
             }
         }
     }
 
     #[inline]
-    fn raw_binding_summary(&self, term: TermHandle) -> Option<(u32, bool)> {
+    fn raw_binding_summary(&self, term: TermHandle) -> Option<(u32, bool, bool)> {
         let idx = term.arena_index() as usize;
         let base_len = self.base_len as usize;
         let entry = if idx <= base_len {
@@ -1709,7 +1757,7 @@ impl TermArena {
     }
 
     #[inline]
-    fn binding_summary(&self, term: TermHandle) -> Option<(u32, bool)> {
+    fn binding_summary(&self, term: TermHandle) -> Option<(u32, bool, bool)> {
         // `TermArena` never frees slots, and `binding_requirements[0]` is `NONE`,
         // so `entry.valid && entry.generation == term.generation()` already
         // authenticates the complete handle without touching `terms`.
@@ -1720,12 +1768,19 @@ impl TermArena {
 
     #[inline]
     pub(crate) fn required_bindings(&self, term: TermHandle) -> Option<u32> {
-        self.binding_summary(term).map(|(required, _)| required)
+        self.binding_summary(term).map(|(required, _, _)| required)
     }
 
     #[inline]
     pub(super) fn has_level_params(&self, term: TermHandle) -> Option<bool> {
-        self.binding_summary(term).map(|(_, has_params)| has_params)
+        self.binding_summary(term)
+            .map(|(_, has_params, _)| has_params)
+    }
+
+    #[inline]
+    pub(crate) fn has_constants(&self, term: TermHandle) -> Option<bool> {
+        self.binding_summary(term)
+            .map(|(_, _, has_constants)| has_constants)
     }
 
     /// Skip the tree walk when the constructor's recorded bound rules out this

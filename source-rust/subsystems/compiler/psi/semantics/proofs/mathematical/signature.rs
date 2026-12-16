@@ -544,6 +544,9 @@ fn walk_assumption_closure(
                        visited_decls: &mut Vec<u64>,
                        decl_stack: &mut Vec<u32>| {
         while let Some(term) = term_stack.pop() {
+            if arena.has_constants(term) == Some(false) {
+                continue;
+            }
             if !mark_bitset(seen_terms, term.arena_index() as usize) {
                 continue;
             }

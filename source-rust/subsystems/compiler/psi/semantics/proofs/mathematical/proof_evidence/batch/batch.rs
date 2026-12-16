@@ -1,9 +1,8 @@
-use super::MathematicalProofEvidence;
+use super::{MathematicalProofEvidence, verify_proof_evidence_judgment_with_scratch};
+use crate::signature::{DeclarationKind, check_signature_extension_with_scratch};
 use crate::term::MAX_SUBTERMS;
-use crate::{
-    Budget, Context, CoreError, Declaration, Signature, Term, TermArena, TermHandle,
-    check_signature,
-};
+use crate::typing::VerifyScratch;
+use crate::{Budget, CoreError, Declaration, Signature, Term, TermArena, TermHandle};
 
 /// Handle-indexed open-addressed table deduplicating `Term` values stored in a
 /// `TermArena` without cloning `Term` nodes into hash-map keys.
@@ -77,31 +76,227 @@ pub struct MathematicalProofEvidenceBatchError {
     pub error: CoreError,
 }
 
+const NO_NODE: u32 = u32::MAX;
+
+struct PrefixTrieNode {
+    declaration: Declaration,
+    first_child: u32,
+    next_sibling: u32,
+    /// Index into `SignaturePrefixTable::signatures` for a checked signature
+    /// whose prefix up to this node matches the trie path.
+    owner_signature: u32,
+    /// Materialized exact-length `Signature` at this node once sliced.
+    exact_signature: Option<Signature>,
+    /// True only when this node terminates an atomic declaration block
+    /// (never inside a multi-entry inductive block).
+    is_block_end: bool,
+}
+
+/// Flat trie prefix table for checked signatures in a batch (zero `HashMap`/`BTreeMap`).
+///
+/// Walks the shared declaration prefix in `O(prefix_len + divergence_fanout)`
+/// without duplicating prefix declaration vectors, and only reuses prefixes that
+/// end on a valid atomic declaration block boundary.
+#[derive(Default)]
+struct SignaturePrefixTable {
+    root_first_child: u32,
+    nodes: Vec<PrefixTrieNode>,
+    signatures: Vec<Signature>,
+}
+
+impl SignaturePrefixTable {
+    fn new() -> Self {
+        Self {
+            root_first_child: NO_NODE,
+            nodes: Vec::new(),
+            signatures: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn is_block_boundary(declarations: &[Declaration], index: usize) -> bool {
+        index == 0
+            || index == declarations.len()
+            || matches!(
+                declarations[index].kind,
+                DeclarationKind::Ordinary
+                    | DeclarationKind::Inductive {
+                        mutual_index: 0,
+                        ..
+                    }
+            )
+    }
+
+    #[inline]
+    fn find_child(&self, first_child: u32, declaration: &Declaration) -> u32 {
+        let mut child = first_child;
+        while child != NO_NODE {
+            let node = &self.nodes[child as usize];
+            if node.declaration == *declaration {
+                return child;
+            }
+            child = node.next_sibling;
+        }
+        NO_NODE
+    }
+
+    /// Returns `(node_index, prefix_len)` for the deepest cached atomic block
+    /// boundary matching a prefix of `declarations`.
+    fn find_longest_prefix(&self, declarations: &[Declaration]) -> Option<(u32, usize)> {
+        let mut first_child = self.root_first_child;
+        let mut best: Option<(u32, usize)> = None;
+        for (depth, declaration) in declarations.iter().enumerate() {
+            let child = self.find_child(first_child, declaration);
+            if child == NO_NODE {
+                break;
+            }
+            let node = &self.nodes[child as usize];
+            if node.is_block_end {
+                best = Some((child, depth + 1));
+            }
+            first_child = node.first_child;
+        }
+        best
+    }
+
+    fn materialize_signature(&mut self, node_index: u32, prefix_len: usize) -> Signature {
+        let node = &mut self.nodes[node_index as usize];
+        if let Some(exact) = &node.exact_signature {
+            return exact.clone();
+        }
+        let owner = &self.signatures[node.owner_signature as usize];
+        let materialized = if owner.len() == prefix_len {
+            owner.clone()
+        } else {
+            owner.prefix(prefix_len)
+        };
+        node.exact_signature = Some(materialized.clone());
+        materialized
+    }
+
+    fn insert_from(
+        &mut self,
+        declarations: &[Declaration],
+        mut parent: u32,
+        start_index: usize,
+        signature: Signature,
+    ) {
+        if declarations.is_empty() || start_index >= declarations.len() {
+            return;
+        }
+        let sig_index = self.signatures.len() as u32;
+        self.signatures.push(signature.clone());
+        for (offset, declaration) in declarations[start_index..].iter().enumerate() {
+            let index = start_index + offset;
+            let first_child = if parent == NO_NODE {
+                self.root_first_child
+            } else {
+                self.nodes[parent as usize].first_child
+            };
+            let existing = self.find_child(first_child, declaration);
+            let node_index = if existing != NO_NODE {
+                existing
+            } else {
+                let new_index = self.nodes.len() as u32;
+                let is_block_end = Self::is_block_boundary(declarations, index + 1);
+                self.nodes.push(PrefixTrieNode {
+                    declaration: declaration.clone(),
+                    first_child: NO_NODE,
+                    next_sibling: first_child,
+                    owner_signature: sig_index,
+                    exact_signature: None,
+                    is_block_end,
+                });
+                if parent == NO_NODE {
+                    self.root_first_child = new_index;
+                } else {
+                    self.nodes[parent as usize].first_child = new_index;
+                }
+                new_index
+            };
+            if index + 1 == declarations.len() {
+                let node = &mut self.nodes[node_index as usize];
+                node.is_block_end = true;
+                node.exact_signature = Some(signature.clone());
+            }
+            parent = node_index;
+        }
+    }
+}
+
 pub fn verify_mathematical_proof_evidence_batch(
     proof_evidence: &[(&TermArena, &MathematicalProofEvidence)],
     budget: &mut Budget,
 ) -> Result<(), MathematicalProofEvidenceBatchError> {
     let mut destination = TermArena::new();
     let mut imported = ImportedTerms::new(&mut destination);
-    let mut signatures: Vec<(Vec<Declaration>, Signature)> = Vec::new();
+    let mut signature_table = SignaturePrefixTable::new();
+    let mut pooled_scratch = VerifyScratch::acquire(imported.arena);
+    let scratch = pooled_scratch.get_mut();
+    let mut previous_source: Option<*const TermArena> = None;
+
     for (ordinal, (source, proof_evidence)) in proof_evidence.iter().enumerate() {
-        let proof_evidence = imported
-            .proof_evidence(source, proof_evidence)
-            .map_err(|error| MathematicalProofEvidenceBatchError { ordinal, error })?;
+        let source_ptr = std::ptr::from_ref(*source);
+        let proof_evidence = if previous_source == Some(source_ptr) {
+            imported.proof_evidence_reusing_source(source, proof_evidence)
+        } else {
+            previous_source = Some(source_ptr);
+            imported.proof_evidence(source, proof_evidence)
+        }
+        .map_err(|error| MathematicalProofEvidenceBatchError { ordinal, error })?;
+
         let result = (|| {
-            let signature = if let Some((_, signature)) = signatures
-                .iter()
-                .find(|(declarations, _)| *declarations == proof_evidence.signature)
+            scratch.inferred.reset_for_arena(imported.arena);
+            let signature_len = proof_evidence.signature.len();
+            let signature = if signature_len == 0 {
+                Signature::new()
+            } else if let Some((node_index, prefix_len)) =
+                signature_table.find_longest_prefix(&proof_evidence.signature)
             {
-                signature.clone()
+                let base_sig = signature_table.materialize_signature(node_index, prefix_len);
+                if prefix_len == signature_len {
+                    base_sig
+                } else {
+                    let checked_sig = check_signature_extension_with_scratch(
+                        imported.arena,
+                        base_sig,
+                        &proof_evidence.signature,
+                        prefix_len,
+                        budget,
+                        scratch,
+                    )
+                    .map_err(|failure| failure.error)?;
+                    signature_table.insert_from(
+                        &proof_evidence.signature,
+                        node_index,
+                        prefix_len,
+                        checked_sig.clone(),
+                    );
+                    checked_sig
+                }
             } else {
-                let signature = check_signature(imported.arena, &proof_evidence.signature, budget)?;
-                signatures.push((proof_evidence.signature.clone(), signature.clone()));
-                signature
+                let checked_sig = check_signature_extension_with_scratch(
+                    imported.arena,
+                    Signature::new(),
+                    &proof_evidence.signature,
+                    0,
+                    budget,
+                    scratch,
+                )
+                .map_err(|failure| failure.error)?;
+                signature_table.insert_from(
+                    &proof_evidence.signature,
+                    NO_NODE,
+                    0,
+                    checked_sig.clone(),
+                );
+                checked_sig
             };
-            crate::typing::check_proof_evidence_context(
+            verify_proof_evidence_judgment_with_scratch(
                 imported.arena,
-                Context::with_level_arity(proof_evidence.level_arity).with_signature(signature),
+                &signature,
+                scratch,
+                proof_evidence.level_arity,
                 &proof_evidence.context,
                 proof_evidence.term,
                 proof_evidence.expected,
@@ -200,6 +395,7 @@ struct ImportedTerms<'arena> {
     arena: &'arena mut TermArena,
     by_syntax: TermSyntaxTable,
     visited: Vec<u8>,
+    dirty_visited: Vec<u32>,
     mapped: Vec<TermHandle>,
     pending: Vec<(TermHandle, bool)>,
 }
@@ -209,9 +405,18 @@ impl<'arena> ImportedTerms<'arena> {
             arena,
             by_syntax: TermSyntaxTable::default(),
             visited: Vec::new(),
+            dirty_visited: Vec::new(),
             mapped: Vec::new(),
             pending: Vec::new(),
         }
+    }
+
+    #[inline]
+    fn reset_visited(&mut self) {
+        for &slot in &self.dirty_visited {
+            self.visited[slot as usize] = 0;
+        }
+        self.dirty_visited.clear();
     }
 
     fn proof_evidence(
@@ -219,9 +424,19 @@ impl<'arena> ImportedTerms<'arena> {
         source: &TermArena,
         proof_evidence: &MathematicalProofEvidence,
     ) -> Result<MathematicalProofEvidence, CoreError> {
+        self.reset_visited();
+        self.proof_evidence_reusing_source(source, proof_evidence)
+    }
+
+    fn proof_evidence_reusing_source(
+        &mut self,
+        source: &TermArena,
+        proof_evidence: &MathematicalProofEvidence,
+    ) -> Result<MathematicalProofEvidence, CoreError> {
         let slots = source.len() + 1;
-        self.visited.clear();
-        self.visited.resize(slots, 0);
+        if self.visited.len() < slots {
+            self.visited.resize(slots, 0);
+        }
         if self.mapped.len() < slots {
             self.mapped.resize(slots, TermHandle::invalid());
         }
@@ -292,6 +507,7 @@ impl<'arena> ImportedTerms<'arena> {
                 _ => (),
             }
             self.visited[slot] = 1;
+            self.dirty_visited.push(slot as u32);
             self.pending.push((original, true));
             for (child, _) in node.subterms().iter().rev() {
                 self.pending.push((child, false));

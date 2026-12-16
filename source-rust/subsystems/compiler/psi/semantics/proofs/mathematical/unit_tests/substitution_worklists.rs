@@ -386,3 +386,176 @@ fn open_argument_substitution_across_multiple_depths_reuses_and_preserves_scope(
         }
     );
 }
+
+#[test]
+fn mark3_dag_substitution_and_summaries_benchmark() {
+    let mut arena = TermArena::new();
+    let two_term = two(&mut arena);
+    let zero_term = arena.insert(Term::TwoZero);
+    // Seed a realistic 20,000-node background environment so arena_index is large.
+    let mut filler = zero_term;
+    for index in 0..20_000u32 {
+        let leaf = arena.insert(Term::Variable(index % 16));
+        filler = arena.insert(Term::Pair {
+            first: filler,
+            second: leaf,
+        });
+    }
+    let _ = filler;
+
+    // Build a shared multi-scope DAG (height 12 = 4096 paths, ~26 interior nodes)
+    // embedded under 3 binder depths so the same DAG nodes are visited at scopes 0..3.
+    let v0 = variable(&mut arena, 0);
+    let v1 = variable(&mut arena, 1);
+    let v2 = variable(&mut arena, 2);
+    let v3 = variable(&mut arena, 3);
+    let mut shared = arena.insert(Term::Pair {
+        first: v0,
+        second: v1,
+    });
+    shared = arena.insert(Term::Pair {
+        first: shared,
+        second: v2,
+    });
+    shared = arena.insert(Term::Pair {
+        first: shared,
+        second: v3,
+    });
+    for _ in 0..12 {
+        shared = arena.insert(Term::Pair {
+            first: shared,
+            second: shared,
+        });
+    }
+    let lam2 = arena.insert(Term::Lambda {
+        domain: two_term,
+        body: shared,
+    });
+    let lam1_body = arena.insert(Term::Pair {
+        first: shared,
+        second: lam2,
+    });
+    let lam1 = arena.insert(Term::Lambda {
+        domain: two_term,
+        body: lam1_body,
+    });
+    let root = arena.insert(Term::Pair {
+        first: shared,
+        second: lam1,
+    });
+    let open_argument = arena.insert(Term::Pair {
+        first: v0,
+        second: two_term,
+    });
+
+    // Warm up once.
+    let _ = substitute(&mut arena, root, open_argument);
+
+    let iterations = 4_000usize;
+    let start_subst = std::time::Instant::now();
+    let mut last_subst = root;
+    for _ in 0..iterations {
+        last_subst = substitute(&mut arena, root, open_argument);
+    }
+    let subst_us = start_subst.elapsed().as_micros();
+
+    let start_closure = std::time::Instant::now();
+    let mut last_has_constants = true;
+    for _ in 0..iterations {
+        last_has_constants = arena.has_constants(root).unwrap_or(true);
+    }
+    let closure_us = start_closure.elapsed().as_micros();
+
+    let start_levels = std::time::Instant::now();
+    let mut last_levels = root;
+    for _ in 0..iterations {
+        last_levels = instantiate_levels(&mut arena, root, &[Level::Constant(1)]).unwrap();
+    }
+    let levels_us = start_levels.elapsed().as_micros();
+
+    assert_ne!(last_subst, root);
+    assert!(!last_has_constants);
+    assert_eq!(last_levels, root);
+    eprintln!(
+        "MARK3_SUBST_BENCH iterations={iterations} subst_us={subst_us} has_const_us={closure_us} levels_us={levels_us}"
+    );
+}
+
+#[test]
+fn constant_summary_tracks_constants_and_skips_constant_free_subtrees() {
+    let mut arena = TermArena::new();
+    let two_term = two(&mut arena);
+    let v0 = variable(&mut arena, 0);
+    let constant_free = arena.insert(Term::Lambda {
+        domain: two_term,
+        body: v0,
+    });
+    assert_eq!(arena.has_constants(constant_free), Some(false));
+    assert_eq!(arena.has_level_params(constant_free), Some(false));
+
+    let decl_zero = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: Vec::new(),
+    });
+    assert_eq!(arena.has_constants(decl_zero), Some(true));
+    let mixed = arena.insert(Term::Pair {
+        first: constant_free,
+        second: decl_zero,
+    });
+    assert_eq!(arena.has_constants(mixed), Some(true));
+    let signature =
+        crate::Signature::from_declarations(vec![crate::Declaration::assumption(0, two_term)]);
+    let closure = crate::assumption_closure(&arena, &signature, &[0]);
+    assert_eq!(closure, vec![0]);
+    let empty_closure = crate::judgment_assumption_closure(&arena, &signature, &[constant_free]);
+    assert!(empty_closure.is_empty());
+    let non_empty_closure = crate::judgment_assumption_closure(&arena, &signature, &[mixed]);
+    assert_eq!(non_empty_closure, vec![0]);
+}
+
+#[test]
+fn dirty_dag_table_grows_past_initial_capacity_and_isolates_queries() {
+    let mut arena = TermArena::new();
+    let two_term = two(&mut arena);
+    let v0 = variable(&mut arena, 0);
+    let zero_term = arena.insert(Term::TwoZero);
+    let one_term = arena.insert(Term::TwoOne);
+
+    // Build 1,500 distinct interior nodes referencing v0 so DirtyDagCache must
+    // grow past INITIAL_DAG_CACHE_SLOTS (1024) with zero hard cap.
+    let mut chain = v0;
+    for index in 0..1_500u32 {
+        let tag = if index % 2 == 0 { zero_term } else { one_term };
+        chain = arena.insert(Term::Pair {
+            first: chain,
+            second: tag,
+        });
+    }
+    let first_result = substitute(&mut arena, chain, zero_term);
+    let second_result = substitute(&mut arena, chain, one_term);
+    let third_result = substitute(&mut arena, chain, two_term);
+    assert_ne!(first_result, second_result);
+    assert_ne!(second_result, third_result);
+
+    // Walk down to the leaf of each result to verify dirty-reset isolation.
+    let mut cursor_first = first_result;
+    let mut cursor_second = second_result;
+    let mut cursor_third = third_result;
+    for _ in 0..1_500 {
+        let Term::Pair { first, .. } = arena.get(cursor_first) else {
+            panic!("pair expected in first_result");
+        };
+        cursor_first = first;
+        let Term::Pair { first, .. } = arena.get(cursor_second) else {
+            panic!("pair expected in second_result");
+        };
+        cursor_second = first;
+        let Term::Pair { first, .. } = arena.get(cursor_third) else {
+            panic!("pair expected in third_result");
+        };
+        cursor_third = first;
+    }
+    assert_eq!(cursor_first, zero_term);
+    assert_eq!(cursor_second, one_term);
+    assert_eq!(cursor_third, two_term);
+}
