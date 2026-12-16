@@ -12,7 +12,9 @@ data Binding [copy] {
 }
 
 data Registers {
-    slots: [Binding; 256];
+    // A saved program can name the same literal with a different ID
+    // at every operation. Only distinct definitions consume registers.
+    slots: [Binding; |ir|::MAX_ABSTRACT_OPERATIONS];
     count: u64;
 }
 
@@ -58,19 +60,28 @@ machine lookup(
 
 machine bind(
     map: @mutable Registers,
-    id: u64
+    id: u64,
+    previous: u64
 ) -> u64 {
     let index: u64 = probe(@map.slots[..], id, id % map.slots.length, map.slots.length);
     let count: u64 = map.count;
-    transition index < map.slots.length && count < |ir|::MAX_ABSTRACT_VREGS - 1 {
+    transition index < map.slots.length && previous <= count && (previous != 0 || count < |ir|::MAX_ABSTRACT_VREGS - 1) {
         false -> 0,
         true -> {
             transition id != 0 && map.slots[index].wire == 0 {
                 false -> 0,
                 true -> {
-                    let reg: u64 = count + 1;
+                    let reg: u64 = match previous != 0 {
+                        true -> previous,
+                        false -> count + 1
+                    };
                     map.slots[index] = Binding { wire: id, reg: reg };
-                    map.count = reg;
+                    match previous == 0 {
+                        true -> {
+                            map.count = reg;
+                        },
+                        false -> {}
+                    };
                     reg
                 }
             }
@@ -89,7 +100,7 @@ machine parameters(
     transition i < values.length {
         false -> true,
         true -> {
-            let reg: u64 = bind(map, values[i].id);
+            let reg: u64 = bind(map, values[i].id, 0);
             values[i].id = reg;
             transition reg != 0 {
                 true -> parameters(map, values, i + 1),
@@ -123,23 +134,99 @@ machine block_parameters(
     }
 }
 
-machine results(
-    map: @mutable Registers,
-    ops: @mutable [|body|::ScalarOperation],
-    i: u64
-) -> bool
-    requires i <= ops.length
-    terminates by ops.length - i
+// Equal integer constants in one block have the same type, bits and
+// availability after the first definition. Keep all wire IDs in the map
+// even when just one definition survives in the native block.
+machine prior_integer(
+    earlier: @[|body|::ScalarOperation],
+    value: |body|::ScalarOperation,
+    index: u64
+) -> u64
+    requires index <= earlier.length
+    terminates by earlier.length - index
 {
     transition {
-        i == ops.length -> true,
-        ops[i].result.id == 0 -> results(map, ops, i + 1),
+        index == earlier.length -> 0,
         _ -> {
-            let reg: u64 = bind(map, ops[i].result.id);
-            ops[i].result.id = reg;
-            transition reg != 0 {
-                true -> results(map, ops, i + 1),
-                false -> false
+            let row: |body|::ScalarOperation = earlier[index];
+            match row.kind == |body|::INTEGER_CONSTANT && row.obligation == 0 && row.constant == value.constant && row.constant_high == value.constant_high
+                    && |body|::same_type(row.result.scalar_type, value.result.scalar_type) {
+                true -> row.result.id,
+                false -> prior_integer(earlier, value, index + 1)
+            }
+        }
+    }
+}
+
+// Compact inside the original span. Type lookup still walks the complete
+// function slice, so erase vacated rows before translating operands.
+machine block_results(
+    map: @mutable Registers,
+    ops: @mutable [|body|::ScalarOperation],
+    index: u64,
+    kept: u64
+) -> u64
+    requires kept <= index, index <= ops.length
+    terminates by ops.length - index
+{
+    transition index < ops.length {
+        false -> kept,
+        true -> {
+            mutable op: |body|::ScalarOperation = ops[index];
+            let previous: u64 = match op.kind == |body|::INTEGER_CONSTANT && op.obligation == 0 && op.result.id != 0 {
+                true -> prior_integer(@ops[..kept], op, 0),
+                false -> 0
+            };
+            let wire: u64 = op.result.id;
+            let reg: u64 = match wire == 0 {
+                true -> 0,
+                false -> bind(map, wire, previous)
+            };
+            transition {
+                wire != 0 && reg == 0 -> 18446744073709551615u64,
+                previous != 0 -> {
+                    ops[index] = |body|::ScalarOperation { .. };
+                    block_results(map, ops, index + 1, kept)
+                },
+                _ -> {
+                    op.result.id = reg;
+                    match kept < index {
+                        true -> {
+                            ops[index] = |body|::ScalarOperation { .. };
+                        },
+                        false -> {}
+                    };
+                    ops[kept] = op;
+                    block_results(map, ops, index + 1, kept + 1)
+                }
+            }
+        }
+    }
+}
+
+machine results(
+    map: @mutable Registers,
+    blocks: @mutable [|body|::ScalarBlock],
+    ops: @mutable [|body|::ScalarOperation],
+    index: u64,
+    first: u64
+) -> bool
+    requires index <=
+    blocks.length, first <= ops.length
+    terminates by
+    blocks.length - index
+{
+    transition index < blocks.length {
+        false -> first == ops.length,
+        true -> {
+            let count: u64 = blocks[index].op_count;
+            transition {
+                blocks[index].first_op != first || count > ops.length - first -> false,
+                _ -> {
+                    let kept: u64 = block_results(map, @mutable ops[first..first + count], 0, 0);
+                    blocks[index].op_count = kept;
+                    kept <= count && results(map, blocks, ops, index + 1, first + count)
+                }
             }
         }
     }
@@ -251,7 +338,8 @@ public machine compact(
         first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> rejected,
         _ -> {
             transition {
-                !block_parameters(@mutable map, blocks, first, count) || !results(@mutable map, ops, 0) -> rejected,
+                !block_parameters(@mutable map, blocks, first, count) -> rejected,
+                !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> rejected,
                 !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> rejected,
                 map.count >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
                 _ -> Span { ok: true, next_temp: map.count + 1 }

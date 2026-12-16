@@ -3997,6 +3997,87 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 8);
 }
 
+public machine test_repeated_integer_definitions_share_only_a_block_and_type(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    mutable params: [|scalar_body|::ScalarValue; 1];
+    mutable args: [u64; 4] = [1, 1025, 1026, 1027];
+    let byte: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    seed(@mutable bufs.publish_input.ops[..1025], 0);
+    bufs.publish_input.ops[1025] = |scalar_body|::integer_constant(
+        1026,
+        |scalar_body|::ScalarValue { id: 1026, scalar_type: |scalar_body|::signed_type(8) },
+        0,
+        0
+    );
+    bufs.publish_input.ops[1026] = |scalar_body|::integer_constant(1027, |scalar_body|::ScalarValue { id: 1027, scalar_type: byte }, 0, 0);
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 1026,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 1025 },
+        ..
+    };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 2,
+        first_op: 1026,
+        op_count: 1,
+        exit: |scalar_body|::ScalarExit::Return { edge: 2, value: 1027 },
+        ..
+    };
+    let span: |dense|::Span = |dense|::compact(
+        @mutable bufs.publish_input.blocks,
+        0,
+        2,
+        @mutable params[..0],
+        @mutable bufs.publish_input.ops[..1027],
+        @mutable args[..]
+    );
+    require_ok(span.ok && span.next_temp == 5 && args[0] == 1 && args[1] == 1 && args[2] == 3 && args[3] == 4);
+    require_ok(bufs.publish_input.blocks.rows[0].op_count == 3 && bufs.publish_input.blocks.rows[1].op_count == 1);
+    require_ok(bufs.publish_input.ops[2].id == 1026 && bufs.publish_input.ops[2].result.id == 3 && bufs.publish_input.ops[1025].result.id == 0);
+    require_ok(bufs.publish_input.ops[1026].id == 1027 && bufs.publish_input.ops[1026].result.id == 4);
+    require_ok(
+        match bufs.publish_input.blocks.rows[0].exit {
+            |scalar_body|::ScalarExit::Return { edge, value } -> edge == 1 && value == 1,
+            _ -> false
+        }
+    );
+
+    // Even equal constants must never define the same wire value twice.
+    bufs.publish_input.blocks.rows[0].op_count = 2;
+    bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
+    bufs.publish_input.ops[1].id = 2;
+    let duplicate: |dense|::Span = |dense|::compact(
+        @mutable bufs.publish_input.blocks,
+        0,
+        1,
+        @mutable params[..0],
+        @mutable bufs.publish_input.ops[..2],
+        @mutable args[..0]
+    );
+    require_ok(!duplicate.ok);
+
+    machine seed(
+        ops: @mutable [|scalar_body|::ScalarOperation],
+        i: u64
+    )
+        requires i <= ops.length
+        terminates by ops.length - i
+    {
+        transition i < ops.length {
+            true -> {
+                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: i + 1, scalar_type: |scalar_body|::unsigned_type(8) };
+                ops[i] = |scalar_body|::integer_constant(i + 1, value, i % 2, 0);
+                seed(ops, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_dense_value_capacity_and_invalid_references(
     bufs: @mutable PsiartMultifuncTestBufs
 )
