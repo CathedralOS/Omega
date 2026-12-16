@@ -6850,3 +6850,82 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
         @mutable bufs.out_bytes[..]
     ).ok);
 }
+
+public machine test_scalar_cell_referent_read_and_write(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let mut_u64: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U64,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let shared_u64: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U64,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let write_u64: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U64,
+        |projection|::REF_ACCESS_WRITE_ONLY,
+        0u32
+    );
+    let p_cell: u32 = |lowered_ir|::append_local(@mutable program, 100u32, mut_u64, true, false);
+    program.machines[0].local_count = 1u32;
+    program.machines[0].param_count = 1u32;
+    program.machines[0].return_type = |typed_table|::TYPE_U64;
+    let b0: u32 = program.machines[0].entry_block;
+    let loaded_ref: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, mut_u64, p_cell, 0u32, 0u64);
+    let read_val: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_DEREF, |typed_table|::TYPE_U64, loaded_ref, 0u32, 0u64);
+    let nine_val: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 9u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, |typed_table|::TYPE_U64, p_cell, nine_val, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, read_val, 0u32, 0u32, 0u32);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+    // Positive 1: reading and writing through `@mutable u64` scalar-cell parameter publishes cleanly.
+    let ok_rw: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_rw.ok && ok_rw.written > 0u64);
+    // Negative twin 1: writing through `@u64` (shared borrow) must be refused fail-closed.
+    match p_cell > 0u32 && (p_cell as u64) <= program.locals.length && loaded_ref > 0u32 && (loaded_ref as u64) <= program.insts.length {
+        true -> {
+            program.locals[(p_cell as u64) - 1u64].type_id = shared_u64;
+            program.insts[(loaded_ref as u64) - 1u64].type_id = shared_u64;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    // Negative twin 2: reading through `@write u64` (write-only borrow) must be refused fail-closed.
+    match p_cell > 0u32 && (p_cell as u64) <= program.locals.length && loaded_ref > 0u32 && (loaded_ref as u64) <= program.insts.length {
+        true -> {
+            program.locals[(p_cell as u64) - 1u64].type_id = write_u64;
+            program.insts[(loaded_ref as u64) - 1u64].type_id = write_u64;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
