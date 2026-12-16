@@ -189,6 +189,7 @@ machine admit_pages(
     first: u64,
     end: u64
 ) -> |batch|::BatchResult
+    requires cursor <= limit
     crashes? Trap
 {
     transition {
