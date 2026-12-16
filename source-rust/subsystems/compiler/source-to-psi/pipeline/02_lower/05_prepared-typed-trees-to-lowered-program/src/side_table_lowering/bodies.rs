@@ -151,6 +151,7 @@ pub(crate) struct SlotScope {
     slots: Vec<ValueType>,
     borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
     homed_slots: Vec<bool>,
+    slot_domains: Vec<Option<String>>,
     symbol_slots: Vec<(u32, usize)>,
     name_slots: Vec<(String, usize)>,
 }
@@ -168,6 +169,8 @@ impl SlotScope {
         }
         self.homed_slots.clear();
         self.homed_slots.resize(signature.parameters.len(), false);
+        self.slot_domains.clear();
+        self.slot_domains.resize(signature.parameters.len(), None);
         self.symbol_slots.clear();
         self.name_slots.clear();
     }
@@ -191,6 +194,7 @@ impl SlotScope {
         self.slots.push(value_type);
         self.borrowed_slots.push(None);
         self.homed_slots.push(false);
+        self.slot_domains.push(None);
         self.bind_formal(slot, symbol_id, name);
         slot
     }
@@ -207,6 +211,16 @@ impl SlotScope {
         self.name_slots
             .iter()
             .find_map(|(name, bound)| (*bound == slot).then_some(name.as_str()))
+    }
+
+    fn set_domain(&mut self, slot: usize, domain: Option<String>) {
+        if let Some(entry) = self.slot_domains.get_mut(slot) {
+            *entry = domain;
+        }
+    }
+
+    fn domain_of(&self, slot: usize) -> Option<&str> {
+        self.slot_domains.get(slot).and_then(|d| d.as_deref())
     }
 
     fn mark_homed(&mut self, slot: usize) {
@@ -311,6 +325,8 @@ fn lower_single_machine(
         let param = context.syntax.items.state_parameter(param_handle);
         let param_name = param.name.as_str(context.syntax).to_owned();
         scratch.scope.bind_formal(position, None, param_name);
+        let dom = context.semantic_domain_for_type_reference(param.type_reference);
+        scratch.scope.set_domain(position, dom);
     }
 
     scratch.ranking_subject_handles.extend_from_slice(
@@ -650,16 +666,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             (ExpressionNode::Binary(binary), ValueType::Scalar(ScalarType::Integer(_), _)) => {
                 let left_handle = binary.left;
                 let right_handle = binary.right;
+                let is_shift = matches!(
+                    binary.operator,
+                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                );
                 if let ExpressionKind::Strict { left, right, .. } = &mut expr.kind {
                     if left.result != Some(target_ty) {
                         self.coerce_literal_expression(left_handle, left, target_ty);
                     }
-                    if right.result != Some(target_ty) {
+                    if !is_shift && right.result != Some(target_ty) {
                         self.coerce_literal_expression(right_handle, right, target_ty);
                     }
-                    if left.result == Some(target_ty) && right.result == Some(target_ty) {
+                    if left.result == Some(target_ty)
+                        && (is_shift || right.result == Some(target_ty))
+                    {
                         expr.result = Some(target_ty);
                     }
+                }
+            }
+            (ExpressionNode::Call(_), _) => {
+                if let ExpressionKind::Call {
+                    callee: CallTarget::Boundary { boundary, .. },
+                    ..
+                } = &mut expr.kind
+                    && expr.result != Some(target_ty)
+                    && expr.result.map(ValueType::erased) == Some(target_ty.erased())
+                    && let Some(rebound) =
+                        self.context.rebind_boundary_overload(*boundary, target_ty)
+                {
+                    *boundary = rebound;
+                    expr.result = Some(target_ty);
                 }
             }
             _ => {}
@@ -828,6 +864,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .iter()
                     .any(|name| name == &local_name);
                 let slot = self.scope.push_local(value_type, local_symbol, local_name);
+                let local_dom = self
+                    .context
+                    .semantic_domain_for_type_reference(local.type_reference);
+                self.scope.set_domain(slot, local_dom);
                 if is_ref {
                     let access = if local.type_reference.is_valid()
                         && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
@@ -1920,9 +1960,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         qualification,
                         length,
                     } => {
-                        let elem_result =
-                            element_value_type_for_record(self.context, element, qualification)
-                                .or(result_type);
+                        let base_elem =
+                            element_value_type_for_record(self.context, element, qualification);
+                        let elem_result = match (base_elem, result_type) {
+                            (Some(base_ty), Some(rt @ ValueType::Scalar(_, qual)))
+                                if qual != crate::body::Qualification::NONE
+                                    && base_ty.erased() == rt.erased() =>
+                            {
+                                Some(rt)
+                            }
+                            (Some(base_ty), _) => Some(base_ty),
+                            (None, rt) => rt,
+                        };
                         let mut contract = default_index_contract(CollectionPrimitive::ReadArray);
                         if let terminal_psi::ArrayExtent::Literal(array_len) = length {
                             let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
@@ -1949,9 +1998,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         qualification,
                         ..
                     } => {
-                        let elem_result =
-                            element_value_type_for_record(self.context, element, qualification)
-                                .or(result_type);
+                        let base_elem =
+                            element_value_type_for_record(self.context, element, qualification);
+                        let elem_result = match (base_elem, result_type) {
+                            (Some(base_ty), Some(rt @ ValueType::Scalar(_, qual)))
+                                if qual != crate::body::Qualification::NONE
+                                    && base_ty.erased() == rt.erased() =>
+                            {
+                                Some(rt)
+                            }
+                            (Some(base_ty), _) => Some(base_ty),
+                            (None, rt) => rt,
+                        };
                         let contract = Box::new(default_index_contract(CollectionPrimitive::Read));
                         Ok(Expression {
                             call_context: None,
@@ -2281,92 +2339,101 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let mut right = self.lower_expression(binary.right)?;
                 // When expanding domain predicates (`self <= 10`), untyped integer literals
                 // inherit the peer operand's integer carrier type instead of defaulting to `u64`.
-                if let (
-                    ExpressionNode::Integer(literal),
-                    Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual)),
-                ) = (
-                    self.context.syntax.expressions.expression(binary.right),
-                    left.result,
-                ) && right.result != Some(peer_ty)
-                    && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
-                {
-                    if qual.is_none() {
-                        right.kind = ExpressionKind::Integer(coerced);
-                    } else {
-                        let right_source = right.source;
-                        right.kind = ExpressionKind::Requalify(Box::new(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Integer(coerced),
-                            result: Some(ValueType::plain(peer_scalar)),
-                            source: right_source,
-                        }));
-                    }
-                    right.result = Some(peer_ty);
-                } else if let (
-                    ExpressionNode::Integer(literal),
-                    Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual)),
-                ) = (
-                    self.context.syntax.expressions.expression(binary.left),
-                    right.result,
-                ) && left.result != Some(peer_ty)
-                    && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
-                {
-                    if qual.is_none() {
-                        left.kind = ExpressionKind::Integer(coerced);
-                    } else {
-                        let left_source = left.source;
-                        left.kind = ExpressionKind::Requalify(Box::new(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Integer(coerced),
-                            result: Some(ValueType::plain(peer_scalar)),
-                            source: left_source,
-                        }));
-                    }
-                    left.result = Some(peer_ty);
-                } else if let (
-                    ExpressionNode::Float(spelling),
-                    Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
-                ) = (
-                    self.context.syntax.expressions.expression(binary.right),
-                    left.result,
-                ) && right.result != Some(peer_ty)
-                    && let Ok(parsed) = spelling
-                        .as_str(self.context.syntax)
-                        .trim_end_matches("f32")
-                        .trim_end_matches("f64")
-                        .replace('_', "")
-                        .parse::<f64>()
-                {
-                    let ieee = match peer_fmt {
-                        IeeeFloatFormat::Binary32 => {
-                            IeeeFloatValue::Binary32((parsed as f32).to_bits())
+                if !matches!(
+                    binary.operator,
+                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                ) {
+                    if let (
+                        ExpressionNode::Integer(literal),
+                        Some(
+                            peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual),
+                        ),
+                    ) = (
+                        self.context.syntax.expressions.expression(binary.right),
+                        left.result,
+                    ) && right.result != Some(peer_ty)
+                        && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
+                    {
+                        if qual.is_none() {
+                            right.kind = ExpressionKind::Integer(coerced);
+                        } else {
+                            let right_source = right.source;
+                            right.kind = ExpressionKind::Requalify(Box::new(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Integer(coerced),
+                                result: Some(ValueType::plain(peer_scalar)),
+                                source: right_source,
+                            }));
                         }
-                        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
-                    };
-                    right.kind = ExpressionKind::Float(ieee);
-                    right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
-                } else if let (
-                    ExpressionNode::Float(spelling),
-                    Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
-                ) = (
-                    self.context.syntax.expressions.expression(binary.left),
-                    right.result,
-                ) && left.result != Some(peer_ty)
-                    && let Ok(parsed) = spelling
-                        .as_str(self.context.syntax)
-                        .trim_end_matches("f32")
-                        .trim_end_matches("f64")
-                        .replace('_', "")
-                        .parse::<f64>()
-                {
-                    let ieee = match peer_fmt {
-                        IeeeFloatFormat::Binary32 => {
-                            IeeeFloatValue::Binary32((parsed as f32).to_bits())
+                        right.result = Some(peer_ty);
+                    } else if let (
+                        ExpressionNode::Integer(literal),
+                        Some(
+                            peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual),
+                        ),
+                    ) = (
+                        self.context.syntax.expressions.expression(binary.left),
+                        right.result,
+                    ) && left.result != Some(peer_ty)
+                        && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
+                    {
+                        if qual.is_none() {
+                            left.kind = ExpressionKind::Integer(coerced);
+                        } else {
+                            let left_source = left.source;
+                            left.kind = ExpressionKind::Requalify(Box::new(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Integer(coerced),
+                                result: Some(ValueType::plain(peer_scalar)),
+                                source: left_source,
+                            }));
                         }
-                        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
-                    };
-                    left.kind = ExpressionKind::Float(ieee);
-                    left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+                        left.result = Some(peer_ty);
+                    } else if let (
+                        ExpressionNode::Float(spelling),
+                        Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+                    ) = (
+                        self.context.syntax.expressions.expression(binary.right),
+                        left.result,
+                    ) && right.result != Some(peer_ty)
+                        && let Ok(parsed) = spelling
+                            .as_str(self.context.syntax)
+                            .trim_end_matches("f32")
+                            .trim_end_matches("f64")
+                            .replace('_', "")
+                            .parse::<f64>()
+                    {
+                        let ieee = match peer_fmt {
+                            IeeeFloatFormat::Binary32 => {
+                                IeeeFloatValue::Binary32((parsed as f32).to_bits())
+                            }
+                            IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
+                        };
+                        right.kind = ExpressionKind::Float(ieee);
+                        right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+                    } else if let (
+                        ExpressionNode::Float(spelling),
+                        Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+                    ) = (
+                        self.context.syntax.expressions.expression(binary.left),
+                        right.result,
+                    ) && left.result != Some(peer_ty)
+                        && let Ok(parsed) = spelling
+                            .as_str(self.context.syntax)
+                            .trim_end_matches("f32")
+                            .trim_end_matches("f64")
+                            .replace('_', "")
+                            .parse::<f64>()
+                    {
+                        let ieee = match peer_fmt {
+                            IeeeFloatFormat::Binary32 => {
+                                IeeeFloatValue::Binary32((parsed as f32).to_bits())
+                            }
+                            IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
+                        };
+                        left.kind = ExpressionKind::Float(ieee);
+                        left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+                    }
                 }
                 match binary.operator {
                     BinaryOperator::And => Ok(Expression {
@@ -2391,13 +2458,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }),
                     other => {
                         // Custom operator machine overload (e.g. `machine == f64::Marked::same`).
-                        if let Some(resolved_target) = self.context.resolve_call_target(
-                            self.source,
-                            self.active_spec,
-                            handle,
-                            ExpressionHandle::default(),
-                            "",
-                        ) {
+                        let left_domain = self.expression_semantic_domain(binary.left, &left);
+                        let right_domain = self.expression_semantic_domain(binary.right, &right);
+                        let custom_operator_target = self
+                            .context
+                            .resolve_call_target(
+                                self.source,
+                                self.active_spec,
+                                handle,
+                                ExpressionHandle::default(),
+                                "",
+                                result_type,
+                            )
+                            .or_else(|| {
+                                let left_ty = left.result?;
+                                let right_ty = right.result?;
+                                self.context
+                                    .resolve_operator_machine(
+                                        self.machine_id,
+                                        other,
+                                        left_ty,
+                                        right_ty,
+                                        left_domain.as_deref(),
+                                        right_domain.as_deref(),
+                                        self.signatures,
+                                    )
+                                    .map(ResolvedSideTableCall::Machine)
+                            });
+                        if let Some(resolved_target) = custom_operator_target {
                             let callee = match resolved_target {
                                 ResolvedSideTableCall::Machine(machine_id) => {
                                     CallTarget::Machine(machine_id)
@@ -2496,6 +2584,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                         let strict_op = lower_binary_operator(other);
+                        let is_bitwise = matches!(
+                            strict_op,
+                            Strict::BitwiseAnd | Strict::BitwiseOr | Strict::BitwiseXor
+                        );
                         let operand_policy = if strict_op.is_comparison() {
                             None
                         } else {
@@ -2511,7 +2603,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     })
                                 })
                         };
-                        let policy = Policy::of_domain(binary.policy).or(operand_policy);
+                        let policy = if is_bitwise {
+                            None
+                        } else {
+                            Policy::of_domain(binary.policy).or(operand_policy)
+                        };
                         let effective_result = if strict_op.is_comparison() {
                             Some(ValueType::plain(ScalarType::Boolean))
                         } else {
@@ -2848,6 +2944,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             handle,
                             ExpressionHandle::default(),
                             &decl_path,
+                            result_type,
                         )
                     {
                         let callee = match resolved_target {
@@ -2949,6 +3046,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     handle,
                     call.callee,
                     &effective_target_name,
+                    result_type,
                 ) {
                     match resolved_target {
                         ResolvedSideTableCall::Machine(machine_id) => {
@@ -2960,7 +3058,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     .is_none()
                                 && self.context.machine_for_name(member) == Some(machine_id)
                                 && let Some(boundary_id) =
-                                    self.context.boundary_for_name(&effective_target_name)
+                                    self.context.boundary_for_name_with_expected_result(
+                                        &effective_target_name,
+                                        result_type,
+                                    )
                             {
                                 CallTarget::Boundary {
                                     boundary: boundary_id,
@@ -3083,6 +3184,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     );
                     arguments.push(adapted);
                 }
+                let callee_result_type = match &callee {
+                    CallTarget::Machine(target_id) => {
+                        self.signatures.get(*target_id).and_then(|sig| sig.result)
+                    }
+                    CallTarget::Boundary { boundary, .. } => self
+                        .context
+                        .boundaries
+                        .row(*boundary)
+                        .and_then(|row| row.signature.result),
+                    CallTarget::Selected { contract, .. } => self
+                        .context
+                        .callables
+                        .contracts
+                        .get(*contract)
+                        .and_then(|c| c.signature.result),
+                };
                 let call_context = Some(terminal_psi::CallAcknowledgement {
                     origin: terminal_psi::CallOrigin::Authored,
                     suspend_modality: call.operational_acknowledgement.suspend_modality,
@@ -3101,7 +3218,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         arguments,
                         designated: None,
                     },
-                    result: result_type,
+                    result: callee_result_type.or(result_type),
                     source,
                 })
             }
@@ -3545,8 +3662,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     None
                 };
-                let effective_result =
-                    result_type.or_else(|| value.as_deref().and_then(|val| val.result));
+                let effective_result = value.as_deref().and_then(|val| val.result).or(result_type);
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Block {
@@ -3718,7 +3834,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         let mut arms = Vec::new();
         let mut default = None;
-        let mut inferred_result = result_type;
+        let mut inferred_result: Option<ValueType> = None;
 
         if lowered_subjects.is_empty() {
             // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
@@ -3999,7 +4115,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arms,
                 default,
             },
-            result: inferred_result,
+            result: inferred_result.or(result_type),
             source,
         })
     }
@@ -4867,6 +4983,40 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             _ => return Ok(None),
         };
         Ok(Some(expr))
+    }
+
+    fn expression_semantic_domain(
+        &self,
+        handle: ExpressionHandle,
+        expr: &Expression,
+    ) -> Option<String> {
+        if let ExpressionKind::Slot(slot) = expr.kind
+            && let Some(dom) = self.scope.domain_of(slot)
+        {
+            return Some(dom.to_owned());
+        }
+        if let ExpressionNode::Cast(cast) = self.context.syntax.expressions.expression(handle)
+            && !cast.semantic_domain.is_empty()
+            && matches!(
+                cast.form,
+                language_core::cast_form::CastForm::Entry(entry)
+                    if entry.kind == language_core::cast_form::CastEntryKind::Add
+            )
+        {
+            let raw = self
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(cast.semantic_domain)
+                .last()
+                .map(|ident| ident.as_str(self.context.syntax))
+                .unwrap_or("");
+            let leaf = raw.rsplit("::").next().unwrap_or(raw);
+            if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
+                return Some(leaf.to_owned());
+            }
+        }
+        None
     }
 
     fn resolve_case_index(
