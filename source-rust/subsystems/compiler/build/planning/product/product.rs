@@ -497,7 +497,20 @@ impl<'a> ProductStage<'a> {
                 && targets
                     .iter()
                     .all(|target| module.program_entry_contract(target).is_ok()));
-        entry_contracts_ready && provider_work_ready && cross_package_unsafe_clear
+        let comparison_realizations_ready = !module.machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                block.operations.iter().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                    )
+                })
+            })
+        });
+        entry_contracts_ready
+            && provider_work_ready
+            && cross_package_unsafe_clear
+            && comparison_realizations_ready
     }
 
     pub(super) fn published_side_table_program(

@@ -110,6 +110,23 @@ fn resolve_root_grant_subject_in_syntax(
                         path: path.to_owned(),
                     })
                 }
+                Item::Conformance(conformance) => {
+                    let alias = conformance.alias.as_ref()?;
+                    if alias.as_str(syntax) != tail_name {
+                        return None;
+                    }
+                    let span = alias.source_span();
+                    let file = sources.get(span.source_id)?;
+                    if !sources.source_is_selected(span.source_id)
+                        || file.dependency_scope != source_provenance::DependencyScope::Product
+                    {
+                        return None;
+                    }
+                    Some(SideTableRootGrantSubject::Provider {
+                        symbol,
+                        path: path.to_owned(),
+                    })
+                }
                 _ => None,
             }
         });

@@ -443,6 +443,34 @@ pub fn compile_product_via_side_tables(
             .collect());
     }
 
+    let activation = activation.or_else(|| {
+        let retained = source.product.policy.activation?;
+        let source_id = source.parsed.files.rejoined_source_id(retained.source())?;
+        let target_span = retained.span();
+        resolved
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                let syntax_trees::item::Item::Machine(machine) = resolved.ast.root_item(handle)
+                else {
+                    return None;
+                };
+                let span = machine.name.source_span();
+                if span.source_id == source_id
+                    && span.span.start == target_span.start
+                    && span.span.end == target_span.end
+                {
+                    resolved
+                        .side_table
+                        .item_symbol(&resolved.dense_index, handle)
+                } else {
+                    None
+                }
+            })
+    });
+
     let prepared_product = timings.record_scope(stages::ADMIT_POLICY, |_| {
         prepare_product_from_side_tables(
             &resolved.ast,
