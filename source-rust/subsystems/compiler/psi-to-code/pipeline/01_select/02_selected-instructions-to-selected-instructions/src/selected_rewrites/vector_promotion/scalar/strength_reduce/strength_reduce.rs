@@ -24,6 +24,7 @@
        are not live past the select.
 */
 
+use super::cleanup;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId,
@@ -610,13 +611,15 @@ pub(crate) fn strength_reduce_constant_multiplies(
             &mut next_inst,
             &mut next_vreg,
         );
+    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let mut local_consts: StampMap<u64> = StampMap::new();
     let block_count = function.blocks.len();
     for block_idx in 0..block_count {
-        if !function.blocks[block_idx]
-            .instructions
-            .iter()
-            .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
+        if (has_settlements && settled_blocks.contains(function.blocks[block_idx].id.0))
+            || !function.blocks[block_idx]
+                .instructions
+                .iter()
+                .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
         {
             continue;
         }
@@ -1842,8 +1845,18 @@ fn fold_branch_range_checks(
         return false;
     }
 
+    let Some(flag_units) = environment
+        .physical()
+        .model()
+        .view_named("condition_flags")
+        .map(|view| view.units.as_slice())
+    else {
+        return false;
+    };
+
     use selected_instructions::scratch::StampSet;
 
+    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let mut mem_access_insts = StampSet::new();
     for access in &function.memory_accesses {
         mem_access_insts.insert(access.instruction.0);
@@ -1920,11 +1933,14 @@ fn fold_branch_range_checks(
         }
 
         let mut folded_one = false;
+        let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, flag_units);
         let origin_index =
             selected_instructions::compaction::OriginInstructionIndex::from_function(function);
         let mut dead_blocks = vec![false; block_count];
         for b1_idx in 0..block_count {
-            if dead_blocks[b1_idx] {
+            if dead_blocks[b1_idx]
+                || (has_settlements && settled_blocks.contains(function.blocks[b1_idx].id.0))
+            {
                 continue;
             }
             let Some(cmp1) = function.blocks[b1_idx].instructions.last() else {
@@ -1974,6 +1990,7 @@ fn fold_branch_range_checks(
                     || dead_blocks[b2_idx]
                     || pred_counts[b2_idx] != 1
                     || function.blocks[b2_idx].id == function.entry_block
+                    || (has_settlements && settled_blocks.contains(function.blocks[b2_idx].id.0))
                     || function.blocks[b2_idx].instructions.len() != 1
                 {
                     continue;
@@ -1985,6 +2002,8 @@ fn fold_branch_range_checks(
                 };
                 if cmp2.operands.len() != 1
                     || cmp2.operands[0].virtual_register != x
+                    || cmp2.operands[0].fixed_view.is_some()
+                    || cmp2.operands[0].tied_to.is_some()
                     || !cmp2.provenance.obligations.is_empty()
                     || (has_mem_accesses && mem_access_insts.contains(cmp2.id.0))
                     || origin_index.has_any(cmp2.id)
@@ -2012,6 +2031,14 @@ fn fold_branch_range_checks(
                         || !same_edge_bindings(&shared1.bindings, &shared2.bindings)
                         || shared2.structural_bindings != shared1.structural_bindings
                         || shared2.structural_case != shared1.structural_case
+                        || flags_live_on_entry
+                            .get(shared1.block.0 as usize)
+                            .copied()
+                            .unwrap_or(true)
+                        || flags_live_on_entry
+                            .get(other2.block.0 as usize)
+                            .copied()
+                            .unwrap_or(true)
                     {
                         continue;
                     }
@@ -2512,6 +2539,7 @@ fn fold_select_range_checks(
     let global_consts = collect_single_def_constants(function);
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
     let mut any_changed = false;
+    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let mut local_consts: StampMap<u64> = StampMap::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut insertions: Vec<(usize, SelectedInstruction)> = Vec::new();
@@ -2519,6 +2547,7 @@ fn fold_select_range_checks(
     for block_idx in 0..function.blocks.len() {
         let len = function.blocks[block_idx].instructions.len();
         if len < 4
+            || (has_settlements && settled_blocks.contains(function.blocks[block_idx].id.0))
             || !function.blocks[block_idx]
                 .instructions
                 .iter()
@@ -3773,5 +3802,243 @@ mod tests {
             ),
             "flags are dead when every successor overwrites flags before any read"
         );
+    }
+
+    #[test]
+    fn fold_branch_range_checks_guards_cross_block_flags_and_settlements() {
+        use super::*;
+        use semantic_vocabulary::ValueId;
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let gpr_class = cmp_row.operands[0].class;
+        let flag_units = env
+            .physical()
+            .model()
+            .view_named("condition_flags")
+            .unwrap()
+            .units
+            .clone();
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let make_succ = |b: u32, edge: u32| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(u64::from(edge)).unwrap()),
+            block: SelectedBlockId(b),
+            source_target: BlockId::new(u64::from(b + 1)).unwrap(),
+            bindings: vec![],
+            structural_bindings: vec![],
+            structural_case: None,
+            work: vec![],
+        };
+        let make_settlement =
+            |block: SelectedBlockId| selected_instructions::SelectedBoundarySettlement {
+                block,
+                instruction_index: 1,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: EdgeId::new(1).unwrap(),
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: ValueId::new(1).unwrap(),
+                    },
+            };
+        let make_flag_reader = |inst_id: u32| SelectedInstruction {
+            id: SelectedInstructionId(inst_id),
+            kind: SelectedInstructionKind::MaterializeBooleanEqual,
+            constraint: keys.materialize_boolean,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(1),
+                access: RegisterOperandAccess::Def,
+                class: gpr_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: flag_units.clone(),
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let make_func =
+            |flag_reader_block: Option<u32>, settled_block: Option<u32>| SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: settled_block
+                        .into_iter()
+                        .map(|b| make_settlement(SelectedBlockId(b)))
+                        .collect(),
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            class: gpr_class,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            class: gpr_class,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(20),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(10),
+                            },
+                            constraint: keys.compare_i64_immediate,
+                            operands: make_operands(cmp_row, &[VirtualRegisterId(0)]),
+                            implicit_uses: cmp_row.implicit_uses.clone(),
+                            implicit_defs: cmp_row.implicit_defs.clone(),
+                            clobbers: cmp_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        }],
+                        terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(2),
+                                kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
+                                constraint: keys.conditional_branch,
+                                operands: vec![],
+                                implicit_uses: br_row.implicit_uses.clone(),
+                                implicit_defs: br_row.implicit_defs.clone(),
+                                clobbers: br_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            when_less: make_succ(2, 1),
+                            when_not_less: make_succ(1, 2),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: vec![SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(20),
+                            },
+                            constraint: keys.compare_i64_immediate,
+                            operands: make_operands(cmp_row, &[VirtualRegisterId(0)]),
+                            implicit_uses: cmp_row.implicit_uses.clone(),
+                            implicit_defs: cmp_row.implicit_defs.clone(),
+                            clobbers: cmp_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        }],
+                        terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(4),
+                                kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
+                                constraint: keys.conditional_branch,
+                                operands: vec![],
+                                implicit_uses: br_row.implicit_uses.clone(),
+                                implicit_defs: br_row.implicit_defs.clone(),
+                                clobbers: br_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            when_less: make_succ(3, 3),
+                            when_not_less: make_succ(2, 4),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: if flag_reader_block == Some(2) {
+                            vec![make_flag_reader(20)]
+                        } else {
+                            vec![]
+                        },
+                        terminator: SelectedTerminator::Return {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(5),
+                                kind: SelectedInstructionKind::ReturnUnit,
+                                constraint: keys.return_unit,
+                                operands: vec![],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            psi_return_edge: EdgeId::new(5).unwrap(),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(3),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                        instructions: if flag_reader_block == Some(3) {
+                            vec![make_flag_reader(20)]
+                        } else {
+                            vec![]
+                        },
+                        terminator: SelectedTerminator::Return {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(6),
+                                kind: SelectedInstructionKind::ReturnUnit,
+                                constraint: keys.return_unit,
+                                operands: vec![],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            psi_return_edge: EdgeId::new(6).unwrap(),
+                        },
+                    },
+                ]
+                .into(),
+            };
+
+        let mut plain = make_func(None, None);
+        assert!(
+            super::fold_branch_range_checks(&mut plain, &env, &keys, gpr_class),
+            "should fold two-block range check when flags are dead and blocks are unsettled"
+        );
+        assert_eq!(plain.blocks.len(), 3);
+
+        for (label, flag_block, settled_block) in [
+            ("shared successor reads flags", Some(2), None),
+            ("other successor reads flags", Some(3), None),
+            ("first block has settlement", None, Some(0)),
+            ("second block has settlement", None, Some(1)),
+        ] {
+            let mut func = make_func(flag_block, settled_block);
+            assert!(
+                !super::fold_branch_range_checks(&mut func, &env, &keys, gpr_class),
+                "must not fold range check when {label}"
+            );
+            assert_eq!(func.blocks.len(), 4);
+        }
     }
 }
