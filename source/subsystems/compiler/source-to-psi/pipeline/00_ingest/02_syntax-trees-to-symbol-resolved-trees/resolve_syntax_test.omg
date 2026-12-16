@@ -82,6 +82,41 @@ public machine test_seed_builtins_and_domains()
     require_ok(|resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, wrap_name, |resolver|::NS_TYPE) == |resolver|::SYMBOL_NONE);
 }
 
+public machine test_case_path_and_parameter_share_a_spelling()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "cell::Stored cell::Missing";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let cell: u32 = |rside|::intern_name(@mutable resolved.names, "cell");
+    let stored: u32 = |rside|::intern_name(@mutable resolved.names, "Stored");
+    let choose: u32 = |rside|::intern_name(@mutable resolved.names, "choose");
+    let carrier: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, cell, false, 0, 0, 4);
+    let variant: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, carrier, stored, false, 0, 6, 12);
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, choose, false, 0, 0, 0);
+    let parameter: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, cell, false, 0, 13, 17);
+    require_ok(variant != 0 && parameter != 0 && parameter != carrier);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.path_members[0] = make_ident(0, 4);
+    tables.expressions.path_members[1] = make_ident(6, 12);
+    tables.expressions.path_members[2] = make_ident(13, 17);
+    tables.expressions.path_members[3] = make_ident(19, 26);
+    tables.expressions.path_count = 4;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, 12), members: make_span(0, 2), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(0, 4), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(13, 26), members: make_span(2, 2), .. };
+    tables.expressions.count = 3;
+    mutable parameters: |machines|::ParameterPage;
+    mutable signatures: |machines|::MachinePage;
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), owner, @mutable resolved) == variant);
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), owner, @mutable resolved) == parameter);
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), owner, @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
+
 public machine test_refinement_membership_requires_the_complete_parent_path()
     satisfies ResolveSyntaxTests::run
     crashes? Trap
