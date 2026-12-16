@@ -28,6 +28,7 @@ mod placements;
 mod recasts;
 mod reflection;
 mod schema;
+pub(crate) mod side_table;
 mod tagged;
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,7 @@ mod arguments;
 mod execution;
 mod round_callers;
 mod schema_input;
+pub(crate) mod side_table;
 mod source_selection;
 mod target;
 mod typed_call;

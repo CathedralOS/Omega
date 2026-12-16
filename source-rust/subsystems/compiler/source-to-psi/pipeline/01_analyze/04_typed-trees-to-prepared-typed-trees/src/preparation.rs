@@ -39,7 +39,8 @@ mod passes;
 mod side_table_preparation;
 
 pub use side_table_preparation::{
-    SpecializationRequest, prepare_syntax_side_table, prepare_syntax_side_table_with_requests,
+    ExplicitProviderBinding, PreparationOptions, SpecializationRequest, prepare_syntax_side_table,
+    prepare_syntax_side_table_with_options, prepare_syntax_side_table_with_requests,
 };
 
 use crate::source_state::TypedTrees;

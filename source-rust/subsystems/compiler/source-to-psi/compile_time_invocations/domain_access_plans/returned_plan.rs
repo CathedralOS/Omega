@@ -66,7 +66,7 @@ fn extract_fields<'v, const N: usize>(
     }))
 }
 
-fn record_fields<'v, const N: usize>(
+pub(super) fn record_fields<'v, const N: usize>(
     value: &'v BuildTimeValue,
     names: [&str; N],
 ) -> Result<[&'v BuildTimeValue; N], String> {
@@ -76,7 +76,7 @@ fn record_fields<'v, const N: usize>(
     extract_fields(fields, names)
 }
 
-fn array(value: &BuildTimeValue) -> Result<&[BuildTimeValue], String> {
+pub(super) fn array(value: &BuildTimeValue) -> Result<&[BuildTimeValue], String> {
     match value {
         BuildTimeValue::Array(values) => Ok(values),
         _ => Err("access-plan value lost its complete sequence".into()),
@@ -97,14 +97,14 @@ fn word(value: &BuildTimeValue) -> Result<u64, String> {
     }
 }
 
-fn boolean(value: &BuildTimeValue) -> Result<bool, String> {
+pub(super) fn boolean(value: &BuildTimeValue) -> Result<bool, String> {
     match value {
         BuildTimeValue::Bool(value) => Ok(*value),
         _ => Err("access-plan value lost its Boolean carrier".into()),
     }
 }
 
-fn case(value: &BuildTimeValue) -> Result<(&str, &Fields), String> {
+pub(super) fn case(value: &BuildTimeValue) -> Result<(&str, &Fields), String> {
     match value {
         BuildTimeValue::Case { variant, payload } => Ok((variant, payload)),
         _ => Err("access-plan value lost its declared alternative".into()),
