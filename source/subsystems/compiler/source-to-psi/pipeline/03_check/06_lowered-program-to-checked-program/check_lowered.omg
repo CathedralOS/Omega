@@ -3101,7 +3101,7 @@ machine difference_order(
 }
 
 // For unsigned values an exact distance end - base is at most
-// MAX - base. Division and remainder by a positive value cannot
+// MAX - base. Division by a positive value cannot
 // increase it. Follow only checked steps with the same carrier.
 machine fits_distance(
     graph: @mutable |call_progress|::CallGraph,
@@ -3129,7 +3129,7 @@ machine fits_distance(
                     let local: u32 = |branch_bounds|::stable_local(program, base);
                     base == step.arg_b || (local != 0 && local == |branch_bounds|::stable_local(program, step.arg_b))
                 },
-                step.op == |lpir|::OP_DIV || step.op == |lpir|::OP_MOD -> fits_distance(graph, program, verdict, ty, base, a),
+                step.op == |lpir|::OP_DIV -> fits_distance(graph, program, verdict, ty, base, a),
                 _ -> false
             }
         }
