@@ -588,7 +588,7 @@ machine lower_arith_scalar_op(
         _ -> |abstract_ir|::ADMIT_OP_MUL
     };
     let is_sat: bool = op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY;
-    match !is_supported_fixed_int(res_ty) || (is_sat && out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA) {
+    match !is_supported_fixed_int(res_ty) || (op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY && res_ty.width == 64 && out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA) {
         true -> failed_scalar_op(dest_cursor, next_temp_vreg),
         false ->
             match res_ty.width == 64u16 {

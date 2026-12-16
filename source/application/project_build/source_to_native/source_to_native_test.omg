@@ -959,14 +959,41 @@ public machine test_checked_alpha_application(
     require_ok(allocation.allocated_vreg_count > 0);
 }
 
-public machine test_alpha_refuses_unsupported_operations_and_unbound_saved_psi(
+public machine test_alpha_saturating_arithmetic(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
     crashes? Trap
 {
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
-    let source: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }";
+    let narrow: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(narrow, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    let wide: @[u8] = "machine sub(x: u64, y: u64) -> u64 { x -| y }\nmachine main() crashes? Trap { transition sub(1, 2) == 0 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(wide, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+}
+
+public machine test_alpha_refuses_unsupported_operations(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
+    let source: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value & 3i8; transition value == 2i8 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     buffers.image_output[0] = 77;
     require_ok(|application|::emit_default_application(
@@ -977,6 +1004,15 @@ public machine test_alpha_refuses_unsupported_operations_and_unbound_saved_psi(
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::EmissionFailed);
     require_ok(buffers.image_output[0] == 77);
+}
+
+public machine test_unbound_saved_psi_has_no_alpha_entry(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     retain_saved_targets(buffers);
     require_ok(|application|::emit_saved_application(
         retained_bytes(@buffers.retained),
