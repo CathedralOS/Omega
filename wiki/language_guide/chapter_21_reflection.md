@@ -67,6 +67,6 @@ cannot bypass a domain's access policy.
 
 ## Where next
 
-[Chapter 22](chapter_22_inline_assembly.md) covers inline assembly. Complete
+[Chapter 22](chapter_22_inline_assembly.md) covers checked assembly. Complete
 rules, including the encoder-selection API, are in
 [reflection](../spec/language/reflection.md).

@@ -155,7 +155,7 @@ error: renderer/build.omg did not admit Unsafe + BorrowMutabilityUpgrade for dep
   operation: |unsafe|::upgrade_mutability
 
 Omega is designed to be used without Unsafe. Performance is not a valid
-justification. Use checked Omega or checked inline assembly for
+justification. Use checked Omega or checked assembly for
 performance-sensitive code.
 
 Unsafe exists only for extreme applications. Treat any use of Unsafe

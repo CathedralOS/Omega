@@ -8,7 +8,7 @@
 
 Omega is a systems language built around explicit state machines, mathematical proofs, and ownership of memory and resources. Its design aims to rule out classes of bugs while delivering C-level performance.
 
-A proof covers the property a program declares and depends on its assumptions, including contracts with the operating system. In Omega, there is no general language-approved `unsafe` escape hatch. Even high performance low-level code works without this, using checked inline assembly instead.
+A proof covers the property a program declares and depends on its assumptions, including contracts with the operating system. In Omega, there is no general language-approved `unsafe` escape hatch. Even high performance low-level code works without this, using checked assembly instead.
 
 Because Omega programs are state machines, your codebase becomes a queryable graph that answers hard questions quickly:
 - Does a library API access the filesystem, including through its dependencies?
@@ -369,9 +369,9 @@ controls what it can do. [Windows requirement](source/library/system/families/wi
 See [foreign bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-binding)
 and [reach contracts](wiki/spec/language/effects.md).
 
-### Checked Inline Assembly &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
+### Checked Assembly &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
-Omega supports checkable inline assembly. You may only write assembly that the
+Omega supports checkable assembly. You may only write assembly that the
 compiler can prove is safe.
 
 Here, copying a packet's 16-byte header still needs bounds, alignment and access

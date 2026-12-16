@@ -84,7 +84,7 @@ An `asm machine` can implement ordinary machine requirements. A selected boundar
 
 Entry register bindings initialize working state rather than redefining native positions. Setup may emit instructions, preserving overlapping incoming values until read. Internal assembly CFG edges neither repeat setup nor add another boundary.
 
-The entry contract binds native pointer lanes to authorized argument/result storage; checked copies, offsets, and joins keep only justified provenance, extents, and permissions. Naming a hidden result pointer's register grants no access authority by itself. Explicit clobbers record writes; saved-state restoration proves preservation ([assembly](../language/assembly.md#register-initialization-and-calling-plans)).
+The entry contract binds native pointer lanes to authorized argument/result storage; checked copies, offsets, and joins keep only justified provenance, extents, and permissions. Naming a hidden result pointer's register grants no access authority by itself. Inferred clobbers record writes. Saved-state restoration proves preservation ([assembly](../language/assembly.md#register-initialization-and-calling-plans)).
 
 ## Identity and selection
 

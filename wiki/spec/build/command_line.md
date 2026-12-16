@@ -238,7 +238,7 @@ Pass `omega run --psi-work-budget <positive-u64>` to bound the interpreter's wor
 Registered exact rules:
 
 - `redundant-call-markers`: covers `suspends`/`suspends?` and `blocks`/`blocks?` call-site acknowledgements under the [acknowledgement contract](../language/effects.md#call-site-acknowledgements) and deletes a marker only when its axis is absent from that occurrence's checked envelope. Generic bodies use their callback upper bounds, so a currently synchronous instantiation never strips a marker the generic needs; unknown selections keep conservative requirements. The rewrite preserves the other marker, call syntax, obligations, and runtime behavior.
-- `redundant-terminates`: removes unnecessary `terminates?` clauses on private checked machine bodies when the body is acyclic (no CFG or call-graph cycle, no inline assembly, and no unresolved termination premises) and every callee and callback binder guarantees termination.
+- `redundant-terminates`: removes unnecessary `terminates?` clauses on private checked machine bodies when the body is acyclic (no CFG or call-graph cycle, no assembly body, and no unresolved termination premises) and every callee and callback binder guarantees termination.
 - `redundant-effect-clauses`: removes unnecessary `?` opt-out clauses (`crashes?`, `blocks?`, `suspends?`) on private checked machine bodies when the checked envelope proves that axis or crash cause cannot occur. Bare guaranteed clauses (`crashes`, `blocks`, `suspends`) and `reaches` ceilings are never stripped.
 - `redundant-invokes`: removes unnecessary `invokes <handler>` clauses on private checked machine bodies when `<handler>` is never synchronously invoked on any path.
 

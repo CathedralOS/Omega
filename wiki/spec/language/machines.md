@@ -243,6 +243,10 @@ machine identity or invocation mode.
 
 ## Nested machines and identity
 
+An ordinary machine may declare a nested [`asm machine`](assembly.md)
+wherever it may declare a nested machine. An assembly body uses its own
+local block declarations for control flow.
+
 Named machines may nest to any depth, and Omega has a single machine declaration
 kind. Nesting only restricts name visibility; it allocates no data, captures no
 runtime bindings, retains no enclosing activation, and imposes no stack layout.
