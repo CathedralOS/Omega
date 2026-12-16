@@ -109,16 +109,361 @@ pub(crate) struct BuildCompanions {
     pub native_formations: Vec<NativeBindingFormation>,
 }
 
-/// Classify the declaration once. Each invocation still supplies its own site and operands.
-#[derive(Clone, Copy)]
-enum BoundaryOperation<'a> {
-    Selection(&'a str),
-    Request(Result<TerminalBuildRequestOperation, &'a str>),
-    Filesystem(Result<TerminalBuildFilesystemOperation, &'a str>),
-    ProductQuery(Result<TerminalBuildQueryOperation, &'a str>),
+/// Source-free classification of a boundary declaration for Build companion
+/// production. Each invocation still supplies its own site and operands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuildBoundaryClassification {
+    Selection(String),
+    Request(Result<TerminalBuildRequestOperation, String>),
+    Filesystem(Result<TerminalBuildFilesystemOperation, String>),
+    ProductQuery(Result<TerminalBuildQueryOperation, String>),
 }
 
-fn classify(source: &TypedTrees, symbol: SymbolHandle) -> Option<BoundaryOperation<'_>> {
+/// Source-free summary of a `build_selection_call` expression node.
+#[derive(Clone, Debug)]
+pub struct BuildSelectionCallSummary {
+    pub operation: SelectionProtocolOperation,
+    pub request: BuildSelectionRequest<crate::source_state::types::TypeReferenceHandle>,
+}
+
+/// Source-free summary of a declared product selection occurrence inside a
+/// machine.
+#[derive(Clone, Debug)]
+pub struct DeclaredBuildSelectionOccurrence {
+    pub machine: SymbolHandle,
+    pub request: Arc<ProductDeclarationRequest>,
+}
+
+/// Source-free classification of a Build prelude operand type declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildPreludeOperandKind {
+    TestGroupSettings,
+    CompositionMode,
+    BuildTarget,
+}
+
+/// Source context for producing Build companions without reading
+/// `FrozenTypedTrees` expression, product-operand, or native-locator tables
+/// directly.
+pub trait BuildCompanionsSourceContext {
+    fn classify_boundary(&self, symbol: SymbolHandle) -> Option<BuildBoundaryClassification>;
+
+    fn build_selection_call(
+        &self,
+        request: arena::Handle<crate::source_state::expression::BuildSelectionCall>,
+    ) -> Option<BuildSelectionCallSummary>;
+
+    fn authored_machine_span(
+        &self,
+        machine: SymbolHandle,
+    ) -> Result<source_text::SourceSpan, Diagnostic>;
+
+    fn capture_static_environment(
+        &self,
+        selecting: SymbolHandle,
+    ) -> Result<
+        Option<Arc<crate::declaration_selection::product_operands::ProductStaticEnvironment>>,
+        Diagnostic,
+    >;
+
+    fn resolve_native_request_author(
+        &mut self,
+        selecting_span: source_text::SourceSpan,
+    ) -> Result<SymbolHandle, Diagnostic>;
+
+    fn form_native_binding(
+        &mut self,
+        author: SymbolHandle,
+        root: Option<SymbolHandle>,
+        request: Arc<ProductDeclarationRequest>,
+    ) -> Result<NativeBindingFormation, Diagnostic>;
+
+    fn declared_selections_in_machines(
+        &self,
+        selected_machines: &arena::HandleSet<symbols::Symbol>,
+    ) -> Vec<DeclaredBuildSelectionOccurrence>;
+
+    fn build_prelude_operand_kind(
+        &self,
+        declaration: SymbolHandle,
+    ) -> Option<BuildPreludeOperandKind>;
+
+    fn classify_native_locator(
+        &self,
+        record: StructuralTypeId,
+        declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic>;
+
+    fn classify_native_export_locator(
+        &self,
+        record: StructuralTypeId,
+        declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic>;
+}
+
+/// Fail-closed [`BuildCompanionsSourceContext`] for source-free publications
+/// that carry no `FrozenTypedTrees` AST tables.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SourceFreeBuildCompanionsContext;
+
+impl BuildCompanionsSourceContext for SourceFreeBuildCompanionsContext {
+    fn classify_boundary(&self, _symbol: SymbolHandle) -> Option<BuildBoundaryClassification> {
+        None
+    }
+
+    fn build_selection_call(
+        &self,
+        _request: arena::Handle<crate::source_state::expression::BuildSelectionCall>,
+    ) -> Option<BuildSelectionCallSummary> {
+        None
+    }
+
+    fn authored_machine_span(
+        &self,
+        _machine: SymbolHandle,
+    ) -> Result<source_text::SourceSpan, Diagnostic> {
+        Err(refused(
+            "a Build selection lost its authored machine coordinate",
+        ))
+    }
+
+    fn capture_static_environment(
+        &self,
+        _selecting: SymbolHandle,
+    ) -> Result<
+        Option<Arc<crate::declaration_selection::product_operands::ProductStaticEnvironment>>,
+        Diagnostic,
+    > {
+        Err(refused(
+            "Build static environment metadata is unavailable in source-free context",
+        ))
+    }
+
+    fn resolve_native_request_author(
+        &mut self,
+        _selecting_span: source_text::SourceSpan,
+    ) -> Result<SymbolHandle, Diagnostic> {
+        Err(refused(
+            "native Build request author metadata is unavailable in source-free context",
+        ))
+    }
+
+    fn form_native_binding(
+        &mut self,
+        _author: SymbolHandle,
+        _root: Option<SymbolHandle>,
+        _request: Arc<ProductDeclarationRequest>,
+    ) -> Result<NativeBindingFormation, Diagnostic> {
+        Err(refused(
+            "native Build binding formation metadata is unavailable in source-free context",
+        ))
+    }
+
+    fn declared_selections_in_machines(
+        &self,
+        _selected_machines: &arena::HandleSet<symbols::Symbol>,
+    ) -> Vec<DeclaredBuildSelectionOccurrence> {
+        Vec::new()
+    }
+
+    fn build_prelude_operand_kind(
+        &self,
+        _declaration: SymbolHandle,
+    ) -> Option<BuildPreludeOperandKind> {
+        None
+    }
+
+    fn classify_native_locator(
+        &self,
+        _record: StructuralTypeId,
+        _declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic> {
+        Err(refused(
+            "native locator metadata is unavailable in source-free context",
+        ))
+    }
+
+    fn classify_native_export_locator(
+        &self,
+        _record: StructuralTypeId,
+        _declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic> {
+        Err(refused(
+            "native export locator metadata is unavailable in source-free context",
+        ))
+    }
+}
+
+struct TypedTreesCompanionsContext<'a> {
+    source: &'a TypedTrees,
+    records: &'a [crate::source_state::SourceRecordCorrespondence],
+    formations: crate::source_state::product_operand::NativeBindingFormations<'a>,
+    native_authors: Option<crate::source_state::product_operand::ProductRequestAuthors<'a>>,
+}
+
+impl<'a> TypedTreesCompanionsContext<'a> {
+    fn new(
+        source: &'a TypedTrees,
+        records: &'a [crate::source_state::SourceRecordCorrespondence],
+    ) -> Self {
+        Self {
+            source,
+            records,
+            formations: crate::source_state::product_operand::NativeBindingFormations::new(source),
+            native_authors: None,
+        }
+    }
+
+    fn unique_record(
+        &self,
+        record: StructuralTypeId,
+    ) -> Option<&'a crate::source_state::SourceRecordCorrespondence> {
+        let mut matches = self.records.iter().filter(|row| row.record == record);
+        match (matches.next(), matches.next()) {
+            (Some(found), None) => Some(found),
+            _ => None,
+        }
+    }
+}
+
+impl BuildCompanionsSourceContext for TypedTreesCompanionsContext<'_> {
+    fn classify_boundary(&self, symbol: SymbolHandle) -> Option<BuildBoundaryClassification> {
+        classify(self.source, symbol)
+    }
+
+    fn build_selection_call(
+        &self,
+        request: arena::Handle<crate::source_state::expression::BuildSelectionCall>,
+    ) -> Option<BuildSelectionCallSummary> {
+        let selection = self.source.expression_table.build_selection_call(request)?;
+        Some(BuildSelectionCallSummary {
+            operation: selection.operation,
+            request: selection.request.clone(),
+        })
+    }
+
+    fn authored_machine_span(
+        &self,
+        machine: SymbolHandle,
+    ) -> Result<source_text::SourceSpan, Diagnostic> {
+        authored_span(self.source, machine)
+    }
+
+    fn capture_static_environment(
+        &self,
+        selecting: SymbolHandle,
+    ) -> Result<
+        Option<Arc<crate::declaration_selection::product_operands::ProductStaticEnvironment>>,
+        Diagnostic,
+    > {
+        crate::source_state::product_operand::capture_static_environment(self.source, selecting)
+            .map_err(refused)
+    }
+
+    fn resolve_native_request_author(
+        &mut self,
+        selecting_span: source_text::SourceSpan,
+    ) -> Result<SymbolHandle, Diagnostic> {
+        let source = self.source;
+        self.native_authors
+            .get_or_insert_with(|| {
+                crate::source_state::product_operand::ProductRequestAuthors::new(source)
+            })
+            .resolve(selecting_span)
+            .map_err(refused)
+    }
+
+    fn form_native_binding(
+        &mut self,
+        author: SymbolHandle,
+        root: Option<SymbolHandle>,
+        request: Arc<ProductDeclarationRequest>,
+    ) -> Result<NativeBindingFormation, Diagnostic> {
+        self.formations.form(author, root, request).map_err(refused)
+    }
+
+    fn declared_selections_in_machines(
+        &self,
+        selected_machines: &arena::HandleSet<symbols::Symbol>,
+    ) -> Vec<DeclaredBuildSelectionOccurrence> {
+        let machines = self
+            .source
+            .machines()
+            .iter()
+            .filter(|machine| selected_machines.contains(&machine.symbol));
+        crate::source_state::product_operand::selections_in_machines(self.source, machines)
+            .into_iter()
+            .map(|occurrence| DeclaredBuildSelectionOccurrence {
+                machine: occurrence.machine,
+                request: occurrence.request,
+            })
+            .collect()
+    }
+
+    fn build_prelude_operand_kind(
+        &self,
+        declaration: SymbolHandle,
+    ) -> Option<BuildPreludeOperandKind> {
+        if !self.source.symbols.is_build_prelude_symbol(declaration) {
+            return None;
+        }
+        match self.source.symbols.name(declaration) {
+            "TestGroupSettings" => Some(BuildPreludeOperandKind::TestGroupSettings),
+            "CompositionMode" => Some(BuildPreludeOperandKind::CompositionMode),
+            "BuildTarget" => Some(BuildPreludeOperandKind::BuildTarget),
+            _ => None,
+        }
+    }
+
+    fn classify_native_locator(
+        &self,
+        record: StructuralTypeId,
+        declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic> {
+        if crate::source_state::native_locators::is_function_field_binding(self.source, declaration)
+            .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?
+        {
+            return Ok(TerminalBuildNativeLocatorKind::FunctionFieldBinding);
+        }
+        let record = self
+            .unique_record(record)
+            .ok_or_else(|| refused("Build structural operand has no unique source declaration"))?;
+        let application = record.application.as_ref().ok_or_else(|| {
+            refused(
+                "native locator needs its concrete source type application to establish byte widths",
+            )
+        })?;
+        let widths = crate::source_state::native_locators::application_widths(
+            self.source,
+            application.reference,
+        )
+        .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?;
+        Ok(TerminalBuildNativeLocatorKind::ForeignBinding { widths })
+    }
+
+    fn classify_native_export_locator(
+        &self,
+        record: StructuralTypeId,
+        _declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic> {
+        let record = self
+            .unique_record(record)
+            .ok_or_else(|| refused("Build structural operand has no unique source declaration"))?;
+        let application = record.application.as_ref().ok_or_else(|| {
+            refused(
+                "foreign export locator needs its concrete source type application to establish byte widths",
+            )
+        })?;
+        let widths = crate::source_state::native_locators::export_application_widths(
+            self.source,
+            application.reference,
+        )
+        .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?;
+        Ok(TerminalBuildNativeLocatorKind::ForeignExport { widths })
+    }
+}
+
+fn classify(source: &TypedTrees, symbol: SymbolHandle) -> Option<BuildBoundaryClassification> {
     let declaration = source
         .closed_requirement_application(symbol)
         .map_or(symbol, |application| application.template);
@@ -126,27 +471,33 @@ fn classify(source: &TypedTrees, symbol: SymbolHandle) -> Option<BoundaryOperati
     let name = requirement.name.as_str();
     if owner.is_boundary {
         if let Some(action) = installed_request_operation(source, owner.symbol, name) {
-            return Some(BoundaryOperation::Request(Ok(action)));
+            return Some(BuildBoundaryClassification::Request(Ok(action)));
         }
         if let Some(action) = installed_filesystem_operation(source, owner.symbol, name) {
-            return Some(BoundaryOperation::Filesystem(Ok(action)));
+            return Some(BuildBoundaryClassification::Filesystem(Ok(action)));
         }
     }
     if is_installed_launcher(source, owner.symbol, name) {
-        return Some(BoundaryOperation::Request(Ok(
+        return Some(BuildBoundaryClassification::Request(Ok(
             TerminalBuildRequestOperation::LaunchProgram,
         )));
     }
     let protocol =
         |name| owner.is_boundary && is_build_protocol(&source.symbols, owner.symbol, name);
     if protocol(SELECTION_PROTOCOL) {
-        Some(BoundaryOperation::Selection(name))
+        Some(BuildBoundaryClassification::Selection(name.to_owned()))
     } else if protocol("BuildRequestOperations") {
-        Some(BoundaryOperation::Request(request_operation(name)))
+        Some(BuildBoundaryClassification::Request(
+            request_operation(name).map_err(str::to_owned),
+        ))
     } else if protocol("BuildFilesystemOperations") {
-        Some(BoundaryOperation::Filesystem(filesystem_operation(name)))
+        Some(BuildBoundaryClassification::Filesystem(
+            filesystem_operation(name).map_err(str::to_owned),
+        ))
     } else if protocol("BuildProductOperations") {
-        Some(BoundaryOperation::ProductQuery(query_operation(name)))
+        Some(BuildBoundaryClassification::ProductQuery(
+            query_operation(name).map_err(str::to_owned),
+        ))
     } else {
         None
     }
@@ -161,19 +512,27 @@ pub(crate) fn produce(
     accepted: &AcceptedTerminalSource,
     module: &TerminalModule,
 ) -> Result<BuildCompanions, Diagnostic> {
-    let source = accepted.source().as_ref();
-    let elaboration = &accepted.closure().elaboration();
-    let correspondence = accepted.correspondence();
+    let mut context = TypedTreesCompanionsContext::new(
+        accepted.source().as_ref(),
+        &accepted.correspondence().records,
+    );
+    produce_with_context(
+        accepted.closure().elaboration(),
+        accepted.correspondence(),
+        module,
+        &mut context,
+    )
+}
+
+pub(crate) fn produce_with_context(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    correspondence: &lowered_source_publication::SourceFormCorrespondence,
+    module: &TerminalModule,
+    source: &mut dyn BuildCompanionsSourceContext,
+) -> Result<BuildCompanions, Diagnostic> {
     let mut companions = BuildCompanions::default();
     let mut retention = CompanionRetentionIndex::default();
-    let mut formations = crate::source_state::product_operand::NativeBindingFormations::new(source);
-    capture_declared_inputs(
-        accepted,
-        module,
-        &mut companions,
-        &mut retention,
-        &mut formations,
-    )?;
+    capture_declared_inputs(elaboration, module, &mut companions, &mut retention, source)?;
     if elaboration.boundaries.is_empty() {
         if correspondence
             .designated
@@ -187,8 +546,10 @@ pub(crate) fn produce(
         return Ok(companions);
     }
     let mut shapes = None;
-    let mut native_authors = None;
-    let mut protocols = elaboration.boundaries.map(|_, &symbol| (symbol, None));
+    let mut protocols: arena::IdTable<
+        BoundaryMachineId,
+        (SymbolHandle, Option<Option<BuildBoundaryClassification>>),
+    > = elaboration.boundaries.map(|_, &symbol| (symbol, None));
     let mut operands: Vec<_> = correspondence
         .designated
         .iter()
@@ -206,7 +567,10 @@ pub(crate) fn produce(
             let Some((symbol, cached)) = protocols.get_mut(boundary) else {
                 continue;
             };
-            let Some(protocol) = *cached.get_or_insert_with(|| classify(source, *symbol)) else {
+            let Some(protocol) = cached
+                .get_or_insert_with(|| source.classify_boundary(*symbol))
+                .as_ref()
+            else {
                 continue;
             };
             let InvocationSite::Operation(operation) = invocation.site else {
@@ -220,7 +584,7 @@ pub(crate) fn produce(
                 boundary,
             };
             match protocol {
-                BoundaryOperation::Selection(name) => {
+                BuildBoundaryClassification::Selection(name) => {
                     let designated = (!operands.is_empty())
                         .then(|| {
                             operands
@@ -236,10 +600,9 @@ pub(crate) fn produce(
                             refused("a Build selection call carries no designated operands")
                         })?;
                     let selection = source
-                        .expression_table
                         .build_selection_call(designated.request)
                         .ok_or_else(|| refused("a Build selection lost its designated operands"))?;
-                    if name != selection.operation.requirement_name() {
+                    if name.as_str() != selection.operation.requirement_name() {
                         return Err(refused(
                             "a Build selection changed its exact protocol requirement",
                         ));
@@ -299,7 +662,7 @@ pub(crate) fn produce(
                             action,
                             occurrence: request.source_span,
                             request: Some(Arc::clone(request)),
-                            selecting_machine: Some(authored_span(source, selecting)?),
+                            selecting_machine: Some(source.authored_machine_span(selecting)?),
                             static_environment: applied_environment(
                                 source,
                                 selecting,
@@ -309,23 +672,26 @@ pub(crate) fn produce(
                         });
                         continue;
                     }
-                    let row = binding(accepted, module, site, &mut shapes, designated, selection)?;
+                    let row = binding(
+                        elaboration,
+                        correspondence,
+                        source,
+                        module,
+                        site,
+                        &mut shapes,
+                        designated,
+                        &selection,
+                    )?;
                     if row.action == TerminalBuildBindingOperation::BindNative {
                         let BuildSelectionRequest::Declaration(request) = &row.request else {
                             return Err(refused(
                                 "a native Build binding lost its requirement request",
                             ));
                         };
-                        let author = native_authors
-                            .get_or_insert_with(|| {
-                                crate::source_state::product_operand::ProductRequestAuthors::new(
-                                    source,
-                                )
-                            })
-                            .resolve(row.selecting_machine.ok_or_else(|| {
-                                refused("a native Build binding lost its selecting machine")
-                            })?)
-                            .map_err(refused)?;
+                        let selecting_span = row.selecting_machine.ok_or_else(|| {
+                            refused("a native Build binding lost its selecting machine")
+                        })?;
+                        let author = source.resolve_native_request_author(selecting_span)?;
                         let root = match elaboration.module.entry {
                             Some(terminal_psi::TargetMachineCallable::Machine(root)) => {
                                 elaboration.machines.get(root).copied()
@@ -333,9 +699,8 @@ pub(crate) fn produce(
                             _ => None,
                         }
                         .ok_or_else(|| refused("a native Build binding has no exact Build root"))?;
-                        let formation = formations
-                            .form(author, Some(root), Arc::clone(request))
-                            .map_err(refused)?;
+                        let formation =
+                            source.form_native_binding(author, Some(root), Arc::clone(request))?;
                         retention.retain_unique_native_formation(
                             &mut companions.native_formations,
                             formation,
@@ -346,20 +711,25 @@ pub(crate) fn produce(
                     }
                     companions.bindings.push(row);
                 }
-                BoundaryOperation::Request(action) => {
+                BuildBoundaryClassification::Request(action) => {
                     companions.requests.push(TerminalBuildRequestCall {
                         site,
-                        action: action.map_err(|name| unknown("BuildRequestOperations", name))?,
+                        action: action
+                            .as_ref()
+                            .copied()
+                            .map_err(|name| unknown("BuildRequestOperations", name))?,
                     });
                 }
-                BoundaryOperation::Filesystem(action) => {
+                BuildBoundaryClassification::Filesystem(action) => {
                     companions.filesystem.push(TerminalBuildFilesystemCall {
                         site,
                         action: action
+                            .as_ref()
+                            .copied()
                             .map_err(|name| unknown("BuildFilesystemOperations", name))?,
                     });
                 }
-                BoundaryOperation::ProductQuery(action) => {
+                BuildBoundaryClassification::ProductQuery(action) => {
                     let occurrence = elaboration
                         .sources
                         .get(site.machine)
@@ -372,7 +742,10 @@ pub(crate) fn produce(
                         })?;
                     let row = TerminalBuildQueryCall {
                         site,
-                        action: action.map_err(|name| unknown("BuildProductOperations", name))?,
+                        action: action
+                            .as_ref()
+                            .copied()
+                            .map_err(|name| unknown("BuildProductOperations", name))?,
                         occurrence,
                         request: None,
                         selecting_machine: None,
@@ -504,16 +877,15 @@ fn is_installed_launcher(source: &TypedTrees, owner: SymbolHandle, operation: &s
 }
 
 fn binding(
-    accepted: &AcceptedTerminalSource,
+    elaboration: &terminal_check_tables::program::Elaboration,
+    correspondence: &lowered_source_publication::SourceFormCorrespondence,
+    source: &dyn BuildCompanionsSourceContext,
     module: &TerminalModule,
     site: BuildCallSite,
     shapes: &mut Option<NativeLocatorShapes>,
     designated: &lowered_source_publication::DesignatedOperands,
-    selection: &crate::source_state::expression::BuildSelectionCall,
+    selection: &BuildSelectionCallSummary,
 ) -> Result<TerminalBuildBindingCall, Diagnostic> {
-    let source = accepted.source().as_ref();
-    let elaboration = &accepted.closure().elaboration();
-    let correspondence = accepted.correspondence();
     let request = &selection.request;
     let action = protocol_action(selection.operation)?;
     let native = matches!(request, BuildSelectionRequest::Declaration(declaration)
@@ -583,7 +955,7 @@ fn binding(
         .copied()
         .ok_or_else(|| refused("a Build selection lost its selecting machine"))?;
     let selecting_machine = if request.requires_lexical_subject() {
-        Some(authored_span(source, selecting)?)
+        Some(source.authored_machine_span(selecting)?)
     } else {
         None
     };
@@ -591,7 +963,8 @@ fn binding(
     let operand = match action {
         TerminalBuildBindingOperation::BindNative => {
             Some(TerminalBuildBindingOperand::NativeLocator(native_locator(
-                accepted,
+                correspondence,
+                source,
                 site.boundary,
                 module,
                 shapes,
@@ -599,12 +972,13 @@ fn binding(
         }
         TerminalBuildBindingOperation::ExportNative => {
             Some(TerminalBuildBindingOperand::NativeLocator(
-                native_export_locator(accepted, site.boundary, module, shapes)?,
+                native_export_locator(correspondence, source, site.boundary, module, shapes)?,
             ))
         }
         TerminalBuildBindingOperation::SelectProviderOption
         | TerminalBuildBindingOperation::SelectProvider => Some(provider_option(
-            accepted,
+            correspondence,
+            source,
             site.boundary,
             module,
             action == TerminalBuildBindingOperation::SelectProvider,
@@ -624,7 +998,7 @@ fn binding(
 /// An applied operand in a generic Build helper needs the arguments of the
 /// call that executed it. Both a description and a binding use those arguments.
 fn applied_environment(
-    source: &TypedTrees,
+    source: &dyn BuildCompanionsSourceContext,
     selecting: SymbolHandle,
     operands: &[crate::declaration_selection::ProductDeclarationOperand],
 ) -> Result<
@@ -632,8 +1006,7 @@ fn applied_environment(
     Diagnostic,
 > {
     if operands.iter().any(|operand| operand.application.is_some()) {
-        crate::source_state::product_operand::capture_static_environment(source, selecting)
-            .map_err(refused)
+        source.capture_static_environment(selecting)
     } else {
         Ok(None)
     }
@@ -737,14 +1110,12 @@ fn query_operation(name: &str) -> Result<TerminalBuildQueryOperation, &str> {
 }
 
 fn capture_declared_inputs(
-    accepted: &AcceptedTerminalSource,
+    elaboration: &terminal_check_tables::program::Elaboration,
     module: &TerminalModule,
     companions: &mut BuildCompanions,
     retention: &mut CompanionRetentionIndex,
-    formations: &mut crate::source_state::product_operand::NativeBindingFormations<'_>,
+    source: &mut dyn BuildCompanionsSourceContext,
 ) -> Result<(), Diagnostic> {
-    let source = accepted.source().as_ref();
-    let elaboration = &accepted.closure().elaboration();
     let root = module.entry.and_then(|entry| match entry {
         terminal_psi::TargetMachineCallable::Machine(id) => elaboration.machines.get(id).copied(),
         _ => None,
@@ -755,20 +1126,13 @@ fn capture_declared_inputs(
     }
     // Formation is checked for source in this compilation even when no branch
     // issues the request. Unselected Product source supplies no Build intent.
-    let machines = source
-        .machines()
-        .iter()
-        .filter(|machine| selected.contains(&machine.symbol));
-    for occurrence in crate::source_state::product_operand::selections_in_machines(source, machines)
-    {
+    for occurrence in source.declared_selections_in_machines(&selected) {
         let declaration = occurrence.request;
         retention.retain_unique_declaration(&mut companions.declarations, &declaration);
         if declaration.operation != BuildOperation::NativeBinding {
             continue;
         }
-        let formation = formations
-            .form(occurrence.machine, root, declaration)
-            .map_err(refused)?;
+        let formation = source.form_native_binding(occurrence.machine, root, declaration)?;
         retention.insert_checked_native_formation(&mut companions.native_formations, formation)?;
     }
     Ok(())
@@ -777,7 +1141,8 @@ fn capture_declared_inputs(
 /// Resolve the evaluated option from its concrete prelude declaration. A named
 /// target may be followed by a composition mode or an issued group loan.
 fn provider_option(
-    accepted: &AcceptedTerminalSource,
+    correspondence: &lowered_source_publication::SourceFormCorrespondence,
+    source: &dyn BuildCompanionsSourceContext,
     boundary: BoundaryMachineId,
     module: &TerminalModule,
     targeted: bool,
@@ -797,15 +1162,13 @@ fn provider_option(
             && parameter.access != terminal_psi::StructuralAccess::Owned
         {
             let referent = parameter.structural_type;
-            let mut owners = accepted
-                .correspondence()
+            let mut owners = correspondence
                 .records
                 .iter()
                 .filter(|row| row.record == referent);
-            let symbols = &accepted.source().symbols;
             if owners.next().is_some_and(|owner| {
-                symbols.is_build_prelude_symbol(owner.declaration)
-                    && symbols.name(owner.declaration) == "TestGroupSettings"
+                source.build_prelude_operand_kind(owner.declaration)
+                    == Some(BuildPreludeOperandKind::TestGroupSettings)
             }) && owners.next().is_none()
             {
                 return Ok(TerminalBuildBindingOperand::TestGroup { referent });
@@ -813,12 +1176,13 @@ fn provider_option(
             return Err(refused(expected));
         }
     }
-    let record = owned_binding_operand(accepted, boundary, module, expected)?;
+    let record = owned_binding_operand(correspondence, boundary, module, expected)?;
     let structural_type = record.record;
-    let symbols = &accepted.source().symbols;
-    let name = symbols.name(record.declaration);
-    if !symbols.is_build_prelude_symbol(record.declaration)
-        || !(name == "CompositionMode" || (!targeted && name == "BuildTarget"))
+    let operand_kind = source.build_prelude_operand_kind(record.declaration);
+    if !matches!(
+        operand_kind,
+        Some(BuildPreludeOperandKind::CompositionMode) | Some(BuildPreludeOperandKind::BuildTarget)
+    ) || (targeted && operand_kind == Some(BuildPreludeOperandKind::BuildTarget))
     {
         return Err(Diagnostic::error(expected)
             .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused));
@@ -835,14 +1199,14 @@ fn provider_option(
         .iter()
         .map(|case| {
             let case_name = label(module, case.identity)?;
-            let choice = match (name, case_name) {
-                ("CompositionMode", "Fused") => {
+            let choice = match (operand_kind, case_name) {
+                (Some(BuildPreludeOperandKind::CompositionMode), "Fused") => {
                     Some(ProviderSelectionOption::Mode(CompositionMode::Fused))
                 }
-                ("CompositionMode", "Independent") => {
+                (Some(BuildPreludeOperandKind::CompositionMode), "Independent") => {
                     Some(ProviderSelectionOption::Mode(CompositionMode::Independent))
                 }
-                ("BuildTarget", target) => ProductTarget::ALL
+                (Some(BuildPreludeOperandKind::BuildTarget), target) => ProductTarget::ALL
                     .into_iter()
                     .find(|profile| profile.source_case() == target)
                     .map(ProviderSelectionOption::Target),
@@ -863,7 +1227,7 @@ fn provider_option(
 /// A Build protocol consumes one owned value under the declaration of its
 /// specialized boundary parameter. Read that declaration from the producing IR.
 fn owned_binding_operand<'a>(
-    accepted: &'a AcceptedTerminalSource,
+    correspondence: &'a lowered_source_publication::SourceFormCorrespondence,
     boundary: BoundaryMachineId,
     module: &TerminalModule,
     expected: &'static str,
@@ -879,8 +1243,7 @@ fn owned_binding_operand<'a>(
         return Err(Diagnostic::error(expected)
             .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused));
     }
-    let mut sources = accepted
-        .correspondence()
+    let mut sources = correspondence
         .records
         .iter()
         .filter(|row| row.record == parameter.structural_type);
@@ -895,34 +1258,19 @@ fn owned_binding_operand<'a>(
 }
 
 fn native_locator(
-    source: &AcceptedTerminalSource,
+    correspondence: &lowered_source_publication::SourceFormCorrespondence,
+    source: &dyn BuildCompanionsSourceContext,
     boundary: BoundaryMachineId,
     module: &TerminalModule,
     shapes: &mut Option<NativeLocatorShapes>,
 ) -> Result<TerminalBuildNativeLocator, Diagnostic> {
     let record = owned_binding_operand(
-        source,
+        correspondence,
         boundary,
         module,
         "native binding requires one owned structural locator",
     )?;
-    let typed = source.source().as_ref();
-    let kind = if crate::source_state::native_locators::is_function_field_binding(
-        typed,
-        record.declaration,
-    )
-    .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?
-    {
-        TerminalBuildNativeLocatorKind::FunctionFieldBinding
-    } else {
-        let application = record.application.as_ref().ok_or_else(|| {
-            refused("native locator needs its concrete source type application to establish byte widths")
-        })?;
-        let widths =
-            crate::source_state::native_locators::application_widths(typed, application.reference)
-                .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?;
-        TerminalBuildNativeLocatorKind::ForeignBinding { widths }
-    };
+    let kind = source.classify_native_locator(record.record, record.declaration)?;
     let shape = collect_shape(module, record.record, ensure_shapes(module, shapes)?)?;
     Ok(TerminalBuildNativeLocator {
         structural_type: record.record,
@@ -932,32 +1280,23 @@ fn native_locator(
 }
 
 fn native_export_locator(
-    source: &AcceptedTerminalSource,
+    correspondence: &lowered_source_publication::SourceFormCorrespondence,
+    source: &dyn BuildCompanionsSourceContext,
     boundary: BoundaryMachineId,
     module: &TerminalModule,
     shapes: &mut Option<NativeLocatorShapes>,
 ) -> Result<TerminalBuildNativeLocator, Diagnostic> {
     let record = owned_binding_operand(
-        source,
+        correspondence,
         boundary,
         module,
         "native export requires one owned structural ForeignExport locator",
     )?;
-    let typed = source.source().as_ref();
-    let application = record.application.as_ref().ok_or_else(|| {
-        refused(
-            "foreign export locator needs its concrete source type application to establish byte widths",
-        )
-    })?;
-    let widths = crate::source_state::native_locators::export_application_widths(
-        typed,
-        application.reference,
-    )
-    .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?;
+    let kind = source.classify_native_export_locator(record.record, record.declaration)?;
     let shape = collect_shape(module, record.record, ensure_shapes(module, shapes)?)?;
     Ok(TerminalBuildNativeLocator {
         structural_type: record.record,
-        kind: TerminalBuildNativeLocatorKind::ForeignExport { widths },
+        kind,
         shape,
     })
 }
@@ -1204,6 +1543,180 @@ mod tests {
         assert_eq!(
             query_operation("provider_path"),
             Ok(TerminalBuildQueryOperation::ProviderPath)
+        );
+    }
+
+    #[test]
+    fn produce_with_context_works_without_frozen_typed_trees() {
+        use super::{
+            BuildBoundaryClassification, BuildCompanionsSourceContext, BuildPreludeOperandKind,
+            BuildSelectionCallSummary, DeclaredBuildSelectionOccurrence,
+            SourceFreeBuildCompanionsContext, produce_with_context,
+        };
+        use crate::BuildCallSite;
+        use semantic_vocabulary::{
+            BlockId, BoundaryMachineId, ContractId, EdgeId, MachineId, OperationId,
+        };
+        use terminal_psi::{
+            Block, Operation, OperationKind, OperationResult, TerminalModule, Terminator,
+        };
+
+        struct StaticRequestContext {
+            boundary_symbol: symbols::SymbolHandle,
+        }
+
+        impl BuildCompanionsSourceContext for StaticRequestContext {
+            fn classify_boundary(
+                &self,
+                symbol: symbols::SymbolHandle,
+            ) -> Option<BuildBoundaryClassification> {
+                (symbol == self.boundary_symbol).then_some(BuildBoundaryClassification::Request(
+                    Ok(TerminalBuildRequestOperation::ExtendWorkspace),
+                ))
+            }
+
+            fn build_selection_call(
+                &self,
+                _request: arena::Handle<crate::source_state::expression::BuildSelectionCall>,
+            ) -> Option<BuildSelectionCallSummary> {
+                None
+            }
+
+            fn authored_machine_span(
+                &self,
+                _machine: symbols::SymbolHandle,
+            ) -> Result<source_text::SourceSpan, diagnostics::Diagnostic> {
+                Err(super::refused("unused"))
+            }
+
+            fn capture_static_environment(
+                &self,
+                _selecting: symbols::SymbolHandle,
+            ) -> Result<
+                Option<
+                    std::sync::Arc<
+                        crate::declaration_selection::product_operands::ProductStaticEnvironment,
+                    >,
+                >,
+                diagnostics::Diagnostic,
+            > {
+                Ok(None)
+            }
+
+            fn resolve_native_request_author(
+                &mut self,
+                _selecting_span: source_text::SourceSpan,
+            ) -> Result<symbols::SymbolHandle, diagnostics::Diagnostic> {
+                Err(super::refused("unused"))
+            }
+
+            fn form_native_binding(
+                &mut self,
+                _author: symbols::SymbolHandle,
+                _root: Option<symbols::SymbolHandle>,
+                _request: std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>,
+            ) -> Result<crate::declaration_selection::NativeBindingFormation, diagnostics::Diagnostic>
+            {
+                Err(super::refused("unused"))
+            }
+
+            fn declared_selections_in_machines(
+                &self,
+                _selected_machines: &arena::HandleSet<symbols::Symbol>,
+            ) -> Vec<DeclaredBuildSelectionOccurrence> {
+                Vec::new()
+            }
+
+            fn build_prelude_operand_kind(
+                &self,
+                _declaration: symbols::SymbolHandle,
+            ) -> Option<BuildPreludeOperandKind> {
+                None
+            }
+
+            fn classify_native_locator(
+                &self,
+                _record: StructuralTypeId,
+                _declaration: symbols::SymbolHandle,
+            ) -> Result<crate::TerminalBuildNativeLocatorKind, diagnostics::Diagnostic>
+            {
+                Err(super::refused("unused"))
+            }
+
+            fn classify_native_export_locator(
+                &self,
+                _record: StructuralTypeId,
+                _declaration: symbols::SymbolHandle,
+            ) -> Result<crate::TerminalBuildNativeLocatorKind, diagnostics::Diagnostic>
+            {
+                Err(super::refused("unused"))
+            }
+        }
+
+        let machine_id = MachineId::new(1).unwrap();
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let block_id = BlockId::new(1).unwrap();
+        let op_id = OperationId::new(1).unwrap();
+        let contract_id = ContractId::new(1).unwrap();
+        let edge_id = EdgeId::new(1).unwrap();
+        let boundary_symbol = symbols::SymbolHandle::from_parts(7, 1);
+
+        let mut module = TerminalModule::declarations();
+        let mut machine = crate::empty_test_machine(machine_id, block_id, contract_id);
+        let mut block = Block::plain(
+            block_id,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: edge_id,
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations.push(Operation::unsuspended(
+            op_id,
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: boundary_id,
+                arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                completion_receipts: Vec::new(),
+                requirement_obligations: Vec::new(),
+            },
+        ));
+        machine.blocks.push(block);
+        module.machines.push(machine);
+
+        let mut elaboration = crate::empty_test_elaboration(module.clone());
+        let pushed_boundary = elaboration.boundaries.push(boundary_symbol);
+        assert_eq!(pushed_boundary, boundary_id);
+        let correspondence = lowered_source_publication::SourceFormCorrespondence::default();
+
+        // Source-free default context produces empty companions when no boundary classifies.
+        let empty = produce_with_context(
+            &elaboration,
+            &correspondence,
+            &module,
+            &mut SourceFreeBuildCompanionsContext,
+        )
+        .expect("source-free companions should succeed with no classified boundaries");
+        assert!(empty.requests.is_empty());
+
+        // Static summary context classifies and emits the request call without FrozenTypedTrees.
+        let mut static_context = StaticRequestContext { boundary_symbol };
+        let companions =
+            produce_with_context(&elaboration, &correspondence, &module, &mut static_context)
+                .expect("static companions context must succeed without FrozenTypedTrees");
+        assert_eq!(companions.requests.len(), 1);
+        assert_eq!(
+            companions.requests[0].site,
+            BuildCallSite {
+                machine: machine_id,
+                operation: op_id,
+                boundary: boundary_id,
+            }
+        );
+        assert_eq!(
+            companions.requests[0].action,
+            TerminalBuildRequestOperation::ExtendWorkspace
         );
     }
 }

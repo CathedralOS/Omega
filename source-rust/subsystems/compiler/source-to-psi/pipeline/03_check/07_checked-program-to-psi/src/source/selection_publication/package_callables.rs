@@ -19,14 +19,33 @@ pub(super) const fn package_binding_sort_key(
     (symbol_sort_key(binding.0), symbol_sort_key(binding.1))
 }
 
-/// A field signature retains its declaration's lexical scope. A package projection
-/// or construction can additionally supply exact abstract types to that signature.
-pub(super) fn retain_bindings(
-    typed: &TypedTrees,
+/// Record pre-collected `(callable, state, witness)` package bindings into
+/// `contracts` without touching `FrozenTypedTrees`.
+pub(super) fn retain_bindings_from_summary(
+    bindings: &[(SymbolHandle, SymbolHandle, SymbolHandle)],
     contracts: &mut SymbolRows<CallableScope>,
 ) -> Result<(), Diagnostic> {
+    for &(callable, state, witness) in bindings {
+        let row = contracts.get_or_insert_with(callable, CallableScope::default)?;
+        let binding = (state, witness);
+        let binding_key = package_binding_sort_key(binding);
+        if let Err(insert_pos) = row
+            .package_bindings
+            .binary_search_by_key(&binding_key, |&existing| package_binding_sort_key(existing))
+        {
+            row.package_bindings.insert(insert_pos, binding);
+        }
+    }
+    Ok(())
+}
+
+/// Extract `(callable, state, witness)` package bindings from `TypedTrees` so
+/// selection publication can consume them through [`retain_bindings_from_summary`].
+pub(super) fn collect_typed_trees_bindings(
+    typed: &TypedTrees,
+) -> Result<Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>, Diagnostic> {
     if typed.package_openings.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut states = SymbolRows::<Vec<SymbolHandle>>::new(typed.symbols.symbols().nodes().len());
     let mut has_witness_owners = false;
@@ -48,23 +67,9 @@ pub(super) fn retain_bindings(
         }
     }
     if !has_witness_owners {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let mut record_binding = |callable: SymbolHandle,
-                              state: SymbolHandle,
-                              witness: SymbolHandle|
-     -> Result<(), Diagnostic> {
-        let row = contracts.get_or_insert_with(callable, CallableScope::default)?;
-        let binding = (state, witness);
-        let binding_key = package_binding_sort_key(binding);
-        if let Err(insert_pos) = row
-            .package_bindings
-            .binary_search_by_key(&binding_key, |&existing| package_binding_sort_key(existing))
-        {
-            row.package_bindings.insert(insert_pos, binding);
-        }
-        Ok(())
-    };
+    let mut collected = Vec::new();
     for field in &typed.package_projections {
         let TypeReferenceNode::Callable { contract } =
             typed.type_reference_table.type_reference(field.result_type)
@@ -78,7 +83,7 @@ pub(super) fn retain_bindings(
                 typed.type_reference_table.type_reference(witness)
                 && typed.type_reference_mentions_any(field.result_type, &[*symbol])
             {
-                record_binding(callable, opening.state, *symbol)?;
+                collected.push((callable, opening.state, *symbol));
             }
         }
     }
@@ -110,7 +115,7 @@ pub(super) fn retain_bindings(
                     for &(field_type, callable) in &callable_fields {
                         if typed.type_reference_mentions_any(field_type, &[symbol]) {
                             for &state in owners {
-                                record_binding(callable, state, symbol)?;
+                                collected.push((callable, state, symbol));
                             }
                         }
                     }
@@ -118,5 +123,5 @@ pub(super) fn retain_bindings(
             }
         }
     }
-    Ok(())
+    Ok(collected)
 }

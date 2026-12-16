@@ -15,8 +15,20 @@ pub fn check_lowered_selections(
     authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
     timings: &mut artifacts::compile_timings::CompileTimings,
 ) -> Option<Result<(), Vec<Diagnostic>>> {
-    let view = crate::source::selection_publication::SelectionSourceView::from_lowered(lowered)?;
-    let module = &view.elaboration().module;
+    let terminal_check_tables::TerminalCompilation::Prepared(prepared) = lowered.program() else {
+        return None;
+    };
+    let elaboration = prepared.closure.as_ref().ok()?;
+    lowered.source().correspondence.forms.first()?.as_ref()?;
+    let context = crate::source::selection_publication::TypedTreesSelectionContext::new(
+        lowered.source().owner.trees(),
+    );
+    let view = crate::source::selection_publication::SelectionSourceView::with_context(
+        &context,
+        elaboration,
+        &lowered.source().correspondence,
+    );
+    let module = &elaboration.module;
     Some(check_selection_view(view, module, authority, timings))
 }
 

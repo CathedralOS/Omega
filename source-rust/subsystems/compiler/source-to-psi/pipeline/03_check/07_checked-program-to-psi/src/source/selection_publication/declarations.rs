@@ -1,7 +1,7 @@
 //! Declaration identities, callable scopes, and core-operator tables for selection publication.
 
 use super::SelectionSourceView;
-use crate::source_state::TypedTrees;
+use super::context::{SelectionSourceContext, SelectionSourceFileMetadata};
 use crate::source_state::callable_values::RuntimeCallableContractHandle;
 use crate::source_state::references::StaticArgumentRole;
 use application_identity::type_identity::encoding::callable_declaration_path;
@@ -82,30 +82,15 @@ fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
-fn collect_package_witness_scopes(typed: &TypedTrees) -> Vec<WitnessScopeKey> {
-    if typed.package_openings.is_empty() {
+fn collect_package_witness_scopes(context: &dyn SelectionSourceContext) -> Vec<WitnessScopeKey> {
+    let raw = context.package_witness_scopes();
+    if raw.is_empty() {
         return Vec::new();
     }
-    let mut scopes = Vec::new();
-    for (_, opening) in typed.package_openings.iter() {
-        if !opening.subject.steps.is_empty() {
-            continue;
-        }
-        let crate::source_state::package_openings::PackageSubjectRoot::Binding(owner) =
-            opening.subject.root
-        else {
-            continue;
-        };
-        let owner_key = symbol_key(owner);
-        let state_key = symbol_key(opening.state);
-        for (_, witness) in &opening.witnesses {
-            if let crate::source_state::types::TypeReferenceNode::Named { symbol: named, .. } =
-                typed.type_reference_table.type_reference(*witness)
-            {
-                scopes.push((owner_key, symbol_key(*named), state_key));
-            }
-        }
-    }
+    let mut scopes: Vec<WitnessScopeKey> = raw
+        .into_iter()
+        .map(|(owner, named, state)| (symbol_key(owner), symbol_key(named), symbol_key(state)))
+        .collect();
     if scopes.len() > 1 {
         if !scopes.is_sorted() {
             scopes.sort_unstable();
@@ -288,8 +273,8 @@ impl CoreOperatorTable {
 }
 
 pub(super) struct Declarations<'source> {
-    pub(super) typed: &'source TypedTrees,
-    pub(super) build_entry_source: Option<&'source source_admission::SourceFile>,
+    pub(super) context: &'source dyn SelectionSourceContext,
+    pub(super) build_entry_source: Option<SelectionSourceFileMetadata>,
     pub(super) ids: SymbolRows<SelectionDeclarationId>,
     pub(super) identities: SymbolRows<DeclarationIdentity>,
     pub(super) contracts: SymbolRows<CallableScope>,
@@ -308,7 +293,9 @@ impl<'source> Declarations<'source> {
         module: &TerminalModule,
         generated_accessors: &arena::IdSet<semantic_vocabulary::BoundaryMachineId>,
     ) -> Result<Self, Diagnostic> {
-        let mut identities = SymbolRows::new(source.source().symbols.symbols().nodes().len());
+        let context = source.context();
+        let symbol_count = context.symbol_arena_len();
+        let mut identities = SymbolRows::new(symbol_count);
         let elaboration = &source.elaboration();
         for machine in &module.machines {
             let symbol = elaboration
@@ -335,10 +322,7 @@ impl<'source> Declarations<'source> {
                 .and_then(|boundary| boundary.declaration.as_ref())
                 .ok_or_else(|| refused("source boundary has no exact checked declaration"))?;
             let owner = elaboration.boundary_owners.get(boundary).copied();
-            let declaring_trait = source
-                .source()
-                .trait_machine_signature(*symbol)
-                .map(|(trait_definition, _)| trait_definition.symbol);
+            let declaring_trait = context.declaring_trait_of_signature(*symbol);
             // Skip requirements inherited from a parent trait; each boundary
             // slot gets its own slot-qualified identity instead of sharing one.
             if owner.is_some() && declaring_trait.is_some() && owner != declaring_trait {
@@ -394,34 +378,29 @@ impl<'source> Declarations<'source> {
             }
         }
         // Index callable contracts once; normalize them lazily only when used.
-        let mut contracts: SymbolRows<CallableScope> =
-            SymbolRows::new(source.source().symbols.symbols().nodes().len());
-        for (handle, contract) in source.source().runtime_callable_contracts.iter() {
+        let mut contracts: SymbolRows<CallableScope> = SymbolRows::new(symbol_count);
+        for (signature_symbol, handle) in context.runtime_callable_contract_entries() {
             contracts
-                .get_or_insert_with(contract.signature.symbol, CallableScope::default)?
+                .get_or_insert_with(signature_symbol, CallableScope::default)?
                 .contracts
                 .push(handle);
         }
-        package_callables::retain_bindings(source.source(), &mut contracts)?;
+        let package_bindings = context.package_callable_bindings()?;
+        package_callables::retain_bindings_from_summary(&package_bindings, &mut contracts)?;
         let build_entry_source = module
             .entry
             .and_then(|entry| match entry {
                 TargetMachineCallable::Machine(machine) => elaboration.machines.get(machine),
                 TargetMachineCallable::Boundary(_) => None,
             })
-            .and_then(|symbol| {
-                source
-                    .source()
-                    .symbols
-                    .symbol_provenance_source_span(*symbol)
-            })
-            .and_then(|span| source.source().symbols.source_file(span))
+            .and_then(|symbol| context.symbol_provenance_source_span(*symbol))
+            .and_then(|span| context.source_file_metadata(span))
             .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build);
-        let package_witness_scopes = collect_package_witness_scopes(source.source());
+        let package_witness_scopes = collect_package_witness_scopes(context);
         Ok(Self {
-            typed: source.source(),
+            context,
             build_entry_source,
-            ids: SymbolRows::new(source.source().symbols.symbols().nodes().len()),
+            ids: SymbolRows::new(symbol_count),
             identities,
             contracts,
             callable_declarations: CallableDeclarationTable::default(),
@@ -433,12 +412,12 @@ impl<'source> Declarations<'source> {
         })
     }
 
-    /// Builds a detached table from `typed` without a checked module (tests only).
+    /// Builds a detached table from `context` without a checked module (tests only).
     #[cfg(test)]
-    pub(super) fn detached(typed: &'source TypedTrees) -> Self {
-        let count = typed.symbols.symbols().nodes().len();
+    pub(super) fn detached(context: &'source dyn SelectionSourceContext) -> Self {
+        let count = context.symbol_arena_len();
         Self {
-            typed,
+            context,
             build_entry_source: None,
             ids: SymbolRows::new(count),
             identities: SymbolRows::new(count),
@@ -447,7 +426,7 @@ impl<'source> Declarations<'source> {
             slot_boundaries: arena::IdTable::default(),
             sources: Vec::new(),
             core_operators: CoreOperatorTable::default(),
-            package_witness_scopes: collect_package_witness_scopes(typed),
+            package_witness_scopes: collect_package_witness_scopes(context),
             scope_scratch: Vec::new(),
         }
     }
@@ -490,19 +469,16 @@ impl<'source> Declarations<'source> {
         }
         self.valid(slot, "boundary slot declaration")?;
         self.valid(requirement, "inherited boundary requirement")?;
-        let custody =
-            lowered_source_publication::selection_questions::declaration_custody(self.typed, slot)
-                .map_err(refused)?;
+        let custody = self.context.declaration_custody(slot).map_err(refused)?;
         let purpose = self.purpose(slot)?;
         let span = self
-            .typed
-            .symbols
+            .context
             .symbol_provenance_source_span(slot)
             .ok_or_else(|| refused("selected boundary slot has no retained source span"))?;
         let name = format!(
             "{}::{}",
-            self.typed.symbols.display_path(slot, "::"),
-            self.typed.symbols.name(requirement)
+            self.context.symbol_display_path(slot),
+            self.context.symbol_name(requirement)
         );
         let id = output.declarations.push(SelectionDeclaration {
             identity: checked_identity.to_owned(),
@@ -538,7 +514,7 @@ impl<'source> Declarations<'source> {
     }
 
     pub(super) fn valid(&self, symbol: SymbolHandle, role: &str) -> Result<(), Diagnostic> {
-        if !symbol.is_valid() || !self.typed.symbols.symbols().nodes().is_valid(symbol) {
+        if !self.context.is_valid_symbol(symbol) {
             return Err(refused(format!(
                 "source selection {role} has a missing or stale declaration coordinate {symbol:?}"
             )));
@@ -549,21 +525,22 @@ impl<'source> Declarations<'source> {
     pub(super) fn purpose(&self, symbol: SymbolHandle) -> Result<SelectionPurpose, Diagnostic> {
         self.valid(symbol, "purpose owner")?;
         let source = self
-            .typed
-            .symbols
+            .context
             .symbol_provenance_source_span(symbol)
-            .and_then(|span| self.typed.symbols.source_file(span))
+            .and_then(|span| self.context.source_file_metadata(span))
             .ok_or_else(|| refused("source declaration has no retained source purpose"))?;
         let purpose = match source.dependency_scope {
             source_provenance::DependencyScope::Build => SelectionPurpose::Build,
             source_provenance::DependencyScope::Product => SelectionPurpose::Product,
         };
-        Ok(match (self.build_entry_source, source.package_identity) {
-            (Some(entry), Some(owner)) => {
-                purpose.for_declaring_package(entry.package_identity, owner)
-            }
-            _ => purpose,
-        })
+        Ok(
+            match (self.build_entry_source.as_ref(), source.package_identity) {
+                (Some(entry), Some(owner)) => {
+                    purpose.for_declaring_package(entry.package_identity, owner)
+                }
+                _ => purpose,
+            },
+        )
     }
 
     pub(super) fn dictionary_symbol(
@@ -571,7 +548,7 @@ impl<'source> Declarations<'source> {
         symbol: SymbolHandle,
     ) -> Result<SymbolHandle, Diagnostic> {
         self.valid(symbol, "declaration")?;
-        let kind = self.typed.symbols.get(symbol).kind;
+        let kind = self.context.symbol_kind(symbol);
         // Map copied signature parameters back to their authored declaration;
         // the enclosing application already records the concrete argument.
         if matches!(
@@ -584,35 +561,22 @@ impl<'source> Declarations<'source> {
         if kind != SymbolKind::State || self.identities.is_emitted(symbol) {
             return Ok(symbol);
         }
-        let Some((machine, _)) = self.typed.unique_machine_by_entry_state_symbol(symbol) else {
-            let has_entry = self.typed.machine_states_named(symbol).any(|(machine, _)| {
-                self.typed
-                    .machine_states(machine)
-                    .first()
-                    .is_some_and(|entry| entry.symbol == symbol)
-            });
-            if has_entry {
-                return Err(refused(format!(
-                    "source selection state `{}` ({symbol:?}) has competing registered machine entries; source {:?}",
-                    self.typed.symbols.display_path(symbol, "::"),
-                    self.typed.symbols.symbol_provenance_source_span(symbol),
-                )));
-            }
+        let Some(machine_symbol) = self.context.unique_machine_by_entry_state(symbol)? else {
             // Stored signatures have no registered machine; keep their own symbol.
             return Ok(symbol);
         };
-        self.valid(machine.symbol, "entry declaration")?;
-        if !self.identities.is_emitted(machine.symbol) {
+        self.valid(machine_symbol, "entry declaration")?;
+        if !self.identities.is_emitted(machine_symbol) {
             // Alias to the machine only when that machine was emitted.
             return Ok(symbol);
         }
-        if self.purpose(symbol)? != self.purpose(machine.symbol)? {
+        if self.purpose(symbol)? != self.purpose(machine_symbol)? {
             return Err(refused(
                 "source selection entry changes its owning declaration's purpose",
             ));
         }
         // Map the entry state to its owning machine so both share one row.
-        Ok(machine.symbol)
+        Ok(machine_symbol)
     }
 
     pub(super) fn identity(&mut self, symbol: SymbolHandle) -> Result<String, Diagnostic> {
@@ -621,7 +585,7 @@ impl<'source> Declarations<'source> {
             return Ok(identity.text.clone());
         }
         let identity = self
-            .typed
+            .context
             .normalized_hermetic_symbol_identity(symbol)
             .map_err(|detail| {
                 super::refused_with(
@@ -637,7 +601,7 @@ impl<'source> Declarations<'source> {
         &self,
         symbol: SymbolHandle,
     ) -> Result<Option<String>, Diagnostic> {
-        if self.typed.symbols.get(symbol).kind == SymbolKind::CallableContract {
+        if self.context.symbol_kind(symbol) == SymbolKind::CallableContract {
             let contracts = self
                 .contracts
                 .get(&symbol)
@@ -645,8 +609,8 @@ impl<'source> Declarations<'source> {
             let mut identity = None;
             for &contract in &contracts.contracts {
                 let candidate = self
-                    .typed
-                    .runtime_callable_contract_identity(contract, &[])
+                    .context
+                    .callable_contract_identity(contract)
                     .map_err(|error| refused(format!("callable selection identity: {error}")))?;
                 if identity
                     .as_ref()
@@ -674,7 +638,7 @@ impl<'source> Declarations<'source> {
         // Follow `generated_from` only across symbols of the same kind; a child
         // symbol may point to its parent declaration instead.
         loop {
-            let origin = self.typed.symbols.get(symbol).generated_from;
+            let origin = self.context.symbol_generated_from(symbol);
             if !origin.is_valid() {
                 return Ok(symbol);
             }
@@ -684,7 +648,7 @@ impl<'source> Declarations<'source> {
                     "applied declaration has no earlier declaration origin",
                 ));
             }
-            if self.typed.symbols.get(origin).kind != kind {
+            if self.context.symbol_kind(origin) != kind {
                 return Ok(symbol);
             }
             symbol = origin;
@@ -711,10 +675,7 @@ impl<'source> Declarations<'source> {
             Some(meaning) => callable_declaration_path(&occurrence, meaning),
             None => occurrence,
         };
-        let custody = lowered_source_publication::selection_questions::declaration_custody(
-            self.typed, symbol,
-        )
-        .map_err(|detail| {
+        let custody = self.context.declaration_custody(symbol).map_err(|detail| {
             super::refused_with(
                 diagnostics::PublicationRefusalKind::DeclarationSelectionMissingProvenance,
                 detail,
@@ -722,13 +683,12 @@ impl<'source> Declarations<'source> {
         })?;
         let purpose = self.purpose(symbol)?;
         let span = self
-            .typed
-            .symbols
+            .context
             .symbol_provenance_source_span(symbol)
             .ok_or_else(|| refused("selected declaration has no retained source span"))?;
         let declaration = SelectionDeclaration {
             identity,
-            name: self.typed.symbols.display_path(written, "::"),
+            name: self.context.symbol_display_path(written),
             custody,
             purpose,
             callable_identity,
@@ -765,10 +725,12 @@ impl<'source> Declarations<'source> {
     pub(super) fn provenance(
         &self,
         symbol: SymbolHandle,
-    ) -> Option<(Option<&std::path::PathBuf>, source_text::SourceSpan)> {
-        let span = self.typed.symbols.symbol_provenance_source_span(symbol)?;
+    ) -> Option<(Option<std::path::PathBuf>, source_text::SourceSpan)> {
+        let span = self.context.symbol_provenance_source_span(symbol)?;
         Some((
-            self.typed.symbols.source_file(span).map(|file| &file.path),
+            self.context
+                .source_file_metadata(span)
+                .map(|file| file.path),
             span,
         ))
     }
@@ -789,20 +751,20 @@ impl<'source> Declarations<'source> {
                     error,
                     format_args!(
                         "binding {} ({:?}), referenced from {}, source {provenance:?}",
-                        self.typed.symbols.display_path(symbol, "::"),
-                        self.typed.symbols.get(symbol).kind,
-                        self.typed.symbols.display_path(lexical_owner, "::"),
+                        self.context.symbol_display_path(symbol),
+                        self.context.symbol_kind(symbol),
+                        self.context.symbol_display_path(lexical_owner),
                     ),
                 )
             })?;
-        if self.typed.symbols.get(symbol).parent != declared_owner {
+        if self.context.symbol_parent(symbol) != declared_owner {
             return Err(refused(
                 "local selection changed its actual declaration owner",
             ));
         }
-        let kind = match self.typed.symbols.get(symbol).kind {
+        let kind = match self.context.symbol_kind(symbol) {
             SymbolKind::Parameter | SymbolKind::Local => SelectionBindingKind::Value,
-            SymbolKind::TypeParameter if self.typed.proof_parameter_contract(symbol).is_some() => {
+            SymbolKind::TypeParameter if self.context.is_proof_parameter(symbol) => {
                 SelectionBindingKind::Proof
             }
             SymbolKind::TypeParameter => SelectionBindingKind::Type,
@@ -815,10 +777,10 @@ impl<'source> Declarations<'source> {
         // Scope an opened package's type witness to the state that opened it.
         let scope_owner = if kind == SelectionBindingKind::Type
             && matches!(
-                self.typed.symbols.get(declared_owner).kind,
+                self.context.symbol_kind(declared_owner),
                 SymbolKind::Parameter | SymbolKind::Local
             ) {
-            let state = self.typed.symbols.get(declared_owner).parent;
+            let state = self.context.symbol_parent(declared_owner);
             let key = (
                 symbol_key(declared_owner),
                 symbol_key(symbol),
@@ -835,11 +797,11 @@ impl<'source> Declarations<'source> {
         // Walk lexical parents to verify visibility, following original
         // templates first and falling back to specialized parents for copied binders.
         self.scope_scratch.clear();
-        let typed = self.typed;
+        let context = self.context;
         let contracts = &self.contracts;
         let scopes = &mut self.scope_scratch;
         let valid_symbol = |target: SymbolHandle, role: &str| -> Result<(), Diagnostic> {
-            if !target.is_valid() || !typed.symbols.symbols().nodes().is_valid(target) {
+            if !context.is_valid_symbol(target) {
                 return Err(refused(format!(
                     "source selection {role} has a missing or stale declaration coordinate {target:?}"
                 )));
@@ -855,24 +817,17 @@ impl<'source> Declarations<'source> {
                     return Err(refused("local selection has a cyclic lexical scope"));
                 }
                 scopes.push(scope);
-                if scope == scope_owner
-                    || typed.machine_by_symbol(scope).is_some_and(|machine| {
-                        typed
-                            .machine_states(machine)
-                            .iter()
-                            .any(|state| state.symbol == scope_owner)
-                    })
-                {
+                if scope == scope_owner || context.machine_contains_state(scope, scope_owner) {
                     return Ok(true);
                 }
-                scope = if typed.symbols.get(scope).kind == SymbolKind::CallableContract {
+                scope = if context.symbol_kind(scope) == SymbolKind::CallableContract {
                     // Anonymous callable signatures sit at root; get their lexical
                     // parent from the contract record instead.
                     let mut parents = contracts
                         .get(&scope)
                         .into_iter()
                         .flat_map(|row| &row.contracts)
-                        .map(|&handle| typed.runtime_callable_contract(handle).lexical_owner);
+                        .map(|&handle| context.runtime_callable_contract_lexical_owner(handle));
                     let parent = parents
                         .next()
                         .ok_or_else(|| refused("callable scope has no retained contract"))?;
@@ -883,28 +838,27 @@ impl<'source> Declarations<'source> {
                         ));
                     }
                     parent
-                } else if let Some((owner, _)) = typed.owned_conformance_realization(scope) {
-                    owner.symbol
+                } else if let Some(owner) = context.owned_conformance_realization_owner(scope) {
+                    owner
                 } else if !follow_copied_parents
-                    && let Some(template) =
-                        typed.executable_application_template(scope).ok().flatten()
+                    && let Some(template) = context.executable_application_template(scope)
                 {
                     template
                 } else if !follow_copied_parents
-                    && let Some(closed) = typed.closed_requirement_application(scope)
+                    && let Some(template) = context.closed_requirement_application_template(scope)
                 {
-                    closed.template
+                    template
                 } else {
-                    typed.symbols.get(scope).parent
+                    context.symbol_parent(scope)
                 };
             }
             Ok(false)
         };
         let visible = sees_binding(false)?
             || (!matches!(kind, SelectionBindingKind::Value)
-                && typed
+                && context
                     .executable_application_template(declared_owner)
-                    .is_ok_and(|application| application.is_some())
+                    .is_some()
                 && sees_binding(true)?)
             || (kind == SelectionBindingKind::Type
                 && contracts.get(&lexical_owner).is_some_and(|row| {
@@ -919,9 +873,9 @@ impl<'source> Declarations<'source> {
         if !visible {
             let description = |symbol: SymbolHandle| {
                 (
-                    self.typed.symbols.display_path(symbol, "::"),
+                    self.context.symbol_display_path(symbol),
                     symbol,
-                    self.typed.symbols.get(symbol).kind,
+                    self.context.symbol_kind(symbol),
                     self.provenance(symbol),
                 )
             };
@@ -961,36 +915,10 @@ impl<'source> Declarations<'source> {
         role: StaticArgumentRole,
     ) -> Result<SelectionReference, Diagnostic> {
         self.valid(symbol, "reference target")?;
-        if let Some(atom) = self.typed.symbols.builtin_type_atom(symbol) {
-            return Ok(SelectionReference::Intrinsic {
-                identity: intrinsic_identity(&atom, "builtin-type-v1:")?,
-            });
+        if let Some(identity) = self.context.builtin_intrinsic_identity(symbol)? {
+            return Ok(SelectionReference::Intrinsic { identity });
         }
-        // Parameter-width integer families (`u<N>`, `i<N>`) are compiler builtins.
-        if let Some(sign) = self.typed.symbols.integer_family(symbol) {
-            return Ok(SelectionReference::Intrinsic {
-                identity: intrinsic_identity(&sign, "builtin-integer-family-v1:")?,
-            });
-        }
-        if let Some(function) = self.typed.symbols.builtin_function_for_symbol(symbol) {
-            return Ok(SelectionReference::Intrinsic {
-                identity: intrinsic_identity(&function, "builtin-function-v1:")?,
-            });
-        }
-        if let Some(member) = self.typed.symbols.builtin_type_member(symbol) {
-            return Ok(SelectionReference::Intrinsic {
-                identity: intrinsic_identity(&member, "builtin-type-member-v1:")?,
-            });
-        }
-        if let Some(declaration) = self.typed.symbols.fixed_core_declaration_for_symbol(symbol) {
-            // Built-in core declarations live at fixed root slots with no source file.
-            let ordinal = u8::try_from(declaration.ordinal())
-                .map_err(|_| refused("fixed core declaration exceeds its closed ordinal"))?;
-            return Ok(SelectionReference::Intrinsic {
-                identity: intrinsic_identity(&ordinal, "fixed-core-declaration-v1:")?,
-            });
-        }
-        match self.typed.symbols.get(symbol).kind {
+        match self.context.symbol_kind(symbol) {
             SymbolKind::Parameter
             | SymbolKind::Local
             | SymbolKind::TypeParameter
@@ -1000,7 +928,7 @@ impl<'source> Declarations<'source> {
             | SymbolKind::PropositionMachineParameter
                 if role == StaticArgumentRole::ValueDependency =>
             {
-                self.local_binding(output, owner, symbol, self.typed.symbols.get(symbol).parent)
+                self.local_binding(output, owner, symbol, self.context.symbol_parent(symbol))
             }
             _ => Ok(SelectionReference::Declaration(
                 self.declaration(output, symbol)?,

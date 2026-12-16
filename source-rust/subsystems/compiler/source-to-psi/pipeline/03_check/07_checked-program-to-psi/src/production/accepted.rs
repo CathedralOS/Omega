@@ -632,6 +632,10 @@ impl AcceptedTerminalSource {
         dependency_calls_for(self.source(), self.emitted_source_calls())
     }
 
+    pub(crate) fn correspondence_set(&self) -> &lowered_source_publication::SourceCorrespondence {
+        &self.correspondence
+    }
+
     pub(crate) fn selection_view(
         &self,
     ) -> crate::source::selection_publication::SelectionSourceView<'_> {
@@ -1311,7 +1315,7 @@ pub fn boundary_requirements_declared_for(
 }
 
 pub(crate) fn dependency_calls_for(
-    typed: &FrozenTypedTrees,
+    typed: &crate::source_state::TypedTrees,
     calls: &[crate::source_state::SourceCallCorrespondence],
 ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
     use semantic_vocabulary::{CallableInvocationSite, dependency_reach::DependencyCallOrigin};
@@ -1334,7 +1338,7 @@ pub(crate) fn dependency_calls_for(
 }
 
 fn dependency_call_path(
-    typed: &FrozenTypedTrees,
+    typed: &crate::source_state::TypedTrees,
     source: crate::source_state::SourceNode,
 ) -> Option<(&str, source_text::SourceSpan)> {
     use crate::source_state::{

@@ -1,6 +1,7 @@
 //! Build-site, form-selection and physical-join capture for accepted source forms.
 
 use super::SelectionSourceView;
+use super::context::{InvocationNodeSummary, RequirementCallValidationRequest};
 use crate::source_state::references::StaticArgumentRole;
 use diagnostics::Diagnostic;
 use lowered_source_publication::selection_questions::{
@@ -112,9 +113,6 @@ pub(super) struct Questions<'source> {
     module: &'source TerminalModule,
     generated_accessors: arena::IdSet<semantic_vocabulary::BoundaryMachineId>,
     declarations: Declarations<'source>,
-    exact_toolchain_sources:
-        std::cell::OnceCell<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>,
-    operation_records: crate::source_state::type_identity::OperationRecordTable,
     pub(super) output: SelectionQuestions,
     /// The source correspondence of every emitted invocation, ordered by its
     /// `(machine, site)` so each lookup is a binary search over the calls
@@ -144,8 +142,6 @@ impl<'source> Questions<'source> {
             module,
             generated_accessors,
             declarations,
-            exact_toolchain_sources: Default::default(),
-            operation_records: Default::default(),
             output: SelectionQuestions::default(),
             calls_by_site,
             build_sites: Vec::new(),
@@ -165,8 +161,7 @@ impl<'source> Questions<'source> {
         }
         let sources = self
             .source
-            .source()
-            .symbols
+            .context()
             .source_map()
             .ok_or_else(|| refused("captured source consent lost its actual source map"))?;
         let mut questions = Vec::new();
@@ -271,7 +266,7 @@ impl<'source> Questions<'source> {
                 .elaboration()
                 .machines
                 .get(machine)
-                .map(|symbol| self.source.source().symbols.display_path(*symbol, "::"));
+                .map(|symbol| self.source.context().symbol_display_path(*symbol));
             refused(format_args!(
                 "source invocation lost its typed occurrence or original lexical owner: machine {machine:?}, site {site:?}, declaration {declaration:?}"
             ))
@@ -282,19 +277,6 @@ impl<'source> Questions<'source> {
             ));
         }
         Ok(**call)
-    }
-
-    fn toolchain_sources(&self) -> Result<&[(source_text::SourceId, [u8; 32])], Diagnostic> {
-        self.exact_toolchain_sources
-            .get_or_init(|| {
-                self.source
-                    .source()
-                    .symbols
-                    .toolchain_source_identities()
-                    .map(<[(source_text::SourceId, [u8; 32])]>::to_vec)
-            })
-            .as_deref()
-            .map_err(refused)
     }
 
     pub(super) fn source_target(
@@ -346,10 +328,9 @@ impl<'source> Questions<'source> {
     fn cast_reference(
         &mut self,
         owner: SymbolHandle,
-        cast: &crate::source_state::expression::TableCastExpression,
+        numeric_conversion: Option<numerics::intrinsics::NumericIntrinsic>,
         target: semantic_vocabulary::source_selections::SelectionCallTarget,
     ) -> Result<SelectionReference, Diagnostic> {
-        use language_core::sealed_intrinsics::SealedIntrinsic;
         use semantic_vocabulary::source_selections::SelectionCallTarget;
 
         let SelectionCallTarget::Declared(target @ TargetMachineCallable::Boundary(_)) = target
@@ -358,14 +339,13 @@ impl<'source> Questions<'source> {
                 "a carrier cast must select a Core conversion boundary",
             ));
         };
-        let typed = self.source.source();
-        let meaning = typed
-            .cast_numeric_conversion(cast)
+        let meaning = numeric_conversion
             .ok_or_else(|| refused("numeric conversion lost its typed cast carriers"))?;
         let selected = self.source_target(target)?;
-        if typed.symbols.sealed_intrinsic(selected)
-            != Some(SealedIntrinsic::FloatOperationRequirement)
-            || typed.numeric_intrinsic_execution(selected) != Some(meaning)
+        if !self
+            .source
+            .context()
+            .check_cast_target_boundary(selected, meaning)
         {
             return Err(refused(
                 "emitted conversion differs from the exact Core operation for this cast",
@@ -385,76 +365,33 @@ impl<'source> Questions<'source> {
         node: crate::source_state::SourceNode,
         target: semantic_vocabulary::source_selections::SelectionCallTarget,
     ) -> Result<SelectionReference, Diagnostic> {
-        let typed = self.source.source();
-        let (runtime, parameter, dispatch, source_target) = match node {
-            crate::source_state::SourceNode::Expression(expression) => {
-                if !typed.expression_table.expression_is_valid(expression) {
-                    return Err(refused("invocation source expression is stale"));
+        let context = self.source.context();
+        let (runtime_contract_identity, parameter, dispatch, source_target) =
+            match context.classify_invocation_node(node)? {
+                InvocationNodeSummary::Cast { numeric_conversion } => {
+                    return self.cast_reference(owner, numeric_conversion, target);
                 }
-                use crate::source_state::expression::ExpressionNode;
-                let occurrence = typed.expression_table.expression(expression);
-                if let ExpressionNode::Cast(cast) = occurrence {
-                    return self.cast_reference(owner, cast, target);
-                }
-                let ExpressionNode::Call(call) = occurrence else {
-                    return Err(refused("emitted invocation source is no call expression"));
-                };
-                let source_target = call
-                    .quotient_operation
-                    .as_ref()
-                    .map_or(call.target_symbol, |op| op.representative_operation.symbol);
-                (
-                    call.runtime_call,
-                    call.static_machine_parameter,
-                    call.static_requirement_dispatch.as_ref(),
+                InvocationNodeSummary::Call {
+                    runtime_contract_identity,
+                    static_machine_parameter,
+                    static_requirement_dispatch,
                     source_target,
-                )
-            }
-            crate::source_state::SourceNode::Statement(statement) => {
-                if !typed.statement_table.statement_is_valid(statement) {
-                    return Err(refused("invocation source statement is stale"));
-                }
-                match typed.statement_table.statement(statement) {
-                    crate::source_state::statement::StatementNode::Call(call) => (
-                        call.runtime_call,
-                        call.static_machine_parameter,
-                        call.static_requirement_dispatch.as_ref(),
-                        call.target_symbol,
-                    ),
-                    crate::source_state::statement::StatementNode::Transition(transition) => {
-                        if !typed
-                            .statement_table
-                            .transition_target_is_valid(transition.target)
-                        {
-                            return Err(refused("invocation source transition target is stale"));
-                        }
-                        let crate::source_state::statement::TransitionTargetNode::Named {
-                            path,
-                            static_machine_parameter,
-                            ..
-                        } = typed.statement_table.transition_target(transition.target)
-                        else {
-                            return Err(refused(
-                                "emitted invocation source is no named transition call",
-                            ));
-                        };
-                        (None, *static_machine_parameter, None, path.symbol)
-                    }
-                    _ => return Err(refused("emitted invocation source is no call statement")),
-                }
-            }
-        };
+                } => (
+                    runtime_contract_identity,
+                    static_machine_parameter,
+                    static_requirement_dispatch,
+                    source_target,
+                ),
+            };
         match target {
             semantic_vocabulary::source_selections::SelectionCallTarget::Selected {
                 contract,
                 ..
             } => {
-                let runtime = runtime.ok_or_else(|| {
-                    refused("selected invocation has no actual runtime source callee")
-                })?;
-                runtime.signature(typed).map_err(refused)?;
-                let identity = typed
-                    .runtime_callable_contract_identity(runtime.contract, &[])
+                let identity = runtime_contract_identity
+                    .ok_or_else(|| {
+                        refused("selected invocation has no actual runtime source callee")
+                    })?
                     .map_err(refused)?;
                 let retained = self
                     .module
@@ -473,7 +410,7 @@ impl<'source> Questions<'source> {
                 Ok(SelectionReference::RuntimeContract { identity })
             }
             semantic_vocabulary::source_selections::SelectionCallTarget::Declared(target) => {
-                if runtime.is_some() {
+                if runtime_contract_identity.is_some() {
                     return Err(refused(
                         "runtime source callee became a declared invocation",
                     ));
@@ -487,17 +424,17 @@ impl<'source> Questions<'source> {
                         StaticArgumentRole::ValueDependency,
                     );
                 }
-                if let Some(dispatch) = dispatch {
-                    if dispatch.realization_machine != selected {
+                if let Some((realization_machine, evidence_parameter)) = dispatch {
+                    if realization_machine != selected {
                         return Err(refused(
                             "static delegation selected a different implementation body",
                         ));
                     }
-                    if dispatch.evidence_parameter.is_valid() {
+                    if evidence_parameter.is_valid() {
                         return self.declarations.symbol_reference(
                             &mut self.output,
                             owner,
-                            dispatch.evidence_parameter,
+                            evidence_parameter,
                             StaticArgumentRole::ValueDependency,
                         );
                     }
@@ -511,9 +448,9 @@ impl<'source> Questions<'source> {
                             diagnostics::PublicationRefusalKind::DeclarationSelectionTargetMismatch,
                             format_args!(
                                 "declared invocation differs from its exact source selection: source {} ({source_target:?}), emitted {} ({selected:?}), owner {} ({owner:?}), occurrence {node:?}",
-                                typed.symbols.display_path(source_target, "::"),
-                                typed.symbols.display_path(selected, "::"),
-                                typed.symbols.display_path(owner, "::"),
+                                context.symbol_display_path(source_target),
+                                context.symbol_display_path(selected),
+                                context.symbol_display_path(owner),
                             ),
                         ));
                     }
@@ -521,9 +458,7 @@ impl<'source> Questions<'source> {
                 if let TargetMachineCallable::Boundary(boundary) = target {
                     let elaboration = &self.source.elaboration();
                     let owner_slot = elaboration.boundary_owners.get(boundary).copied();
-                    let declaring_trait = typed
-                        .trait_machine_signature(selected)
-                        .map(|(trait_definition, _)| trait_definition.symbol);
+                    let declaring_trait = context.declaring_trait_of_signature(selected);
                     if let Some(slot) = owner_slot
                         && declaring_trait.is_some()
                         && owner_slot != declaring_trait
@@ -568,7 +503,6 @@ impl<'source> Questions<'source> {
         required: ContractId,
         target: semantic_vocabulary::source_selections::SelectionCallTarget,
     ) -> Result<SelectionReference, Diagnostic> {
-        use crate::source_state::references::StaticArgumentCall;
         use semantic_vocabulary::source_selections::SelectionCallTarget;
 
         let SelectionCallTarget::Declared(TargetMachineCallable::Machine(body)) = target else {
@@ -576,13 +510,6 @@ impl<'source> Questions<'source> {
                 "public requirement has no declared implementation body",
             ));
         };
-        let typed = self.source.source();
-        let elaboration = &self.source.elaboration();
-        if elaboration.machines.get(source.source_member) != Some(&source.owner)
-            || !typed.symbols.symbols().nodes().is_valid(source.owner)
-        {
-            return Err(refused("requirement call lost its original source owner"));
-        }
         let selection = self
             .requirements
             .get(&(source.source_member, required, body))
@@ -593,176 +520,19 @@ impl<'source> Questions<'source> {
                     "requirement call lost its exact caller, public header and body association",
                 )
             })?;
-        let call = match source.source {
-            crate::source_state::SourceNode::Expression(expression)
-                if typed.expression_table.expression_is_valid(expression) =>
-            {
-                let crate::source_state::expression::ExpressionNode::Call(call) =
-                    typed.expression_table.expression(expression)
-                else {
-                    return Err(refused("requirement source is no call expression"));
-                };
-                if call.runtime_call.is_some() {
-                    return Err(refused("runtime source callee became a requirement call"));
-                }
-                StaticArgumentCall::Expression(expression, call)
-            }
-            crate::source_state::SourceNode::Statement(statement)
-                if typed.statement_table.statement_is_valid(statement) =>
-            {
-                let crate::source_state::statement::StatementNode::Call(call) =
-                    typed.statement_table.statement(statement)
-                else {
-                    return Err(refused("requirement source is no call statement"));
-                };
-                if call.runtime_call.is_some() {
-                    return Err(refused("runtime source callee became a requirement call"));
-                }
-                StaticArgumentCall::Statement(call)
-            }
-            _ => return Err(refused("requirement call has a stale source occurrence")),
-        };
-        let lexical_owner = call.lexical_owner(typed);
-        let owner = if lexical_owner == SymbolHandle::invalid() {
-            source.owner
-        } else {
-            lexical_owner
-        };
-        if !typed.symbols.symbols().nodes().is_valid(owner) {
-            return Err(refused("requirement call lost its supplying declaration"));
-        }
-        let signature = typed
-            .source_call_requirement_signature(owner, call)
-            .map_err(refused)?;
-        let (declaring, _) = typed
-            .trait_machine_signature(signature.symbol)
-            .ok_or_else(|| refused("requirement call lost its exact declaring trait"))?;
-        let identity = typed.trait_requirement_callable_identity_text(declaring, signature);
-        let declaration = self
-            .module
-            .declaration_contract(required)
-            .and_then(|contract| contract.declaration.as_ref())
-            .ok_or_else(|| refused("requirement call lost its retained public declaration"))?;
-        if self.module.identities.text(declaration.callable) != Some(identity.as_str()) {
-            return Err(refused(
-                "requirement call changes its source public signature",
-            ));
-        }
-        let (mut operand, mut supplier) = typed
-            .source_call_selected_operand_with_records(owner, call, Some(&self.operation_records))
-            .map_err(refused)?;
-        let retained = selection
-            .source_operand
-            .as_ref()
-            .ok_or_else(|| refused("requirement call lost its retained implementation operand"))?;
-        // A copied helper names the selected implementation, but its enclosing
-        // application supplied the record value. Rejoin that same argument
-        // before comparing the supplier retained during source checking.
-        let record = typed
-            .source_call_record_operand_with_records(
-                source.owner,
-                call,
-                &operand,
-                supplier,
-                self.toolchain_sources()?,
-                Some(&self.operation_records),
-            )
-            .map_err(refused)?;
-        match (record, retained.static_record.as_ref()) {
-            (Some(record), Some(expected))
-                if record.parameter == expected.parameter
-                    && record.application == expected.application =>
-            {
-                operand = std::borrow::Cow::Owned(record.operand);
-                supplier = record.supplier;
-            }
-            (None, None) => {}
-            _ => {
-                return Err(super::refused_with(
-                    diagnostics::PublicationRefusalKind::RequirementCallRecordSchemaChanged,
-                    "requirement call changes its retained record parameter or schema",
-                ));
-            }
-        }
-        let identity = typed
-            .declared_static_operand_identity_with_records(
-                crate::source_state::type_identity::DeclaredStaticOperandIdentityRequest {
-                    operand:
-                        crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
-                            &operand,
-                        ),
-                    lexical_owner: supplier,
-                    binders: &[],
-                    lifetime_binders: &[],
-                    exact_toolchain_sources: self.toolchain_sources()?,
-                },
-                Some(&self.operation_records),
-            )
-            .and_then(|identity| typed.type_identity_text(identity))
-            .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| {
-                refused("requirement call lost its complete implementation operand identity")
-            })?;
-        if identity != retained.identity || supplier != retained.supplier {
-            return Err(super::refused_with(
-                diagnostics::PublicationRefusalKind::RequirementCallOperandChanged,
-                "requirement call changes its retained implementation operand or supplier",
-            ));
-        }
-        let selected = if selection.parameter.is_valid() {
-            let (dispatch, entered) = match call {
-                StaticArgumentCall::Expression(_, call) => (
-                    call.static_requirement_dispatch.as_ref(),
-                    call.target_symbol,
-                ),
-                StaticArgumentCall::Statement(call) => (
-                    call.static_requirement_dispatch.as_ref(),
-                    call.target_symbol,
-                ),
-            };
-            let dispatch = dispatch
-                .ok_or_else(|| refused("requirement call lost its actual parameter dispatch"))?;
-            if dispatch.evidence_parameter != selection.parameter
-                || dispatch.declaring_trait != selection.declaring_trait
-                || dispatch.requirement != selection.requirement
-            {
-                return Err(super::refused_with(
-                    diagnostics::PublicationRefusalKind::RequirementCallOperandChanged,
-                    "requirement call changes its retained parameter selection",
-                ));
-            }
-            let target = self.source_target(TargetMachineCallable::Machine(body))?;
-            let entry = typed
-                .machine_by_symbol(target)
-                .and_then(|machine| typed.machine_states(machine).first())
-                .ok_or_else(|| refused("requirement call has no body entry"))?;
-            // A const-generic requirement enters a copy of its realization.
-            // The call names that exact copy and its entry must map back to
-            // the entry selected by the conformance.
-            if (entered != target && entered != entry.symbol)
-                || !typed.instantiated_machine_state_matches(
-                    target,
-                    dispatch.realization_machine,
-                    dispatch.realization_state,
-                    entry.symbol,
-                )
-            {
-                return Err(refused(
-                    "requirement call changed its selected realization or entry",
-                ));
-            }
-            let (bound, supplying) = typed
-                .selected_implementation_operand(owner, selection.parameter)
-                .map_err(refused)?;
-            if operand.as_ref() != bound || supplier != supplying {
-                return Err(refused(
-                    "requirement call changes its implementation operand or supplier",
-                ));
-            }
-            selection.parameter
-        } else {
-            self.source_target(TargetMachineCallable::Machine(body))?
-        };
+        let target_symbol = self.source_target(TargetMachineCallable::Machine(body))?;
+        let selected =
+            self.source
+                .context()
+                .validate_requirement_call(RequirementCallValidationRequest {
+                    module: self.module,
+                    elaboration: self.source.elaboration(),
+                    source,
+                    required,
+                    body,
+                    target_symbol,
+                    selection,
+                })?;
         self.declarations.symbol_reference(
             &mut self.output,
             source.owner,
@@ -809,7 +579,7 @@ impl<'source> Questions<'source> {
         {
             return Ok(Vec::new());
         }
-        let typed = source.source();
+        let context = source.context();
         let mut questions = self
             .output
             .questions
@@ -836,67 +606,20 @@ impl<'source> Questions<'source> {
             let Some(cleanup) = &record.cleanup else {
                 continue;
             };
-            let subject = typed
-                .closed_data_field_definition(cleanup.selection.subject)
-                .ok_or_else(|| refused("cleanup source lost its actual carrier application"))?;
-            if subject.symbol != record.declaration {
-                return Err(refused(
-                    "cleanup source differs from its actual carrier application",
-                ));
-            }
-            if let Some(application) = &record.application {
-                let actual = typed
-                    .closed_data_field_definition(application.reference)
-                    .ok_or_else(|| {
-                        refused("cleanup carrier has no retained complete application")
-                    })?;
-                if actual != subject {
-                    return Err(refused("cleanup carrier changed its complete application"));
-                }
-            } else if subject.generic_instance.is_some() || !subject.type_parameters.is_empty() {
-                return Err(refused(
-                    "applied cleanup carrier lost its complete type arguments",
-                ));
-            }
-            let application = cleanup.selection.application;
-            if !typed
-                .expression_table
-                .static_machine_application_is_valid(application)
-            {
-                return Err(refused(
-                    "cleanup source lost its selected static application",
-                ));
-            }
-            let registered = typed
-                .expression_table
-                .static_machine_application(application)
-                .registration_operation;
+            let validated = context.validate_cleanup_binding(record)?;
             let target = self.source_target(TargetMachineCallable::Machine(cleanup.target))?;
-            if self.declarations.dictionary_symbol(registered)? != target {
+            if self.declarations.dictionary_symbol(validated.registered)? != target {
                 return Err(refused(
                     "cleanup application differs from its selected executable",
                 ));
-            }
-            let occurrence = cleanup
-                .selection
-                .authorization
-                .ok_or_else(|| refused("cleanup source lost its authored selection occurrence"))?;
-            let ledger = typed
-                .authored_declaration_selections()
-                .get(occurrence)
-                .ok_or_else(|| refused("cleanup source selection is outside its typed owner"))?;
-            if ledger.kind() != crate::declaration_selection::AuthoredDeclarationSelectionKind::DomainCleanupSelection {
-                return Err(refused("cleanup source occurrence is not a cleanup choice"));
             }
             let author = self
                 .declarations
                 .declaration(&mut self.output, record.declaration)?;
             let selected = self.declarations.declaration(&mut self.output, target)?;
             let node = SelectionNode::AuthoredSelection {
-                occurrence: occurrence.ordinal(),
-                partition: ledger
-                    .compiler_partition()
-                    .map(|partition| partition.ordinal()),
+                occurrence: validated.occurrence_ordinal,
+                partition: validated.partition_ordinal,
             };
             let key = (author, node, selected);
             let start = questions.partition_point(|(candidate, _)| *candidate < key);
@@ -1015,32 +738,11 @@ impl<'source> Questions<'source> {
                             }
                         };
                         let node = crate::source_state::SourceNode::Expression(expression);
-                        let is_machine_value = match self
+                        if !self
                             .source
-                            .source()
-                            .expression_table
-                            .expression(expression)
+                            .context()
+                            .is_machine_value_expression(expression)
                         {
-                            crate::source_state::expression::ExpressionNode::MachineValue(_) => {
-                                true
-                            }
-                            crate::source_state::expression::ExpressionNode::Name(path) => self
-                                .source
-                                .source()
-                                .named_const_declaration(path)
-                                .is_some_and(|constant| {
-                                    constant.materialized_initializer.is_valid()
-                                        && matches!(
-                                            self.source
-                                                .source()
-                                                .expression_table
-                                                .expression(constant.materialized_initializer),
-                                            crate::source_state::expression::ExpressionNode::MachineValue(_)
-                                        )
-                                }),
-                            _ => false,
-                        };
-                        if !is_machine_value {
                             return Err(refused(
                                 "descriptor constructor differs from its source expression",
                             ));
@@ -1172,11 +874,7 @@ impl<'source> Questions<'source> {
                 continue;
             }
             let owner = elaboration.boundary_owners.get(boundary).copied();
-            let declaring_trait = self
-                .source
-                .source()
-                .trait_machine_signature(*symbol)
-                .map(|(trait_definition, _)| trait_definition.symbol);
+            let declaring_trait = self.source.context().declaring_trait_of_signature(*symbol);
             let declaration = if let Some(slot) = owner
                 && declaring_trait.is_some()
                 && owner != declaring_trait
@@ -1240,11 +938,8 @@ impl<'source> Questions<'source> {
                 };
                 if self
                     .source
-                    .source()
-                    .expression_table
-                    .build_selection_inputs(expression)
-                    .map_err(refused)?
-                    .is_some()
+                    .context()
+                    .has_build_selection_inputs(expression)?
                 {
                     let site = BuildCallSite {
                         machine: machine.id,
@@ -1359,11 +1054,8 @@ impl<'source> Questions<'source> {
         form: SelectionForm,
         raw: &RawSelectionQuestion,
     ) -> Result<(), Diagnostic> {
-        let typed = self.source.source();
-        let ledger = typed
-            .authored_declaration_selections()
-            .get(raw.occurrence)
-            .ok_or_else(|| refused("captured authored selection lost its exact ledger row"))?;
+        let context = self.source.context();
+        let partition = context.authored_selection_partition(raw.occurrence)?;
         let owner = self
             .declarations
             .declaration(&mut self.output, raw.lexical_owner)?;
@@ -1434,11 +1126,8 @@ impl<'source> Questions<'source> {
                 }
             }
             RawSelectionTarget::RuntimeCall { binding, .. } => {
-                binding.signature(typed).map_err(refused)?;
                 SelectionReference::RuntimeContract {
-                    identity: typed
-                        .runtime_callable_contract_identity(binding.contract, &[])
-                        .map_err(refused)?,
+                    identity: context.runtime_call_contract_identity(binding)?,
                 }
             }
         };
@@ -1462,9 +1151,7 @@ impl<'source> Questions<'source> {
                 lexical_owner: owner,
                 node: SelectionNode::AuthoredSelection {
                     occurrence: raw.occurrence.ordinal(),
-                    partition: ledger
-                        .compiler_partition()
-                        .map(|partition| partition.ordinal()),
+                    partition,
                 },
             },
             selected,
@@ -1480,32 +1167,6 @@ impl<'source> Questions<'source> {
         raw: &RawSelectionQuestion,
         input: RawDesignationInput,
     ) -> Result<SelectionProductDesignation, Diagnostic> {
-        use ::wire::digest_encoder::DomainDigestEncoder;
-        let typed = self.source.source();
-        let retained = typed
-            .expression_table
-            .build_selection_inputs(input.expression)
-            .map_err(refused)?
-            .ok_or_else(|| refused("Product input has no exact source association"))?;
-        if retained.lexical_owner != raw.lexical_owner || retained.request != input.request {
-            return Err(refused(
-                "Product input belongs to another source owner or request",
-            ));
-        }
-        let mut inputs = retained.inputs.iter().filter(|selected| {
-            selected.occurrence == raw.occurrence
-                && selected.argument_ordinal == input.argument_ordinal
-        });
-        let (Some(selected), None) = (inputs.next(), inputs.next()) else {
-            return Err(refused(
-                "Product input has no unique exact occurrence and ordinal",
-            ));
-        };
-        if selected.resolved_target != input.resolved_target {
-            return Err(refused(
-                "Product input changed its resolver-owned selected declaration",
-            ));
-        }
         // A generic helper's own check form shares the authored call with
         // each published application, so only the published form may read
         // the emitted site. The check form's request never runs.
@@ -1519,43 +1180,14 @@ impl<'source> Questions<'source> {
         } else {
             None
         };
-        let encoded = record_storage::encode(selected, Default::default()).map_err(refused)?;
         let owner = self.declarations.identity(raw.lexical_owner)?;
-        let request = typed
-            .expression_table
-            .build_selection_request(input.request)
-            .ok_or_else(|| refused("Product input lost its complete request"))?;
-        let request_bytes = record_storage::encode(request, Default::default()).map_err(refused)?;
-        let mut digest = DomainDigestEncoder::new(b"omega.source-product-input.v1\0");
-        digest.bytes(owner.as_bytes());
-        digest.bytes(&encoded);
-        digest.bytes(&request_bytes);
-        let input_selection = digest.finish();
-        let crate::source_state::expression::ExpressionNode::Call(call) =
-            typed.expression_table.expression(input.expression)
-        else {
-            return Err(refused("Product input is attached to no actual call"));
-        };
-        let static_application = if call.authored_machine_application.is_valid() {
-            if !typed
-                .expression_table
-                .static_machine_application_is_valid(call.authored_machine_application)
-            {
-                return Err(refused("Product input has a stale static application"));
-            }
-            let application = typed
-                .expression_table
-                .static_machine_application(call.authored_machine_application);
-            let encoded =
-                record_storage::encode(application, Default::default()).map_err(refused)?;
-            let mut digest =
-                DomainDigestEncoder::new(b"omega.source-product-static-application.v1\0");
-            digest.bytes(owner.as_bytes());
-            digest.bytes(&encoded);
-            Some(digest.finish())
-        } else {
-            None
-        };
+        let (input_selection, static_application) =
+            self.source.context().compute_product_designation_digests(
+                owner.as_str(),
+                raw.lexical_owner,
+                raw.occurrence,
+                input,
+            )?;
         Ok(SelectionProductDesignation {
             site,
             operand: input.argument_ordinal,
