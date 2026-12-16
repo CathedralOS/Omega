@@ -235,9 +235,9 @@ public machine validate_attached_publication(
             mutable entry: [u32; 256];
             mutable calling: [u32; 256];
             mutable known: [u64; 512];
-            let ec: u64 = declarations(tables, true, @mutable entry, entries, 0u64, 0u64);
-            let cc: u64 = declarations(tables, false, @mutable calling, requests, 0u64, 0u64);
-            machine_ids(tables, @mutable known, machines);
+            let ec: u64 = declarations(tables, true, @mutable entry[..], entries, 0u64, 0u64);
+            let cc: u64 = declarations(tables, false, @mutable calling[..], requests, 0u64, 0u64);
+            machine_ids(tables, @mutable known[..], machines);
             |publication|::pub_validate_declarations(metadata, @entry[..ec], @calling[..cc], @known[..machines])
         },
         _ -> false
@@ -246,10 +246,10 @@ public machine validate_attached_publication(
     // The catalog decoder enforces strictly increasing machine IDs.
     machine machine_ids(
         tables: @|catalog|::ModuleCatalogTables,
-        known: @mutable [u64; 512],
+        known: @mutable [u64],
         remaining: u64
     )
-        requires remaining <= 512u64
+        requires remaining <= 512u64, remaining <= known.length
         terminates by remaining
     {
         transition remaining == 0u64 {
@@ -267,17 +267,17 @@ public machine validate_attached_publication(
     machine declarations(
         tables: @|catalog|::ModuleCatalogTables,
         entry: bool,
-        ids: @mutable [u32; 256],
+        ids: @mutable [u32],
         count: u64,
         i: u64,
         used: u64
     ) -> u64
-        requires used <= i, i <= count, count <= 256u64, !entry || count <= 64u64
+        requires used <= i, i <= count, count <= 256u64, count <= ids.length, !entry || count <= 64u64
         ensures result <= count
         terminates by count - i
     {
         transition {
-            i >= count || used >= 256u64 -> used,
+            i >= count || used >= ids.length -> used,
             !entry && !tables.calling_policy_requests[i].declaration_ok -> declarations(tables, entry, ids, count, i + 1u64, used),
             _ -> {
                 let id: u32 = match entry {
@@ -296,12 +296,12 @@ public machine validate_attached_publication(
     // The prefix is strictly increasing. Once a key displaces a larger
     // one, the displaced key precedes every remaining key.
     machine insert(
-        ids: @mutable [u32; 256],
+        ids: @mutable [u32],
         used: u64,
         id: u32,
         at: u64
     ) -> bool
-        requires at <= used, used < 256u64
+        requires at <= used, used < ids.length
         terminates by used - at
     {
         transition {

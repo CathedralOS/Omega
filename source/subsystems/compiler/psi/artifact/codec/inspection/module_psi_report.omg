@@ -290,18 +290,18 @@ machine write_u64(
         true -> write_byte(cursor, out, 48u8),
         false -> {
             mutable digits: [u8; 24];
-            let start: u64 = fill_u64_digits(@mutable digits, value, 24u64);
+            let start: u64 = fill_u64_digits(@mutable digits[..], value, 24u64);
             write_slice(cursor, out, @digits[start..24u64]);
         }
     }
 
     machine fill_u64_digits(
-        digits: @mutable [u8; 24],
+        digits: @mutable [u8],
         rem: u64,
         pos: u64
     ) -> u64
-        requires pos <= 24u64
-        ensures result <= 24u64
+        requires pos <= digits.length
+        ensures result <= pos
         terminates by pos
     {
         transition rem > 0u64 && pos > 0u64 {
@@ -326,19 +326,19 @@ machine write_u128(
         true -> write_u64(cursor, out, lo),
         false -> {
             mutable digits: [u8; 40];
-            let start: u64 = fill_u128_digits(@mutable digits, hi, lo, 40u64);
+            let start: u64 = fill_u128_digits(@mutable digits[..], hi, lo, 40u64);
             write_slice(cursor, out, @digits[start..40u64]);
         }
     }
 
     machine fill_u128_digits(
-        digits: @mutable [u8; 40],
+        digits: @mutable [u8],
         hi: u64,
         lo: u64,
         pos: u64
     ) -> u64
-        requires pos <= 40u64
-        ensures result <= 40u64
+        requires pos <= digits.length
+        ensures result <= pos
         terminates by pos
     {
         transition (hi > 0u64 || lo > 0u64) && pos > 0u64 {
@@ -1086,7 +1086,7 @@ machine write_capacity_scalar_expr(
         true -> {
             mutable st: |term_table|::TermTableStack = beg.stack;
             mutable nodes: [CapacityScalarNode; 256];
-            let dec_status: u8 = decode_nodes(@mutable st, reader, bytes, @mutable nodes, 0u64, total_rows);
+            let dec_status: u8 = decode_nodes(@mutable st, reader, bytes, @mutable nodes[..], 0u64, total_rows);
             let fin_status: u8 = match dec_status == |codec|::CODEC_OK {
                 true -> |term_table|::term_table_finish_single_root(@st),
                 false -> dec_status
@@ -1098,7 +1098,7 @@ machine write_capacity_scalar_expr(
                 true -> {
                     mutable stack: [CapacityPrintFrame; 512];
                     stack[0u64] = CapacityPrintFrame { kind: CAP_PRINT_NODE, node_index: (total_rows - 1u64) as u32 };
-                    format_tree(cursor, out, bytes, @nodes, total_rows, @mutable stack, 1u64, total_rows * 4u64);
+                    format_tree(cursor, out, bytes, @nodes[..], total_rows, @mutable stack[..], 1u64, total_rows * 4u64);
                 }
             };
         }
@@ -1127,11 +1127,11 @@ machine write_capacity_scalar_expr(
         s: @mutable |term_table|::TermTableStack,
         r: @mutable |wire|::WireReader,
         buf: @[u8],
-        nodes: @mutable [CapacityScalarNode; 256],
+        nodes: @mutable [CapacityScalarNode],
         idx: u64,
         count: u64
     ) -> u8
-        requires idx <= count, count <= 256u64
+        requires idx <= count, count <= nodes.length
         terminates by count - idx
     {
         transition idx == count {
@@ -1229,13 +1229,13 @@ machine write_capacity_scalar_expr(
         c: @mutable ReportCursor,
         dst: @mutable [u8],
         src: @[u8],
-        nodes: @[CapacityScalarNode; 256],
+        nodes: @[CapacityScalarNode],
         node_count: u64,
-        stack: @mutable [CapacityPrintFrame; 512],
+        stack: @mutable [CapacityPrintFrame],
         stack_len: u64,
         fuel: u64
     )
-        requires node_count <= 256u64, stack_len <= 512u64
+        requires node_count <= nodes.length, stack_len <= stack.length, stack.length >= 512u64
         terminates by fuel
     {
         transition {
