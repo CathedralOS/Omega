@@ -308,6 +308,22 @@ fn main() {
                 "this literal has scalar carrier `u64` but its context requires `i64`",
             ),
             (
+                "domain u64::Small; machine read() { let x: u64 in Small = 4u64; }",
+                "carries no domain and the local it initializes declares `u64::Small`",
+            ),
+            (
+                "domain u64::Small; domain u64::Other; machine read() { let x: u64 in Small = 4u64 as +Other; }",
+                "carries `u64::Other` and the local it initializes declares `u64::Small`",
+            ),
+            (
+                "domain u64::Small; machine read() { let x: u64 in Small = 4u64 as +Small; let y: u64 = x; }",
+                "carries `u64::Small` and the local it initializes declares no domain",
+            ),
+            (
+                "domain u64::Small; machine read() { mutable x: u64 in Small; x = 4u64; }",
+                "carries no domain and the place it is assigned to declares `u64::Small`",
+            ),
+            (
                 "machine read() { let xs: [u8; 2] = []; }",
                 "supplied array has 0 while reading the local binding of `read::entry::xs`",
             ),
