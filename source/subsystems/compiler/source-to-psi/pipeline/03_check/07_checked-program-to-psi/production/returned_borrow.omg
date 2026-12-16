@@ -12,6 +12,7 @@ public machine establish(
     source: |projection|::Place,
     carrier: u64,
     referent: u64,
+    expected_access: u8,
     op: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
@@ -20,9 +21,26 @@ public machine establish(
     transition {
         index >= program.insts.length || param == 0 || param > input.structural_params.length -> 0,
         program.insts[index].op != |ir|::OP_LOAD_LOCAL && program.insts[index].op != |ir|::OP_PARAM -> 0,
-        source.access != |tags|::ACCESS_MUTABLE_BORROW || source.storage != referent || |projection|::whole(source) == 0 -> 0,
-        input.structural_params[param - 1].place_id != source.id || input.structural_params[param - 1].access != source.access -> 0,
+        (expected_access != |tags|::ACCESS_MUTABLE_BORROW && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
+            0,
+        !matches_parameter(input, source.id, source.access, param) -> 0,
         _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
+    }
+
+    machine matches_parameter(
+        input: @|codec|::CanonicalPublishInput,
+        place_id: u64,
+        access: u8,
+        remaining: u64
+    ) -> bool
+        requires remaining <= input.structural_params.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> false,
+            input.structural_params[remaining - 1].place_id == place_id && input.structural_params[remaining - 1].access == access -> true,
+            _ -> matches_parameter(input, place_id, access, remaining - 1)
+        }
     }
 }
 
@@ -51,18 +69,20 @@ public machine consumer(
 public machine project(
     input: @mutable |codec|::CanonicalPublishInput,
     place: u64,
-    referent: u64
+    referent: u64,
+    access: u8
 ) -> |projection|::Place {
     let index: u64 = input.path_seg_count;
     transition {
-        place == 0 || index >= input.path_segs.length -> |projection|::Place { .. },
+        place == 0 || index >= input.path_segs.length || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW) ->
+            |projection|::Place { .. },
         _ -> {
             input.path_segs[index] = |codec|::PublishedPathSeg { tag: |tags|::SEG_REFERENT, .. };
             input.path_seg_count = index + 1;
             |projection|::Place {
                 id: place,
                 storage: referent,
-                access: |tags|::ACCESS_MUTABLE_BORROW,
+                access: access,
                 first_seg: index as u32,
                 seg_count: 1,
                 ..

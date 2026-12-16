@@ -1432,7 +1432,7 @@ machine emit_selected_element(
                         false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
                     }
                 },
-                !|projection|::nominal(@typed.pool, inst.type_id) -> {
+                !(|projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY) -> {
                     transition destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                         false -> {
@@ -1493,7 +1493,7 @@ machine emit_array_access(
         a == 0 || a > slot || b == 0 || b > slot -> invalid,
         _ -> {
             let collection: u32 = program.insts[a - 1].type_id;
-            let record: bool = |projection|::nominal(@typed.pool, inst.type_id);
+            let structural_element: bool = |projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY;
             let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
             let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
                 |typed_table|::FixedArrayLength::Literal { value } -> value,
@@ -1510,8 +1510,8 @@ machine emit_array_access(
             transition {
                 extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
-                record && |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
-                !record && fixed_scalar_element(typed, collection) != inst.type_id -> invalid,
+                structural_element && |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
+                !structural_element && fixed_scalar_element(typed, collection) != inst.type_id -> invalid,
                 selector == 0 || !is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
                 index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
                 !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->
@@ -2539,7 +2539,7 @@ machine translate_program(
                 transition {
                     declared_mask == INVALID_CRASH_MASK -> CANONICAL_PUB_UNSUPPORTED_OP,
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
-                    shape.referent != 0 && (lowered_machine.param_count != 1 || lowered_machine.block_count != 1) -> CANONICAL_PUB_UNSUPPORTED_TYPE,
+                    shape.referent != 0 && lowered_machine.param_count == 0 -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     _ -> {
                         let name_result: |storage|::Name = |storage|::push_machine_name(resolved, lowered_machine.sym_id, @mutable workspace.input);
                         transition name_result.len == 0 {
@@ -2922,9 +2922,10 @@ machine translate_program(
                                         let unit: bool = is_unit_scalar(shape.carrier);
                                         let value: u64 = lookup_remapped_value(@workspace.val_remap[..], source);
                                         let ty: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], source);
+                                        let ops_before_return: u64 = workspace.input.op_count;
                                         let valid: bool = match {
                                             shape.storage != 0 ->
-                                                (shape.referent == 0 || emitted_op_count == 0) && |machine_results|::return_place(
+                                                |machine_results|::return_place(
                                                     shape,
                                                     program,
                                                     source,
@@ -2957,8 +2958,14 @@ machine translate_program(
                                                     }
                                                 };
                                                 workspace.input.blocks.count = output_block_slot + 1u64;
-                                                let next_state: MachineBlockState = block_state_after_exit(
+                                                let added_return_ops: u64 = workspace.input.op_count -| ops_before_return;
+                                                let after_return_ops: MachineBlockState = block_state_with_op_and_value(
                                                     ops_state,
+                                                    ops_state.next_op_id +| added_return_ops,
+                                                    ops_state.next_value_id
+                                                );
+                                                let next_state: MachineBlockState = block_state_after_exit(
+                                                    after_return_ops,
                                                     increment_u64_clamped(edge_id),
                                                     ops_state.crash_mask
                                                 );
@@ -3526,7 +3533,7 @@ machine translate_program(
                             _ -> {
                                 workspace.value_places[inst_slot] = match {
                                     registration -> |projection|::Place { .. },
-                                    borrowed -> |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent),
+                                    borrowed -> |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent, result_shape.access),
                                     _ -> |projection|::Place {
                                             id: emitted.place,
                                             storage: result_shape.storage,
