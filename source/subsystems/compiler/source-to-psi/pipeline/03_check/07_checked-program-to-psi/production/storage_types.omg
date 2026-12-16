@@ -5,7 +5,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
-use {psi_declaration_encoding}/tags.omg as declaration;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;

@@ -12,7 +12,6 @@ machine build(
     // Register the Psi packages used by execution directly. The aggregate package also schedules unrelated analyses.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/semantics/work" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/codec" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/codecs/structural/field_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/codecs/structural/type_wire" }));

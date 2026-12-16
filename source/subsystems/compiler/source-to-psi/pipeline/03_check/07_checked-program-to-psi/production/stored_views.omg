@@ -3,7 +3,7 @@
 // to the owner's lifetime on every field, even on a cache hit.
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_declaration_encoding}/tags.omg as declaration;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
 
 machine shared_element(

@@ -1,0 +1,18 @@
+// The checked publisher supplies these tags to the artifact writer. Keep the
+// declaration encoder private to the artifact packages. Structural place paths
+// use different case tags from invocation paths.
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+public const ACCESS_MUTABLE_BORROW: u8 = |tags|::ACCESS_MUTABLE_BORROW;
+public const ACCESS_OWNED: u8 = |tags|::ACCESS_OWNED;
+public const ACCESS_SHARED_BORROW: u8 = |tags|::ACCESS_SHARED_BORROW;
+public const CALL_RESULT_SCALAR: u8 = |tags|::CALL_RESULT_SCALAR;
+public const CALL_RESULT_STRUCTURAL: u8 = |tags|::CALL_RESULT_STRUCTURAL;
+public const CALL_RESULT_UNIT: u8 = |tags|::CALL_RESULT_UNIT;
+public const MULTIPLICITY_AFFINE: u8 = |tags|::MULTIPLICITY_AFFINE;
+public const MULTIPLICITY_LINEAR: u8 = |tags|::MULTIPLICITY_LINEAR;
+public const MULTIPLICITY_UNRESTRICTED: u8 = |tags|::MULTIPLICITY_UNRESTRICTED;
+
+public const SEG_CASE: u8 = |places|::SEG_CASE;
+public const SEG_FIELD: u8 = |places|::SEG_FIELD;

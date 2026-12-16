@@ -105,7 +105,9 @@ application, 11 foundation, 6 library, 5 source, 94 package manager, 44
 interpreter and 1,174 compiler roots (56 Build, 1 facade, 417 source to Psi,
 358 Psi and 342 Psi to native). Check unmatched files with `git grep -L`. All candidates matched at this revision.
 
-Paths below are relative to [source](../../../source/). C means
+For current entry points, follow the [command map](../../../source/application/README.md)
+or [compiler map](../../../source/subsystems/compiler/README.md). The results below
+describe the recorded runs. Paths are relative to [source](../../../source/). C means
 [subsystems/compiler](../../../source/subsystems/compiler/). The states
 apply to the named route only. Tested means observed in the focused batch,
 partial means a live caller with narrower behavior, disconnected means an
@@ -114,21 +116,21 @@ handoff has no result here, and unknown needs investigation.
 
 | Route or result | State | Producer, consumer and evidence |
 | --- | --- | --- |
-| Installed direct executable | Tested | application/commands/compile.omg dispatches targets. commands/build_command.omg passes the image to commands/build_directory.omg for publication. Linux x86-64 ran. |
-| Native image | Tested | application/source_to_native/application_image.omg passes checked bytes to C/psi-to-code/driver/saved_psi_to_native and compares target, entry and fingerprint. Other backend routes remain unknown. |
-| Interpreted direct file | Tested | application/commands/run.omg sends the checked artifact to execute_compilation. Saved Psi uses execute_artifact separately. |
+| Installed direct executable | Tested | [compile](../../../source/application/commands/compile/compile.omg) dispatches targets. [The project runner](../../../source/application/project_build/project_build.omg) passes the image to [the output directory writer](../../../source/application/project_build/build_directory.omg) for publication. Linux x86-64 ran. |
+| Native image | Tested | [application_image](../../../source/application/project_build/source_to_native/application_image.omg) passes checked bytes to C/psi-to-code/driver/saved_psi_to_native and compares target, entry and fingerprint. Other backend routes remain unknown. |
+| Interpreted direct file | Tested | [run](../../../source/application/commands/run/run.omg) sends the checked artifact to execute_compilation. Saved Psi uses execute_artifact separately. |
 | Checked Psi | Partial | C/source-to-psi/source_to_psi_envelope.omg supplies check_parsed_text and publish_checked_application to the direct build route. The scalar sample exercises parsing, resolution, typing, preparation, lowering and checking. General multi-file support is unknown. |
-| Default entry | Tested | application/build_manifest_extraction counts free main declarations. C/build/manifest-planner selects default_main_slot for the named file. |
+| Default entry | Tested | [build_entry](../../../source/application/project_build/entry/build_entry.omg) counts free main declarations. C/build/manifest-planner selects default_main_slot for the named file. |
 | Authored run | Partial | [Shared planning](https://github.com/CathedralOS/Omega/pull/16958) runs before application checking. Both commands reject malformed bindings. Successful parsing and resolution feed shared typing and typed machine selection. Valid plans still need Build execution. |
-| Authored build | Partial | [Manifest planning](https://github.com/CathedralOS/Omega/pull/16989) retains target slot and implementation expression handles. commands/build_command.omg still emits only default_main_slot. Resolve the implementation from the frozen syntax during admitted execution. |
+| Authored build | Partial | [Manifest planning](https://github.com/CathedralOS/Omega/pull/16989) retains target slot and implementation expression handles. The project runner emitted only default_main_slot in this run. Resolve the implementation from the frozen syntax during admitted execution. |
 | Selected source files | Partial | [Both commands](https://github.com/CathedralOS/Omega/pull/17166) retain the original entry, append the installed declarations and modules, then parse the additional files once per plan. Only the declaration page shares the entry's scope. |
-| Installed core files | Partial | [Larger syntax pages](https://github.com/CathedralOS/Omega/pull/17214) and [binder bounds](https://github.com/CathedralOS/Omega/pull/17243) let the [probe](troubleshooting.md#build-input-probe) parse 25 files. [The CLI](https://github.com/CathedralOS/Omega/pull/17257) forwards 34 imports for scoped lookup. |
-| Build name lookup | Partial | At `8134c03678c`, the two probe cases retained 637 and 638 symbols after [the capacity change](https://github.com/CathedralOS/Omega/pull/17277). Both reached a duplicate declaration at byte 19298 in memory/layout.omg. Rerun the probe before investigating a later typing failure. |
+| Installed core files | Partial | [Larger syntax pages](https://github.com/CathedralOS/Omega/pull/17214) and [binder bounds](https://github.com/CathedralOS/Omega/pull/17243) let the [probe](troubleshooting.md#historical-two-case-probe) parse 25 files. [The CLI](https://github.com/CathedralOS/Omega/pull/17257) forwards 34 imports for scoped lookup. |
+| Build name lookup | Partial | At `8134c03678c`, the two probe cases retained 637 and 638 symbols after [the capacity change](https://github.com/CathedralOS/Omega/pull/17277). Both reached a duplicate declaration at byte 19298 in memory/layout.omg. Use the [Build input tests](troubleshooting.md#build-input-probe) for the current workspace. |
 | Activation and evaluation | Disconnected | C/build/project-build/driver/driver.omg exposes execute_project_build_pipeline. [The facade](https://github.com/CathedralOS/Omega/pull/17024) passes the planned Build name span to the [driver](https://github.com/CathedralOS/Omega/pull/17007). It requires one selected typed machine there and reports its symbol. [Planning](https://github.com/CathedralOS/Omega/pull/17041) requests the prelude. [Source selection](https://github.com/CathedralOS/Omega/pull/17077) requires admitted declarations and eight modules. [Source preparation](https://github.com/CathedralOS/Omega/pull/17094) appends and checks their installed bytes. The CLI still needs a checked invocation before it can evaluate the Build. |
 | Root resolution | Partial | [Driver settlement](https://github.com/CathedralOS/Omega/pull/16981) consumes occurrence-specific candidate ranges and returns admitted slot and symbol pairs. The driver envelope passes empty requests. Supply rows from actual Build execution, preserving source selection and visibility. |
-| Dependency closure | Partial | The planner normalizes locators. Trace C/build/inputs/package_entries_and_bindings and subsystems/package-manager/driver before joining selected sources to the product. |
+| Dependency closure | Partial | The planner normalizes locators. Trace [package entries and bindings](../../../source/subsystems/compiler/build/inputs/package/entries-and-bindings) and subsystems/package-manager/driver before joining selected sources to the product. |
 | Providers | Disconnected | The project driver exposes admit_and_settle_providers. The hosted cases stop before reaching it. Provider behavior remains unknown. |
-| Registered tests | Partial | commands/build_command.omg refuses test modes. The driver's plan_project_build_and_tests still needs real groups and an execution consumer. |
+| Registered tests | Partial | The project runner refuses test modes. The driver's plan_project_build_and_tests still needs real groups and an execution consumer. |
 | Full graph and self-hosting | Unknown | application/build.omg requires a full dependency build and then a hosted rebuild. Scoped runs cover neither. |
 
 ## Dependency order and acceptance

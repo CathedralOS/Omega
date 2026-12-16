@@ -1,5 +1,7 @@
 //! Resolve named dependencies in the nearest Build root, including nested
 //! packages. Only direct registrations put a helper in scope.
+mod contracts;
+
 use super::{SOURCE_PACKAGE_DIRS, source_graph::Module, source_pipeline, under};
 use std::collections::VecDeque;
 use std::path::Path;
@@ -261,7 +263,12 @@ fn forbidden_path(consumer: &str, provider: &str) -> bool {
 }
 
 impl Packages<'_> {
-    pub(super) fn permits_dependency(&self, file: &str, dependency: &str) -> bool {
+    pub(super) fn permits_dependency(
+        &self,
+        file: &str,
+        dependency: &str,
+        imported: Option<&str>,
+    ) -> bool {
         // Only an assembling package can import its registered children.
         // Its grants do not extend to other packages inside that directory.
         let owner = self.owner(file).map(|index| self.0[index].directory);
@@ -324,6 +331,8 @@ impl Packages<'_> {
             _ => false,
         };
         composition
+            || owner
+                .is_some_and(|consumer| contracts::permits(consumer, dependency, file, imported))
             || (under(file, &["source/subsystems/compiler/build"])
                 && under(dependency, &["source/subsystems/compiler/build"]))
             || source_pipeline::local_dependency(file, dependency)

@@ -6,8 +6,7 @@ use production/storage_types.omg as storage;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_declaration_encoding}/declarations/places.omg;
-use {psi_declaration_encoding}/tags.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 
 // Follow the SSA chain from the leaf to the parameter. The canonical
 // writer accepts at most sixteen enclosing path segments.
@@ -56,7 +55,7 @@ public machine trace(
                         member.variant != 0 && depth + 1 >= path.segments.length -> false,
                         _ -> {
                             path.segments[depth] = |codec|::PublishedPathSeg {
-                                tag: |places|::SEG_FIELD,
+                                tag: |tags|::SEG_FIELD,
                                 field_index: ordinal as u32,
                                 u64_a: member.id,
                                 ..
@@ -65,7 +64,7 @@ public machine trace(
                             // Trace runs backwards. The case precedes its field on the wire.
                             match member.variant != 0 {
                                 true -> {
-                                    path.segments[depth + 1] = |codec|::PublishedPathSeg { tag: |places|::SEG_CASE, u64_a: member.variant, .. };
+                                    path.segments[depth + 1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_CASE, u64_a: member.variant, .. };
                                     path.count = depth + 2;
                                 },
                                 false -> {}
@@ -184,7 +183,7 @@ public machine transfer(
     let root: u64 = path.root;
     let invalid: Place = Place { .. };
     transition {
-        !valid || (path.count != 1 && !(path.count == 2 && path.segments[1].tag == |places|::SEG_CASE)) || root >= values.length || root >= program.insts.length || slot >= program.insts.length ->
+        !valid || (path.count != 1 && !(path.count == 2 && path.segments[1].tag == |tags|::SEG_CASE)) || root >= values.length || root >= program.insts.length || slot >= program.insts.length ->
             invalid,
         _ -> {
             let parent: Place = values[root];

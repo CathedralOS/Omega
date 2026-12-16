@@ -13,6 +13,14 @@ describes the wider compiler handoff.
 | Lower a body | [Lower the batch](driver/source_batch/lower_source_batch.omg) | [Lowered program](representations/lowered-program/lowered_program_ir.omg) |
 | Check and publish | [Check the lowered program](pipeline/03_check/06_lowered-program-to-checked-program/check_lowered.omg) | [Checked verdict](representations/checked-program/checked_program_verdict.omg) and [canonical publication](pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg) |
 
+To reproduce a failure across stages, open the [batch driver tests](driver/source_batch/tests).
+[Symbol resolution](driver/source_batch/tests/resolution/symbol_resolution_pipeline_test.omg)
+checks the tables that typing consumes. [Pipeline resolution](driver/source_batch/tests/resolution/resolve_pipeline_test.omg)
+follows the program through lowering and checking. The [package plan](build.omg)
+registers both groups. To select just the binding tests, pass
+`--group driver::source_batch::tests::resolution::SymbolResolutionTests::run`
+to `omega run --tests` with this package plan.
+
 For a change inside a stage, open [ingestion](pipeline/00_ingest),
 [analysis](pipeline/01_analyze), [lowering](pipeline/02_lower) or
 [checking](pipeline/03_check). The numbered directory names give the input

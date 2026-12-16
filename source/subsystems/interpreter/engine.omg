@@ -18,7 +18,6 @@ use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/envelope.omg as env;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
-use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
@@ -6565,7 +6564,7 @@ public machine execute_compilation(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
@@ -6591,7 +6590,7 @@ public machine execute_record_compilation(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
@@ -6628,7 +6627,7 @@ public machine execute_record_with_contents(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
@@ -6656,7 +6655,7 @@ machine execute_bound(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
@@ -6761,7 +6760,7 @@ public machine execute_artifact(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent

@@ -1,0 +1,259 @@
+//! Cross-subsystem inputs used by a specific Build package. A registration
+//! permits only the named files below, never a sibling package or its callers.
+//! The package graph separately verifies direct registrations, unique names,
+//! acyclicity and forbidden paths through intermediate packages.
+
+const COMPILER: &str = "source/subsystems/compiler/";
+const EXECUTION_INPUTS: &str = "build/inputs/build_execution/build-execution-inputs";
+const SELECTION: &str = "build/inputs/package/selection-and-generated";
+const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
+const NATIVE: &str = "psi-to-code/driver/canonical_native_pipeline";
+const BRIDGE: &str = "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge";
+const CODEC: &str = "psi/artifact/codec";
+const SCALARS: &str = "psi/semantics/scalars/proof-bearing-scalar";
+const WIRE: &str = "psi/artifact/wire";
+
+/// The caller resolves both directories from the nearest Build root. A manifest
+/// only registers the provider. Each actual import must also match its module.
+pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<&str>) -> bool {
+    let test = file.ends_with("_test.omg");
+    let reads = |files: &[&str]| imported.is_none_or(|name| files.contains(&name));
+    let fixture = |files: &[&str]| imported.is_none() || (test && reads(files));
+
+    if owner == "source/subsystems/interpreter" {
+        return provider == "source/subsystems/compiler/psi/semantics/work"
+            && reads(&["meter.omg", "schedule.omg"]);
+    }
+    let Some(consumer) = owner.strip_prefix(COMPILER) else {
+        return false;
+    };
+    let publication_input = consumer.strip_prefix(PUBLISH) == Some("/source");
+    if provider == "source/foundation/record-storage" {
+        return publication_input && fixture(&["limits.omg", "reader.omg", "writer.omg"]);
+    }
+    let Some(input) = provider.strip_prefix(COMPILER) else {
+        return false;
+    };
+
+    // Both compiler halves count output rows through the same overflow-checked
+    // foundation type. No pass needs a dependency on the other half.
+    if input == "foundation/checked-output" {
+        return counts_output(consumer) && reads(&["counts.omg"]);
+    }
+
+    match (consumer, input) {
+        // Build retains the admitted source and its two side tables. It does
+        // not resolve names or run type checking.
+        (
+            "build" | EXECUTION_INPUTS | SELECTION,
+            "source-to-psi/representations/source-files/custody",
+        ) => reads(&["custody.omg"]),
+        (
+            "build" | EXECUTION_INPUTS,
+            "source-to-psi/representations/symbol-resolved-trees/symbol-table",
+        ) => reads(&["resolved_syntax_side_table.omg", "source_selection.omg"]),
+        (
+            "build" | EXECUTION_INPUTS,
+            "source-to-psi/representations/typed-trees/type_records/type_system_indices",
+        ) => reads(&["typed_syntax_side_table.omg"]),
+        (EXECUTION_INPUTS, "source-to-psi/representations/syntax-trees") => {
+            reads(&["names/identifiers.omg", "storage/relocation.omg"])
+        }
+        (EXECUTION_INPUTS, "source-to-psi/representations/source-files/bundled-declarations") => {
+            reads(&["hardware.omg"])
+        }
+        // Rust package_selection/source_targets.rs consumes the same target
+        // descriptors. Only the integration test runs schema selection.
+        (SELECTION, "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts") => {
+            reads(&["source_targets.omg"]) || fixture(&["entry_contracts.omg"])
+        }
+
+        // Activation reads the argument layout from the published artifact.
+        ("build/evaluation/activation", WIRE) => reads(&[
+            "codecs/sections/structure/structural_catalog.omg",
+            "codecs/values/semantic_prefix.omg",
+        ]),
+        ("build/evaluation/activation", "psi/artifact/declaration-encoding") => {
+            reads(&["declarations/places.omg"])
+                || fixture(&["declarations/structural_fields.omg", "error.omg"])
+        }
+        (
+            "build/evaluation/activation" | PUBLISH,
+            "psi/artifact/wire/codecs/structural/field_wire",
+        ) => reads(&["structural_field_wire.omg"]),
+
+        // Checked publication encodes declarations, blocks and storage. Earlier
+        // source stages never get these writer inputs.
+        (PUBLISH, "psi/artifact/wire/codecs/structural/type_wire") => {
+            reads(&["structural_type_wire.omg"])
+        }
+        (PUBLISH, "psi/artifact/wire/codecs/machines/block_wire") => reads(&["block_wire.omg"]),
+        (PUBLISH, "psi/artifact/wire/codecs/storage/storage_operations") => {
+            reads(&["storage_operations.omg"])
+        }
+        (_, "psi/artifact/authorization") if publication_input => {
+            reads(&["authorization.omg", "selection_questions.omg"])
+        }
+        (_, "psi/artifact/publication") if publication_input => {
+            reads(&["machine_provenance.omg", "published_entry.omg"])
+        }
+
+        // The wire reader identifies scalar operations by their portable tags.
+        // Only the enclosing codec interprets the evidence for a goal.
+        (WIRE, SCALARS) => reads(&["proof_bearing_scalar.omg"]),
+        (CODEC, SCALARS) => reads(&["canonical_goal.omg"]),
+        (CODEC, "psi/semantics/structural/projections") => {
+            reads(&["primitive_place.omg"]) || fixture(&["static_path.omg"])
+        }
+        (CODEC, "foundation") => {
+            reads(&["semantic-records/source/identity.omg"])
+                || fixture(&[
+                    "numerics/integer_carrier.omg",
+                    "semantic-records/scalars/integer_types.omg",
+                ])
+        }
+
+        // Native compilation starts at the public driver. Only its wire-format
+        // test fixtures construct blocks directly.
+        ("facade", NATIVE) => reads(&[
+            "canonical_native_pipeline.omg",
+            "psiart_to_canonical_native.omg",
+        ]),
+        (NATIVE, "psi/artifact/wire/codecs/machines/block_wire") => fixture(&["block_wire.omg"]),
+        (BRIDGE, "psi/interfaces/boundary-machines") => reads(&["boundary_machines.omg"]),
+        (BRIDGE, "psi/machines/operations") => reads(&["operation_result.omg"]),
+        (BRIDGE, "psi/machines/core") => reads(&["terminator.omg"]),
+        _ => false,
+    }
+}
+
+fn counts_output(consumer: &str) -> bool {
+    const PASSES: &str =
+        "source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes";
+    matches!(
+        consumer,
+        PASSES
+            | "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks"
+            | "source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply"
+            | "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph"
+    ) || matches!(
+        consumer.strip_prefix(PASSES),
+        Some(
+            "/applications/applied_conformances"
+                | "/applications/applied_implementation_args"
+                | "/applications/call_sites"
+                | "/applications/domain_applications"
+                | "/applications/type_expression_sites"
+                | "/specialization/quotients_and_integer_families"
+                | "/specialization/specialization_index"
+        )
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::{build_fixture, source_subsystem_violations};
+    use std::fs;
+
+    #[test]
+    fn wire_and_codec_read_distinct_scalar_records() {
+        let provider = format!("{COMPILER}{SCALARS}");
+        for (package, allowed, forbidden) in [
+            (WIRE, "proof_bearing_scalar.omg", "canonical_goal.omg"),
+            (CODEC, "canonical_goal.omg", "proof_bearing_scalar.omg"),
+        ] {
+            let owner = format!("{COMPILER}{package}");
+            assert!(permits(&owner, &provider, "build.omg", None));
+            assert!(permits(&owner, &provider, "read.omg", Some(allowed)));
+            assert!(!permits(&owner, &provider, "read.omg", Some(forbidden)));
+        }
+    }
+
+    #[test]
+    fn checked_output_is_not_a_general_foundation_grant() {
+        let owner = format!("{COMPILER}{PUBLISH}/provider_supply");
+        let provider = format!("{COMPILER}foundation/checked-output");
+        let file = format!("{owner}/supply_resolution.omg");
+        assert!(permits(&owner, &provider, &file, Some("counts.omg")));
+        assert!(!permits(&owner, &provider, &file, Some("private.omg")));
+        assert!(!permits(
+            &owner,
+            &format!("{provider}/nested"),
+            &file,
+            Some("counts.omg")
+        ));
+        assert!(!permits(
+            &format!("{owner}/nested"),
+            &provider,
+            &file,
+            Some("counts.omg")
+        ));
+    }
+
+    #[test]
+    fn native_block_fixtures_cannot_authorize_the_driver_or_a_sibling() {
+        let root = std::env::temp_dir().join(format!("omega-wire-contract-{}", std::process::id()));
+        let driver = root.join(COMPILER).join(NATIVE);
+        let blocks = root
+            .join(COMPILER)
+            .join("psi/artifact/wire/codecs/machines/block_wire");
+        fs::create_dir_all(&driver).unwrap();
+        fs::create_dir_all(&blocks).unwrap();
+        fs::write(
+            blocks.join("build.omg"),
+            build_fixture("psi_wire_block_wire", &[]),
+        )
+        .unwrap();
+        fs::write(blocks.join("block_wire.omg"), "").unwrap();
+        let manifest = build_fixture(
+            "consumer",
+            &["../../../psi/artifact/wire/codecs/machines/block_wire"],
+        );
+        fs::write(driver.join("build.omg"), &manifest).unwrap();
+        let wire = "use {psi_wire_block_wire}/block_wire.omg;";
+        fs::write(driver.join("blocks_test.omg"), wire).unwrap();
+        assert_eq!(source_subsystem_violations(&root), Vec::<String>::new());
+
+        fs::write(driver.join("production.omg"), wire).unwrap();
+        fs::write(
+            driver.join("other_test.omg"),
+            "use {psi_wire_block_wire}/other.omg;",
+        )
+        .unwrap();
+        let sibling = driver.with_file_name("other_driver");
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("build.omg"), &manifest).unwrap();
+        fs::write(sibling.join("blocks_test.omg"), wire).unwrap();
+        let findings = source_subsystem_violations(&root);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(findings.len(), 4, "{findings:?}");
+        for rejected in [
+            "canonical_native_pipeline/production.omg",
+            "canonical_native_pipeline/other_test.omg",
+            "other_driver/build.omg",
+            "other_driver/blocks_test.omg",
+        ] {
+            assert!(
+                findings.iter().any(|finding| finding.contains(rejected)),
+                "{rejected}: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn interpreter_only_reads_work_accounting_and_the_public_artifact_api() {
+        let owner = "source/subsystems/interpreter";
+        let work = format!("{COMPILER}psi/semantics/work");
+        let publication = format!("{COMPILER}psi/artifact/publication");
+        assert!(permits(owner, &work, "engine.omg", Some("meter.omg")));
+        assert!(!permits(owner, &work, "engine.omg", Some("unrelated.omg")));
+        assert!(!permits(owner, &publication, "build.omg", None));
+        assert!(!permits(
+            owner,
+            &publication,
+            "engine.omg",
+            Some("published_entry.omg")
+        ));
+    }
+}
