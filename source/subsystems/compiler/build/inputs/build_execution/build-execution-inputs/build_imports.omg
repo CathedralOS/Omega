@@ -49,12 +49,26 @@ public machine request(
     ordinal: u64,
     imports: @mutable EntryImports
 ) -> bool {
+    request_in_scope(source, source_id, generation, root, members, ordinal, imports, |files|::SCOPE_BUILD)
+}
+
+machine request_in_scope(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    imports: @mutable EntryImports,
+    scope: u8
+) -> bool {
     let at: u64 = imports.count;
     let start: u64 = root.source_span.span.start;
     let end: u64 = root.source_span.span.end;
     transition {
         root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
-        root.kind != |ids|::IDENT_KIND_MISSING && start < end && end <= source.length && !|bytes|::bytes_equal(@source[start..end], "omega") -> true,
+        root.kind != |ids|::IDENT_KIND_MISSING && start < end && end <= source.length && !|bytes|::bytes_equal(@source[start..end], "omega") ->
+            scope == |files|::SCOPE_BUILD,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
         at >= imports.edges.length -> false,
         _ -> {
@@ -69,7 +83,7 @@ public machine request(
                         true -> local_path(name, source_id, ordinal, imports),
                         false -> {
                             let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
-                            let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_BUILD, name, slot < FILE_COUNT);
+                            let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(scope, name, slot < FILE_COUNT);
                             transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
                                 false -> false,
                                 true -> {
@@ -247,6 +261,7 @@ public machine unit_source(
 // Every occurrence retains the import ordinal even when several aliases
 // select the same page.
 public data Selection {
+    product: bool;
     active: [bool; FILE_COUNT];
     additional: u64;
     edges: [Occurrence; IMPORT_CAPACITY];
@@ -257,8 +272,23 @@ public machine select(
     entry: @EntryImports,
     selection: @mutable Selection
 ) -> bool {
+    closure(entry, selection, false)
+}
+
+// Product imports start from the used aliases only. In particular there is
+// no edge from a virtual Build namespace to an installed declaration.
+machine closure(
+    entry: @EntryImports,
+    selection: @mutable Selection,
+    product: bool
+) -> bool {
+    selection.product = product;
     mutable expanded: [bool; FILE_COUNT];
-    entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0) && add_core(selection, 0)
+    entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0) && (product || add_core(
+        selection,
+        FILE_COUNT,
+        0
+    ))
 
     machine add_entry(
         entry: @EntryImports,
@@ -306,10 +336,14 @@ public machine select(
                 transition {
                     slot == FILE_COUNT -> expand(selection, expanded, index + 1),
                     slot >= expanded.length -> false,
-                    slot < PRELUDE_COUNT || expanded[slot] -> expand(selection, expanded, index + 1),
+                    (!selection.product && slot < PRELUDE_COUNT) || expanded[slot] -> expand(selection, expanded, index + 1),
                     _ -> {
                         expanded[slot] = true;
-                        transition add_imports(selection, slot, 0) {
+                        let added: bool = match slot < PRELUDE_COUNT {
+                            true -> add_core(selection, slot, 0),
+                            false -> add_imports(selection, slot, 0)
+                        };
+                        transition added {
                             false -> false,
                             true -> expand(selection, expanded, index + 1)
                         }
@@ -341,6 +375,7 @@ public machine select(
 
     machine add_core(
         selection: @mutable Selection,
+        importer: u64,
         i: u64
     ) -> bool
         requires i <= |core|::IMPORT_COUNT
@@ -350,9 +385,10 @@ public machine select(
             true -> true,
             false -> {
                 let edge: |core|::InstalledImport = |core|::installed_import(i);
-                transition edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(selection, edge) {
+                let needed: bool = importer == FILE_COUNT || importer == edge.importer_slot;
+                transition !needed || (edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(selection, edge)) {
                     false -> false,
-                    true -> add_core(selection, i + 1)
+                    true -> add_core(selection, importer, i + 1)
                 }
             }
         }
@@ -386,7 +422,8 @@ public machine select(
                     Target::Installed { slot } -> {
                         transition {
                             slot >= selection.active.length -> false,
-                            slot < PRELUDE_COUNT || selection.active[slot] -> true,
+                            (!selection.product && slot < PRELUDE_COUNT) || selection.active[slot] -> true,
+                            selection.product && !product_core(slot) -> false,
                             _ -> {
                                 selection.active[slot] = true;
                                 selection.additional = selection.additional +| 1;
@@ -399,4 +436,13 @@ public machine select(
             }
         }
     }
+}
+
+// Recheck every catalog edge, including transitive edges and callers
+// handing us an occurrence originally assembled for a Build.
+machine product_core(
+    slot: u64
+) -> bool {
+    let chosen: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_PRODUCT, unit_path(slot), true);
+    slot >= |installed|::UNIT_COUNT && chosen.kind == |files|::SELECTION_SELECTED && chosen.target_kind == |files|::ROOT_TARGET_TOOLCHAIN_CORE
 }

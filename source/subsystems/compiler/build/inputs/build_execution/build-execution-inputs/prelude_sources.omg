@@ -553,6 +553,26 @@ machine append_units(
             append_units(admitted, chosen, files, index, bytes, offset, slot + 1),
         index >= files.length || offset > bytes.length -> 0,
         _ -> {
+            let end: u64 = append_unit(files, index, bytes, offset, slot, |provenance|::DEP_SCOPE_BUILD);
+            transition end == 0 {
+                true -> 0,
+                false -> append_units(admitted, chosen, files, index + 1, bytes, end, slot + 1)
+            }
+        }
+    }
+}
+
+machine append_unit(
+    files: @mutable [|custody|::SourceFile],
+    index: u64,
+    bytes: @mutable [u8],
+    offset: u64,
+    slot: u64,
+    scope: u8
+) -> u64 {
+    transition {
+        slot >= CATALOG_COUNT || index >= files.length || offset > bytes.length -> 0,
+        _ -> {
             let path: @[u8] = |imports|::unit_path(slot);
             let source: @[u8] = |imports|::unit_source(slot);
             let body: u64 = append_bytes(bytes, offset, path);
@@ -568,10 +588,10 @@ machine append_units(
                             row.path = |custody|::TextSpan { start: offset, len: path.length };
                             row.source = |custody|::TextSpan { start: body, len: source.length };
                             row.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-                            row.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+                            row.dependency_scope = scope;
                             row.resolution_stratum = |custody|::STRATUM_BASE;
                             files[index] = row;
-                            append_units(admitted, chosen, files, index + 1, bytes, end, slot + 1)
+                            end
                         }
                     }
                 }
