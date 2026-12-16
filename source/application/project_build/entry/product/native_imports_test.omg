@@ -7,6 +7,7 @@ use host/native_function_fields_test.omg as fields;
 use product/product_imports_test.omg as pages;
 use product/product_imports.omg as deferred;
 use product/native_imports.omg as native;
+use product/native_declarations_test.omg as declarations;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -198,6 +199,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     |pages|::check(|returned|::retain(b, 2, 7));
     b.companion.native_names.count = 0;
     selects(b, @input, text, 0, "targets/linux_x86_64/clock_native.omg");
+    |declarations|::verify(@b.session, @input.file, @input.resolved, @input.items[..], @input.members[..]);
     selects(b, @input, text, 1, "");
     b.session.native.rows[0].declaration.selecting_machine = other;
     selects(b, @input, text, 0, "");

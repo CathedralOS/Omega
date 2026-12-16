@@ -1,0 +1,124 @@
+// Group and native declarations come from the same frozen Product pages.
+// Only native requests may select boundary traits. The parser, resolver
+// and typer must agree on the role and owner of the selected signature.
+use product/query_identities.omg as identities;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/owner.omg as retained;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+
+machine selected(
+    build: @|custody|::SourceFile,
+    file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    text: @|retained|::SyntaxTextOwner
+) -> bool {
+    build.has_package_identity && file.has_package_identity && |provenance|::package_key_is_valid(build.package_identity) && |provenance|::package_key_eq(
+        build.package_identity,
+        file.package_identity
+    ) && |symbols|::is_ok(product) && |typing|::is_ok(typed) && product.has_file_selection && !product.module_in_build_scope[0] && text.count == 1
+        && text.sources[0].generation != 0 && (text.sources[0].text_len as u64) == file.source.len
+}
+
+machine checked(
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    root: u64,
+    owner: u32,
+    symbol: u32,
+    boundary_owner: u32
+) -> bool {
+    let slot: u64 = (symbol as u64) -| 1;
+    let outer: u64 = (owner as u64) -| 1;
+    transition {
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
+        product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || (product.symbol_decl_index[outer] as u64) != root -> false,
+        slot >= typed.sym_types.length || slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != boundary_owner -> false,
+        _ -> |typing|::type_kind(@typed.pool, typed.sym_types[slot]) == |typing|::TY_KIND_MACHINE
+    }
+}
+
+machine requirement(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    epoch: u32,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    root: u64,
+    owner: u32,
+    symbol: u32,
+    definition: |machines|::TraitDefinition,
+    signatures: @|machines|::MachinePage,
+    names: @[|ids|::Identifier],
+    boundary: bool
+) -> bool {
+    let outer: u64 = (owner as u64) -| 1;
+    let slot: u64 = (symbol as u64) -| 1;
+    let expected: u32 = match boundary {
+        true -> owner,
+        false -> 0
+    };
+    let first: |syntax|::PageHandle = definition.machines.start;
+    let base: u64 = (first.arena_index as u64) -| 1;
+    let limit: u64 = base + (definition.machines.count as u64);
+    transition {
+        !checked(product, typed, root, owner, symbol, expected) || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS -> false,
+        product.symbol_kind[outer] != |symbols|::KIND_TRAIT || product.symbol_parent[slot] != owner -> false,
+        definition.is_boundary != boundary || product.symbol_is_boundary_trait[outer] != boundary || definition.is_public != product.symbol_is_public[outer] ->
+            false,
+        product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 ->
+            false,
+        definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
+        !|identities|::authored(definition.name, file, source, epoch, @product.names, product.symbol_name[outer]) -> false,
+        first.arena_index == 0 || first.generation != epoch || limit >(signatures.used as u64) || limit > signatures.items.length -> false,
+        _ -> {
+            let at: u64 = product.symbol_decl_index[slot] as u64;
+            transition {
+                at < base || at >= limit || at >= signatures.items.length -> false,
+                _ -> {
+                    let signature: |machines|::Machine = signatures.items[at];
+                    signature.bodyless && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0 && matches(
+                        file,
+                        source,
+                        epoch,
+                        product,
+                        slot,
+                        signature,
+                        names,
+                        boundary
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine matches(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    slot: u64,
+    declaration: |machines|::Machine,
+    names: @[|ids|::Identifier],
+    boundary: bool
+) -> bool {
+    let path: |syntax|::PageHandleSpan = declaration.path;
+    let at: u64 = (path.start.arena_index as u64) -| 1;
+    transition {
+        slot >= |symbols|::MAX_SYMBOLS || declaration.boundary != boundary || path.count != 1 -> false,
+        path.start.generation != generation || path.start.arena_index == 0 || at >= names.length -> false,
+        _ -> {
+            let span: |syntax|::SyntaxSourceSpan = product.machine_name_spans[slot];
+            let name: |ids|::Identifier = names[at];
+            span.source_id == file.source_id.index && span.span.start == name.source_span.span.start && span.span.end == name.source_span.span.end
+                && |identities|::authored(name, file, source, generation, @product.names, product.symbol_name[slot])
+        }
+    }
+}

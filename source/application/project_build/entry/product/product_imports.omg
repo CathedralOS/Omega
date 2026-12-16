@@ -163,15 +163,16 @@ public machine query_alias<'pool>(
             let source: @[u8] = @pool[first..first + size];
             mutable selected: |authored|::EntryImports;
             let selection: Selection = select_query(source, build.source_id.index, generation, items, members, operand, names, @mutable selected);
-            local_alias(pool, build, page, items, selection, @selected)
+            local_alias_pools(pool, pool, build, page, items, selection, @selected)
         }
     }
 }
 
 // Rejoin an import selected by either a query or an executed registration
 // with the logical filename held in the same package.
-machine local_alias<'pool>(
-    pool: @'pool[u8],
+machine local_alias_pools<'pool>(
+    build_pool: @'pool[u8],
+    product_pool: @[u8],
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
     items: @[|imports|::UseItem],
@@ -181,18 +182,18 @@ machine local_alias<'pool>(
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
     transition {
-        first > pool.length || size > pool.length - first -> @pool[..0],
-        build.origin != |custody|::SOURCE_ORIGIN_USER || page.origin != |custody|::SOURCE_ORIGIN_USER -> @pool[..0],
-        build.resolution_stratum != |custody|::STRATUM_BASE || page.resolution_stratum != |custody|::STRATUM_BASE -> @pool[..0],
-        build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || page.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> @pool[..0],
-        !|custody|::text_span_eq(build.package_root, pool, page.package_root, pool) -> @pool[..0],
+        first > build_pool.length || size > build_pool.length - first -> @build_pool[..0],
+        build.origin != |custody|::SOURCE_ORIGIN_USER || page.origin != |custody|::SOURCE_ORIGIN_USER -> @build_pool[..0],
+        build.resolution_stratum != |custody|::STRATUM_BASE || page.resolution_stratum != |custody|::STRATUM_BASE -> @build_pool[..0],
+        build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || page.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> @build_pool[..0],
+        !|custody|::text_span_eq(build.package_root, build_pool, page.package_root, product_pool) -> @build_pool[..0],
         _ -> {
-            let source: @[u8] = @pool[first..first + size];
+            let source: @[u8] = @build_pool[first..first + size];
             transition selection {
-                Selection::Refused -> @pool[..0],
+                Selection::Refused -> @build_pool[..0],
                 Selection::Local { ordinal } -> {
                     transition {
-                        ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> @pool[..0],
+                        ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> @build_pool[..0],
                         _ -> {
                             let alias: |syntax|::SyntaxSpan = items[ordinal].alias.source_span.span;
                             mutable path: [u8; 4096];
@@ -200,16 +201,16 @@ machine local_alias<'pool>(
                             mutable lengths: [u64; 128];
                             let logical: |custody|::LogicalFilenameResult = |custody|::logical_filename(
                                 $page,
-                                pool,
+                                product_pool,
                                 @mutable path[..],
                                 @mutable starts[..],
                                 @mutable lengths[..]
                             );
                             transition {
-                                logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> @pool[..0],
+                                logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> @build_pool[..0],
                                 !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], |custody|::TextSpan { start: 0, len: logical.written }, @path[..]) ->
-                                    @pool[..0],
-                                alias.start >= alias.end || alias.end > source.length -> @pool[..0],
+                                    @build_pool[..0],
+                                alias.start >= alias.end || alias.end > source.length -> @build_pool[..0],
                                 _ -> @source[alias.start..alias.end]
                             }
                         }
