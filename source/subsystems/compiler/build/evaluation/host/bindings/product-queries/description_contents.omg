@@ -1,0 +1,264 @@
+// build/evaluation/host/bindings/product_queries.rs::description_contents.
+// A declaration query returns the contents of its record.
+// The selection owns the checked names and the coordinator owns the answer
+// bytes until the interpreter has copied the record.
+use product_queries.omg as queries;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {wire}/record_views.omg as views;
+
+public data Description [copy] {
+    case Parameter(record: |records|::ParameterDescription);
+    case Field(record: |records|::FieldInfoDescription);
+    case Case(record: |records|::CaseInfoDescription);
+}
+
+// The checked id selects a field in the result type. The source spelling
+// identifies its meaning independently of the record's physical order.
+public data Field [copy] {
+    id: u64;
+    name: |views|::FieldSpan;
+    shape: u8;
+}
+
+public data Contents [copy] {
+    case Bytes(span: |records|::ByteSpan);
+    case Word(value: u64);
+    case Boolean(value: bool);
+}
+
+public data Cell [copy] {
+    id: u64;
+    contents: Contents;
+}
+
+public data Aggregate {
+    structural_type: u64;
+    count: u64;
+    fields: [Cell; 11];
+}
+
+public machine project(
+    operation: u8,
+    result_type: u64,
+    names: @[u8],
+    fields: @[Field],
+    answer: Description,
+    payload: @[u8],
+    output: @mutable Aggregate
+) -> bool {
+    output.structural_type = 0;
+    output.count = 0;
+    let role: u8 = match answer {
+        Description::Parameter { .. } -> |queries|::DESCRIPTION_ROLE_PARAMETER,
+        Description::Field { .. } -> |queries|::DESCRIPTION_ROLE_FIELD,
+        Description::Case { .. } -> |queries|::DESCRIPTION_ROLE_CASE
+    };
+    mutable layout: [|queries|::RecordFieldExpectation; 11];
+    transition {
+        result_type == 0 || !|queries|::answer_role_matches(operation, role) -> false,
+        fields.length != |queries|::expected_record_field_count(role) || fields.length > layout.length -> false,
+        !identify(answer, payload.length, names, fields, @mutable layout[..], @mutable output.fields[..], 0) -> false,
+        |queries|::validate_record_description_fields(role, @layout[..], fields.length) != |queries|::RECORD_CONTENT_OK -> false,
+        _ -> {
+            output.structural_type = result_type;
+            output.count = fields.length;
+            true
+        }
+    }
+}
+
+machine identify(
+    answer: Description,
+    size: u64,
+    names: @[u8],
+    fields: @[Field],
+    layout: @mutable [|queries|::RecordFieldExpectation],
+    output: @mutable [Cell],
+    index: u64
+) -> bool
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    transition {
+        index == fields.length -> true,
+        index >= layout.length || index >= output.length -> false,
+        _ -> {
+            let field: Field = fields[index];
+            transition {
+                field.id == 0 || repeated(@fields[..index], field.id, 0) -> false,
+                field.name.offset > names.length || field.name.length > names.length - field.name.offset -> false,
+                _ -> {
+                    transition select(answer, names, field.name) {
+                        Projection::Absent -> false,
+                        Projection::Member { slot, contents } -> {
+                            let valid: bool = match contents {
+                                Contents::Bytes { span } -> span.start <= size && span.len <= size - span.start,
+                                _ -> true
+                            };
+                            transition valid {
+                                false -> false,
+                                true -> {
+                                    layout[index] = |queries|::RecordFieldExpectation { field_slot_index: slot, field_shape: field.shape };
+                                    output[index] = Cell { id: field.id, contents: contents };
+                                    identify(answer, size, names, fields, layout, output, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine repeated(
+        fields: @[Field],
+        id: u64,
+        index: u64
+    ) -> bool
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition {
+            index == fields.length -> false,
+            fields[index].id == id -> true,
+            _ -> repeated(fields, id, index + 1)
+        }
+    }
+}
+
+data Projection [copy] {
+    case Absent;
+    case Member(slot: u8, contents: Contents);
+}
+
+machine select(
+    answer: Description,
+    names: @[u8],
+    name: |views|::FieldSpan
+) -> Projection {
+    match answer {
+        Description::Parameter { record } ->
+            match {
+                |views|::view_bytes_equal(names, name, "requirement_identity") ->
+                    Projection::Member {
+                        slot: 0u8,
+                        contents: Contents::Bytes { span: record.requirement_identity }
+                    },
+                |views|::view_bytes_equal(names, name, "requirement_application") ->
+                    Projection::Member {
+                        slot: 1u8,
+                        contents: Contents::Bytes { span: record.requirement_application }
+                    },
+                |views|::view_bytes_equal(names, name, "parameter_identity") ->
+                    Projection::Member {
+                        slot: 2u8,
+                        contents: Contents::Bytes { span: record.parameter_identity }
+                    },
+                |views|::view_bytes_equal(names, name, "qualified_type") ->
+                    Projection::Member {
+                        slot: 3u8,
+                        contents: Contents::Bytes { span: record.qualified_type }
+                    },
+                |views|::view_bytes_equal(names, name, "declaration_position") ->
+                    Projection::Member {
+                        slot: 4u8,
+                        contents: Contents::Word { value: record.declaration_position }
+                    },
+                |views|::view_bytes_equal(names, name, "source_revision") ->
+                    Projection::Member {
+                        slot: 5u8,
+                        contents: Contents::Bytes { span: record.source_revision }
+                    },
+                _ -> Projection::Absent
+            },
+        Description::Field { record } ->
+            match {
+                |views|::view_bytes_equal(names, name, "member_identity") ->
+                    Projection::Member {
+                        slot: 0u8,
+                        contents: Contents::Bytes { span: record.member_identity }
+                    },
+                |views|::view_bytes_equal(names, name, "case_identity") ->
+                    Projection::Member {
+                        slot: 1u8,
+                        contents: Contents::Bytes { span: record.case_identity }
+                    },
+                |views|::view_bytes_equal(names, name, "owner_identity") ->
+                    Projection::Member {
+                        slot: 2u8,
+                        contents: Contents::Bytes { span: record.owner_identity }
+                    },
+                |views|::view_bytes_equal(names, name, "owner_application") ->
+                    Projection::Member {
+                        slot: 3u8,
+                        contents: Contents::Bytes { span: record.owner_application }
+                    },
+                |views|::view_bytes_equal(names, name, "name") -> Projection::Member { slot: 4u8, contents: Contents::Bytes { span: record.name } },
+                |views|::view_bytes_equal(names, name, "qualified_type") ->
+                    Projection::Member {
+                        slot: 5u8,
+                        contents: Contents::Bytes { span: record.qualified_type }
+                    },
+                |views|::view_bytes_equal(names, name, "declaration_position") ->
+                    Projection::Member {
+                        slot: 6u8,
+                        contents: Contents::Word { value: record.declaration_position }
+                    },
+                |views|::view_bytes_equal(names, name, "has_stable_number") ->
+                    Projection::Member {
+                        slot: 7u8,
+                        contents: Contents::Boolean { value: record.has_stable_number }
+                    },
+                |views|::view_bytes_equal(names, name, "is_erased") -> Projection::Member {
+                        slot: 8u8,
+                        contents: Contents::Boolean { value: record.is_erased }
+                    },
+                |views|::view_bytes_equal(names, name, "stable_number") ->
+                    Projection::Member {
+                        slot: 9u8,
+                        contents: Contents::Word { value: record.stable_number }
+                    },
+                |views|::view_bytes_equal(names, name, "source_revision") ->
+                    Projection::Member {
+                        slot: 10u8,
+                        contents: Contents::Bytes { span: record.source_revision }
+                    },
+                _ -> Projection::Absent
+            },
+        Description::Case { record } ->
+            match {
+                |views|::view_bytes_equal(names, name, "member_identity") ->
+                    Projection::Member {
+                        slot: 0u8,
+                        contents: Contents::Bytes { span: record.member_identity }
+                    },
+                |views|::view_bytes_equal(names, name, "owner_identity") ->
+                    Projection::Member {
+                        slot: 1u8,
+                        contents: Contents::Bytes { span: record.owner_identity }
+                    },
+                |views|::view_bytes_equal(names, name, "owner_application") ->
+                    Projection::Member {
+                        slot: 2u8,
+                        contents: Contents::Bytes { span: record.owner_application }
+                    },
+                |views|::view_bytes_equal(names, name, "name") -> Projection::Member { slot: 3u8, contents: Contents::Bytes { span: record.name } },
+                |views|::view_bytes_equal(names, name, "declaration_position") ->
+                    Projection::Member {
+                        slot: 4u8,
+                        contents: Contents::Word { value: record.declaration_position }
+                    },
+                |views|::view_bytes_equal(names, name, "has_stable_number") ->
+                    Projection::Member {
+                        slot: 5u8,
+                        contents: Contents::Boolean { value: record.has_stable_number }
+                    },
+                |views|::view_bytes_equal(names, name, "stable_number") ->
+                    Projection::Member {
+                        slot: 6u8,
+                        contents: Contents::Word { value: record.stable_number }
+                    },
+                _ -> Projection::Absent
+            }
+    }
+}
