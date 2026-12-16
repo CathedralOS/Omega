@@ -181,21 +181,37 @@ machine numeric_policy_from_type_ref(
     tables: @|trees|::SyntaxTreeTables,
     handle: |rel|::PageHandle
 ) -> u8 {
-    let index: u64 = handle.arena_index as u64;
-    transition index > 0u64 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
-        false -> 0u8,
-        true ->
-            match tables.type_references.nodes[index - 1u64] {
-                |references|::TypeReferenceNode::Constrained { constraints,.. } -> {
-                    let first: u64 = constraints.start.arena_index as u64;
-                    let count: u64 = constraints.count as u64;
-                    transition first > 0u64 && count > 0u64 && first - 1u64 <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - (first - 1u64) {
-                        true -> scan_constraints(source, @tables.type_references, first - 1u64, count),
-                        false -> 0u8
-                    }
-                },
-                _ -> 0u8
+    unwrap_ref(source, tables, handle, 4u64)
+
+    machine unwrap_ref(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        fuel: u64
+    ) -> u8
+        terminates by fuel
+    {
+        let index: u64 = handle.arena_index as u64;
+        transition fuel == 0u64 || index == 0u64 || index > tables.type_references.count || index > tables.type_references.nodes.length {
+            true -> 0u8,
+            false -> {
+                let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1u64];
+                transition node {
+                    |references|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                        let first: u64 = constraints.start.arena_index as u64;
+                        let count: u64 = constraints.count as u64;
+                        transition first > 0u64 && count > 0u64 && first - 1u64 <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - (first - 1u64) {
+                            true -> scan_constraints(source, @tables.type_references, first - 1u64, count),
+                            false -> 0u8
+                        }
+                    },
+                    |references|::TypeReferenceNode::FixedArray { element_type,.. } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
+                    |references|::TypeReferenceNode::Slice { element_type } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
+                    |references|::TypeReferenceNode::Reference { referee,.. } -> unwrap_ref(source, tables, referee, fuel - 1u64),
+                    _ -> 0u8
+                }
             }
+        }
     }
 
     machine scan_constraints(
@@ -215,6 +231,94 @@ machine numeric_policy_from_type_ref(
                     false -> scan_constraints(source, page, slot + 1u64, remaining - 1u64)
                 }
             }
+        }
+    }
+}
+
+machine domain_symbol_from_type_ref(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u32 {
+    let index: u64 = handle.arena_index as u64;
+    transition index == 0u64 || index > tables.type_references.count || index > tables.type_references.nodes.length {
+        true -> 0u32,
+        false -> {
+            let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1u64];
+            transition node {
+                |references|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                    let first: u64 = constraints.start.arena_index as u64;
+                    transition constraints.count == 1u32 && first > 0u64 && first <= tables.type_references.constraints.length {
+                        false -> 0u32,
+                        true -> {
+                            let cslot: u64 = first - 1u64;
+                            let entry: |references|::DomainConstraint = tables.type_references.constraints[cslot];
+                            let pfirst: u64 = entry.name.path.start.arena_index as u64;
+                            let pcount: u64 = entry.name.path.count as u64;
+                            transition entry.arguments.count == 0u32 && pfirst > 0u64 && pcount > 0u64 && pfirst <= tables.type_references.names.length
+                                    && pcount <= tables.type_references.names.length - (pfirst - 1u64) {
+                                false -> 0u32,
+                                true -> {
+                                    let leaf_idx: u64 = (pfirst - 1u64) + (pcount - 1u64);
+                                    transition leaf_idx < tables.type_references.names.length {
+                                        false -> 0u32,
+                                        true -> {
+                                            let leaf: |ids|::Identifier = tables.type_references.names[leaf_idx];
+                                            let start: u64 = leaf.source_span.span.start;
+                                            let end: u64 = leaf.source_span.span.end;
+                                            transition leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
+                                                false -> 0u32,
+                                                true -> {
+                                                    let name_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[start..end]);
+                                                    |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, name_id, |rside|::KIND_DOMAIN)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> 0u32
+            }
+        }
+    }
+}
+
+machine field_policy_from_symbol(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    field_sym: u32
+) -> u8 {
+    let fslot: u64 = field_sym as u64;
+    transition fslot == 0u64 || fslot > resolved.symbol_decl_index.length || fslot > resolved.symbol_parent.length || fslot > resolved.symbol_kind.length {
+        true -> 0u8,
+        false -> {
+            let parent: u64 = resolved.symbol_parent[fslot - 1u64] as u64;
+            let is_variant: bool = match parent > 0u64 {
+                false -> false,
+                true -> {
+                    let pslot: u64 = parent - 1u64;
+                    match pslot < resolved.symbol_kind.length {
+                        true -> resolved.symbol_kind[pslot] == |rside|::KIND_VARIANT,
+                        false -> false
+                    }
+                }
+            };
+            let decl_idx: u64 = resolved.symbol_decl_index[fslot - 1u64] as u64;
+            let field: |decl|::DataField = match {
+                is_variant && decl_idx < tables.payload_field_count && decl_idx < tables.payload_fields.length -> tables.payload_fields[decl_idx],
+                !is_variant && decl_idx < tables.data_member_count && decl_idx < tables.data_members.length ->
+                    match tables.data_members[decl_idx] {
+                        |decl|::DataMember::Field { value } -> value,
+                        _ -> |decl|::DataField { .. }
+                    },
+                _ -> |decl|::DataField { .. }
+            };
+            numeric_policy_from_type_ref(source, tables, field.type_reference)
         }
     }
 }
@@ -1603,8 +1707,10 @@ machine finish_lower_expr(
                                     match expression.operator {
                                         |exprs|::UnaryOperator::LogicalNot ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_LOG_NOT, expr_ty, operand_val, 0u32, 0u64),
-                                        |exprs|::UnaryOperator::Dereference ->
-                                            |lpir|::append_inst(program, block_id, |lpir|::OP_DEREF, expr_ty, operand_val, 0u32, 0u64),
+                                        |exprs|::UnaryOperator::Dereference -> {
+                                            val_map.expr_policy[slot] = get_expr_policy(val_map, expression.operand);
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_DEREF, expr_ty, operand_val, 0u32, 0u64)
+                                        },
                                         |exprs|::UnaryOperator::BitwiseNot -> {
                                             let operand_type: u32 = instance_type(@val_map.substitutions, get_expr_type(typed, expression.operand), program);
                                             let is_integer: bool = operand_type == |tside|::TYPE_NONE || |tside|::is_int_type(@typed.pool, operand_type);
@@ -1767,6 +1873,11 @@ machine finish_lower_expr(
                                             && expr_ty == |tside|::TYPE_U64 {
                                         true -> |lpir|::append_inst(program, block_id, |lpir|::OP_COLLECTION_LENGTH, expr_ty, recv_val, 0, 0),
                                         false -> {
+                                            let fpol: u8 = field_policy_from_symbol(source, tables, resolved, typed.member_fields[slot]);
+                                            val_map.expr_policy[slot] = match fpol != 0u8 {
+                                                true -> fpol,
+                                                false -> numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                            };
                                             let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
                                             let variant: u64 = projection_case(typed, resolved, slot);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, variant)
@@ -1799,6 +1910,11 @@ machine finish_lower_expr(
                                     match selector(tables, expression.index) {
                                         Index::Window { bounds } -> emit_window(program, block_id, coll_val, expr_ty, bounds, val_map),
                                         Index::Element -> {
+                                            let ipol: u8 = get_expr_policy(val_map, expression.collection);
+                                            val_map.expr_policy[slot] = match ipol != 0u8 {
+                                                true -> ipol,
+                                                false -> numeric_policy_from_type_id(resolved, typed, expr_ty)
+                                            };
                                             let idx_val: u32 = get_expr_val(val_map, expression.index);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
                                         }
@@ -1844,6 +1960,7 @@ machine finish_lower_expr(
                                                         val_map,
                                                         program
                                                     );
+                                                    val_map.expr_policy[slot] = numeric_policy_from_type_id(resolved, typed, expr_ty);
                                                     |lpir|::append_inst(program, block_id, opcode, expr_ty, id, args_start, value.arguments.count as u64)
                                                 }
                                             }
@@ -3819,6 +3936,19 @@ machine lower_instance(
                         let writable_param: bool = param.is_mutable || (|tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_REFERENCE
                             && !is_shared_reference_type(typed, param_ty));
                         let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, writable_param);
+                        let dom_sym: u32 = domain_symbol_from_type_ref(source, tables, resolved, param.type_reference);
+                        match dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length && local_id > 0u32 && (local_id as u64) <= program.locals.length {
+                            true -> {
+                                let dbounds: |lpir|::DomainBounds = program.domain_bounds[(dom_sym - 1u32) as u64];
+                                match dbounds.carrier == param_ty && dbounds.interval in |lpir|::EntryRange::Bounded {
+                                    true -> {
+                                        program.locals[(local_id - 1u32) as u64].entry_range = dbounds.interval;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
                         _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, 0u32, 0u64);
                         lower_params(source, tables, resolved, typed, parameters, machine_sym, entry_block, base, offset + 1u64, count, val_map, program)
                     }
