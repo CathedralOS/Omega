@@ -1357,9 +1357,16 @@ machine check_index_bounds(
                         verdict.ranges[index_slot],
                         length.minimum as u64
                     );
-                    match in_bounds {
-                        true -> record_discharged_obligation(verdict),
-                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val)
+                    let site: u64 = inst_id as u64;
+                    match {
+                        !in_bounds ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val),
+                        site == 0 || site > verdict.index_minimum_length.length ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
+                        _ -> {
+                            verdict.index_minimum_length[site - 1] = length.minimum as u64;
+                            record_discharged_obligation(verdict);
+                        }
                     };
                 }
             };
