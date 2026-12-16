@@ -1393,3 +1393,14 @@ public machine test_splat_and_block_params_fail_closed()
     require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @short_live_in[..], 0u32, 1u32, @mutable planned[..]) == 0u64);
     require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @full_live_in[..], 0u32, 1u32, @mutable planned[..]) == 1u64);
 }
+
+// Mirrors Rust #19232 (`vec256_promotion.rs::promote_wide_vectors`):
+// positive/negative twins for empty versus non-empty `boundary_settlements`.
+public machine test_boundary_settlements_gate_for_wide_vector_promotion()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    require_true(|sbp|::can_promote_wide_vectors_in_function(0u64, true));
+    require_true(!|sbp|::can_promote_wide_vectors_in_function(1u64, true));
+    require_true(!|sbp|::can_promote_wide_vectors_in_function(0u64, false));
+}

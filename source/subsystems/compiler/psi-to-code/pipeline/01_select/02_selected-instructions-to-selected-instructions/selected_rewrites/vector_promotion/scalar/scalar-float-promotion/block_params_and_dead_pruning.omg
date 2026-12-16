@@ -699,3 +699,13 @@ public machine can_skip_multi_block_exit_state(
 ) -> bool {
     block_count <= 1u64
 }
+
+// Mirrors `scalar_float_promotion.rs::promote_scalar_floats` (#19232):
+// functions with any `boundary_settlements` skip scalar-float promotion because
+// instruction insertion/removal would invalidate settlement instruction indices.
+public machine can_promote_scalar_floats_in_function(
+    boundary_settlement_count: u64,
+    has_scalar_float_keys: bool
+) -> bool {
+    boundary_settlement_count == 0u64 && has_scalar_float_keys
+}
