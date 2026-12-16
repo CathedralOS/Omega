@@ -160,6 +160,12 @@ pub(crate) struct SideTableContext<'a> {
     service_names: Vec<String>,
     /// Nominal trait records materialized from non-boundary, non-generic `Item::Trait`.
     trait_records: Vec<(StructuralTypeId, String)>,
+    /// Builtin generic `Atomic<T>` owner symbols (no user `Item::Data`).
+    builtin_atomic_generic_symbols: Vec<u32>,
+    /// Builtin generic unsigned fixed-width `u<N>` owner symbols.
+    builtin_unsigned_width_symbols: Vec<u32>,
+    /// Builtin generic signed fixed-width `i<N>` owner symbols.
+    builtin_signed_width_symbols: Vec<u32>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -212,6 +218,58 @@ impl<'a> SideTableContext<'a> {
             item_to_machine: Vec::new(),
             service_names: Vec::new(),
             trait_records: Vec::new(),
+            builtin_atomic_generic_symbols: Vec::new(),
+            builtin_unsigned_width_symbols: Vec::new(),
+            builtin_signed_width_symbols: Vec::new(),
+        }
+    }
+
+    pub(crate) fn register_builtin_atomic_generic_symbol(&mut self, symbol_id: u32) {
+        if symbol_id != 0 && !self.builtin_atomic_generic_symbols.contains(&symbol_id) {
+            self.builtin_atomic_generic_symbols.push(symbol_id);
+        }
+    }
+
+    pub(crate) fn register_builtin_unsigned_width_symbol(&mut self, symbol_id: u32) {
+        if symbol_id != 0 && !self.builtin_unsigned_width_symbols.contains(&symbol_id) {
+            self.builtin_unsigned_width_symbols.push(symbol_id);
+        }
+    }
+
+    pub(crate) fn register_builtin_signed_width_symbol(&mut self, symbol_id: u32) {
+        if symbol_id != 0 && !self.builtin_signed_width_symbols.contains(&symbol_id) {
+            self.builtin_signed_width_symbols.push(symbol_id);
+        }
+    }
+
+    fn resolve_const_type_arg_u64(&self, arg_ty: TypeId) -> Option<u64> {
+        if let Some(length) = self.typed.type_pool.const_u64_value(arg_ty) {
+            return Some(length);
+        }
+        let row = self.typed.type_pool.row(arg_ty)?;
+        match row.kind {
+            TypeKind::ConstInteger => {
+                Some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
+            }
+            TypeKind::Data => {
+                let symbol_id = row.data_first;
+                if let Some(val) = self.prepared.symbol_const_value(symbol_id) {
+                    return match val {
+                        PreparedConstValue::Uint(v) => Some(v),
+                        PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                        _ => None,
+                    };
+                }
+                if let Some(item_handle) = self.item_for_symbol(symbol_id)
+                    && let Item::Const(const_def) = self.syntax.items.item(item_handle)
+                    && let syntax_trees::expression::ExpressionNode::Integer(lit) =
+                        self.syntax.expressions.expression(const_def.value())
+                {
+                    return lit.value_u64();
+                }
+                None
+            }
+            _ => None,
         }
     }
 
@@ -1989,53 +2047,94 @@ impl<'a> SideTableContext<'a> {
                 ))
             }
             TypeKind::Data => {
-                let record_id = if let Some(id) = self.record_for_symbol(row.data_first) {
-                    id
-                } else if let Some(item_handle) = self.item_for_symbol(row.data_first)
-                    && let Item::Data(definition) = self.syntax.items.item(item_handle)
-                    && definition.type_parameters.is_empty()
-                {
-                    if self.materializing_data_symbols.contains(&row.data_first) {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type(
-                                "recursive data declaration cannot be lowered to RecordType",
-                            ),
-                        ));
-                    }
-                    self.materializing_data_symbols.push(row.data_first);
-                    let result = self.materialize_data_record(
-                        machine_id,
-                        row.data_first,
-                        definition,
-                        &[],
-                        Some(type_id),
-                    );
-                    self.materializing_data_symbols.pop();
-                    let id = result?;
-                    self.bind_symbol_record(row.data_first, id);
-                    id
-                } else if let Some(item_handle) = self.item_for_symbol(row.data_first)
-                    && let Item::Trait(trait_def) = self.syntax.items.item(item_handle)
-                    && !trait_def.is_boundary
-                    && trait_def.type_parameters.is_empty()
-                {
-                    let id = self.materialize_trait_record(machine_id, trait_def, Some(type_id))?;
-                    self.bind_symbol_record(row.data_first, id);
-                    id
-                } else {
+                if let Some(record_id) = self.record_for_symbol(row.data_first) {
+                    return Ok(Some(ValueType::Record(
+                        record_id,
+                        Qualification::NONE,
+                        Regions::NONE,
+                    )));
+                }
+                let Some(item_handle) = self.item_for_symbol(row.data_first) else {
                     return Err(refuse(
                         machine_id,
                         Construct::Machine,
                         Unserved::Type("data declaration not lowered to RecordType"),
                     ));
                 };
-                Ok(Some(ValueType::Record(
-                    record_id,
-                    Qualification::NONE,
-                    Regions::NONE,
-                )))
+                match self.syntax.items.item(item_handle).clone() {
+                    Item::Data(definition) if definition.type_parameters.is_empty() => {
+                        if self.materializing_data_symbols.contains(&row.data_first) {
+                            return Err(refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type(
+                                    "recursive data declaration cannot be lowered to RecordType",
+                                ),
+                            ));
+                        }
+                        self.materializing_data_symbols.push(row.data_first);
+                        let result = self.materialize_data_record(
+                            machine_id,
+                            row.data_first,
+                            &definition,
+                            &[],
+                            Some(type_id),
+                        );
+                        self.materializing_data_symbols.pop();
+                        let record_id = result?;
+                        self.bind_symbol_record(row.data_first, record_id);
+                        Ok(Some(ValueType::Record(
+                            record_id,
+                            Qualification::NONE,
+                            Regions::NONE,
+                        )))
+                    }
+                    Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
+                        if self.materializing_data_symbols.contains(&row.data_first) {
+                            return Err(refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type(
+                                    "recursive type alias cannot be lowered on side-table path",
+                                ),
+                            ));
+                        }
+                        let target_ref = if alias.expansion.is_valid() {
+                            alias.expansion
+                        } else {
+                            alias.authored_expansion
+                        };
+                        let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("type alias expansion missing TypeId"),
+                            )
+                        })?;
+                        self.materializing_data_symbols.push(row.data_first);
+                        let result =
+                            self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
+                        self.materializing_data_symbols.pop();
+                        result
+                    }
+                    Item::Trait(trait_def)
+                        if !trait_def.is_boundary && trait_def.type_parameters.is_empty() =>
+                    {
+                        let record_id =
+                            self.materialize_trait_record(machine_id, &trait_def, Some(type_id))?;
+                        self.bind_symbol_record(row.data_first, record_id);
+                        Ok(Some(ValueType::Record(
+                            record_id,
+                            Qualification::NONE,
+                            Regions::NONE,
+                        )))
+                    }
+                    _ => Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("data declaration not lowered to RecordType"),
+                    )),
+                }
             }
             TypeKind::GenericInstance => {
                 let owner_symbol = row.data_first;
@@ -2062,6 +2161,101 @@ impl<'a> SideTableContext<'a> {
                 if !substituted_any && let Some(existing_id) = self.record_for_type(type_id) {
                     return Ok(Some(ValueType::record(existing_id)));
                 }
+                if self.builtin_atomic_generic_symbols.contains(&owner_symbol)
+                    && instance_args.len() == 1
+                {
+                    let inner_type_id = TypeId::new(instance_args[0]).ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("Atomic<T> missing inner TypeId"),
+                        )
+                    })?;
+                    let lowered_inner = self
+                        .lower_type(machine_id, inner_type_id, spec_type_args)?
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("Atomic<T> cannot wrap unit type"),
+                            )
+                        })?;
+                    let ValueType::Scalar(scalar, qualification) = lowered_inner else {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("Atomic<T> requires a supported scalar carrier"),
+                        ));
+                    };
+                    let Some(cell) = semantic_vocabulary::AtomicCellType::from_scalar(scalar)
+                    else {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("Atomic<T> scalar carrier is not atomic-supported"),
+                        ));
+                    };
+                    let shape = StorageShape::AtomicCell(cell, qualification);
+                    let record_id = if let Some((existing_id, _)) =
+                        self.records.iter().find(|(_, row)| row.shape == shape)
+                    {
+                        existing_id
+                    } else {
+                        let id = self.records.push(RecordType {
+                            multiplicity: StructuralMultiplicity::Affine,
+                            cleanup: None,
+                            identity: format!("Atomic<{scalar:?}>"),
+                            shape,
+                            requires: Vec::new(),
+                            authored_layout: None,
+                            has_erased_lifetimes: false,
+                            erased: Vec::new(),
+                        });
+                        self.record_metadata.push(LoweredRecordMetadata {
+                            field_names: Vec::new(),
+                            case_names: Vec::new(),
+                            case_field_names: Vec::new(),
+                        });
+                        id
+                    };
+                    if !substituted_any {
+                        self.bind_type_record(type_id, record_id);
+                    }
+                    return Ok(Some(ValueType::record(record_id)));
+                }
+                let is_unsigned_width = self.builtin_unsigned_width_symbols.contains(&owner_symbol);
+                let is_signed_width = self.builtin_signed_width_symbols.contains(&owner_symbol);
+                if (is_unsigned_width || is_signed_width) && instance_args.len() == 1 {
+                    let width_bits = TypeId::new(instance_args[0])
+                        .and_then(|arg_ty| self.resolve_const_type_arg_u64(arg_ty))
+                        .or_else(|| {
+                            spec_type_args.iter().find_map(|&raw_arg| {
+                                let arg_ty = TypeId::new(raw_arg)?;
+                                self.resolve_const_type_arg_u64(arg_ty)
+                            })
+                        })
+                        .and_then(|bits| u16::try_from(bits).ok())
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("fixed-width integer type missing concrete width"),
+                            )
+                        })?;
+                    let sign = if is_signed_width {
+                        IntegerSign::Signed
+                    } else {
+                        IntegerSign::Unsigned
+                    };
+                    let Ok(int_ty) = IntegerType::new(sign, width_bits) else {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("fixed-width integer type has invalid bit width"),
+                        ));
+                    };
+                    return Ok(Some(ValueType::plain(ScalarType::Integer(int_ty))));
+                }
                 let Some(item_handle) = self.item_for_symbol(owner_symbol) else {
                     return Err(refuse(
                         machine_id,
@@ -2069,34 +2263,68 @@ impl<'a> SideTableContext<'a> {
                         Unserved::Type("generic data declaration missing ItemHandle"),
                     ));
                 };
-                let Item::Data(definition) = self.syntax.items.item(item_handle) else {
-                    return Err(refuse(
+                match self.syntax.items.item(item_handle).clone() {
+                    Item::Data(definition) => {
+                        if self.materializing_data_symbols.contains(&owner_symbol) {
+                            return Err(refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type(
+                                    "recursive generic data declaration cannot be lowered to RecordType",
+                                ),
+                            ));
+                        }
+                        let cache_key = (!substituted_any).then_some(type_id);
+                        self.materializing_data_symbols.push(owner_symbol);
+                        let result = self.materialize_data_record(
+                            machine_id,
+                            owner_symbol,
+                            &definition,
+                            &instance_args,
+                            cache_key,
+                        );
+                        self.materializing_data_symbols.pop();
+                        let record_id = result?;
+                        Ok(Some(ValueType::record(record_id)))
+                    }
+                    Item::TypeAlias(alias) => {
+                        if self.materializing_data_symbols.contains(&owner_symbol) {
+                            return Err(refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type(
+                                    "recursive generic type alias cannot be lowered on side-table path",
+                                ),
+                            ));
+                        }
+                        let target_ref = if alias.expansion.is_valid() {
+                            alias.expansion
+                        } else {
+                            alias.authored_expansion
+                        };
+                        let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("generic type alias expansion missing TypeId"),
+                            )
+                        })?;
+                        self.materializing_data_symbols.push(owner_symbol);
+                        let result = self.lower_type_for_reference(
+                            machine_id,
+                            target_ref,
+                            target_ty,
+                            &instance_args,
+                        );
+                        self.materializing_data_symbols.pop();
+                        result
+                    }
+                    _ => Err(refuse(
                         machine_id,
                         Construct::Machine,
                         Unserved::Type("generic instance owner is not Item::Data"),
-                    ));
-                };
-                if self.materializing_data_symbols.contains(&owner_symbol) {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type(
-                            "recursive generic data declaration cannot be lowered to RecordType",
-                        ),
-                    ));
+                    )),
                 }
-                let cache_key = (!substituted_any).then_some(type_id);
-                self.materializing_data_symbols.push(owner_symbol);
-                let result = self.materialize_data_record(
-                    machine_id,
-                    owner_symbol,
-                    definition,
-                    &instance_args,
-                    cache_key,
-                );
-                self.materializing_data_symbols.pop();
-                let record_id = result?;
-                Ok(Some(ValueType::record(record_id)))
             }
             TypeKind::Str => {
                 if let Some(existing_id) = self.record_for_type(type_id) {
@@ -2161,7 +2389,7 @@ impl<'a> SideTableContext<'a> {
                             .or_else(|| {
                                 spec_type_args.iter().find_map(|&raw_arg| {
                                     let arg_ty = TypeId::new(raw_arg)?;
-                                    self.typed.type_pool.const_u64_value(arg_ty)
+                                    self.resolve_const_type_arg_u64(arg_ty)
                                 })
                             });
                         resolved_const.ok_or_else(|| {

@@ -48,10 +48,7 @@ impl<'t> Program<'t> {
         arguments: &[ExpressionHandle],
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        use language_core::sealed_intrinsics::PackedIntegerPrimitive;
-        use semantic_vocabulary::{
-            IntegerValue, PackedIntegerBinaryOperation, PackedIntegerUnaryOperation, ScalarTerm,
-        };
+        use semantic_vocabulary::{IntegerValue, ScalarTerm};
         let (checked_primitive, signature) =
             self.packed_integer_signature(id, target, immediates)?;
         if checked_primitive != primitive || arguments.len() != primitive.inputs() {
@@ -80,49 +77,75 @@ impl<'t> Program<'t> {
             };
             let index = u8::try_from(*value)
                 .ok()
-                .filter(|&index| {
-                    let max_imm: u16 = if matches!(
-                        primitive,
-                        PackedIntegerPrimitive::ShuffleU32x4
-                            | PackedIntegerPrimitive::ShuffleF32x4
-                            | PackedIntegerPrimitive::Permute2x128I16x16
-                    ) {
-                        256
-                    } else if matches!(
-                        primitive,
-                        PackedIntegerPrimitive::ShiftLeftU64x2
-                            | PackedIntegerPrimitive::ShiftRightLogicalU64x2
-                    ) {
-                        64
-                    } else if matches!(
-                        primitive,
-                        PackedIntegerPrimitive::ShiftRightI32x4
-                            | PackedIntegerPrimitive::RoundingShiftRightI32x4
-                            | PackedIntegerPrimitive::ShiftLeftU32x4
-                            | PackedIntegerPrimitive::ShiftRightLogicalU32x4
-                            | PackedIntegerPrimitive::ShiftLeftI32x4
-                            | PackedIntegerPrimitive::ShiftRightLogicalI32x4
-                            | PackedIntegerPrimitive::ShiftRightI32x8
-                            | PackedIntegerPrimitive::ShiftRightLogicalI32x8
-                    ) {
-                        32
-                    } else if matches!(
-                        primitive,
-                        PackedIntegerPrimitive::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
-                    ) {
-                        9
-                    } else {
-                        16
-                    };
-                    u16::from(index) < max_imm
-                })
+                .filter(|&index| u16::from(index) < Self::packed_integer_immediate_limit(primitive))
                 .ok_or_else(|| {
                     crate::reject(id, source, "packed operation immediate out of range")
                 })?;
             indices.push(index);
         }
+        let operation = Self::lower_packed_integer_operation(id, source, primitive, &indices)?;
+        let operands =
+            self.read_primitive_loans(id, slots, target, &signature, arguments, source)?;
+        Ok(Expression {
+            source,
+            call_context: None,
+            result: signature.result,
+            kind: ExpressionKind::PackedInteger {
+                obligations: self.shared.packed_obligations(primitive),
+                operation,
+                operands,
+            },
+        })
+    }
+
+    pub(crate) fn packed_integer_immediate_limit(
+        primitive: language_core::sealed_intrinsics::PackedIntegerPrimitive,
+    ) -> u16 {
+        use language_core::sealed_intrinsics::PackedIntegerPrimitive;
+        if matches!(
+            primitive,
+            PackedIntegerPrimitive::ShuffleU32x4
+                | PackedIntegerPrimitive::ShuffleF32x4
+                | PackedIntegerPrimitive::Permute2x128I16x16
+        ) {
+            256
+        } else if matches!(
+            primitive,
+            PackedIntegerPrimitive::ShiftLeftU64x2 | PackedIntegerPrimitive::ShiftRightLogicalU64x2
+        ) {
+            64
+        } else if matches!(
+            primitive,
+            PackedIntegerPrimitive::ShiftRightI32x4
+                | PackedIntegerPrimitive::RoundingShiftRightI32x4
+                | PackedIntegerPrimitive::ShiftLeftU32x4
+                | PackedIntegerPrimitive::ShiftRightLogicalU32x4
+                | PackedIntegerPrimitive::ShiftLeftI32x4
+                | PackedIntegerPrimitive::ShiftRightLogicalI32x4
+                | PackedIntegerPrimitive::ShiftRightI32x8
+                | PackedIntegerPrimitive::ShiftRightLogicalI32x8
+        ) {
+            32
+        } else if matches!(
+            primitive,
+            PackedIntegerPrimitive::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
+        ) {
+            9
+        } else {
+            16
+        }
+    }
+
+    pub(crate) fn lower_packed_integer_operation(
+        id: MachineId,
+        source: SourceOrigin,
+        primitive: language_core::sealed_intrinsics::PackedIntegerPrimitive,
+        indices: &[u8],
+    ) -> Checked<crate::body::PackedIntegerOperation> {
+        use language_core::sealed_intrinsics::PackedIntegerPrimitive;
+        use semantic_vocabulary::{PackedIntegerBinaryOperation, PackedIntegerUnaryOperation};
         let shift_count = |what: &str| -> Checked<u8> {
-            let [count] = indices.as_slice() else {
+            let [count] = indices else {
                 return Err(crate::reject(
                     id,
                     source,
@@ -1360,18 +1383,7 @@ impl<'t> Program<'t> {
                 semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF64x2,
             ),
         };
-        let operands =
-            self.read_primitive_loans(id, slots, target, &signature, arguments, source)?;
-        Ok(Expression {
-            source,
-            call_context: None,
-            result: signature.result,
-            kind: ExpressionKind::PackedInteger {
-                obligations: self.shared.packed_obligations(primitive),
-                operation,
-                operands,
-            },
-        })
+        Ok(operation)
     }
 
     pub(super) fn read_primitive_loans(
