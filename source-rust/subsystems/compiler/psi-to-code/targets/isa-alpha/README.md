@@ -14,29 +14,41 @@ defines the bytecode and the seed loader's size limit.
 
 ## Follow a function
 
-The [register driver](../../driver/register/alpha.rs) takes the same admitted
-operations as other targets. It calls these stages for each reachable function.
+Start in the [Alpha driver](../../driver/register/alpha.rs). It asks the
+[program planner](../../driver/image/plan_callables.rs) for legalized target
+operations. The [register pipeline](../../driver/register/compile_body.rs)
+then runs the same stage sequence as x86-64 and AArch64.
 
-1. [Selection](selection.rs) chooses Alpha instructions and marks direct calls,
-   copies and branches. [Operand access](selection/operands.rs) describes the
-   values read and written and the edges between blocks.
-2. [Register allocation](../../driver/register/allocation.rs) applies the
-   shared interference analysis and register assignment to the
-   [Alpha register model](../register-environment/src/alpha.rs).
-3. [Encoding](encoding.rs) resolves register assignments and caller saves,
-   elides redundant moves and patches addresses after all bodies are placed.
+1. [Selection](selection.rs) reads the checked argument placements, selects
+   Alpha instructions and stages parallel copies. Selected optimization follows
+   trivial jump chains before [operand analysis](selection/operands.rs).
+2. [Register allocation](../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/scalar.rs)
+   uses the [Alpha register model](../register-environment/src/alpha.rs).
+   Values live across calls need a preserved register or a spill slot.
+   Nonoverlapping values can reuse a slot.
+3. [Frame planning](../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/frame_planning/frame_layout/scalar.rs)
+   places saved registers, locals and spills in one aligned frame.
+   [Binding](binding.rs) expands loads, stores and frame entry and exit.
+4. [Encoding](encoding.rs) elides redundant moves and patches absolute
+   addresses after all functions are placed.
 
-R0 carries the result. R1 is the frame base and R2 holds the word stride.
-The allocator uses R16 through R127. Parallel copies use a separate temporary
-bank starting at R128. Locals and caller saves grow up from the seed's initial
-stack pointer, while Alpha return addresses grow down.
+## Calling convention
+
+The [Alpha calling convention](../calling-conventions/src/lib.rs) assigns up
+to eight scalar arguments to R16 through R23. Those registers are volatile.
+The callee saves and restores any registers it uses in R24 through R31.
+R0 carries the result. R1 points just past the frame and R2 holds the word
+stride. The frame grows up from the seed's initial stack pointer while return
+addresses grow down. Parallel copies use temporary registers starting at R128.
 
 ## Current coverage
 
-The entry takes no arguments and returns unit. Functions support Boolean and
-fixed-width integer values up to 64 bits, primitive locals, control flow,
-direct calls, returns and traps. Calls and simultaneous live values must fit
-the register bank. The driver reports unsupported operations before publishing
-a file. Limits include structural values, saturation, unsigned 64-bit division
-and remainder, foreign or indirect calls, runtime services and spilling under
-register pressure. A full compiler build requires more than this scalar subset.
+The entry takes no arguments and returns unit. Functions support Booleans,
+fixed-width integers up to 64 bits, primitive locals, control flow, direct
+calls, returns and traps. Structural values, saturation, unsigned 64-bit
+division and remainder, foreign or indirect calls and runtime services remain
+unsupported. A full compiler build requires more than this scalar subset.
+
+The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
+run the same programs through Psi, the native host, the reference machine and
+the stamped seed on supported hosts.
