@@ -128,7 +128,7 @@ public machine test_indexed_family_declaration_and_constraints()
 {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
-    let ok_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms, 4u64, 7u64);
+    let ok_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 7u64);
     assert_true(ok_res.status == |ifam|::fam_ok());
     assert_true(ok_res.declared.valid);
     assert_true(ok_res.declared.family_index == 7u64);
@@ -138,13 +138,13 @@ public machine test_indexed_family_declaration_and_constraints()
     // Reject a case with a Name child index term.
     mutable bad_term_family: |ifam|::FamilyRecordSpec = make_sample_family();
     bad_term_family.cases[1].child_terms[0] = 3u64;
-    let bad_term_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@bad_term_family, @terms, 4u64, 7u64);
+    let bad_term_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@bad_term_family, @terms[..], 4u64, 7u64);
     assert_true(bad_term_res.status == |ifam|::fam_err_invalid_child_term());
 
     // Reject a case with zero non-case constraint parts.
     mutable empty_c_family: |ifam|::FamilyRecordSpec = make_sample_family();
     empty_c_family.cases[0].requires_non_case_parts = 0u64;
-    let empty_c_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@empty_c_family, @terms, 4u64, 7u64);
+    let empty_c_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@empty_c_family, @terms[..], 4u64, 7u64);
     assert_true(empty_c_res.status == |ifam|::fam_err_empty_case_constraints());
 }
 
@@ -154,7 +154,7 @@ public machine test_evidence_and_family_theorem_laws()
 {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
-    let dec: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms, 4u64, 0u64);
+    let dec: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 0u64);
     assert_true(dec.status == |ifam|::fam_ok());
 
     mutable declared_list: [|ifam|::FamilyDeclared; 4];
@@ -181,14 +181,14 @@ public machine test_evidence_and_family_theorem_laws()
         constructions: constructions,
         index_equality_count: 1u64
     };
-    let ev: |ifam|::EvidenceLawResult = |ifam|::collect_evidence_laws(@declared_list, 1u64, @used);
+    let ev: |ifam|::EvidenceLawResult = |ifam|::collect_evidence_laws(@declared_list[..], 1u64, @used);
     assert_true(ev.status == |ifam|::fam_ok());
     assert_true(ev.emitted_laws == 4u64);
     assert_true(ev.formal_name_builds == 1u64);
 
     mutable bad_used: |ifam|::EvidenceUseSpec = used;
     bad_used.constructions[1].payload_count = 0u64;
-    let bad_ev: |ifam|::EvidenceLawResult = |ifam|::collect_evidence_laws(@declared_list, 1u64, @bad_used);
+    let bad_ev: |ifam|::EvidenceLawResult = |ifam|::collect_evidence_laws(@declared_list[..], 1u64, @bad_used);
     assert_true(bad_ev.status == |ifam|::fam_err_arity_mismatch());
 
     // Family theorem: vocab loaded once across unsigned bounds and cited children.
@@ -208,7 +208,7 @@ public machine test_evidence_and_family_theorem_laws()
         ensures_count: 2u64,
         ensures_has_components: ens_ok
     };
-    let fl: |ifam|::FamilyLawResult = |ifam|::lower_family_laws(@declared_list, 1u64, @family, @thm);
+    let fl: |ifam|::FamilyLawResult = |ifam|::lower_family_laws(@declared_list[..], 1u64, @family, @thm);
     assert_true(fl.status == |ifam|::fam_ok());
     assert_true(fl.emitted_laws == 2u64);
     assert_true(fl.natural_bound_count == 3u64);
@@ -282,12 +282,12 @@ public machine test_mutual_member_group_and_laws()
     assert_true(mem10.subject_slot == 1u64);
     assert_true(mem10.data_lookups == 1u64);
 
-    let grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines, 3u64, 10u64, 50u64, 2u64);
+    let grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines[..], 3u64, 10u64, 50u64, 2u64);
     assert_true(grp.status == |fns|::fn_ok_mutual());
     assert_true(grp.member_count == 2u64);
     assert_true(grp.data_lookups == 2u64);
 
-    let laws: |fns|::MutualLawsResult = |fns|::validate_mutual_laws(@machines, 3u64, 10u64, 50u64, 2u64);
+    let laws: |fns|::MutualLawsResult = |fns|::validate_mutual_laws(@machines[..], 3u64, 10u64, 50u64, 2u64);
     assert_true(laws.status == |fns|::fn_ok_mutual());
     assert_true(laws.assigned_count == 2u64);
     assert_true(laws.member_machines[0] == 10u64);
@@ -295,6 +295,6 @@ public machine test_mutual_member_group_and_laws()
 
     // Duplicate member dispatch in the same cycle must be refused.
     machines[2].formals[0].data_entry = 50u64;
-    let dup_grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines, 3u64, 10u64, 50u64, 2u64);
+    let dup_grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines[..], 3u64, 10u64, 50u64, 2u64);
     assert_true(dup_grp.status == |fns|::fn_err_mutual_dup_member());
 }

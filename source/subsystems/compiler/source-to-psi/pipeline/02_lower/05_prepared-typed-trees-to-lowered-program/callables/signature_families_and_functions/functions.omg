@@ -155,7 +155,7 @@ public data MutualLawsResult [copy] {
 }
 
 machine scan_arms_for_case_loop(
-    arms: @[DispatchArmSpec; 4],
+    arms: @[DispatchArmSpec],
     arm_count: u64,
     target_case: u64,
     matches_found: @mutable u64,
@@ -163,10 +163,10 @@ machine scan_arms_for_case_loop(
     has_cond: @mutable bool,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= arms.length
+    terminates by arms.length - idx
 {
-    match idx < arm_count && idx < 4u64 {
+    match idx < arm_count && idx < arms.length {
         true -> {
             let a: DispatchArmSpec = arms[idx];
             match a.case_id == target_case {
@@ -200,7 +200,7 @@ machine scan_arms_for_case_loop(
 }
 
 machine check_single_case_arm(
-    arms: @[DispatchArmSpec; 4],
+    arms: @[DispatchArmSpec],
     arm_count: u64,
     target_case: u64
 ) -> u64 {
@@ -219,7 +219,7 @@ machine check_single_case_arm(
 }
 
 machine validate_dispatch_cases_loop(
-    arms: @[DispatchArmSpec; 4],
+    arms: @[DispatchArmSpec],
     arm_count: u64,
     expected_cases: u64,
     case_idx: u64
@@ -240,7 +240,7 @@ machine validate_dispatch_cases_loop(
 }
 
 public machine validate_dispatch_arms(
-    arms: @[DispatchArmSpec; 4],
+    arms: @[DispatchArmSpec],
     arm_count: u64,
     expected_cases: u64
 ) -> u64 {
@@ -271,7 +271,7 @@ machine select_non_template_strategy(
                         skipped_premise_work: skipped_premises
                     },
                 false -> {
-                    let arm_status: u64 = validate_dispatch_arms(@spec.arms, spec.arm_count, spec.subject_case_count);
+                    let arm_status: u64 = validate_dispatch_arms(@spec.arms[..], spec.arm_count, spec.subject_case_count);
                     match arm_status == fn_ok_structural() {
                         true ->
                             StrategyResult {
@@ -431,34 +431,34 @@ public machine find_mutual_member(
 }
 
 machine find_machine_index_loop(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     machine_id: u64,
     idx: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= machines.length
+    terminates by machines.length - idx
 {
-    match idx < machine_count && idx < 8u64 {
+    match idx < machine_count && idx < machines.length {
         true ->
             match machines[idx].machine_id == machine_id {
                 true -> idx,
                 false -> find_machine_index_loop(machines, machine_count, machine_id, idx + 1u64)
             },
-        false -> 8u64
+        false -> machines.length
     }
 }
 
 machine u64_in_slice8_loop(
-    items: @[u64; 8],
+    items: @[u64],
     count: u64,
     target: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= items.length
+    terminates by items.length - idx
 {
-    match idx < count && idx < 8u64 {
+    match idx < count && idx < items.length {
         true ->
             match items[idx] == target {
                 true -> true,
@@ -470,7 +470,7 @@ machine u64_in_slice8_loop(
 
 machine enqueue_callees_loop(
     spec: @MachineFunctionSpec,
-    queue: @mutable [u64; 8],
+    queue: @mutable [u64],
     queue_len: @mutable u64,
     idx: u64
 ) -> bool
@@ -481,7 +481,7 @@ machine enqueue_callees_loop(
         true -> {
             let qlen: u64 = $queue_len;
             let callee: u64 = spec.callees[idx];
-            match qlen < 8u64 && !u64_in_slice8_loop(@$queue, qlen, callee, 0u64) {
+            match qlen < queue.length && !u64_in_slice8_loop(@queue[..], qlen, callee, 0u64) {
                 true -> {
                     queue[qlen] = callee;
                     $queue_len = qlen + 1u64;
@@ -495,33 +495,33 @@ machine enqueue_callees_loop(
 }
 
 machine step_mutual_reach(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     block_first: u64,
     block_members: u64,
-    queue: @mutable [u64; 8],
+    queue: @mutable [u64],
     queue_len: @mutable u64,
     queue_at: @mutable u64,
-    reached_ids: @mutable [u64; 8],
-    reached_has_member: @mutable [bool; 8],
-    reached_members: @mutable [u64; 8],
-    reached_subjects: @mutable [u64; 8],
+    reached_ids: @mutable [u64],
+    reached_has_member: @mutable [bool],
+    reached_members: @mutable [u64],
+    reached_subjects: @mutable [u64],
     reached_len: @mutable u64,
     data_lookups: @mutable u64
 ) -> bool {
     let at: u64 = $queue_at;
     let qlen: u64 = $queue_len;
-    match at < qlen && at < 8u64 {
+    match at < qlen && at < queue.length {
         false -> false,
         true -> {
             let mid: u64 = queue[at];
             $queue_at = at + 1u64;
             let rlen: u64 = $reached_len;
-            match u64_in_slice8_loop(@$reached_ids, rlen, mid, 0u64) {
+            match u64_in_slice8_loop(@reached_ids[..], rlen, mid, 0u64) {
                 true -> true,
                 false -> {
                     let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
-                    match m_idx < 8u64 {
+                    match m_idx < machines.length {
                         false -> true,
                         true -> {
                             let spec: MachineFunctionSpec = machines[m_idx];
@@ -536,7 +536,7 @@ machine step_mutual_reach(
                             match mem.found || spec.is_helper {
                                 false -> true,
                                 true -> {
-                                    match rlen < 8u64 {
+                                    match rlen < reached_ids.length && rlen < reached_has_member.length && rlen < reached_members.length && rlen < reached_subjects.length {
                                         true -> {
                                             reached_ids[rlen] = mid;
                                             reached_has_member[rlen] = mem.found;
@@ -559,17 +559,17 @@ machine step_mutual_reach(
 }
 
 machine mutual_reach_loop(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     block_first: u64,
     block_members: u64,
-    queue: @mutable [u64; 8],
+    queue: @mutable [u64],
     queue_len: @mutable u64,
     queue_at: @mutable u64,
-    reached_ids: @mutable [u64; 8],
-    reached_has_member: @mutable [bool; 8],
-    reached_members: @mutable [u64; 8],
-    reached_subjects: @mutable [u64; 8],
+    reached_ids: @mutable [u64],
+    reached_has_member: @mutable [bool],
+    reached_members: @mutable [u64],
+    reached_subjects: @mutable [u64],
     reached_len: @mutable u64,
     data_lookups: @mutable u64,
     steps: u64
@@ -620,7 +620,7 @@ machine mutual_reach_loop(
 machine scan_origin_callees_loop(
     spec: @MachineFunctionSpec,
     origin_id: u64,
-    seen: @mutable [u64; 8],
+    seen: @mutable [u64],
     seen_len: @mutable u64,
     found: @mutable bool,
     ci: u64
@@ -638,7 +638,7 @@ machine scan_origin_callees_loop(
                 },
                 false -> {
                     let slen: u64 = $seen_len;
-                    match slen < 8u64 && !u64_in_slice8_loop(@$seen, slen, callee, 0u64) {
+                    match slen < seen.length && !u64_in_slice8_loop(@seen[..], slen, callee, 0u64) {
                         true -> {
                             seen[slen] = callee;
                             $seen_len = slen + 1u64;
@@ -654,19 +654,19 @@ machine scan_origin_callees_loop(
 }
 
 machine step_reaches_origin(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
-    reached_ids: @[u64; 8],
+    reached_ids: @[u64],
     reached_len: u64,
     origin_id: u64,
-    seen: @mutable [u64; 8],
+    seen: @mutable [u64],
     seen_len: @mutable u64,
     at: @mutable u64,
     found: @mutable bool
 ) -> bool {
     let cur_at: u64 = $at;
     let slen: u64 = $seen_len;
-    match cur_at < slen && cur_at < 8u64 {
+    match cur_at < slen && cur_at < seen.length {
         false -> false,
         true -> {
             let mid: u64 = seen[cur_at];
@@ -675,7 +675,7 @@ machine step_reaches_origin(
                 false -> true,
                 true -> {
                     let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
-                    match m_idx < 8u64 {
+                    match m_idx < machines.length {
                         false -> true,
                         true -> {
                             let spec: MachineFunctionSpec = machines[m_idx];
@@ -690,12 +690,12 @@ machine step_reaches_origin(
 }
 
 machine reaches_origin_loop(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
-    reached_ids: @[u64; 8],
+    reached_ids: @[u64],
     reached_len: u64,
     origin_id: u64,
-    seen: @mutable [u64; 8],
+    seen: @mutable [u64],
     seen_len: @mutable u64,
     at: @mutable u64,
     found: @mutable bool,
@@ -715,9 +715,9 @@ machine reaches_origin_loop(
 }
 
 machine reaches_origin(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
-    reached_ids: @[u64; 8],
+    reached_ids: @[u64],
     reached_len: u64,
     start_id: u64,
     origin_id: u64
@@ -727,26 +727,37 @@ machine reaches_origin(
     mutable seen_len: u64 = 1u64;
     mutable at: u64 = 0u64;
     mutable found: bool = false;
-    _ = reaches_origin_loop(machines, machine_count, reached_ids, reached_len, origin_id, @mutable seen, @mutable seen_len, @mutable at, @mutable found, 0u64);
+    _ = reaches_origin_loop(
+        machines,
+        machine_count,
+        reached_ids,
+        reached_len,
+        origin_id,
+        @mutable seen[..],
+        @mutable seen_len,
+        @mutable at,
+        @mutable found,
+        0u64
+    );
     found
 }
 
 machine step_filter_mutual_group(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     origin_id: u64,
-    reached_ids: @[u64; 8],
-    reached_has_member: @[bool; 8],
-    reached_members: @[u64; 8],
-    reached_subjects: @[u64; 8],
+    reached_ids: @[u64],
+    reached_has_member: @[bool],
+    reached_members: @[u64],
+    reached_subjects: @[u64],
     reached_len: u64,
     cur: u64,
-    entries: @mutable [MutualGroupEntry; 8],
+    entries: @mutable [MutualGroupEntry],
     entry_count: @mutable u64,
-    seen_members: @mutable [u64; 8],
+    seen_members: @mutable [u64],
     status: @mutable u64
 ) -> bool {
-    match cur < 8u64 {
+    match cur < reached_ids.length && cur < reached_has_member.length && cur < reached_members.length && cur < reached_subjects.length {
         false -> false,
         true ->
             match reached_has_member[cur] {
@@ -758,7 +769,7 @@ machine step_filter_mutual_group(
                         false -> true,
                         true -> {
                             let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
-                            match m_idx < 8u64 && machines[m_idx].is_template {
+                            match m_idx < machines.length && machines[m_idx].is_template {
                                 true -> {
                                     $status = fn_err_mutual_generic();
                                     false
@@ -766,13 +777,13 @@ machine step_filter_mutual_group(
                                 false -> {
                                     let mem: u64 = reached_members[cur];
                                     let cur_count: u64 = $entry_count;
-                                    match u64_in_slice8_loop(@$seen_members, cur_count, mem, 0u64) {
+                                    match u64_in_slice8_loop(@seen_members[..], cur_count, mem, 0u64) {
                                         true -> {
                                             $status = fn_err_mutual_dup_member();
                                             false
                                         },
                                         false -> {
-                                            match cur_count < 8u64 {
+                                            match cur_count < entries.length && cur_count < seen_members.length {
                                                 true -> {
                                                     entries[cur_count] = MutualGroupEntry {
                                                         machine_id: mid,
@@ -797,24 +808,24 @@ machine step_filter_mutual_group(
 }
 
 machine filter_mutual_group_loop(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     origin_id: u64,
-    reached_ids: @[u64; 8],
-    reached_has_member: @[bool; 8],
-    reached_members: @[u64; 8],
-    reached_subjects: @[u64; 8],
+    reached_ids: @[u64],
+    reached_has_member: @[bool],
+    reached_members: @[u64],
+    reached_subjects: @[u64],
     reached_len: u64,
-    entries: @mutable [MutualGroupEntry; 8],
+    entries: @mutable [MutualGroupEntry],
     entry_count: @mutable u64,
-    seen_members: @mutable [u64; 8],
+    seen_members: @mutable [u64],
     status: @mutable u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= reached_ids.length
+    terminates by reached_ids.length - idx
 {
-    match idx < reached_len && idx < 8u64 {
+    match idx < reached_len && idx < reached_ids.length {
         true ->
             match step_filter_mutual_group(
                     machines,
@@ -854,7 +865,7 @@ machine filter_mutual_group_loop(
 }
 
 public machine compute_mutual_group(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     origin_id: u64,
     block_first: u64,
@@ -875,13 +886,13 @@ public machine compute_mutual_group(
         machine_count,
         block_first,
         block_members,
-        @mutable queue,
+        @mutable queue[..],
         @mutable queue_len,
         @mutable queue_at,
-        @mutable reached_ids,
-        @mutable reached_has_member,
-        @mutable reached_members,
-        @mutable reached_subjects,
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
         @mutable reached_len,
         @mutable data_lookups,
         0u64
@@ -894,14 +905,14 @@ public machine compute_mutual_group(
         machines,
         machine_count,
         origin_id,
-        @reached_ids,
-        @reached_has_member,
-        @reached_members,
-        @reached_subjects,
+        @reached_ids[..],
+        @reached_has_member[..],
+        @reached_members[..],
+        @reached_subjects[..],
         reached_len,
-        @mutable entries,
+        @mutable entries[..],
         @mutable entry_count,
-        @mutable seen_members,
+        @mutable seen_members[..],
         @mutable status,
         0u64
     );
@@ -914,21 +925,21 @@ public machine compute_mutual_group(
 }
 
 machine validate_mutual_laws_loop(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     origin_id: u64,
-    entries: @[MutualGroupEntry; 8],
+    entries: @[MutualGroupEntry],
     entry_count: u64,
     origin_present: @mutable bool,
-    assigned: @mutable [u64; 4],
+    assigned: @mutable [u64],
     assigned_count: @mutable u64,
     status: @mutable u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= entries.length
+    terminates by entries.length - idx
 {
-    match idx < entry_count && idx < 8u64 {
+    match idx < entry_count && idx < entries.length {
         true -> {
             let entry: MutualGroupEntry = entries[idx];
             match entry.machine_id == origin_id {
@@ -938,17 +949,17 @@ machine validate_mutual_laws_loop(
                 false -> {}
             };
             let m_idx: u64 = find_machine_index_loop(machines, machine_count, entry.machine_id, 0u64);
-            match m_idx < 8u64 && machines[m_idx].ensures_count == 1u64 && !machines[m_idx].satisfies_requirement {
+            match m_idx < machines.length && machines[m_idx].ensures_count == 1u64 && !machines[m_idx].satisfies_requirement {
                 false -> {
                     $status = fn_err_mutual_bad_law();
                     false
                 },
                 true -> {
-                    match entry.member_offset < 4u64 {
+                    match entry.member_offset < assigned.length {
                         true -> {
                             assigned[entry.member_offset] = entry.machine_id;
                             let ac: u64 = $assigned_count;
-                            match ac < 4u64 {
+                            match ac < assigned.length {
                                 true -> {
                                     $assigned_count = ac + 1u64;
                                 },
@@ -977,7 +988,7 @@ machine validate_mutual_laws_loop(
 }
 
 public machine validate_mutual_laws(
-    machines: @[MachineFunctionSpec; 8],
+    machines: @[MachineFunctionSpec],
     machine_count: u64,
     origin_id: u64,
     block_first: u64,
@@ -999,10 +1010,10 @@ public machine validate_mutual_laws(
                 machines,
                 machine_count,
                 origin_id,
-                @group.entries,
+                @group.entries[..],
                 group.member_count,
                 @mutable origin_present,
-                @mutable assigned,
+                @mutable assigned[..],
                 @mutable assigned_count,
                 @mutable status,
                 0u64
