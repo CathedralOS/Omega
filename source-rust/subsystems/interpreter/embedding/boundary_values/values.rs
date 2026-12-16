@@ -105,6 +105,34 @@ pub(crate) struct StructuralRuntimePlace {
     pub(crate) path: Vec<StructuralPathSegment>,
 }
 
+impl StructuralRuntimePlace {
+    /// Match the root, any ancestor, or the exact place. Query the path
+    /// prefixes instead of scanning unrelated arrays in a large workspace.
+    pub(crate) fn has_prefix_in<V>(
+        rows: &std::collections::BTreeMap<Self, V>,
+        opaque_identity: u64,
+        path: &[StructuralPathSegment],
+    ) -> bool {
+        if rows.len() <= path.len() {
+            return rows
+                .keys()
+                .any(|key| key.opaque_identity == opaque_identity && path.starts_with(&key.path));
+        }
+        let mut prefix = Self {
+            opaque_identity,
+            path: path.to_vec(),
+        };
+        loop {
+            if rows.contains_key(&prefix) {
+                return true;
+            }
+            if prefix.path.pop().is_none() {
+                return false;
+            }
+        }
+    }
+}
+
 pub(crate) fn structural_storage_path(path: &[StructuralPathSegment]) -> &[StructuralPathSegment] {
     match path.split_last() {
         Some((StructuralPathSegment::Case(_), parent)) => parent,
@@ -232,6 +260,34 @@ mod scalar_aggregate_tests {
         BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
         StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
+
+    #[test]
+    fn byte_storage_prefix_matches_only_the_same_root_and_path() {
+        use StructuralPathSegment::FixedIndex;
+        let key = |id, path: Vec<_>| StructuralRuntimePlace {
+            opaque_identity: id,
+            path,
+        };
+        let mut rows = std::collections::BTreeMap::new();
+        rows.insert(key(7, vec![FixedIndex(2)]), ());
+        let path = [FixedIndex(2), FixedIndex(3)];
+        for id in 10..16 {
+            for identity in [7, 8] {
+                for probe in [&path[..], &path[..1], &path[..0], &path[1..]] {
+                    let expected = rows
+                        .keys()
+                        .any(|row| row.opaque_identity == identity && probe.starts_with(&row.path));
+                    assert_eq!(
+                        StructuralRuntimePlace::has_prefix_in(&rows, identity, probe),
+                        expected
+                    );
+                }
+            }
+            rows.insert(key(id, Vec::new()), ());
+        }
+        rows.insert(key(8, Vec::new()), ());
+        assert!(StructuralRuntimePlace::has_prefix_in(&rows, 8, &path));
+    }
 
     fn integer() -> IntegerType {
         IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 64).unwrap()

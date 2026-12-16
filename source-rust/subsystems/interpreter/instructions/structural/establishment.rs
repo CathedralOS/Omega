@@ -869,6 +869,16 @@ impl TerminalExecution<'_> {
         field: &StructuralScalarRuntimeField,
     ) -> Result<Option<&mut crate::storage::scalar_storage::ScalarCell>, TerminalInterpretError>
     {
+        if !self.ensure_scalar_field_cell(field)? {
+            return Ok(None);
+        }
+        Ok(self.structural_scalar_fields.get_mut(field))
+    }
+
+    pub(crate) fn ensure_scalar_field_cell(
+        &mut self,
+        field: &StructuralScalarRuntimeField,
+    ) -> Result<bool, TerminalInterpretError> {
         self.materialize_zeroed_overlay(field)?;
         if !self.structural_scalar_fields.contains_key(field) {
             let Some(scalar) = self.array_initialization.zero_element_field(
@@ -877,7 +887,7 @@ impl TerminalExecution<'_> {
                 field,
             )?
             else {
-                return Ok(None);
+                return Ok(false);
             };
             let value = TerminalScalarValue::zero(scalar).ok_or(malformed())?;
             self.structural_scalar_fields.insert_cell(
@@ -885,7 +895,7 @@ impl TerminalExecution<'_> {
                 crate::storage::scalar_storage::ScalarCell::Local(value),
             )?;
         }
-        Ok(self.structural_scalar_fields.get_mut(field))
+        Ok(true)
     }
 
     fn materialize_zeroed_leaves(

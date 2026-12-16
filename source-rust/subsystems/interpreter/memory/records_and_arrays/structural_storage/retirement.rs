@@ -279,14 +279,14 @@ impl TerminalExecution<'_> {
     }
 
     pub(crate) fn contains_resident_cells(&self, root: &StructuralRuntimePlace) -> bool {
-        (self.structural_primitive_storage.len() > 0
+        (self.structural_primitive_storage.may_have_residents()
             && super::cells(&self.structural_primitive_storage, root).any(|(_, cell)| {
                 matches!(
                     cell,
                     crate::storage::scalar_storage::ScalarCell::Resident { .. }
                 )
             }))
-            || (self.structural_scalar_fields.len() > 0
+            || (self.structural_scalar_fields.may_have_residents()
                 && super::cells(&self.structural_scalar_fields, root).any(|(_, cell)| {
                     matches!(
                         cell,
@@ -544,7 +544,7 @@ impl TerminalExecution<'_> {
                         crate::storage::scalar_storage::ScalarCell::Resident { .. }
                     )
                 };
-                if self.structural_primitive_storage.len() > 0 {
+                if self.structural_primitive_storage.may_have_residents() {
                     for home in
                         matching_keys(&self.structural_primitive_storage, &root, |_, cell| {
                             is_resident(cell)
@@ -553,7 +553,7 @@ impl TerminalExecution<'_> {
                         self.structural_primitive_storage.remove(&home);
                     }
                 }
-                if self.structural_scalar_fields.len() > 0 {
+                if self.structural_scalar_fields.may_have_residents() {
                     for home in matching_keys(&self.structural_scalar_fields, &root, |_, cell| {
                         is_resident(cell)
                     }) {
