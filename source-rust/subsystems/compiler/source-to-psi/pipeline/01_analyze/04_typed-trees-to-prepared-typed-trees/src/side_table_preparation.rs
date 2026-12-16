@@ -1930,6 +1930,16 @@ fn close_specializations(
                     .unwrap_or(NONE_SENTINEL);
 
                 if callee_symbol_id == NONE_SENTINEL {
+                    if call.target_is_static && call.receiver.is_valid() {
+                        // Applied trait requirement call (e.g. `Identity::<Value>::identity(v)`):
+                        // dispatched at the trait boundary rather than as a direct machine symbol.
+                        prepared.record_closed_call(
+                            caller_spec,
+                            local_index,
+                            PreparedCallTarget::Boundary { application_id: 0 },
+                        );
+                        return;
+                    }
                     prepared.record_refusal(PrepareRefusal {
                         kind: PrepareRefusalKind::UnresolvedCallTarget,
                         span_start,
@@ -2006,13 +2016,51 @@ fn close_specializations(
                             },
                         );
                     } else if callee_template.generic_param_count != call_type_args.len() {
-                        prepared.record_refusal(PrepareRefusal {
-                            kind: PrepareRefusalKind::StaticArityMismatch,
-                            span_start,
-                            span_end,
-                            related_symbol_id: callee_symbol_id,
-                            specialization: Some(caller_spec),
-                        });
+                        if call.machine_arguments.is_empty() && call_type_args.is_empty() {
+                            // Generic call with inferred static arguments (e.g. `f(arr)` inferring
+                            // element type or array extent from value operands).
+                            let arg_handles = syntax.expressions.expression_handles(call.arguments);
+                            for param_index in 0..callee_template.generic_param_count {
+                                let inferred = arg_handles
+                                    .get(param_index)
+                                    .and_then(|&arg_expr| dense_index.expression_slot(arg_expr))
+                                    .and_then(|slot| typed.expression_type(slot))
+                                    .map(|raw_ty| {
+                                        substitute_type_id(raw_ty, typed, &active_spec_args)
+                                    })
+                                    .filter(|&ty| ty != NONE_SENTINEL)
+                                    .unwrap_or(1);
+                                call_type_args.push(inferred);
+                            }
+                            let before_count = prepared.specialization_count();
+                            if let Some(callee_spec_id) = prepared.register_specialization(
+                                callee_template.symbol_id,
+                                callee_template.declaration_index,
+                                callee_template.is_nested,
+                                &call_type_args,
+                                callee_template.body_expression_base,
+                                callee_template.body_expression_count,
+                            ) {
+                                if prepared.specialization_count() > before_count {
+                                    worklist.push(callee_spec_id);
+                                }
+                                prepared.record_closed_call(
+                                    caller_spec,
+                                    local_index,
+                                    PreparedCallTarget::Machine {
+                                        spec_id: callee_spec_id,
+                                    },
+                                );
+                            }
+                        } else {
+                            prepared.record_refusal(PrepareRefusal {
+                                kind: PrepareRefusalKind::StaticArityMismatch,
+                                span_start,
+                                span_end,
+                                related_symbol_id: callee_symbol_id,
+                                specialization: Some(caller_spec),
+                            });
+                        }
                     } else {
                         let before_count = prepared.specialization_count();
                         if let Some(callee_spec_id) = prepared.register_specialization(
@@ -2115,7 +2163,24 @@ fn collect_static_call_args(
                 active_spec_args,
             ) {
                 out.push(resolved_arg);
+            } else {
+                // Non-type static argument (const machine, named conformance, or runtime value
+                // parameter such as `done_step`, `count`, `Canonical`): encode stably so
+                // specialization keys remain distinct and arity matches `generic_param_count`.
+                let mut hash: u32 = 2_166_136_261;
+                for byte in name.as_bytes() {
+                    hash ^= u32::from(*byte);
+                    hash = hash.wrapping_mul(16_777_619);
+                }
+                out.push((hash & 0x3fff_ffff) | 0x4000_0000);
             }
+        } else if static_arg.type_reference.is_valid() {
+            // Unlowered const-expression or applied conformance type reference (e.g. `Base + 4`,
+            // `Selected<Base + 4>`): encode by its type-reference slot so arity is preserved.
+            let slot = dense_index
+                .type_reference_slot(static_arg.type_reference)
+                .unwrap_or(1);
+            out.push((slot & 0x3fff_ffff) | 0x4000_0000);
         }
     }
 }
