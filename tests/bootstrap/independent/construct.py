@@ -1980,7 +1980,7 @@ CLI_DEPENDENCIES = {
         'allocate_native_pipeline', 'backend_target', 'bound_framed_machine', 'emit_native_pipeline',
         'native_abstract_operations', 'native_front_half_pipeline', 'native_selected_instructions',
         'native_stage03_frame_protocol', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_wire_block_wire',
-        'target_vocabulary',
+        'psi_wire_structural_field_wire', 'target_vocabulary',
     ),
     'allocate_native_pipeline': (
         'backend_target', 'bound_framed_machine', 'native_selected_instructions', 'native_stage03_frame_layout',
