@@ -167,7 +167,7 @@ machine find_input_entry_function(
 machine valid_trapping_site(
     op: @|abstract_ir|::AdmittedOpInput
 ) -> bool {
-    |abstract_ir|::valid_trapping_integer(op.trapping, op.result_scalar_type, op.right_value_id) && op.left_value_id != 0 && op.result_value_id != 0
+    |abstract_ir|::valid_trapping_integer(op.psi_operation, op.trapping, op.result_scalar_type, op.right_value_id) && op.left_value_id != 0 && op.result_value_id != 0
         && !op.has_immediate && op.obligation == 0 && op.overflow_policy == 0
 }
 
@@ -209,17 +209,16 @@ machine lower_operation_entry(
                     },
                 false -> |integer|::shift_policy_wrapping()
             };
-            let arith_ok: bool = !is_arithmetic || (result_is_int && arithmetic.some);
+            let arith_ok: bool = !is_arithmetic || (source_op.psi_operation != 0 && result_is_int && arithmetic.some);
             match arith_ok {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                 true -> {
                     let shift_ok: bool = match {
                         !is_shift && !|abstract_ir|::empty_shift_site(source_op.shift_site) -> false,
                         op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
-                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT ->
-                            false,
+                        source_op.trapping.primitive != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT -> false,
                         is_shift ->
-                            source_op.shift_site.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
+                            source_op.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
                                 result_is_int,
                                 |abstract_ir|::is_integer(source_op.shift_site.count_type),
                                 shift
@@ -303,6 +302,7 @@ machine lower_operation_entry(
                                                         has_immediate: source_op.has_immediate,
                                                         immediate_negative: source_op.immediate_negative,
                                                         immediate_magnitude: source_op.immediate_magnitude,
+                                                        psi_operation: source_op.psi_operation,
                                                         arithmetic: arithmetic.value,
                                                         shift_site: source_op.shift_site,
                                                         trapping: source_op.trapping,

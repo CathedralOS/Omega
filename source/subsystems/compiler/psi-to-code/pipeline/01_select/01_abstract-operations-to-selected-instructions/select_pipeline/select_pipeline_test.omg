@@ -83,11 +83,8 @@ machine seed_shifted_add_abstract(
     };
     program.operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
-        shift_site: |abstract_ir|::IntegerShiftSite {
-            psi_operation: 1,
-            count_type: |abstract_ir|::SCALAR_TYPE_I16,
-            right: false
-        },
+        psi_operation: 1,
+        shift_site: |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_I16, right: false },
         result_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -98,6 +95,7 @@ machine seed_shifted_add_abstract(
     };
     program.operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: 2,
         arithmetic: |integer|::IntegerArithmetic {
             policy: |integer|::OVERFLOW_WRAPPING,
             operator: |integer|::OP_ADD,
@@ -154,6 +152,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     bufs.abstract_program.blocks[0u64].operations_len = 3u64;
     bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: 3,
         arithmetic: |integer|::IntegerArithmetic {
             policy: |integer|::OVERFLOW_WRAPPING,
             operator: |integer|::OP_MULTIPLY,
@@ -275,6 +274,7 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: 3,
         arithmetic: |integer|::IntegerArithmetic {
             policy: |integer|::OVERFLOW_SATURATING,
             operator: |integer|::OP_MULTIPLY,
@@ -289,6 +289,7 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     };
     bufs.abstract_program.operations[3u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: 4,
         arithmetic: |integer|::IntegerArithmetic {
             policy: |integer|::OVERFLOW_EXACT,
             operator: |integer|::OP_DIVIDE,
@@ -303,6 +304,7 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     };
     bufs.abstract_program.operations[4u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: 5,
         arithmetic: |integer|::IntegerArithmetic {
             policy: |integer|::OVERFLOW_EXACT,
             operator: |integer|::OP_REMAINDER,
@@ -441,6 +443,9 @@ public machine test_select_refuses_malformed_obligation_policies(
     bufs.abstract_program.operations[1].arithmetic.policy = |integer|::OVERFLOW_EXACT;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
     bufs.abstract_program.operations[1].arithmetic.obligation = 99;
+    bufs.abstract_program.operations[1].psi_operation = 0;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    bufs.abstract_program.operations[1].psi_operation = 4294967301u64;
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(73);
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     bufs.abstract_program.operations[0].shift.obligation = 0;

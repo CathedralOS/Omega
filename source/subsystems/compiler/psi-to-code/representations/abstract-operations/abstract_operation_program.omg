@@ -131,7 +131,6 @@ public const TRAPPING_SHIFT_RIGHT: u8 = 7;
 public const TRAPPING_CONVERT: u8 = 8;
 
 public data TrappingInteger [copy] {
-    psi_operation: u64;
     primitive: u8;
     // For conversion this is the source. For shifts it is the count.
     operand_type: u8;
@@ -139,7 +138,6 @@ public data TrappingInteger [copy] {
 
 // The result supplies the shifted value type. The count is independent.
 public data IntegerShiftSite [copy] {
-    psi_operation: u64;
     count_type: u8;
     right: bool;
 }
@@ -147,17 +145,18 @@ public data IntegerShiftSite [copy] {
 public machine empty_shift_site(
     site: IntegerShiftSite
 ) -> bool {
-    site.psi_operation == 0 && site.count_type == SCALAR_TYPE_UNIT && !site.right
+    site.count_type == SCALAR_TYPE_UNIT && !site.right
 }
 
 public machine valid_trapping_integer(
+    psi_operation: u64,
     site: TrappingInteger,
     result_type: u8,
     right_value_id: u64
 ) -> bool {
     let convert: bool = site.primitive == TRAPPING_CONVERT;
     let shift: bool = site.primitive == TRAPPING_SHIFT_LEFT || site.primitive == TRAPPING_SHIFT_RIGHT;
-    site.psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && is_integer(result_type)
+    psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && is_integer(result_type)
         && is_integer(site.operand_type) && (convert || shift || site.operand_type == result_type)
 }
 
@@ -262,6 +261,8 @@ public data AdmittedBlockInput [copy] {
 
 public data AdmittedOpInput [copy] {
     operation_kind: u8;
+    // Original machine-local Psi site. Auxiliary instructions have no site.
+    psi_operation: u64;
     result_value_id: u64;
     result_scalar_type: u8;
     register_class: u8;
@@ -341,6 +342,8 @@ public data AbstractBlockEntry [copy] {
 
 public data AbstractOperationEntry [copy] {
     operation_kind: u8;
+    // Original machine-local Psi site. Auxiliary instructions have no site.
+    psi_operation: u64;
     result_value_id: u64;
     result_scalar_type: u8;
     register_class: u8;
