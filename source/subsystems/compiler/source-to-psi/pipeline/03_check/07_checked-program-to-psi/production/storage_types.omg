@@ -361,7 +361,7 @@ machine needs_layout(
         true -> |typed_table|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    |applications|::is_record(resolved, typed, element)
+    |applications|::is_record(resolved, typed, element) || (kind == |typed_table|::TY_KIND_ARRAY && |typed_table|::type_kind(@typed.pool, element) == |typed_table|::TY_KIND_ARRAY)
 }
 
 // Scalar values are inline. Borrows need a storage declaration even for a
@@ -502,11 +502,25 @@ machine visit(
                     transition {
                         (!slice && !(extent in |typed_table|::FixedArrayLength::Literal)) || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
                         map.ids[index] == 0 -> {
-                            transition depth < pending.length {
-                                false -> Declaration::Full,
+                            transition needs_layout(resolved, typed, owner, false) {
                                 true -> {
-                                    pending[depth] = Frame { ty: owner, next: 0 };
-                                    visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                    transition depth < pending.length {
+                                        false -> Declaration::Full,
+                                        true -> {
+                                            pending[depth] = Frame { ty: owner, next: 0 };
+                                            visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let inner: Declaration = leaf(typed, owner, false, input);
+                                    transition inner {
+                                        Declaration::Ready { id } -> {
+                                            map.ids[index] = id;
+                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                        },
+                                        _ -> inner
+                                    }
                                 }
                             }
                         },
