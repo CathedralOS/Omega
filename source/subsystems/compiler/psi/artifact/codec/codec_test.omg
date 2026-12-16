@@ -1546,6 +1546,60 @@ public machine test_publish_integer_constant_words(
     ));
 }
 
+public machine test_installed_entry_catalog(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+    mutable storage: |entry_signatures|::Signature = |entry_signatures|::Signature {
+        id: 20,
+        checked_extent: true,
+        parameter_count: 2,
+        requirement: |entry_fixture|::text(@mutable bufs.input, "storage"),
+        application: |entry_fixture|::text(@mutable bufs.input, "StorageEntry"),
+        ..
+    };
+    let extent: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Extent");
+    storage.parameters[0] = |entry_signatures|::Parameter { identity: 17, type_name: extent };
+    storage.parameters[1] = |entry_signatures|::Parameter { identity: 19, type_name: extent };
+    mutable physical: |entry_signatures|::Signature = |entry_signatures|::Signature {
+        id: 30,
+        physical: true,
+        requirement: |entry_fixture|::text(@mutable bufs.input, "enter"),
+        application: |entry_fixture|::text(@mutable bufs.input, "First"),
+        result_type: |entry_fixture|::text(@mutable bufs.input, "named(name(i32))"),
+        ..
+    };
+    bufs.input.interfaces.schemas[0].entry_signatures = |entry_signatures|::Pair { first: storage, second: physical };
+    physical.id = 10;
+    physical.application = |entry_fixture|::text(@mutable bufs.input, "Second");
+    storage.requirement = |entry_fixture|::text(@mutable bufs.input, "storage");
+    bufs.input.interfaces.schemas[1].entry_signatures = |entry_signatures|::Pair { first: physical, second: storage };
+    bufs.input.interfaces.schema_count = 2;
+    let names: u64 = bufs.input.name_len;
+    // Equal IDs cannot hide a disagreement about a formal.
+    bufs.input.interfaces.schemas[1].entry_signatures.second.parameters[0].identity = 23;
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(bufs.input.interfaces.calling.signature_count == 0 && bufs.input.interfaces.calling.abi_count == 0);
+    bufs.input.interfaces.schemas[1].entry_signatures.second = storage;
+    // The last row fails after both the earlier scalar and record were built.
+    bufs.input.interfaces.schemas[0].entry_signatures.second.result_type = extent;
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(bufs.input.name_len == names && bufs.input.structural_type_count == 0 && bufs.input.structural_field_count == 0);
+    require_ok(bufs.input.interfaces.calling.signature_count == 0 && bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
+    bufs.input.interfaces.schemas[0].entry_signatures.second.result_type = physical.result_type;
+    require_ok(|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(bufs.input.interfaces.calling.abi_count == 3 && bufs.input.interfaces.calling.signature_count == 4);
+    require_ok(bufs.input.interfaces.calling.abis[0].id == 10 && bufs.input.interfaces.calling.abis[1].id == 20 && bufs.input.interfaces.calling.abis[2].id == 30);
+    require_ok(bufs.input.interfaces.calling.signatures[0] == 20 && bufs.input.interfaces.calling.signatures[1] == 30);
+    require_ok(bufs.input.interfaces.calling.signatures[2] == 10 && bufs.input.interfaces.calling.signatures[3] == 20);
+    require_ok(bufs.input.interfaces.calling.parameter_count == 2);
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+}
+
 public machine test_shared_entry_record(
     bufs: @mutable PublishTestBufs
 )

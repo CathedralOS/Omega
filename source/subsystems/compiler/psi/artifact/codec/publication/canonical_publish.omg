@@ -2867,6 +2867,72 @@ machine same_scalar_wire(
     left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
 }
 
+// Publish definitions once in wire order and retain two references in
+// each schema's order. Policy instances consume those ranges separately.
+public machine publish_entry_abis(
+    input: @mutable CanonicalPublishInput
+) -> bool {
+    let names: u64 = input.name_len;
+    let fields: u64 = input.structural_field_count;
+    let types: u64 = input.structural_type_count;
+    let count: u64 = input.interfaces.schema_count;
+    mutable catalog: |entry_signatures|::Catalog;
+    transition {
+        count == 0 || count > input.interfaces.schemas.length || names > input.name_pool.length -> false,
+        input.interfaces.calling.abi_count != 0 || input.interfaces.calling.parameter_count != 0 || input.interfaces.calling.signature_count != 0 -> false,
+        !collect(input, @mutable catalog, 0, 0) -> false,
+        !publish(input, @catalog, 0) -> {
+            input.name_len = names;
+            input.structural_field_count = fields;
+            input.structural_type_count = types;
+            input.interfaces.calling.abi_count = 0;
+            input.interfaces.calling.parameter_count = 0;
+            false
+        },
+        _ -> {
+            input.interfaces.calling.signature_count = count * 2;
+            true
+        }
+    }
+
+    machine collect(
+        input: @mutable CanonicalPublishInput,
+        catalog: @mutable |entry_signatures|::Catalog,
+        index: u64,
+        first: u64
+    ) -> bool
+        requires index <= 128
+        terminates by 128 - index
+    {
+        transition {
+            index == input.interfaces.schema_count -> true,
+            index >= input.interfaces.schemas.length || first >= input.interfaces.calling.signatures.length - 1 || input.name_len > input.name_pool.length ->
+                false,
+            _ -> {
+                let pair: |entry_signatures|::Pair = input.interfaces.schemas[index].entry_signatures;
+                input.interfaces.calling.signatures[first] = pair.first.id;
+                input.interfaces.calling.signatures[first + 1] = pair.second.id;
+                |entry_signatures|::include_pair(catalog, @input.name_pool[..input.name_len], pair) && collect(input, catalog, index + 1, first + 2)
+            }
+        }
+    }
+
+    machine publish(
+        input: @mutable CanonicalPublishInput,
+        catalog: @|entry_signatures|::Catalog,
+        index: u64
+    ) -> bool
+        requires index <= 256
+        terminates by 256 - index
+    {
+        transition {
+            index == catalog.count -> true,
+            index >= catalog.rows.length -> false,
+            _ -> append_entry_abi(input, catalog.rows[index]) && publish(input, catalog, index + 1)
+        }
+    }
+}
+
 // The calling catalog is ordered by signature ID. Publish a row only
 // after all its storage has been declared, including the result.
 public machine append_entry_abi(
