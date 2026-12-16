@@ -3257,6 +3257,131 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     arm_changed[0u64].child1 = 3u32;
     require_true(|pir|::verify_mixed_alternatives(@arm_classes[..], @arm_changed[..], @arm_picks[..], true) == |pir|::MIX_STATUS_OK);
 
+    mutable shift_pick: [u32; 6] = x86_picks;
+    shift_pick[0u64] = 1u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @shift_pick[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+    mutable missing_root: [u32; 6] = x86_picks;
+    missing_root[0u64] = |pir|::MIX_PICK_NONE;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @missing_root[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+    mutable missing_product: [u32; 6] = x86_picks;
+    missing_product[3u64] = |pir|::MIX_PICK_NONE;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @missing_product[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+    mutable missing_input: [u32; 6] = x86_picks;
+    missing_input[5u64] = |pir|::MIX_PICK_NONE;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @missing_input[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+    mutable missing_zero: [u32; 6] = x86_picks;
+    missing_zero[2u64] = |pir|::MIX_PICK_NONE;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @missing_zero[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+    mutable extra_literal: [u32; 5] = arm_picks;
+    extra_literal[4u64] = 0u32;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @arm_ret[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @extra_literal[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+    mutable other_add: [u32; 5] = arm_picks;
+    other_add[0u64] = 0u32;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @arm_ret[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @other_add[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+
+    // Keeping the original shift is consistent when the selection says so.
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_orig[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @shift_pick[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+    mutable dead_product: [|pir|::MixedInstRow; 5] = [
+        x86_ret[0u64],
+        x86_ret[1u64],
+        x86_ret[2u64],
+        x86_ret[3u64],
+        x86_ret[0u64]
+    ];
+    dead_product[4u64].destination = 13u32;
+    dead_product[4u64].instruction_id = 13u32;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @dead_product[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+
     // Truncated copy evidence on both sides.
     require_true(|pir|::verify_packed_isolated(
         @arm_orig[..],
