@@ -1098,6 +1098,15 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
         @oob_site[..]
     );
     require_ok(bad_oob.status == |rel|::REL_ERR_OOB);
+    let misaligned_site: [|rel|::RelocationPatchSite; 1] = [|rel|::RelocationPatchSite { kind: |rel|::REL_KIND_AARCH64_PAGE_OFFSET12, offset: 1u64, target_addr: 0x404123u64 }];
+    let bad_align: |rel|::SlidingWindowResult = |rel|::patch_relocations_sliding_window(
+        @mutable a64_win[..],
+        @mutable window[..],
+        section_addr,
+        |tp|::ARCH_AARCH64,
+        @misaligned_site[..]
+    );
+    require_ok(bad_align.status == |rel|::REL_ERR_ALIGNMENT);
     bufs.seen_slots[0u64] = 0u8;
 
     machine buf_eq_128(

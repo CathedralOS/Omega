@@ -157,14 +157,19 @@ fn apply_site_in_window(
             patch_aarch64_adrp(
                 window,
                 local_offset,
+                site.offset,
                 instruction_address,
                 site.target_address,
                 isa,
             )
         }
-        RelocationKind::Aarch64PageOffset12 => {
-            patch_aarch64_add_page_offset(window, local_offset, site.target_address, isa)
-        }
+        RelocationKind::Aarch64PageOffset12 => patch_aarch64_add_page_offset(
+            window,
+            local_offset,
+            site.offset,
+            site.target_address,
+            isa,
+        ),
         RelocationKind::Aarch64Branch26 => {
             let instruction_address = window_address
                 .checked_add(local_offset as u64)
@@ -172,6 +177,7 @@ fn apply_site_in_window(
             patch_aarch64_branch26(
                 window,
                 local_offset,
+                site.offset,
                 instruction_address,
                 site.target_address,
                 isa,
