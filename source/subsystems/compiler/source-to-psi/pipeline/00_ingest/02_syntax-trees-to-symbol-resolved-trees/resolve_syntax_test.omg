@@ -707,3 +707,91 @@ machine reflection(
         }
     }
 }
+
+public machine test_standard_builtins_and_conformance_member_lookup()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // MachineControl is seeded as a boundary trait in NS_TYPE.
+    let mc_name: u32 = |resolver|::lookup_name_id(@resolved.names, "MachineControl");
+    let mc_sym: u32 = |resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, mc_name, |resolver|::NS_TYPE);
+    match mc_sym > 0u32 && (mc_sym as u64) <= |rside|::MAX_SYMBOLS && (mc_sym as u64) <= resolved.symbol_is_boundary_trait.length {
+        true -> {
+            let mc_idx: u64 = (mc_sym - 1u32) as u64;
+            require_ok(resolved.symbol_kind[mc_idx] == |rside|::KIND_TRAIT);
+            require_ok(resolved.symbol_is_boundary_trait[mc_idx]);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Built-in atomic types, orderings, layout queries, and core access policies are seeded.
+    let atomic_u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "AtomicU64");
+    require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, atomic_u64_name, |resolver|::NS_TYPE) != 0u32);
+    let global_order_name: u32 = |resolver|::lookup_name_id(@resolved.names, "GlobalOrder");
+    require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, global_order_name, |resolver|::NS_VALUE) != 0u32);
+    let size_of_name: u32 = |resolver|::lookup_name_id(@resolved.names, "size_of");
+    require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, size_of_name, |rside|::NS_BUILTIN_FUNCTION) != 0u32);
+    let issued_by_name: u32 = |resolver|::lookup_name_id(@resolved.names, "IssuedBy");
+    require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, issued_by_name, |rside|::NS_CONFORMANCE) != 0u32);
+
+    // Conformance-qualified member expression `UnitCombine::combine` resolves to the
+    // conformance's machine symbol; missing member `UnitCombine::missing` still refuses.
+    let conf_name: u32 = |rside|::intern_name(@mutable resolved.names, "UnitCombine");
+    let conf_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_CONFORMANCE,
+        |rside|::ROOT_SYMBOL,
+        conf_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let combine_name: u32 = |rside|::intern_name(@mutable resolved.names, "combine");
+    let combine_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        conf_sym,
+        combine_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+
+    let source: @[u8] = "UnitCombine::combine UnitCombine::missing";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0;
+    tables.expressions.path_count = 4;
+    tables.expressions.path_members[0] = make_ident(0, 11);
+    tables.expressions.path_members[1] = make_ident(13, 20);
+    tables.expressions.path_members[2] = make_ident(21, 32);
+    tables.expressions.path_members[3] = make_ident(34, 41);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(0, 20),
+        members: make_span(0, 2),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: make_ident(21, 41),
+        members: make_span(2, 2),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.count = 2;
+
+    let ok_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(ok_sym == combine_sym && |resolver|::is_ok(@resolved));
+
+    let bad_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(bad_sym == 0u32 && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
