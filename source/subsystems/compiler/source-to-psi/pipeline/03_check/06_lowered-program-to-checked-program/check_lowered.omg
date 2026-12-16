@@ -1767,7 +1767,11 @@ machine finish_call_borrow(
                     id == 0 || slot >= program.insts.length || formal == |tside|::TYPE_NONE -> false,
                     _ -> {
                         let arg: |lpir|::LoweredInst = program.insts[slot];
-                        let plain: bool = formal == |tside|::TYPE_BOOL || |tside|::is_numeric_type(@typed.pool, formal) || (arg.op == |lpir|::OP_CASE_INIT
+                        // A checked byte literal refers only to the program literal
+                        // pool. A shared slice from any other source can carry a loan.
+                        let literal: bool = arg.op == |lpir|::OP_CONST_BYTES && formal == arg.type_id && |tside|::type_kind(@typed.pool, formal) == |tside|::TY_KIND_REFERENCE
+                            && valid_literal(program, typed, arg);
+                        let plain: bool = literal || formal == |tside|::TYPE_BOOL || |tside|::is_numeric_type(@typed.pool, formal) || (arg.op == |lpir|::OP_CASE_INIT
                             && arg.arg_b == 0);
                         transition {
                             id == borrowed && (found || formal != arg.type_id) -> false,
