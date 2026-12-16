@@ -53,6 +53,273 @@ pub struct TypedBuildInterval {
     pub program: Arc<TypedTrees>,
 }
 
+impl TypedBuildInterval {
+    /// Returns the admitted source map carried by this Build interval without
+    /// requiring callers to inspect legacy `TypedTrees` internals.
+    pub fn source_map(&self) -> Option<Arc<crate::source_inputs::SourceMap>> {
+        self.program.symbols.source_map()
+    }
+
+    /// Returns the admitted source files carried by this Build interval without
+    /// requiring callers to inspect legacy `TypedTrees` internals.
+    pub fn source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
+        self.program.symbols.source_files()
+    }
+
+    /// Retains the exact authored source occurrence for `symbol` without
+    /// exposing legacy `SymbolTable` lookup details to Build evaluation.
+    pub fn retain_declaration(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Result<source_admission::RetainedDeclaration, &'static str> {
+        crate::source_symbols::retain_declaration(&self.program.symbols, symbol)
+    }
+}
+
+/// Zero-`TypedTrees` typed Build interval backed by frozen [`syntax_trees::SyntaxTrees`]
+/// and Stage 02–03 additive side-tables (`ResolvedSideTable`, `TypedSideTable`).
+#[allow(dead_code)]
+pub(crate) struct SideTableBuildInterval {
+    pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    pub(crate) files: Arc<crate::source_inputs::SourceMap>,
+    pub(crate) build_sources: Vec<SourceId>,
+    pub(crate) entry: source_text::SourceSpan,
+}
+
+#[allow(dead_code)]
+impl SideTableBuildInterval {
+    pub(crate) fn source_map(&self) -> &Arc<crate::source_inputs::SourceMap> {
+        &self.files
+    }
+
+    pub(crate) fn source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
+        self.files.files()
+    }
+
+    /// Rejoin a retained Build activation declaration directly against frozen
+    /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
+    pub(crate) fn rejoin_build_activation(
+        &self,
+        subject: Option<PackageKeyIdentity>,
+        declaration: &source_admission::RetainedDeclaration,
+    ) -> Result<syntax_trees::declarations::ItemHandle, &'static str> {
+        use source_provenance::DependencyScope;
+        use syntax_trees::item::Item;
+
+        if declaration.kind() != symbols::SymbolKind::Machine {
+            return Err("retained declaration is absent or changed in the admitted source context");
+        }
+        let mut selected: Option<(
+            syntax_trees::declarations::ItemHandle,
+            &source_admission::SourceFile,
+        )> = None;
+        for &item_handle in &self.program.ast.roots.items {
+            let Item::Machine(machine) = self.program.ast.root_item(item_handle) else {
+                continue;
+            };
+            let span = machine.name.source_span();
+            if span.span != declaration.span() || !self.files.source_is_selected(span.source_id) {
+                continue;
+            }
+            let Some(source_file) = self.files.file_at(span) else {
+                continue;
+            };
+            if !source_file.continues_capture_of(declaration.source()) {
+                continue;
+            }
+            if let Some((existing, _)) = selected
+                && existing != item_handle
+            {
+                return Err("retained declaration is ambiguous in the admitted source context");
+            }
+            selected = Some((item_handle, source_file));
+        }
+        let Some((matched_handle, matched_file)) = selected else {
+            return Err("retained declaration is absent or changed in the admitted source context");
+        };
+        let file = declaration.source();
+        let default_path =
+            std::path::Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH);
+        let toolchain_default = file.origin == source_admission::SourceOrigin::Toolchain
+            && file.path == default_path
+            && file.package_root == default_path
+            && file.package_identity.is_none()
+            && file.dependency_scope == DependencyScope::Build;
+        if !toolchain_default {
+            let requested = matched_file.package_identity == subject
+                || (subject.is_none()
+                    && matched_file.origin == source_admission::SourceOrigin::User);
+            let admitted = self.files.source_is_selected(matched_file.source_id)
+                && !matched_file.origin.is_toolchain()
+                && matched_file.dependency_scope == DependencyScope::Build
+                && matched_file.source_id == self.entry.source_id
+                && requested;
+            if !admitted {
+                return Err(
+                    "selected Build activation is outside the package's admitted Build sources",
+                );
+            }
+        }
+        Ok(matched_handle)
+    }
+
+    /// Collect all rejoinable `const` declaration coordinates directly from
+    /// frozen `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
+    pub(crate) fn rejoinable_const_declarations(
+        &self,
+    ) -> Vec<(source_admission::SourceFile, Span, u64)> {
+        use syntax_trees::item::Item;
+
+        let mut declarations = Vec::new();
+        for &item_handle in &self.program.ast.roots.items {
+            let Item::Const(constant) = self.program.ast.root_item(item_handle) else {
+                continue;
+            };
+            let span = constant.name.source_span();
+            let Some(source_file) = self.files.file_at(span) else {
+                continue;
+            };
+            let Some(slot) = self.program.dense_index.item_slot(item_handle) else {
+                continue;
+            };
+            declarations.push((source_file.clone(), span.span, u64::from(slot)));
+        }
+        declarations
+    }
+
+    /// Retain the exact authored machine declaration coordinate directly from
+    /// frozen `SyntaxTrees` + `SourceMap`.
+    pub(crate) fn retain_machine_declaration(
+        &self,
+        item_handle: syntax_trees::declarations::ItemHandle,
+    ) -> Result<source_admission::RetainedDeclaration, &'static str> {
+        let syntax_trees::item::Item::Machine(machine) = self.program.ast.root_item(item_handle)
+        else {
+            return Err("selected declaration has no machine syntax item");
+        };
+        let span = machine.name.source_span();
+        let source_file = self
+            .files
+            .file_at(span)
+            .ok_or("selected declaration lost its source custody")?;
+        Ok(
+            source_admission::RetainedDeclaration::from_source_occurrence(
+                source_file.clone(),
+                span.span,
+                symbols::SymbolKind::Machine,
+            ),
+        )
+    }
+}
+
+/// Zero-`TypedTrees` Product declaration frontier backed by frozen
+/// [`syntax_trees::SyntaxTrees`] and Stage 02–03 additive side-tables.
+#[allow(dead_code)]
+pub(crate) struct SideTableProductDeclarations {
+    pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    pub(crate) files: Arc<crate::source_inputs::SourceMap>,
+}
+
+#[allow(dead_code)]
+impl SideTableProductDeclarations {
+    pub(crate) fn source_map(&self) -> &Arc<crate::source_inputs::SourceMap> {
+        &self.files
+    }
+
+    /// Rejoin a Build query's authored locations to this admitted side-table
+    /// declaration frontier without touching legacy `TypedTrees`.
+    pub(crate) fn rejoin_product_query_origin(
+        &self,
+        authored: &crate::source_inputs::SourceMap,
+        occurrence: source_text::SourceSpan,
+        selecting: Option<source_text::SourceSpan>,
+    ) -> Result<(source_text::SourceSpan, Option<source_text::SourceSpan>), String> {
+        let author = authored
+            .file_at(occurrence)
+            .ok_or("Product query lost its authored source occurrence")?;
+        let selected = self
+            .files
+            .rejoined_source_id(author)
+            .ok_or("Product query author lost its admitted source correspondence")?;
+        let occurrence = source_text::SourceSpan::new(selected, occurrence.span);
+        let selecting = selecting
+            .map(|span| {
+                let author = authored
+                    .file_at(span)
+                    .ok_or("declaration query lost its selecting source")?;
+                let selected = self
+                    .files
+                    .rejoined_source_id(author)
+                    .ok_or("declaration query lost its selecting source correspondence")?;
+                Ok::<_, String>(source_text::SourceSpan::new(selected, span.span))
+            })
+            .transpose()?;
+        Ok((occurrence, selecting))
+    }
+}
+
+fn resolve_and_type_stage_via_side_tables(
+    mut parsed: ParsedStageSources,
+    primary: SourceId,
+    timings: &mut CompileTimings,
+) -> Result<
+    (
+        symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+        Arc<crate::source_inputs::SourceMap>,
+    ),
+    Vec<Diagnostic>,
+> {
+    if !parsed.files.source_is_selected(primary)
+        || parsed
+            .roots
+            .iter()
+            .any(|id| !parsed.files.source_is_selected(*id))
+    {
+        return Err(vec![
+            Diagnostic::error("stage root is outside its selected sources")
+                .with_refusal_kind(DriverRefusalKind::UnselectedStageRoot),
+        ]);
+    }
+    parsed.syntax.set_primary_source(primary);
+    parsed.syntax.materialize_all_deferred(timings)?;
+    let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+    let files = parsed.files;
+    let resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+        syntax,
+        sources: Some(Arc::clone(&files)),
+        top_level_bindings: parsed.imports,
+        retained_base: None,
+    };
+    let resolved_program = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution);
+    if !resolved_program.is_ok() {
+        return Err(resolved_program
+            .side_table
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!(
+                    "side-table resolution refused ({:?})",
+                    refusal.kind
+                ))
+                .with_source_span(refusal.span)
+            })
+            .collect());
+    }
+    let typed_program =
+        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
+    if !typed_program.is_ok() {
+        return Err(typed_program
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
+                    .with_source_span(refusal.span)
+            })
+            .collect());
+    }
+    Ok((typed_program, files))
+}
+
 /// Source selected for declaration queries issued by a suspended Build.
 pub struct ProductDeclarationSource(BuildStageSource);
 
@@ -184,6 +451,19 @@ impl ProductDeclarationSource {
             checkpoint.shared_typed(),
         ))
     }
+
+    /// Resolve and type Product declarations directly over frozen `SyntaxTrees`
+    /// and Stage 02–03 additive side-tables without constructing `TypedTrees`.
+    #[allow(dead_code)]
+    pub(crate) fn prepare_side_table(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableProductDeclarations, Vec<Diagnostic>> {
+        let _ = imports::DeferredBuildImports::new(self.0.pending_imports)?;
+        let (program, files) =
+            resolve_and_type_stage_via_side_tables(self.0.parsed, self.0.entry.source_id, timings)?;
+        Ok(SideTableProductDeclarations { program, files })
+    }
 }
 
 impl BuildStageSource {
@@ -220,6 +500,53 @@ impl BuildStageSource {
             .check_build_provider_declarations()
             .map_err(|error| vec![error])?;
         Ok(TypedBuildInterval { program })
+    }
+
+    /// Resolve and type this Build stage directly over frozen `SyntaxTrees` and
+    /// Stage 02–03 additive side-tables without constructing legacy `TypedTrees`.
+    #[allow(dead_code)]
+    pub(crate) fn prepare_side_table(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
+        let _ = imports::DeferredBuildImports::new(self.pending_imports)?;
+        let entry = self.entry;
+        let build_sources = self.build_sources;
+        let (program, files) =
+            resolve_and_type_stage_via_side_tables(self.parsed, entry.source_id, timings)?;
+        Ok(SideTableBuildInterval {
+            program,
+            files,
+            build_sources,
+            entry,
+        })
+    }
+
+    /// Rejoin the selected Build entry over frozen `SyntaxTrees` + additive
+    /// side-tables without constructing legacy `TypedTrees`.
+    #[allow(dead_code)]
+    pub(crate) fn rejoin_build_entry_side_table(
+        self,
+        subject: Option<PackageKeyIdentity>,
+        declaration: &source_admission::RetainedDeclaration,
+        timings: &mut CompileTimings,
+    ) -> Result<
+        (
+            SideTableBuildInterval,
+            syntax_trees::declarations::ItemHandle,
+        ),
+        Vec<Diagnostic>,
+    > {
+        let interval = self.prepare_side_table(timings)?;
+        let entry = interval
+            .rejoin_build_activation(subject, declaration)
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                ]
+            })?;
+        Ok((interval, entry))
     }
 
     /// Rejoin the selected Build entry in the assembled Product sources so the
@@ -502,6 +829,36 @@ impl CheckedBuildInvocation {
         &self.accepted
     }
 
+    /// Returns the authored source span of `symbol` without requiring callers
+    /// to reach through `accepted().source().symbols`.
+    pub fn entry_source_span(&self, symbol: SymbolHandle) -> Option<source_text::SourceSpan> {
+        self.accepted.source().symbols.symbol_source_span(symbol)
+    }
+
+    /// Returns the admitted source map of this checked Build invocation without
+    /// requiring callers to reach through `accepted().source().symbols`.
+    pub fn source_map(&self) -> Option<Arc<crate::source_inputs::SourceMap>> {
+        self.accepted.source().symbols.source_map()
+    }
+
+    /// Returns source-free `(SourceFile, Span, const_id)` rows for every `const`
+    /// declaration in this checked Build invocation so constant-rejoin checks do
+    /// not depend on `TypedTrees`.
+    pub fn rejoinable_const_declarations(&self) -> Vec<(source_admission::SourceFile, Span, u64)> {
+        let typed = self.accepted.source();
+        typed
+            .const_declarations()
+            .iter()
+            .filter_map(|constant| {
+                let span = typed.symbols.symbol_source_span(constant.symbol)?;
+                let source_file = typed.symbols.source_file(span)?;
+                let identity = (u64::from(constant.symbol.arena_index()) << 32)
+                    | u64::from(constant.symbol.generation());
+                Some((source_file.clone(), span.span, identity))
+            })
+            .collect()
+    }
+
     pub fn prepare_publication(self) -> Result<PreparedBuildInvocation, Vec<Diagnostic>> {
         self.prepare_publication_with_timings(&mut CompileTimings::default())
     }
@@ -595,5 +952,157 @@ impl crate::StageSource<'_> {
         supplied
             .accepted()?
             .produce_build_provider(package, declaration_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_inputs::SourceMap;
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_provenance::DependencyScope;
+    use std::path::PathBuf;
+
+    fn build_stage_from_source(
+        path: &str,
+        root: &str,
+        owner: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        text: &str,
+    ) -> (BuildStageSource, SourceId, Span) {
+        let mut sources = SourceMap::default();
+        let source_id = sources
+            .add_checked_instance(
+                PathBuf::from(path),
+                text.to_owned(),
+                PathBuf::from(root),
+                owner,
+                origin,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let files = Arc::new(sources);
+        let parsed = ParsedStageSources::parse(files, vec![source_id], Vec::new()).unwrap();
+        let entry_offset = text.find("build").expect("entry machine name in fixture");
+        let entry_span = Span::new(entry_offset, entry_offset + "build".len());
+        let stage = BuildStageSource {
+            parsed,
+            build_sources: vec![source_id],
+            pending_imports: Vec::new(),
+            entry: source_text::SourceSpan::new(source_id, entry_span),
+        };
+        (stage, source_id, entry_span)
+    }
+
+    #[test]
+    fn side_table_build_interval_prepares_rejoins_and_enforces_owner_boundaries() {
+        let source_text = "const LIMIT: u64 = 7u64;\nmachine build() -> u64 { LIMIT }\n";
+        let (anonymous_stage, _, _) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            source_text,
+        );
+        let mut timings = CompileTimings::default();
+        let anonymous_interval = anonymous_stage.prepare_side_table(&mut timings).unwrap();
+        let consts = anonymous_interval.rejoinable_const_declarations();
+        assert_eq!(consts.len(), 1);
+        assert_eq!(consts[0].0.path, PathBuf::from("package/build.omg"));
+
+        let anonymous_entry = anonymous_interval
+            .program
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find(|&handle| {
+                matches!(
+                    anonymous_interval.program.ast.root_item(handle),
+                    syntax_trees::item::Item::Machine(_)
+                )
+            })
+            .unwrap();
+        let retained = anonymous_interval
+            .retain_machine_declaration(anonymous_entry)
+            .unwrap();
+
+        // Anonymous capture can be promoted to a real package owner on rejoin.
+        let real_owner = PackageKeyIdentity::from_digest([11; 32]).unwrap();
+        let (owned_stage, _, _) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            Some(real_owner),
+            SourceOrigin::User,
+            source_text,
+        );
+        let (owned_interval, rejoined_handle) = owned_stage
+            .rejoin_build_entry_side_table(Some(real_owner), &retained, &mut timings)
+            .unwrap();
+        assert!(matches!(
+            owned_interval.program.ast.root_item(rejoined_handle),
+            syntax_trees::item::Item::Machine(_)
+        ));
+
+        // Wrong subject owner must be refused fail-closed.
+        let other_owner = PackageKeyIdentity::from_digest([22; 32]).unwrap();
+        let err = owned_interval
+            .rejoin_build_activation(Some(other_owner), &retained)
+            .unwrap_err();
+        assert!(err.contains("outside"), "{err}");
+
+        // Toolchain default Build entry rejoins even under a named subject.
+        let default_text = "machine build() -> u64 { 0u64 }\n";
+        let (default_stage, _, _) = build_stage_from_source(
+            source_admission::source_identity::DEFAULT_BUILD_PATH,
+            source_admission::source_identity::DEFAULT_BUILD_PATH,
+            None,
+            SourceOrigin::Toolchain,
+            default_text,
+        );
+        let default_interval = default_stage.prepare_side_table(&mut timings).unwrap();
+        let default_entry = default_interval.program.ast.roots.items[0];
+        let default_retained = default_interval
+            .retain_machine_declaration(default_entry)
+            .unwrap();
+        assert_eq!(
+            default_interval
+                .rejoin_build_activation(Some(real_owner), &default_retained)
+                .unwrap(),
+            default_entry
+        );
+    }
+
+    #[test]
+    fn side_table_product_declarations_rejoins_query_origin_without_typed_trees() {
+        let source_text = "const ANSWER: u64 = 42u64;\nmachine build() -> u64 { ANSWER }\n";
+        let (authored_stage, authored_id, entry_span) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            source_text,
+        );
+        let authored_files = Arc::clone(&authored_stage.parsed.files);
+        let product_source = ProductDeclarationSource::new(authored_stage);
+        let mut timings = CompileTimings::default();
+        let declarations = product_source.prepare_side_table(&mut timings).unwrap();
+
+        let occurrence = source_text::SourceSpan::new(authored_id, entry_span);
+        let (rejoined_occurrence, rejoined_selecting) = declarations
+            .rejoin_product_query_origin(&authored_files, occurrence, Some(occurrence))
+            .unwrap();
+        assert_eq!(rejoined_occurrence.span, entry_span);
+        assert_eq!(rejoined_selecting, Some(rejoined_occurrence));
+
+        // Unknown authored source must be refused.
+        let missing = source_text::SourceSpan::new(SourceId(999), entry_span);
+        assert!(
+            declarations
+                .rejoin_product_query_origin(&authored_files, missing, None)
+                .is_err()
+        );
     }
 }

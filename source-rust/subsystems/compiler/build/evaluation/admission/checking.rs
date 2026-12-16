@@ -63,41 +63,106 @@ pub fn settle_rejoined_build_slice(
         subject_validation != BuildSubjectValidation::EntryOnly,
         timings,
     )?;
-    let result = compare_rejoined_constants(constants, &current, accepted.accepted().source());
+    let const_index = RejoinableConstIndex::from_entries(accepted.rejoinable_const_declarations());
+    let result = compare_rejoined_constants(constants, &current, &const_index);
     result
         .map(|()| accounting.clone())
         .map_err(|diagnostics| CompileFailure::source_completion(diagnostics, accounting))
 }
 
+/// Source-free sorted index of `const` declarations used to rejoin and compare
+/// Build constant reads without holding a `TypedTrees` handle.
+pub(crate) struct RejoinableConstIndex {
+    entries: Vec<(source_admission::SourceFile, source_text::Span, u64)>,
+}
+
+impl RejoinableConstIndex {
+    pub(crate) fn from_entries(
+        entries: impl IntoIterator<Item = (source_admission::SourceFile, source_text::Span, u64)>,
+    ) -> Self {
+        let mut entries: Vec<_> = entries.into_iter().collect();
+        if entries.len() > 1
+            && !entries
+                .is_sorted_by_key(|row| (row.0.path.as_path(), row.1.start, row.1.end, row.2))
+        {
+            entries.sort_unstable_by(|left, right| {
+                (left.0.path.as_path(), left.1.start, left.1.end, left.2).cmp(&(
+                    right.0.path.as_path(),
+                    right.1.start,
+                    right.1.end,
+                    right.2,
+                ))
+            });
+        }
+        Self { entries }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_typed(
+        typed: &source_compiler::representations::source_state::TypedTrees,
+    ) -> Self {
+        Self::from_entries(typed.const_declarations().iter().filter_map(|constant| {
+            let span = typed.symbols.symbol_source_span(constant.symbol)?;
+            let source = typed.symbols.source_file(span)?;
+            let identity = (u64::from(constant.symbol.arena_index()) << 32)
+                | u64::from(constant.symbol.generation());
+            Some((source.clone(), span.span, identity))
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_syntax(
+        syntax: &syntax_trees::SyntaxTrees,
+        files: &source_compiler::representations::source_inputs::SourceMap,
+    ) -> Self {
+        Self::from_entries(syntax.roots.items.iter().enumerate().filter_map(
+            |(ordinal, &handle)| {
+                let syntax_trees::item::Item::Const(constant) = syntax.root_item(handle) else {
+                    return None;
+                };
+                let span = constant.name.source_span();
+                let source = files.file_at(span)?;
+                Some((source.clone(), span.span, ordinal as u64))
+            },
+        ))
+    }
+
+    fn rejoin(
+        &self,
+        declaration: &source_admission::RetainedDeclaration,
+    ) -> Result<u64, &'static str> {
+        if declaration.kind() != symbols::SymbolKind::Const {
+            return Err("retained declaration is absent or changed in the admitted source context");
+        }
+        let span = declaration.span();
+        let key = (declaration.source().path.as_path(), span.start, span.end);
+        let start = self
+            .entries
+            .partition_point(|row| (row.0.path.as_path(), row.1.start, row.1.end) < key);
+        let mut selected: Option<u64> = None;
+        for row in self.entries[start..]
+            .iter()
+            .take_while(|row| (row.0.path.as_path(), row.1.start, row.1.end) == key)
+        {
+            if !row.0.continues_capture_of(declaration.source()) {
+                continue;
+            }
+            if let Some(existing) = selected
+                && existing != row.2
+            {
+                return Err("retained declaration is ambiguous in the admitted source context");
+            }
+            selected = Some(row.2);
+        }
+        selected.ok_or("retained declaration is absent or changed in the admitted source context")
+    }
+}
+
 fn compare_rejoined_constants(
     original: &BuildConstants,
     current: &BuildConstants,
-    typed: &source_compiler::representations::source_state::TypedTrees,
+    const_index: &RejoinableConstIndex,
 ) -> Result<(), Vec<Diagnostic>> {
-    // Index only this constant family. The source anchor still authenticates
-    // bytes, owner, purpose and declaration kind inside the matching range.
-    let mut family = typed
-        .const_declarations()
-        .iter()
-        .filter_map(|constant| {
-            let span = typed.symbols.symbol_source_span(constant.symbol)?;
-            let source = typed.symbols.source_file(span)?;
-            Some((
-                source.path.as_path(),
-                span.span.start,
-                span.span.end,
-                constant.symbol,
-            ))
-        })
-        .collect::<Vec<_>>();
-    if family.len() > 1
-        && !family
-            .is_sorted_by_key(|row| (row.0, row.1, row.2, row.3.arena_index(), row.3.generation()))
-    {
-        family.sort_unstable_by_key(|row| {
-            (row.0, row.1, row.2, row.3.arena_index(), row.3.generation())
-        });
-    }
     let resolve = |reads: &[source_compiler::publication::ConstantRead]| {
         let mut values = Vec::with_capacity(reads.len());
         for read in reads {
@@ -110,18 +175,7 @@ fn compare_rejoined_constants(
                     .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
                 ]
             })?;
-            let span = declaration.span();
-            let key = (declaration.source().path.as_path(), span.start, span.end);
-            let start = family.partition_point(|row| (row.0, row.1, row.2) < key);
-            let symbol = source_compiler::representations::source_symbols::rejoin_declaration(
-                declaration,
-                &typed.symbols,
-                family[start..]
-                    .iter()
-                    .take_while(|row| (row.0, row.1, row.2) == key)
-                    .map(|row| row.3),
-            )
-            .map_err(|reason| {
+            let const_id = const_index.rejoin(declaration).map_err(|reason| {
                 vec![
                     Diagnostic::error(format!("Build constant `{}` rejoin: {reason}", read.name))
                         .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
@@ -136,7 +190,7 @@ fn compare_rejoined_constants(
                     .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
                 ]
             })?;
-            values.push(((symbol.arena_index(), symbol.generation()), value));
+            values.push((const_id, value));
         }
         if values.len() > 1 {
             if !values.is_sorted_by_key(|row| row.0) {
@@ -499,8 +553,9 @@ mod tests {
             read: source_compiler::publication::ConstantRead::from_preparation(&prepared.program),
         };
         assert_eq!(current.read.len(), 2);
+        let const_index = super::RejoinableConstIndex::from_typed(prepared.program.trees());
         let compare = |staged: &BuildConstants| {
-            super::compare_rejoined_constants(staged, &current, prepared.program.trees())
+            super::compare_rejoined_constants(staged, &current, &const_index)
         };
         // Separate stages can execute in a different order and demand a constant twice.
         let mut staged = current.clone();
@@ -553,11 +608,10 @@ mod tests {
                 folded_under_providers: false,
                 read: next_constants.clone(),
             };
-            super::compare_rejoined_constants(&old, &current, next.program.trees()).unwrap();
+            let next_const_index = super::RejoinableConstIndex::from_typed(next.program.trees());
+            super::compare_rejoined_constants(&old, &current, &next_const_index).unwrap();
             let missing = BuildConstants::default();
-            assert!(
-                super::compare_rejoined_constants(&old, &missing, next.program.trees()).is_err()
-            );
+            assert!(super::compare_rejoined_constants(&old, &missing, &next_const_index).is_err());
             let other = next
                 .program
                 .trees()
@@ -569,7 +623,7 @@ mod tests {
                 .unwrap();
             let mut wrong = current.clone();
             wrong.read[0].value = other.evaluated_value.clone();
-            assert!(super::compare_rejoined_constants(&old, &wrong, next.program.trees()).is_err());
+            assert!(super::compare_rejoined_constants(&old, &wrong, &next_const_index).is_err());
             assert_eq!(first.accounting.receipts().len(), executions);
             let mut joined = first.accounting.clone();
             joined.append(first.accounting.clone());
@@ -697,5 +751,78 @@ mod tests {
         assert_eq!(requests, vec![request]);
         assert_eq!(accounting.receipts().len(), 1);
         accounting.validate_charges().unwrap();
+    }
+
+    #[test]
+    fn compare_rejoined_constants_accepts_and_refuses_via_frozen_syntax_without_typed_trees() {
+        let text =
+            "const FIRST:u64=4u64; const SECOND:u64=9u64; machine build()->u64 {FIRST + SECOND}";
+        let mut sources = source_compiler::representations::source_inputs::SourceMap::default();
+        let source_file = sources
+            .add_checked_instance(
+                "/unit/build.omg".into(),
+                text,
+                "/unit".into(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .clone();
+        let tokens = crate::build_execution::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::build_execution::frontend_fixture::parse_syntax_trees_with_id(
+            source_file.source_id,
+            &tokens,
+        )
+        .unwrap();
+        let index = super::RejoinableConstIndex::from_syntax(&syntax, &sources);
+
+        let first_offset = text.find("FIRST").unwrap();
+        let second_offset = text.find("SECOND").unwrap();
+        let first_decl = source_admission::RetainedDeclaration::from_source_occurrence(
+            source_file.clone(),
+            source_text::Span::new(first_offset, first_offset + "FIRST".len()),
+            symbols::SymbolKind::Const,
+        );
+        let second_decl = source_admission::RetainedDeclaration::from_source_occurrence(
+            source_file,
+            source_text::Span::new(second_offset, second_offset + "SECOND".len()),
+            symbols::SymbolKind::Const,
+        );
+        let current = BuildConstants {
+            folded_under_providers: false,
+            read: vec![
+                source_compiler::publication::ConstantRead {
+                    name: "FIRST".to_owned(),
+                    declaration: Some(first_decl),
+                    value: Some("u64:4".to_owned().into()),
+                },
+                source_compiler::publication::ConstantRead {
+                    name: "SECOND".to_owned(),
+                    declaration: Some(second_decl),
+                    value: Some("u64:9".to_owned().into()),
+                },
+            ],
+        };
+
+        // Reversed order + matching duplicate passes without TypedTrees.
+        let mut staged = current.clone();
+        staged.read.reverse();
+        staged.read.push(staged.read[0].clone());
+        super::compare_rejoined_constants(&staged, &current, &index).unwrap();
+
+        // Conflicting duplicate value fails closed.
+        staged.read[2].value = Some("u64:99".to_owned().into());
+        let refusals = super::compare_rejoined_constants(&staged, &current, &index).unwrap_err();
+        assert_eq!(refusals.len(), 1);
+        assert_admission_error(&refusals[0]);
+
+        // Missing constant demand fails closed.
+        assert!(
+            super::compare_rejoined_constants(&BuildConstants::default(), &current, &index)
+                .is_err()
+        );
     }
 }

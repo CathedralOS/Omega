@@ -333,7 +333,7 @@ pub fn prepare_build_evaluation(
     let base_source_consumption_commitment = package_inputs
         .map(|packages| {
             package_compilation::derive_package_compilation_subject(
-                typed.symbols.source_files(),
+                interval.source_files(),
                 packages,
                 generated_source_custody,
             )
@@ -471,15 +471,13 @@ pub fn prepare_build_evaluation(
         let original_sources = capture
             .map(|capture| {
                 let declaration =
-                    source_compiler::representations::source_symbols::retain_declaration(
-                        &typed.symbols,
-                        selected_machine,
-                    )
-                    .map_err(|reason| {
-                        vec![Diagnostic::error(reason).with_refusal_kind(
-                            diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
-                        )]
-                    })?;
+                    interval
+                        .retain_declaration(selected_machine)
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                            )]
+                        })?;
                 let build_entries =
                     package_compilation::PackageBuildEntries::from_selected(
                         capture.canonical_live_root(),

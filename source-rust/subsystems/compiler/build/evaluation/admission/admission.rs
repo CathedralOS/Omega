@@ -86,11 +86,8 @@ pub(crate) fn admit_build_program(
     root_path: &std::path::Path,
     timings: &mut artifacts::compile_timings::CompileTimings,
 ) -> Result<AdmittedBuildProgram, Vec<Diagnostic>> {
-    let prepared = invocation.accepted();
-    let typed = prepared.source();
-    let entry_span = typed
-        .symbols
-        .symbol_source_span(machine_symbol)
+    let entry_span = invocation
+        .entry_source_span(machine_symbol)
         .filter(|span| span.source_id == source.source_id())
         .ok_or_else(|| {
             vec![
@@ -98,7 +95,6 @@ pub(crate) fn admit_build_program(
                     .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
             ]
         })?;
-    let _ = entry_span;
     let mut filesystem_scope = filesystem_scope.clone();
     let (machine, publication) = admit_build_machine_with_timings(
         invocation,
@@ -154,8 +150,12 @@ pub(crate) fn admit_build_program(
                     root_path,
                 )
                 .map_err(|mut errors| {
-                    if let Some(span) = prepared.source().symbols.symbol_source_span(machine.symbol)
-                    {
+                    let attribution_span = if machine.symbol == machine_symbol {
+                        Some(entry_span)
+                    } else {
+                        prepared.source().symbols.symbol_source_span(machine.symbol)
+                    };
+                    if let Some(span) = attribution_span {
                         for error in &mut errors {
                             error.source_span.get_or_insert(span);
                         }
