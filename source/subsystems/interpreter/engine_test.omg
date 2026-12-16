@@ -3692,6 +3692,9 @@ machine check_record_call(
                             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
                             require_ok(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
                             require_ok(bufs.vm.frame_depth == 2);
+                            // Inspect the forwarded write while the relay still owns its copy.
+                            let written: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, received.binding.root_id, field);
+                            require_ok(written.found && written.val.lo == 42);
                             require_ok(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
                             require_ok(bufs.vm.frame_depth == 1);
                             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
@@ -3701,8 +3704,8 @@ machine check_record_call(
                                 false -> 42
                             };
                             require_ok(observed.found && observed.val.lo == expected);
-                            let written: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, received.binding.root_id, field);
-                            require_ok(written.found && written.val.lo == 42);
+                            let retained: bool = |st|::cell_get(@bufs.vm, received.binding.root_id, field).found;
+                            require_ok(retained == (mode != |tags|::ACCESS_OWNED));
                             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
                             require_ok(done.kind == 2 && is_complete_unit(done.event));
                         }
