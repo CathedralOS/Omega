@@ -11,6 +11,9 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage06;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use source-syntax/source_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
@@ -719,7 +722,7 @@ public machine lower_imported_batch(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) -> ImportedBatchResult {
-    let bound: |resolve|::ImportBindResult = |resolve|::bind_all_parsed_imports(source, entry_file.source_id.index, @parsed.roots, bytes, additional, imports);
+    let bound: |resolve|::ImportBindResult = |resolve|::bind_all_parsed_imports_from_entry(source, entry_file, @parsed.roots, bytes, additional, imports);
     transition bound {
         |resolve|::ImportBindResult::Unmatched { import_ordinal } -> ImportedBatchResult::ImportUnmatched { import_ordinal: import_ordinal },
         |resolve|::ImportBindResult::Ambiguous { import_ordinal } -> ImportedBatchResult::ImportAmbiguous { import_ordinal: import_ordinal },
@@ -798,5 +801,86 @@ public machine lower_imported_batch(
                 }
             }
         }
+    }
+}
+
+public data PublishedBatchResult [copy] {
+    case Complete(import_count: u64, written: u64, entry_machine_id: u64);
+    case LoweringFailed(result: ImportedBatchResult);
+    case CheckFailed;
+    case PublishFailed;
+}
+
+// Compiles a parsed multi-file batch end-to-end through Stages 02-07:
+// import binding -> resolve -> type -> prepare -> lower -> check -> canonical
+// PSIART v4 publication, failing closed at the first refusing stage.
+public machine publish_imported_batch(
+    source: @[u8],
+    entry_file: |custody|::SourceFile,
+    parsed: @|syntax|::ParsedText,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    selection: |selected|::SourceRoots,
+    entry_name: @[u8],
+    custody: @|stage07|::CanonicalPublicationCustody,
+    imports: @mutable [|selected|::SourceImportBinding],
+    entry_binding: @mutable |resolve|::ResolvedPage,
+    bindings: @mutable [|resolve|::ResolvedPage],
+    pages: @mutable [|typing|::TypedPage],
+    facts: @mutable [|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
+    artifact: @mutable [u8]
+) -> PublishedBatchResult {
+    let lowered: ImportedBatchResult = lower_imported_batch(
+        source,
+        entry_file,
+        parsed,
+        bytes,
+        additional,
+        selection,
+        imports,
+        entry_binding,
+        bindings,
+        pages,
+        facts,
+        resolved,
+        typed,
+        prepared,
+        program
+    );
+    transition lowered {
+        ImportedBatchResult::Complete { import_count } -> {
+            |stage06|::check_lowered_program(program, typed, checked);
+            transition |stage06|::is_admitted(checked) {
+                false -> PublishedBatchResult::CheckFailed,
+                true -> {
+                    let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+                        resolved,
+                        typed,
+                        program,
+                        checked,
+                        custody,
+                        entry_name,
+                        publication,
+                        artifact
+                    );
+                    transition published.result.ok && published.result.written > 0 {
+                        true ->
+                            PublishedBatchResult::Complete {
+                                import_count: import_count,
+                                written: published.result.written,
+                                entry_machine_id: published.result.entry_machine_id
+                            },
+                        false -> PublishedBatchResult::PublishFailed
+                    }
+                }
+            }
+        },
+        _ -> PublishedBatchResult::LoweringFailed { result: lowered }
     }
 }
