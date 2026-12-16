@@ -7,6 +7,138 @@ use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {wire}/codec_bytes.omg as bytes;
 
+use publication/declaration_tags.omg as access;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+
+// The preceding operation supplies both the end and the exact descriptor.
+// Reuse its argument row so the measurement and suffix cannot select
+// distinct views. Only whole shared element views are supported here.
+public machine element_suffix(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    producer: u64,
+    source: u64,
+    storage: u64,
+    descriptor: u64,
+    obligation: u64,
+    start: u64,
+    length: u64,
+    offset: |integer|::OperandFact,
+    extent: |integer|::OperandFact
+) -> u64 {
+    let op: u64 = input.op_count;
+    let item: u64 = input.struct_op_count;
+    transition {
+        op == 0 || op >= input.ops.length || item == 0 || item >= input.struct_ops.length -> 0,
+        source == 0 || source > input.structural_place_count || source > input.structural_places.length -> 0,
+        !compatible(input, storage, descriptor) || !source_type(input, source, storage, descriptor) -> 0,
+        _ -> {
+            let previous: |scalar|::ScalarOperation = input.ops[op - 1];
+            let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1];
+            let first: u64 = measure.first_a as u64;
+            transition {
+                previous.kind != |publish|::OP_STRUCTURAL_DISPATCH || previous.constant != item - 1 || previous.id == 0 || previous.id >= producer -> 0,
+                previous.result.id != length || !|scalar|::same_type(previous.result.scalar_type, |scalar|::unsigned_type(64)) -> 0,
+                measure.op_tag != |operations|::OP_ELEMENT_VIEW_LENGTH || measure.result_kind != |blocks|::TAG_OP_RESULT_SCALAR -> 0,
+                measure.count_a != 1 || first >= input.struct_arg_count || first >= input.struct_args.length -> 0,
+                input.struct_args[first].place_id != source || input.struct_args[first].seg_count != 0 || input.struct_args[first].access != |access|::ACCESS_SHARED_BORROW ->
+                    0,
+                _ -> {
+                    let count: u64 = input.evidence_seal_count;
+                    let used: u64 = input.evidence_payload_len;
+                    transition push_suffix(input, machine_id, obligation, start, length, offset, extent) {
+                        false -> 0,
+                        true -> {
+                            let id: u64 = |publish|::push_structural_home(
+                                input,
+                                producer,
+                                descriptor,
+                                |access|::MULTIPLICITY_UNRESTRICTED,
+                                |operations|::OP_ELEMENT_VIEW_SUBSLICE,
+                                start,
+                                measure.first_a,
+                                1
+                            );
+                            match id == 0 {
+                                true -> {
+                                    input.evidence_seal_count = count;
+                                    input.evidence_payload_len = used;
+                                },
+                                false -> {
+                                    input.struct_ops[item].id_b = length;
+                                    input.struct_ops[item].id_c = length;
+                                    input.struct_ops[item].id_d = obligation;
+                                }
+                            };
+                            id
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A formal stores the slice type. A temporary produced by a previous
+// view operation stores the reference descriptor instead.
+machine source_type(
+    input: @|publish|::CanonicalPublishInput,
+    source: u64,
+    storage: u64,
+    descriptor: u64
+) -> bool {
+    transition source > 0 && source <= input.structural_place_count && source <= input.structural_places.length {
+        false -> false,
+        true -> {
+            let row: |publish|::PublishedStructuralPlace = input.structural_places[source - 1];
+            transition {
+                row.place_id != source -> false,
+                row.kind.tag == |places|::PLACE_OPERATION_RESULT -> row.kind.id_b == descriptor,
+                row.kind.tag != |places|::PLACE_PARAMETER || input.structural_param_count > input.structural_params.length -> false,
+                _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, 0)
+            }
+        }
+    }
+
+    machine parameter(
+        rows: @[|publish|::PublishedStructuralParam],
+        source: u64,
+        storage: u64,
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> false,
+            rows[index].place_id == source -> rows[index].structural_type == storage && rows[index].access == |access|::ACCESS_SHARED_BORROW,
+            _ -> parameter(rows, source, storage, index + 1)
+        }
+    }
+}
+
+machine compatible(
+    input: @|publish|::CanonicalPublishInput,
+    storage: u64,
+    descriptor: u64
+) -> bool {
+    transition {
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
+        descriptor == 0 || descriptor > input.structural_type_count || descriptor > input.structural_types.length -> false,
+        _ -> {
+            let base: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[descriptor - 1];
+            base.id == storage && base.shape_tag == |types|::TAG_ELEMENT_VIEW && (!base.has_target_access || base.target_access == |access|::ACCESS_SHARED_BORROW)
+                && view.id == descriptor && view.shape_tag == |types|::TAG_ELEMENT_VIEW && view.has_target_access && view.target_access == |access|::ACCESS_SHARED_BORROW
+                && view.multiplicity == |access|::MULTIPLICITY_UNRESTRICTED && !view.owns_linear_claim && view.target_type > 0 && view.target_type < storage
+                && view.target_type < descriptor && view.target_type == base.target_type
+        }
+    }
+}
+
 public machine push_suffix(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
