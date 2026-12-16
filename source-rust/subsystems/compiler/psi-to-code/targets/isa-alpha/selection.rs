@@ -4,8 +4,9 @@
 mod integer;
 mod operands;
 
+use abstract_operations::StructuralCopyPath;
 use calling_conventions::{
-    CallingPolicy, MachineRegister, ValuePlacement,
+    CallingPolicy, ConventionalSumLayout, MachineRegister, SumDiscriminantEncoding, ValuePlacement,
     terminal_layout::{ScalarArrayStorage, StructuralLayoutResolver, StructuralLayouts},
 };
 use legalized_operations::{
@@ -13,16 +14,17 @@ use legalized_operations::{
     LegalizedScalarArgument as Argument, LegalizedScalarCall, LegalizedScalarFunction,
     LegalizedScalarInstruction, LegalizedScalarInstructionKind as Operation,
     LegalizedScalarReturnValue as Returned, LegalizedScalarSuccessor,
-    LegalizedScalarTerminator as Terminator,
+    LegalizedScalarTerminator as Terminator, LegalizedStructuralCaseSuccessor,
 };
 use semantic_vocabulary::{
-    BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralFieldId,
-    StructuralTypeId,
+    BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralCaseId,
+    StructuralFieldId, StructuralTypeId,
 };
 use target_vocabulary::NativeCallTarget;
 use terminal_psi::{
-    ByteSequenceCarrier, CrashCause, RecordFieldInitializer, RecordFieldValue, StructuralFieldType,
-    StructuralPathSegment, StructuralRecordStorage, StructuralTypeShape,
+    ByteSequenceCarrier, CrashCause, RecordFieldInitializer, RecordFieldValue,
+    StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
+    StructuralRecordStorage, StructuralTypeShape,
 };
 
 use super::{
@@ -42,10 +44,26 @@ const TEMP6: Register = Fixed(14);
 const TEMP7: Register = Fixed(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ScalarFieldLayout {
+struct FieldLayout {
     offset: u32,
-    byte_size: u8,
+    byte_size: u32,
+    scalar_type: Option<ClosedScalarType>,
+}
+
+type FieldKey = (PlaceId, Option<StructuralCaseId>, StructuralFieldId);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CasePayloadLoad {
+    field_byte_offset: u32,
+    destination: ValueId,
     scalar_type: ClosedScalarType,
+}
+
+struct CaseBranch<'a> {
+    target: BlockId,
+    case_tag: u64,
+    payloads: Vec<CasePayloadLoad>,
+    cleanup_calls: &'a [(target_vocabulary::CallSiteOwner, LegalizedScalarCall)],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +76,8 @@ struct Selector {
     machine: MachineId,
     locals: Vec<(PlaceId, usize)>,
     array_locals: Vec<(PlaceId, ScalarArrayStorage)>,
-    record_fields: Vec<((PlaceId, StructuralFieldId), ScalarFieldLayout)>,
+    record_fields: Vec<(FieldKey, FieldLayout)>,
+    sum_cases: Vec<((PlaceId, StructuralCaseId), usize)>,
     byte_locals: Vec<(PlaceId, LocalByteSequence)>,
     value_types: Vec<(ValueId, ClosedScalarType)>,
     code: Vec<Instruction>,
@@ -166,11 +185,38 @@ fn argument(placement: &ValuePlacement) -> Result<Register, String> {
     Err("Alpha argument outside the ABI register bank".into())
 }
 
-fn collect_record_scalar_fields(
+fn plain_scalar_type(field: &StructuralFieldDeclaration) -> Option<ClosedScalarType> {
+    let is_plain_scalar = matches!(
+        field.field_type,
+        StructuralFieldType::Scalar(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+    );
+    if !is_plain_scalar {
+        return None;
+    }
+    if field.storage.as_ref().is_some_and(|authored| {
+        matches!(
+            authored,
+            semantic_vocabulary::AuthoredFieldStorage::Fragmented(_)
+        ) || authored.stored_scalar().is_some()
+    }) {
+        return None;
+    }
+    let closed = ClosedScalarType::try_from(field.field_type.scalar_type()?).ok()?;
+    let supported = match closed {
+        ClosedScalarType::Boolean => true,
+        ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
+        _ => false,
+    };
+    supported.then_some(closed)
+}
+
+fn collect_record_fields(
     resolver: &StructuralLayoutResolver<'_>,
     place: PlaceId,
     record_type: StructuralTypeId,
-    out: &mut Vec<((PlaceId, StructuralFieldId), ScalarFieldLayout)>,
+    out: &mut Vec<(FieldKey, FieldLayout)>,
 ) -> Result<(), String> {
     let decl = resolver
         .declaration(record_type)
@@ -204,44 +250,148 @@ fn collect_record_scalar_fields(
         )
         .and_then(|aligned| aligned.checked_add(field_shape.byte_size))
         .ok_or("Alpha record field offset overflow")?;
-        let is_plain_scalar = matches!(
-            field.field_type,
-            StructuralFieldType::Scalar(_)
-                | StructuralFieldType::BoundedInteger(_)
-                | StructuralFieldType::RefinedScalar(_)
-        );
-        if is_plain_scalar
-            && field.storage.as_ref().is_none_or(|authored| {
-                !matches!(
-                    authored,
-                    semantic_vocabulary::AuthoredFieldStorage::Fragmented(_)
-                ) && authored.stored_scalar().is_none()
-            })
-            && let Some(scalar) = field.field_type.scalar_type()
-            && let Ok(closed) = ClosedScalarType::try_from(scalar)
-        {
-            let supported = match closed {
-                ClosedScalarType::Boolean => true,
-                ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
-                _ => false,
-            };
-            if supported
-                && let Ok(placement) =
-                    resolver.field_placement(field, record_type, conventional_offset)
-                && let Ok(byte_size) = u8::try_from(placement.shape.byte_size)
-                && matches!(byte_size, 1 | 2 | 4 | 8)
+        if let Ok(placement) = resolver.field_placement(field, record_type, conventional_offset) {
+            if let Some(closed) = plain_scalar_type(field)
+                && matches!(placement.shape.byte_size, 1 | 2 | 4 | 8)
             {
                 out.push((
-                    (place, field.id),
-                    ScalarFieldLayout {
+                    (place, None, field.id),
+                    FieldLayout {
                         offset: placement.byte_offset,
-                        byte_size,
-                        scalar_type: closed,
+                        byte_size: placement.shape.byte_size,
+                        scalar_type: Some(closed),
+                    },
+                ));
+            } else if matches!(field.field_type, StructuralFieldType::Structural(_))
+                && field.storage.is_none()
+            {
+                out.push((
+                    (place, None, field.id),
+                    FieldLayout {
+                        offset: placement.byte_offset,
+                        byte_size: placement.shape.byte_size,
+                        scalar_type: None,
                     },
                 ));
             }
         }
         conventional_offset = next_conventional;
+    }
+    Ok(())
+}
+
+fn collect_sum_fields(
+    resolver: &StructuralLayoutResolver<'_>,
+    place: PlaceId,
+    sum_type: StructuralTypeId,
+    layout: &ConventionalSumLayout,
+    fields_out: &mut Vec<(FieldKey, FieldLayout)>,
+    cases_out: &mut Vec<((PlaceId, StructuralCaseId), usize)>,
+) -> Result<(), String> {
+    let decl = resolver
+        .declaration(sum_type)
+        .map_err(|err| format!("unknown Alpha local sum type {sum_type:?}: {err:?}"))?;
+    let (common_decls, case_decls) = decl
+        .shape
+        .sum_members()
+        .ok_or_else(|| format!("expected sum shape for Alpha local {sum_type:?}"))?;
+    if case_decls.len() != layout.cases.len() {
+        return Err("Alpha local sum case count mismatch".into());
+    }
+    let relevant_common: Vec<_> = common_decls
+        .iter()
+        .filter(|field| !field.relevance.is_erased())
+        .collect();
+    if relevant_common.len() != layout.common_fields.len() {
+        return Err("Alpha local sum common field count mismatch".into());
+    }
+    for (field, packed) in relevant_common.into_iter().zip(&layout.common_fields) {
+        let scalar_type =
+            plain_scalar_type(field).filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8));
+        if scalar_type.is_some()
+            || (matches!(field.field_type, StructuralFieldType::Structural(_))
+                && field.storage.is_none())
+        {
+            fields_out.push((
+                (place, None, field.id),
+                FieldLayout {
+                    offset: packed.byte_offset,
+                    byte_size: packed.shape.byte_size,
+                    scalar_type,
+                },
+            ));
+        }
+    }
+    for (ordinal, (case_decl, case_layout)) in case_decls.iter().zip(&layout.cases).enumerate() {
+        cases_out.push(((place, case_decl.id), ordinal));
+        let relevant_case: Vec<_> = case_decl
+            .fields
+            .iter()
+            .filter(|field| !field.relevance.is_erased())
+            .collect();
+        if relevant_case.len() != case_layout.fields.len() {
+            return Err("Alpha local sum payload field count mismatch".into());
+        }
+        for (field, packed) in relevant_case.into_iter().zip(&case_layout.fields) {
+            let scalar_type = plain_scalar_type(field)
+                .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8));
+            if scalar_type.is_some()
+                || (matches!(field.field_type, StructuralFieldType::Structural(_))
+                    && field.storage.is_none())
+            {
+                fields_out.push((
+                    (place, Some(case_decl.id), field.id),
+                    FieldLayout {
+                        offset: packed.byte_offset,
+                        byte_size: packed.shape.byte_size,
+                        scalar_type,
+                    },
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn register_local_structural_metadata(
+    place: PlaceId,
+    structural_type: StructuralTypeId,
+    structural_geometry: Option<&(StructuralLayoutResolver<'_>, StructuralLayouts<'_>)>,
+    array_locals: &mut Vec<(PlaceId, ScalarArrayStorage)>,
+    record_fields: &mut Vec<(FieldKey, FieldLayout)>,
+    sum_cases: &mut Vec<((PlaceId, StructuralCaseId), usize)>,
+    byte_locals: &mut Vec<(PlaceId, LocalByteSequence)>,
+) -> Result<(), String> {
+    let Some((resolver, layouts)) = structural_geometry else {
+        return Ok(());
+    };
+    if let Some(storage) = layouts.scalar_array_storage(structural_type) {
+        array_locals.push((place, storage));
+    } else if let Ok(decl) = resolver.declaration(structural_type) {
+        if decl.shape.sum_members().is_some() {
+            if let Ok(layout) = resolver.sum_layout(structural_type) {
+                collect_sum_fields(
+                    resolver,
+                    place,
+                    structural_type,
+                    &layout,
+                    record_fields,
+                    sum_cases,
+                )?;
+            }
+        } else {
+            match decl.shape {
+                StructuralTypeShape::Record { .. } => {
+                    collect_record_fields(resolver, place, structural_type, record_fields)?;
+                }
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity,
+                }) => {
+                    byte_locals.push((place, LocalByteSequence::BoundedOwned { capacity }));
+                }
+                _ => {}
+            }
+        }
     }
     Ok(())
 }
@@ -325,7 +475,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
 
     let mut locals: Vec<(PlaceId, usize)> = Vec::new();
     let mut array_locals: Vec<(PlaceId, ScalarArrayStorage)> = Vec::new();
-    let mut record_fields: Vec<((PlaceId, StructuralFieldId), ScalarFieldLayout)> = Vec::new();
+    let mut record_fields: Vec<(FieldKey, FieldLayout)> = Vec::new();
+    let mut sum_cases: Vec<((PlaceId, StructuralCaseId), usize)> = Vec::new();
     let mut byte_locals: Vec<(PlaceId, LocalByteSequence)> = Vec::new();
     let mut next_local_word = 0usize;
     let mut reserve_words = |place: PlaceId, byte_size: usize| -> Result<(), String> {
@@ -356,43 +507,44 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha local record")?;
-                collect_record_scalar_fields(
+                collect_record_fields(
                     resolver,
                     result.place,
                     result.structural_type,
                     &mut record_fields,
                 )?;
             }
+            Operation::EstablishCase { result, layout, .. } => {
+                let byte_size = usize::try_from(layout.shape.byte_size)
+                    .map_err(|_| "Alpha local sum exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha local sum")?;
+                collect_sum_fields(
+                    resolver,
+                    result.place,
+                    result.structural_type,
+                    layout,
+                    &mut record_fields,
+                    &mut sum_cases,
+                )?;
+            }
             Operation::EstablishZeroedStructural { result, shape }
-            | Operation::EstablishStructuralLocal { result, shape } => {
+            | Operation::EstablishStructuralLocal { result, shape }
+            | Operation::StructuralLeafCopy { result, shape, .. } => {
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha local structural slot exceeds frame geometry")?;
                 reserve_words(result.place, byte_size)?;
-                if let Some((resolver, layouts)) = &structural_geometry {
-                    if let Some(storage) = layouts.scalar_array_storage(result.structural_type) {
-                        array_locals.push((result.place, storage));
-                    } else if let Ok(decl) = resolver.declaration(result.structural_type) {
-                        match decl.shape {
-                            StructuralTypeShape::Record { .. } => {
-                                collect_record_scalar_fields(
-                                    resolver,
-                                    result.place,
-                                    result.structural_type,
-                                    &mut record_fields,
-                                )?;
-                            }
-                            StructuralTypeShape::ByteSequence(
-                                ByteSequenceCarrier::BoundedOwned { capacity },
-                            ) => {
-                                byte_locals.push((
-                                    result.place,
-                                    LocalByteSequence::BoundedOwned { capacity },
-                                ));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
             }
             Operation::EstablishByteSequenceLiteral {
                 destination, bytes, ..
@@ -414,12 +566,14 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     }
     array_locals.sort_unstable_by_key(|&(place, _)| place);
     record_fields.sort_unstable_by_key(|&(key, _)| key);
+    sum_cases.sort_unstable_by_key(|&(key, _)| key);
     byte_locals.sort_unstable_by_key(|&(place, _)| place);
     let mut selector = Selector {
         machine: function.machine,
         locals,
         array_locals,
         record_fields,
+        sum_cases,
         byte_locals,
         value_types,
         code: vec![
@@ -671,14 +825,42 @@ impl Selector {
             }
             Operation::EstablishStructuralLocal { .. } => {}
             Operation::EstablishRecord { result, fields, .. } => {
-                self.establish_record(result.place, fields)?;
+                self.establish_fields(result.place, None, fields)?;
+            }
+            Operation::EstablishCase {
+                result,
+                result_case,
+                fields,
+                layout,
+            } => {
+                self.establish_case(result.place, *result_case, fields, layout)?;
+            }
+            Operation::StructuralCaseMembership {
+                source,
+                path,
+                case_tag,
+                tag_byte_offset,
+                tag_byte_size,
+                discriminant,
+                indices,
+                pointer_slots,
+                ..
+            } if path.is_empty() && indices.is_empty() && pointer_slots.is_empty() => {
+                self.case_membership(
+                    *source,
+                    *case_tag,
+                    *tag_byte_offset,
+                    *tag_byte_size,
+                    *discriminant,
+                    result()?,
+                )?;
             }
             Operation::StructuralScalarFieldRead {
                 source,
-                case: None,
+                case,
                 field,
             } if source.path.is_empty() => {
-                self.read_local_record_field(source.place, *field, result()?)?;
+                self.read_local_field(source.place, *case, *field, result()?)?;
             }
             Operation::StructuralScalarFieldStore {
                 destination,
@@ -690,12 +872,43 @@ impl Selector {
                 indices,
                 ..
             } if path.is_empty() && indices.is_empty() => {
-                self.store_local_record_field(
+                self.store_local_field(
                     destination.place(),
                     *field,
                     value.value,
                     *byte_offset,
                     *byte_size,
+                )?;
+            }
+            Operation::StructuralLeafCopy {
+                result,
+                source,
+                path,
+                byte_offset,
+                shape,
+                indices,
+            } if indices.is_empty()
+                && matches!(path, StructuralCopyPath::Ordinary(segs) if segs.is_empty())
+                && *byte_offset == 0 =>
+            {
+                self.copy_local_bytes(result.place, 0, *source, 0, shape.byte_size)?;
+            }
+            Operation::StoreStructuralField {
+                destination,
+                path,
+                field,
+                value,
+                byte_offset,
+                shape,
+                indices,
+                ..
+            } if path.is_empty() && indices.is_empty() => {
+                self.store_local_structural_field(
+                    destination.place(),
+                    *field,
+                    *value,
+                    *byte_offset,
+                    shape.byte_size,
                 )?;
             }
             Operation::EstablishByteSequenceLiteral {
@@ -860,6 +1073,18 @@ impl Selector {
                 self.successor(when_true)?;
                 self.code.push(Instruction::Label(otherwise));
                 self.successor(when_false)?;
+            }
+            Terminator::StructuralCase {
+                source,
+                path,
+                indices,
+                byte_offset,
+                layout,
+                pointer_slots,
+                cases,
+                ..
+            } if path.is_empty() && indices.is_empty() && pointer_slots.is_empty() => {
+                self.structural_case_terminator(source.place(), *byte_offset, layout, cases)?;
             }
             Terminator::Return(returned) => {
                 self.emit_return(&returned.value)?;
@@ -1069,54 +1294,316 @@ impl Selector {
         Ok(())
     }
 
-    fn record_field_layout(
+    fn field_layout(
         &self,
         place: PlaceId,
+        case: Option<StructuralCaseId>,
         field: StructuralFieldId,
-    ) -> Result<ScalarFieldLayout, String> {
+    ) -> Result<FieldLayout, String> {
         self.record_fields
-            .binary_search_by_key(&(place, field), |&(key, _)| key)
+            .binary_search_by_key(&(place, case, field), |&(key, _)| key)
             .map(|pos| self.record_fields[pos].1)
-            .map_err(|_| format!("unsupported Alpha local record field ({place:?}, {field:?})"))
+            .map_err(|_| {
+                format!("unsupported Alpha local structural field ({place:?}, {case:?}, {field:?})")
+            })
     }
 
-    fn establish_record(
+    fn sum_case_ordinal(&self, place: PlaceId, case: StructuralCaseId) -> Result<usize, String> {
+        self.sum_cases
+            .binary_search_by_key(&(place, case), |&(key, _)| key)
+            .map(|pos| self.sum_cases[pos].1)
+            .map_err(|_| format!("unknown Alpha local sum case ({place:?}, {case:?})"))
+    }
+
+    fn establish_fields(
         &mut self,
         place: PlaceId,
+        case: Option<StructuralCaseId>,
         fields: &[RecordFieldInitializer],
     ) -> Result<(), String> {
         for init in fields {
-            let value = match &init.value {
-                RecordFieldValue::Uninitialized => continue,
-                RecordFieldValue::Scalar { value, .. }
-                | RecordFieldValue::PendingScalar { value } => *value,
-                RecordFieldValue::Structural(_) => {
-                    return Err(format!(
-                        "unsupported Alpha nested structural record field {:?}",
-                        init.field
-                    ));
-                }
-            };
-            let layout = self.record_field_layout(place, init.field)?;
-            self.local_address(place)?;
-            if layout.offset != 0 {
-                self.code.extend([
-                    Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.offset)),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                ]);
+            if matches!(init.value, RecordFieldValue::Uninitialized) {
+                continue;
             }
-            self.store_le_bytes(Value(value), layout.byte_size)?;
+            let layout = self.field_layout(place, case, init.field).or_else(|err| {
+                if case.is_some() {
+                    self.field_layout(place, None, init.field)
+                } else {
+                    Err(err)
+                }
+            })?;
+            match &init.value {
+                RecordFieldValue::Uninitialized => unreachable!(),
+                RecordFieldValue::Scalar { value, .. }
+                | RecordFieldValue::PendingScalar { value } => {
+                    if layout.scalar_type.is_none() {
+                        return Err(format!(
+                            "Alpha scalar initializer for non-scalar field {:?}",
+                            init.field
+                        ));
+                    }
+                    let width = u8::try_from(layout.byte_size)
+                        .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
+                    self.local_address(place)?;
+                    if layout.offset != 0 {
+                        self.code.extend([
+                            Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.offset)),
+                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                        ]);
+                    }
+                    self.store_le_bytes(Value(*value), width)?;
+                }
+                RecordFieldValue::Structural(arg) => {
+                    if !arg.path.is_empty() {
+                        return Err(format!(
+                            "unsupported Alpha projected structural field initializer {:?}",
+                            init.field
+                        ));
+                    }
+                    self.copy_local_bytes(place, layout.offset, arg.place, 0, layout.byte_size)?;
+                }
+            }
         }
         Ok(())
     }
 
-    fn read_local_record_field(
+    fn establish_case(
         &mut self,
         place: PlaceId,
+        result_case: StructuralCaseId,
+        fields: &[RecordFieldInitializer],
+        layout: &ConventionalSumLayout,
+    ) -> Result<(), String> {
+        self.zero_local_words(place, layout.shape.byte_size)?;
+        let ordinal = self.sum_case_ordinal(place, result_case)?;
+        match layout.discriminant {
+            SumDiscriminantEncoding::Tagged => {
+                let selector = layout
+                    .case_selector(ordinal)
+                    .ok_or("Alpha sum case selector out of range")?;
+                let tag_width = u8::try_from(layout.tag_shape.byte_size)
+                    .map_err(|_| "Alpha sum tag width exceeds 8 bytes")?;
+                if !matches!(tag_width, 1 | 2 | 4 | 8) {
+                    return Err(format!("unsupported Alpha sum tag width {tag_width}"));
+                }
+                self.local_address(place)?;
+                if layout.tag_byte_offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.tag_byte_offset)),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                self.code.push(Instruction::Imm(TEMP5, selector));
+                self.store_le_bytes(TEMP5, tag_width)?;
+            }
+            SumDiscriminantEncoding::ZeroSentinel => {
+                if ordinal > 1 {
+                    return Err("Alpha ZeroSentinel sum case ordinal exceeds 1".into());
+                }
+            }
+        }
+        self.establish_fields(place, Some(result_case), fields)
+    }
+
+    fn case_membership(
+        &mut self,
+        place: PlaceId,
+        case_tag: u64,
+        tag_byte_offset: u32,
+        tag_byte_size: u8,
+        discriminant: SumDiscriminantEncoding,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        if !matches!(tag_byte_size, 1 | 2 | 4 | 8) {
+            return Err(format!("unsupported Alpha sum tag width {tag_byte_size}"));
+        }
+        self.local_address(place)?;
+        if tag_byte_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(tag_byte_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.load_le_bytes_to(TEMP5, tag_byte_size, false)?;
+        match discriminant {
+            SumDiscriminantEncoding::Tagged => {
+                let matched = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Imm(RIGHT_SCRATCH, case_tag),
+                    Instruction::JumpEqual(TEMP5, RIGHT_SCRATCH, matched),
+                    Instruction::Jump(done),
+                    Instruction::Label(matched),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            SumDiscriminantEncoding::ZeroSentinel => match case_tag {
+                0 => {
+                    let matched = self.label();
+                    let done = self.label();
+                    self.code.extend([
+                        Instruction::Imm(Value(destination), 0),
+                        Instruction::JumpZero(TEMP5, matched),
+                        Instruction::Jump(done),
+                        Instruction::Label(matched),
+                        Instruction::Imm(Value(destination), 1),
+                        Instruction::Label(done),
+                    ]);
+                    Ok(())
+                }
+                1 => {
+                    let not_matched = self.label();
+                    let done = self.label();
+                    self.code.extend([
+                        Instruction::Imm(Value(destination), 1),
+                        Instruction::JumpZero(TEMP5, not_matched),
+                        Instruction::Jump(done),
+                        Instruction::Label(not_matched),
+                        Instruction::Imm(Value(destination), 0),
+                        Instruction::Label(done),
+                    ]);
+                    Ok(())
+                }
+                _ => Err("Alpha ZeroSentinel case_tag must be 0 or 1".into()),
+            },
+        }
+    }
+
+    fn structural_case_terminator(
+        &mut self,
+        place: PlaceId,
+        byte_offset: u32,
+        layout: &ConventionalSumLayout,
+        cases: &[LegalizedStructuralCaseSuccessor],
+    ) -> Result<(), String> {
+        let mut branches = Vec::with_capacity(cases.len());
+        for case in cases {
+            if !case.structural_bindings.is_empty() {
+                return Err("Alpha cannot transfer structural case block arguments".into());
+            }
+            let payloads = case
+                .payloads
+                .iter()
+                .map(|payload| CasePayloadLoad {
+                    field_byte_offset: payload.field_byte_offset,
+                    destination: payload.parameter.value,
+                    scalar_type: payload.parameter.scalar_type,
+                })
+                .collect();
+            branches.push(CaseBranch {
+                target: case.target,
+                case_tag: case.case_tag,
+                payloads,
+                cleanup_calls: &case.cleanup_calls,
+            });
+        }
+        self.emit_case_dispatch(place, byte_offset, layout, &branches)
+    }
+
+    fn emit_case_dispatch(
+        &mut self,
+        place: PlaceId,
+        byte_offset: u32,
+        layout: &ConventionalSumLayout,
+        branches: &[CaseBranch<'_>],
+    ) -> Result<(), String> {
+        let tag_width = u8::try_from(layout.tag_shape.byte_size)
+            .map_err(|_| "Alpha sum tag width exceeds 8 bytes")?;
+        if !matches!(tag_width, 1 | 2 | 4 | 8) {
+            return Err(format!("unsupported Alpha sum tag width {tag_width}"));
+        }
+        let tag_offset = byte_offset
+            .checked_add(layout.tag_byte_offset)
+            .ok_or("Alpha sum tag offset overflow")?;
+        self.local_address(place)?;
+        if tag_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(tag_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.load_le_bytes_to(TEMP6, tag_width, false)?;
+        let arm_labels: Vec<Label> = (0..branches.len()).map(|_| self.label()).collect();
+        for (case, &arm_label) in branches.iter().zip(&arm_labels) {
+            match layout.discriminant {
+                SumDiscriminantEncoding::Tagged => {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, case.case_tag),
+                        Instruction::JumpEqual(TEMP6, RIGHT_SCRATCH, arm_label),
+                    ]);
+                }
+                SumDiscriminantEncoding::ZeroSentinel => match case.case_tag {
+                    0 => {
+                        self.code.push(Instruction::JumpZero(TEMP6, arm_label));
+                    }
+                    1 => {
+                        let skip = self.label();
+                        self.code.extend([
+                            Instruction::JumpZero(TEMP6, skip),
+                            Instruction::Jump(arm_label),
+                            Instruction::Label(skip),
+                        ]);
+                    }
+                    _ => return Err("Alpha ZeroSentinel case_tag must be 0 or 1".into()),
+                },
+            }
+        }
+        self.code.push(Instruction::Trap);
+        for (case, arm_label) in branches.iter().zip(arm_labels) {
+            if case.payloads.len() > 256 - usize::from(FIRST_STAGING) {
+                return Err("Alpha staging register bank exhausted".into());
+            }
+            self.code.push(Instruction::Label(arm_label));
+            for (_, cleanup) in case.cleanup_calls {
+                self.call(cleanup, None, None)?;
+            }
+            let mut writes = Vec::with_capacity(case.payloads.len());
+            for (index, payload) in case.payloads.iter().enumerate() {
+                let shape = calling_conventions::terminal_layout::scalar_shape(
+                    payload.scalar_type.as_checking(),
+                )
+                .map_err(|err| format!("invalid Alpha case payload scalar shape: {err:?}"))?;
+                let width = u8::try_from(shape.byte_size)
+                    .map_err(|_| "Alpha case payload exceeds 8 bytes")?;
+                let signed = matches!(
+                    payload.scalar_type,
+                    ClosedScalarType::Integer(integer)
+                        if integer.as_checking().sign() == IntegerSign::Signed
+                );
+                self.local_address(place)?;
+                if payload.field_byte_offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(payload.field_byte_offset)),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                let staging = Fixed(FIRST_STAGING + index as u8);
+                self.load_le_bytes_to(staging, width, signed)?;
+                writes.push(Instruction::Mov(Value(payload.destination), staging));
+            }
+            self.code.extend(writes);
+            self.code
+                .push(Instruction::Jump(Label::Block(self.machine, case.target)));
+        }
+        Ok(())
+    }
+
+    fn read_local_field(
+        &mut self,
+        place: PlaceId,
+        case: Option<StructuralCaseId>,
         field: StructuralFieldId,
         destination: ValueId,
     ) -> Result<(), String> {
-        let layout = self.record_field_layout(place, field)?;
+        let layout = self.field_layout(place, case, field)?;
+        let Some(scalar_type) = layout.scalar_type else {
+            return Err(format!("Alpha scalar read on non-scalar field {field:?}"));
+        };
+        let width = u8::try_from(layout.byte_size)
+            .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
         self.local_address(place)?;
         if layout.offset != 0 {
             self.code.extend([
@@ -1124,10 +1611,10 @@ impl Selector {
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }
-        self.load_le_bytes(destination, layout.byte_size, layout.scalar_type)
+        self.load_le_bytes(destination, width, scalar_type)
     }
 
-    fn store_local_record_field(
+    fn store_local_field(
         &mut self,
         place: PlaceId,
         field: StructuralFieldId,
@@ -1135,10 +1622,15 @@ impl Selector {
         byte_offset: u32,
         byte_size: u32,
     ) -> Result<(), String> {
-        let layout = self.record_field_layout(place, field)?;
-        if layout.offset != byte_offset || u32::from(layout.byte_size) != byte_size {
+        let layout = self.field_layout(place, None, field)?;
+        if layout.scalar_type.is_none()
+            || layout.offset != byte_offset
+            || layout.byte_size != byte_size
+        {
             return Err("Alpha local record field store geometry mismatch".into());
         }
+        let width = u8::try_from(layout.byte_size)
+            .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
         self.local_address(place)?;
         if layout.offset != 0 {
             self.code.extend([
@@ -1146,7 +1638,119 @@ impl Selector {
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }
-        self.store_le_bytes(Value(value), layout.byte_size)
+        self.store_le_bytes(Value(value), width)
+    }
+
+    fn store_local_structural_field(
+        &mut self,
+        destination: PlaceId,
+        field: Option<StructuralFieldId>,
+        value: PlaceId,
+        byte_offset: u32,
+        byte_size: u32,
+    ) -> Result<(), String> {
+        match field {
+            None => {
+                if byte_offset != 0 {
+                    return Err("Alpha whole-local structural store requires zero offset".into());
+                }
+                self.copy_local_bytes(destination, 0, value, 0, byte_size)
+            }
+            Some(field_id) => {
+                let layout = self.field_layout(destination, None, field_id)?;
+                if layout.offset != byte_offset || layout.byte_size != byte_size {
+                    return Err("Alpha local structural field store geometry mismatch".into());
+                }
+                self.copy_local_bytes(destination, byte_offset, value, 0, byte_size)
+            }
+        }
+    }
+
+    fn copy_local_bytes(
+        &mut self,
+        dst_place: PlaceId,
+        dst_offset: u32,
+        src_place: PlaceId,
+        src_offset: u32,
+        byte_size: u32,
+    ) -> Result<(), String> {
+        if byte_size == 0 {
+            return Ok(());
+        }
+        self.local_address(dst_place)?;
+        if dst_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(dst_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        self.local_address(src_place)?;
+        if src_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(src_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+        let full_words = byte_size / WORD_BYTES as u32;
+        let tail_bytes = byte_size % WORD_BYTES as u32;
+        if full_words > 0 {
+            if full_words <= 4 {
+                for word in 0..full_words {
+                    if word > 0 {
+                        self.code.extend([
+                            Instruction::Add(TEMP1, STRIDE),
+                            Instruction::Add(TEMP2, STRIDE),
+                        ]);
+                    }
+                    self.code.extend([
+                        Instruction::Load(RIGHT_SCRATCH, TEMP2),
+                        Instruction::Store(TEMP1, RIGHT_SCRATCH),
+                    ]);
+                }
+                if tail_bytes > 0 {
+                    self.code.extend([
+                        Instruction::Add(TEMP1, STRIDE),
+                        Instruction::Add(TEMP2, STRIDE),
+                    ]);
+                }
+            } else {
+                let loop_label = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(TEMP3, u64::from(full_words)),
+                    Instruction::Imm(TEMP4, 1),
+                    Instruction::Label(loop_label),
+                    Instruction::JumpZero(TEMP3, done),
+                    Instruction::Load(RIGHT_SCRATCH, TEMP2),
+                    Instruction::Store(TEMP1, RIGHT_SCRATCH),
+                    Instruction::Add(TEMP1, STRIDE),
+                    Instruction::Add(TEMP2, STRIDE),
+                    Instruction::Sub(TEMP3, TEMP4),
+                    Instruction::Jump(loop_label),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+        if tail_bytes > 0 {
+            if tail_bytes > 1 {
+                self.code.push(Instruction::Imm(AUXILIARY, 1));
+            }
+            for byte in 0..tail_bytes {
+                if byte > 0 {
+                    self.code.extend([
+                        Instruction::Add(TEMP1, AUXILIARY),
+                        Instruction::Add(TEMP2, AUXILIARY),
+                    ]);
+                }
+                self.code.extend([
+                    Instruction::LoadByte(RIGHT_SCRATCH, TEMP2),
+                    Instruction::StoreByte(TEMP1, RIGHT_SCRATCH),
+                ]);
+            }
+        }
+        Ok(())
     }
 
     fn byte_sequence_kind(&self, place: PlaceId) -> Result<LocalByteSequence, String> {
@@ -1330,10 +1934,18 @@ impl Selector {
             ClosedScalarType::Integer(integer)
                 if integer.as_checking().sign() == IntegerSign::Signed
         );
+        self.load_le_bytes_to(Value(destination), byte_size, signed)
+    }
+
+    fn load_le_bytes_to(
+        &mut self,
+        destination: Register,
+        byte_size: u8,
+        signed: bool,
+    ) -> Result<(), String> {
         match byte_size {
             8 => {
-                self.code
-                    .push(Instruction::Load(Value(destination), SCRATCH));
+                self.code.push(Instruction::Load(destination, SCRATCH));
                 Ok(())
             }
             1 => {
@@ -1341,8 +1953,7 @@ impl Selector {
                 if signed {
                     self.sign_extend_scratch(8);
                 }
-                self.code
-                    .push(Instruction::Mov(Value(destination), SCRATCH));
+                self.code.push(Instruction::Mov(destination, SCRATCH));
                 Ok(())
             }
             2 | 4 => {
@@ -1363,8 +1974,7 @@ impl Selector {
                 if signed {
                     self.sign_extend_scratch(u16::from(byte_size) * 8);
                 }
-                self.code
-                    .push(Instruction::Mov(Value(destination), SCRATCH));
+                self.code.push(Instruction::Mov(destination, SCRATCH));
                 Ok(())
             }
             _ => Err(format!("unsupported Alpha load byte width {byte_size}")),

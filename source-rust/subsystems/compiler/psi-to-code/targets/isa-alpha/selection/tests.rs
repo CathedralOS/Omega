@@ -10,6 +10,7 @@ fn selector() -> Selector {
         locals: vec![],
         array_locals: vec![],
         record_fields: vec![],
+        sum_cases: vec![],
         byte_locals: vec![],
         value_types: Vec::new(),
         code: vec![],
@@ -1388,7 +1389,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     }];
     let resolver = StructuralLayoutResolver::new(&rows).unwrap();
     let mut rec_fields = Vec::new();
-    collect_record_scalar_fields(&resolver, p(1), rec_id, &mut rec_fields).unwrap();
+    collect_record_fields(&resolver, p(1), rec_id, &mut rec_fields).unwrap();
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
     assert_eq!(rec_fields.len(), 5);
     assert_eq!(rec_fields[0].1.offset, 0);
@@ -1446,8 +1447,8 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
         let mut sel = selector();
         sel.locals = vec![(p(1), 0)];
         sel.record_fields = rec_fields.clone();
-        sel.establish_record(p(1), &inits).unwrap();
-        sel.read_local_record_field(p(1), field_id, v(7)).unwrap();
+        sel.establish_fields(p(1), None, &inits).unwrap();
+        sel.read_local_field(p(1), None, field_id, v(7)).unwrap();
         assert_eq!(
             eval_selected_with_locals(&sel.code, &inputs, v(7), 3).unwrap(),
             expected
@@ -1458,41 +1459,32 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     let mut sel_store = selector();
     sel_store.locals = vec![(p(1), 0)];
     sel_store.record_fields = rec_fields.clone();
-    sel_store.establish_record(p(1), &inits).unwrap();
+    sel_store.establish_fields(p(1), None, &inits).unwrap();
     sel_store
-        .store_local_record_field(p(1), f(5), v(5), 16, 1)
+        .store_local_field(p(1), f(5), v(5), 16, 1)
         .unwrap();
-    sel_store
-        .store_local_record_field(p(1), f(3), v(6), 4, 4)
-        .unwrap();
-    sel_store.read_local_record_field(p(1), f(3), v(7)).unwrap();
+    sel_store.store_local_field(p(1), f(3), v(6), 4, 4).unwrap();
+    sel_store.read_local_field(p(1), None, f(3), v(7)).unwrap();
     assert_eq!(
         eval_selected_with_locals(&sel_store.code, &inputs, v(7), 3).unwrap(),
         (-42i64) as u64
     );
 
-    // Fail-closed controls for records: wrong offset, wrong width, nested structural init, unknown field.
+    // Fail-closed controls for records: wrong offset, wrong width, projected structural init, unknown field.
+    assert!(sel_store.store_local_field(p(1), f(3), v(6), 0, 4).is_err());
+    assert!(sel_store.store_local_field(p(1), f(3), v(6), 4, 8).is_err());
+    assert!(sel_store.read_local_field(p(1), None, f(6), v(7)).is_err());
     assert!(
         sel_store
-            .store_local_record_field(p(1), f(3), v(6), 0, 4)
-            .is_err()
-    );
-    assert!(
-        sel_store
-            .store_local_record_field(p(1), f(3), v(6), 4, 8)
-            .is_err()
-    );
-    assert!(sel_store.read_local_record_field(p(1), f(6), v(7)).is_err());
-    assert!(
-        sel_store
-            .establish_record(
+            .establish_fields(
                 p(1),
+                None,
                 &[RecordFieldInitializer {
                     field: f(1),
                     value: RecordFieldValue::Structural(StructuralArgument {
                         place: p(2),
                         access: StructuralAccess::Owned,
-                        path: vec![],
+                        path: vec![StructuralPathSegment::FixedIndex(0)],
                     }),
                 }],
             )
@@ -1632,4 +1624,559 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     assert!(sel_owned.byte_sequence_write(p(1), v(2), v(3)).is_err());
     assert!(sel_owned.byte_sequence_length(p(1), 0, v(5)).is_err());
     assert!(sel_owned.byte_sequence_length(p(2), 8, v(5)).is_err());
+}
+
+#[test]
+fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
+    use calling_conventions::{ConventionalSumCaseLayout, PackedFieldLayout, ValueShape};
+    use semantic_vocabulary::{
+        BlockId, ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralArgument, StructuralCaseDeclaration,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let f = |n: u64| StructuralFieldId::new(n).unwrap();
+    let c = |n: u64| StructuralCaseId::new(n).unwrap();
+    let b = |n: u64| BlockId::new(n).unwrap();
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let i16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 16).unwrap());
+    let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let i16_closed = ClosedScalarType::try_from(i16_scalar).unwrap();
+    let i32_closed = ClosedScalarType::try_from(i32_scalar).unwrap();
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+
+    let field_decl = |id: u32, field_type: StructuralFieldType| StructuralFieldDeclaration {
+        declaration_identity: TerminalIdentityIndex(id),
+        inline_carrier: None,
+        id: f(u64::from(id)),
+        identity: TerminalIdentityIndex(id),
+        relevance: BindingRelevance::Relevant,
+        field_type,
+        storage: None,
+    };
+    let inner_id = StructuralTypeId::new(1).unwrap();
+    let sum_id = StructuralTypeId::new(2).unwrap();
+    let outer_id = StructuralTypeId::new(3).unwrap();
+    let rows = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(1),
+            quotient_carrier: None,
+            id: inner_id,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![
+                    field_decl(1, StructuralFieldType::Scalar(u64_scalar)),
+                    field_decl(2, StructuralFieldType::Scalar(i32_scalar)),
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: vec![],
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(2),
+            quotient_carrier: None,
+            id: sum_id,
+            identity: TerminalIdentityIndex(2),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Mixed {
+                fields: vec![field_decl(10, StructuralFieldType::Scalar(u8_scalar))],
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: TerminalIdentityIndex(100),
+                        id: c(1),
+                        identity: TerminalIdentityIndex(100),
+                        fields: vec![],
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: TerminalIdentityIndex(101),
+                        id: c(2),
+                        identity: TerminalIdentityIndex(101),
+                        fields: vec![
+                            field_decl(11, StructuralFieldType::Scalar(i16_scalar)),
+                            field_decl(12, StructuralFieldType::Scalar(i32_scalar)),
+                        ],
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: TerminalIdentityIndex(102),
+                        id: c(3),
+                        identity: TerminalIdentityIndex(102),
+                        fields: vec![field_decl(13, StructuralFieldType::Structural(inner_id))],
+                    },
+                ],
+            },
+            scalar_restriction: None,
+            requires: vec![],
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(3),
+            quotient_carrier: None,
+            id: outer_id,
+            identity: TerminalIdentityIndex(3),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![
+                    field_decl(20, StructuralFieldType::Scalar(u8_scalar)),
+                    field_decl(21, StructuralFieldType::Structural(inner_id)),
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: vec![],
+        },
+    ];
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let sum_layout = resolver.sum_layout(sum_id).unwrap();
+    assert_eq!(sum_layout.discriminant, SumDiscriminantEncoding::Tagged);
+
+    let mut fields_tbl = Vec::new();
+    let mut cases_tbl = Vec::new();
+    collect_sum_fields(
+        &resolver,
+        p(1),
+        sum_id,
+        &sum_layout,
+        &mut fields_tbl,
+        &mut cases_tbl,
+    )
+    .unwrap();
+    collect_record_fields(&resolver, p(2), inner_id, &mut fields_tbl).unwrap();
+    collect_record_fields(&resolver, p(3), outer_id, &mut fields_tbl).unwrap();
+    fields_tbl.sort_unstable_by_key(|&(key, _)| key);
+    cases_tbl.sort_unstable_by_key(|&(key, _)| key);
+
+    let sum_words = (sum_layout.shape.byte_size as usize).div_ceil(8).max(1);
+    let inner_words = 2usize; // 16 bytes
+    let outer_words = 3usize; // 24 bytes
+    let total_words = sum_words + inner_words + outer_words + 6;
+    let base_locals = vec![
+        (p(1), 0),
+        (p(2), sum_words),
+        (p(3), sum_words + inner_words),
+        (p(4), sum_words + inner_words + outer_words),
+    ];
+
+    // 1. Tagged sum establish (case 2 with common u8 + signed i16/i32), membership, field read, and case terminator dispatch.
+    let case2_inits = vec![
+        RecordFieldInitializer {
+            field: f(10),
+            value: RecordFieldValue::Scalar {
+                value: v(1),
+                range_obligation: None,
+            },
+        },
+        RecordFieldInitializer {
+            field: f(11),
+            value: RecordFieldValue::Scalar {
+                value: v(2),
+                range_obligation: None,
+            },
+        },
+        RecordFieldInitializer {
+            field: f(12),
+            value: RecordFieldValue::Scalar {
+                value: v(3),
+                range_obligation: None,
+            },
+        },
+    ];
+    let sum_inputs = [
+        (v(1), 0x7bu64),
+        (v(2), (-321i64) as u64),
+        (v(3), (-123_456i64) as u64),
+    ];
+    let mut sel_sum = selector();
+    sel_sum.locals = base_locals.clone();
+    sel_sum.record_fields = fields_tbl.clone();
+    sel_sum.sum_cases = cases_tbl.clone();
+    sel_sum
+        .establish_case(p(1), c(2), &case2_inits, &sum_layout)
+        .unwrap();
+    // Check membership for case 2 (tag 1) -> 1, and case 1 (tag 0) -> 0.
+    sel_sum
+        .case_membership(
+            p(1),
+            1,
+            sum_layout.tag_byte_offset,
+            sum_layout.tag_shape.byte_size as u8,
+            sum_layout.discriminant,
+            v(4),
+        )
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel_sum.code, &sum_inputs, v(4), total_words).unwrap(),
+        1
+    );
+    let mut sel_neg_mem = selector();
+    sel_neg_mem.locals = base_locals.clone();
+    sel_neg_mem.record_fields = fields_tbl.clone();
+    sel_neg_mem.sum_cases = cases_tbl.clone();
+    sel_neg_mem
+        .establish_case(p(1), c(2), &case2_inits, &sum_layout)
+        .unwrap();
+    sel_neg_mem
+        .case_membership(
+            p(1),
+            0,
+            sum_layout.tag_byte_offset,
+            sum_layout.tag_shape.byte_size as u8,
+            sum_layout.discriminant,
+            v(4),
+        )
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel_neg_mem.code, &sum_inputs, v(4), total_words).unwrap(),
+        0
+    );
+
+    // Direct common field read (case = None) and case payload read (case = Some(c(2))).
+    let mut sel_read = selector();
+    sel_read.locals = base_locals.clone();
+    sel_read.record_fields = fields_tbl.clone();
+    sel_read.sum_cases = cases_tbl.clone();
+    sel_read
+        .establish_case(p(1), c(2), &case2_inits, &sum_layout)
+        .unwrap();
+    sel_read
+        .read_local_field(p(1), Some(c(2)), f(11), v(4))
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel_read.code, &sum_inputs, v(4), total_words).unwrap(),
+        (-321i64) as u64
+    );
+
+    // StructuralCase terminator: dispatch tagged sum and deliver signed i16 + i32 payloads.
+    let f11_off = sum_layout.cases[1].fields[0].byte_offset;
+    let f12_off = sum_layout.cases[1].fields[1].byte_offset;
+    let mut sel_disp = selector();
+    sel_disp.locals = base_locals.clone();
+    sel_disp.record_fields = fields_tbl.clone();
+    sel_disp.sum_cases = cases_tbl.clone();
+    sel_disp
+        .establish_case(p(1), c(2), &case2_inits, &sum_layout)
+        .unwrap();
+    let case_succs = vec![
+        CaseBranch {
+            target: b(10),
+            case_tag: 0,
+            payloads: vec![],
+            cleanup_calls: &[],
+        },
+        CaseBranch {
+            target: b(11),
+            case_tag: 1,
+            payloads: vec![
+                CasePayloadLoad {
+                    field_byte_offset: f11_off,
+                    destination: v(4),
+                    scalar_type: i16_closed,
+                },
+                CasePayloadLoad {
+                    field_byte_offset: f12_off,
+                    destination: v(5),
+                    scalar_type: i32_closed,
+                },
+            ],
+            cleanup_calls: &[],
+        },
+    ];
+    sel_disp
+        .emit_case_dispatch(p(1), 0, &sum_layout, &case_succs)
+        .unwrap();
+    let exit_label = sel_disp.label();
+    sel_disp.code.extend([
+        Instruction::Label(Label::Block(sel_disp.machine, b(10))),
+        Instruction::Imm(Value(v(6)), 999),
+        Instruction::Jump(exit_label),
+        Instruction::Label(Label::Block(sel_disp.machine, b(11))),
+        Instruction::Mov(Value(v(6)), Value(v(4))),
+        Instruction::Add(Value(v(6)), Value(v(5))),
+        Instruction::Label(exit_label),
+    ]);
+    assert_eq!(
+        eval_selected_with_locals(
+            &sel_disp.code,
+            &[
+                (v(1), 0x7b),
+                (v(2), (-321i64) as u64),
+                (v(3), (-123_456i64) as u64),
+                (v(4), 0),
+                (v(5), 0)
+            ],
+            v(6),
+            total_words,
+        )
+        .unwrap(),
+        ((-321i64) + (-123_456i64)) as u64
+    );
+
+    // 2. ZeroSentinel sum: case 0 (all-zero) vs case 1 (nonzero u64 at offset 0).
+    let zs_layout = ConventionalSumLayout {
+        shape: ValueShape::integer(8, 8),
+        tag_byte_offset: 0,
+        tag_shape: ValueShape::integer(8, 8),
+        case_tag_values: None,
+        common_fields: vec![],
+        payload_byte_offset: 0,
+        cases: vec![
+            ConventionalSumCaseLayout { fields: vec![] },
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    shape: ValueShape::integer(8, 8),
+                    byte_offset: 0,
+                }],
+            },
+        ],
+        discriminant: SumDiscriminantEncoding::ZeroSentinel,
+    };
+    for (active_case, init_payload, expect_is_zero, expect_is_some, expect_dispatched) in [
+        (c(1), vec![], 1u64, 0u64, 111u64),
+        (
+            c(2),
+            vec![RecordFieldInitializer {
+                field: f(30),
+                value: RecordFieldValue::Scalar {
+                    value: v(1),
+                    range_obligation: None,
+                },
+            }],
+            0u64,
+            1u64,
+            0xfeed_face_cafe_1234u64,
+        ),
+    ] {
+        let mut sel_zs = selector();
+        sel_zs.locals = vec![(p(1), 0)];
+        sel_zs.sum_cases = vec![((p(1), c(1)), 0), ((p(1), c(2)), 1)];
+        sel_zs.record_fields = vec![(
+            (p(1), Some(c(2)), f(30)),
+            FieldLayout {
+                offset: 0,
+                byte_size: 8,
+                scalar_type: Some(u64_closed),
+            },
+        )];
+        sel_zs
+            .establish_case(p(1), active_case, &init_payload, &zs_layout)
+            .unwrap();
+        sel_zs
+            .case_membership(p(1), 0, 0, 8, SumDiscriminantEncoding::ZeroSentinel, v(2))
+            .unwrap();
+        sel_zs
+            .case_membership(p(1), 1, 0, 8, SumDiscriminantEncoding::ZeroSentinel, v(3))
+            .unwrap();
+        assert_eq!(
+            eval_selected_with_locals(
+                &sel_zs.code,
+                &[(v(1), 0xfeed_face_cafe_1234), (v(2), 9), (v(3), 9)],
+                v(2),
+                2,
+            )
+            .unwrap(),
+            expect_is_zero
+        );
+        assert_eq!(
+            eval_selected_with_locals(
+                &sel_zs.code,
+                &[(v(1), 0xfeed_face_cafe_1234), (v(2), 9), (v(3), 9)],
+                v(3),
+                2,
+            )
+            .unwrap(),
+            expect_is_some
+        );
+
+        let mut sel_zs_disp = selector();
+        sel_zs_disp.locals = sel_zs.locals.clone();
+        sel_zs_disp.sum_cases = sel_zs.sum_cases.clone();
+        sel_zs_disp.record_fields = sel_zs.record_fields.clone();
+        sel_zs_disp
+            .establish_case(p(1), active_case, &init_payload, &zs_layout)
+            .unwrap();
+        let zs_succs = vec![
+            CaseBranch {
+                target: b(20),
+                case_tag: 0,
+                payloads: vec![],
+                cleanup_calls: &[],
+            },
+            CaseBranch {
+                target: b(21),
+                case_tag: 1,
+                payloads: vec![CasePayloadLoad {
+                    field_byte_offset: 0,
+                    destination: v(2),
+                    scalar_type: u64_closed,
+                }],
+                cleanup_calls: &[],
+            },
+        ];
+        sel_zs_disp
+            .emit_case_dispatch(p(1), 0, &zs_layout, &zs_succs)
+            .unwrap();
+        let done = sel_zs_disp.label();
+        sel_zs_disp.code.extend([
+            Instruction::Label(Label::Block(sel_zs_disp.machine, b(20))),
+            Instruction::Imm(Value(v(3)), 111),
+            Instruction::Jump(done),
+            Instruction::Label(Label::Block(sel_zs_disp.machine, b(21))),
+            Instruction::Mov(Value(v(3)), Value(v(2))),
+            Instruction::Label(done),
+        ]);
+        assert_eq!(
+            eval_selected_with_locals(
+                &sel_zs_disp.code,
+                &[(v(1), 0xfeed_face_cafe_1234), (v(2), 0)],
+                v(3),
+                2,
+            )
+            .unwrap(),
+            expect_dispatched
+        );
+    }
+
+    // 3. Nested structural field init + StoreStructuralField + unrolled & looped byte copies.
+    let mut sel_copy = selector();
+    sel_copy.locals = base_locals.clone();
+    sel_copy.record_fields = fields_tbl.clone();
+    sel_copy.sum_cases = cases_tbl.clone();
+    // Establish inner record p(2) = { f1 = 0x1122334455667788, f2 = -777 }
+    sel_copy
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(1),
+                    value: RecordFieldValue::Scalar {
+                        value: v(1),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(2),
+                    value: RecordFieldValue::Scalar {
+                        value: v(2),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    // Establish outer record p(3) = { f20 = 0x55, f21 = Structural(p(2)) }, then copy whole p(3) -> p(4) (24 bytes),
+    // and test looped copy (> 32 bytes: 45 bytes) from p(3) -> p(4).
+    sel_copy
+        .establish_fields(
+            p(3),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(20),
+                    value: RecordFieldValue::Scalar {
+                        value: v(3),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(21),
+                    value: RecordFieldValue::Structural(StructuralArgument {
+                        place: p(2),
+                        access: StructuralAccess::Owned,
+                        path: vec![],
+                    }),
+                },
+            ],
+        )
+        .unwrap();
+    sel_copy
+        .store_local_structural_field(p(4), None, p(3), 0, 24)
+        .unwrap();
+    // Read nested inner.f2 from p(4) at offset 8 (f21) + 8 (f2) = 16.
+    sel_copy.local_address(p(4)).unwrap();
+    sel_copy.code.extend([
+        Instruction::Imm(RIGHT_SCRATCH, 16),
+        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+    ]);
+    sel_copy.load_le_bytes(v(4), 4, i32_closed).unwrap();
+    assert_eq!(
+        eval_selected_with_locals(
+            &sel_copy.code,
+            &[
+                (v(1), 0x1122_3344_5566_7788),
+                (v(2), (-777i64) as u64),
+                (v(3), 0x55),
+            ],
+            v(4),
+            total_words,
+        )
+        .unwrap(),
+        (-777i64) as u64
+    );
+
+    // Looped copy (> 4 words + 5 trailing bytes = 45 bytes) verifies both word loop and tail bytes.
+    let mut sel_big = selector();
+    sel_big.locals = vec![(p(1), 0), (p(2), 6)];
+    sel_big.local_address(p(1)).unwrap();
+    sel_big.code.extend([
+        Instruction::Imm(RIGHT_SCRATCH, 44),
+        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+        Instruction::Imm(AUXILIARY, 0xab),
+        Instruction::StoreByte(SCRATCH, AUXILIARY),
+    ]);
+    sel_big.copy_local_bytes(p(2), 0, p(1), 0, 45).unwrap();
+    sel_big.local_address(p(2)).unwrap();
+    sel_big.code.extend([
+        Instruction::Imm(RIGHT_SCRATCH, 44),
+        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+        Instruction::LoadByte(Value(v(1)), SCRATCH),
+    ]);
+    assert_eq!(
+        eval_selected_with_locals(&sel_big.code, &[], v(1), 12).unwrap(),
+        0xab
+    );
+
+    // Fail-closed controls: non-zero whole-local store offset, field store geometry mismatch, invalid ZeroSentinel tag.
+    assert!(
+        sel_copy
+            .store_local_structural_field(p(4), None, p(3), 8, 24)
+            .is_err()
+    );
+    assert!(
+        sel_copy
+            .store_local_structural_field(p(3), Some(f(21)), p(2), 0, 16)
+            .is_err()
+    );
+    assert!(
+        sel_copy
+            .case_membership(p(1), 2, 0, 8, SumDiscriminantEncoding::ZeroSentinel, v(4))
+            .is_err()
+    );
+    assert!(
+        sel_copy
+            .case_membership(p(1), 0, 0, 3, SumDiscriminantEncoding::Tagged, v(4))
+            .is_err()
+    );
 }

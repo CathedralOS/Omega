@@ -49,14 +49,18 @@ remainder, saturating add/sub/mul/div/rem, trapping integer arithmetic,
 shifts and conversions, bitwise AND/OR/XOR/NOT, scalar bit operations
 CLZ/CTZ/BSWAP, wrapping/exact shifts, and Boolean/byte representation views),
 primitive locals, local scalar arrays (1/2/4/8-byte little-endian `LOADB`,
-`STOREB`, `LOAD`, and `STORE` with fixed and runtime indexing), local scalar
-records (establish, read, and store across packed/authored 1/2/4/8-byte scalar
-fields), zeroed local structural storage, local byte sequence literals and
-bounded owned byte buffers (`length`, `read`, `write`, `store`), control flow,
-direct calls, edge and return cleanup calls, no-normal calls, empty-type
-elimination, returns and traps. Structural parameters/results, sums/cases,
-nested structural record fields, foreign or indirect calls and runtime services
-remain unsupported. A full compiler build requires more than this subset.
+`STOREB`, `LOAD`, and `STORE` with fixed and runtime indexing), local records
+(establish, read, and store across packed/authored 1/2/4/8-byte scalar fields
+and nested local structural fields), local sums/cases (`Tagged` and
+`ZeroSentinel` `EstablishCase`, `StructuralCaseMembership`, case-qualified
+field reads, and `Terminator::StructuralCase` dispatch with payload delivery),
+zeroed local structural storage, local structural leaf copies and field stores,
+local byte sequence literals and bounded owned byte buffers (`length`, `read`,
+`write`, `store`), control flow, direct calls, edge and return cleanup calls,
+no-normal calls, empty-type elimination, returns and traps. Structural
+parameters/results, borrowed references/views, foreign or indirect calls and
+runtime services remain unsupported. A full compiler build requires more than
+this subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and
