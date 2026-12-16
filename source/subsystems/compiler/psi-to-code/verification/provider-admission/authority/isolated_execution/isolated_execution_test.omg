@@ -55,7 +55,7 @@ public machine test_captured_process_grant_and_linux_syscalls()
         has_exercised: 0,
         exercised_mask: 0
     };
-    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves, 1, @empty_imports, 0) == |ie|::IE_OK);
+    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves[..], 1, @empty_imports[..], 0) == |ie|::IE_OK);
 
     leaves[1] = |ie|::ClosureLeaf {
         mech_kind: |ie|::MECH_SYSCALL,
@@ -66,8 +66,8 @@ public machine test_captured_process_grant_and_linux_syscalls()
         has_exercised: 0,
         exercised_mask: 0
     };
-    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves, 2, @empty_imports, 0) == |ie|::ERR_MISSING_GRANT);
-    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves, 2, @empty_imports, 0) == |ie|::IE_OK);
+    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves[..], 2, @empty_imports[..], 0) == |ie|::ERR_MISSING_GRANT);
+    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves[..], 2, @empty_imports[..], 0) == |ie|::IE_OK);
 
     // openat requires private_filesystem.
     leaves[2] = |ie|::ClosureLeaf {
@@ -79,11 +79,11 @@ public machine test_captured_process_grant_and_linux_syscalls()
         has_exercised: 0,
         exercised_mask: 0
     };
-    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves, 3, @empty_imports, 0) == |ie|::ERR_UNCLASSIFIED_PHYSICAL);
-    require_true(|ie|::check_isolated_execution_grant(with_fs, 0, @leaves, 3, @empty_imports, 0) == |ie|::IE_OK);
+    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves[..], 3, @empty_imports[..], 0) == |ie|::ERR_UNCLASSIFIED_PHYSICAL);
+    require_true(|ie|::check_isolated_execution_grant(with_fs, 0, @leaves[..], 3, @empty_imports[..], 0) == |ie|::IE_OK);
 
     // Installed interrupt scopes are always rejected.
-    require_true(|ie|::check_isolated_execution_grant(with_fs, 1, @leaves, 1, @empty_imports, 0) == |ie|::ERR_INTERRUPT_INSTALLATION_UNGRANTED);
+    require_true(|ie|::check_isolated_execution_grant(with_fs, 1, @leaves[..], 1, @empty_imports[..], 0) == |ie|::ERR_INTERRUPT_INSTALLATION_UNGRANTED);
 }
 
 public machine test_scoped_foreign_imports_and_refusals()
@@ -126,7 +126,7 @@ public machine test_scoped_foreign_imports_and_refusals()
         has_exercised: 1,
         exercised_mask: |ie|::CLASS_PROCESS_OUTPUT
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves, 1, @table, 3) == |ie|::IE_OK);
+    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 1, @table[..], 3) == |ie|::IE_OK);
 
     // fd_pread (locator 200) requires private_fs; rejected on wasm_base, admitted on wasm_fs.
     leaves[1] = |ie|::ClosureLeaf {
@@ -138,8 +138,8 @@ public machine test_scoped_foreign_imports_and_refusals()
         has_exercised: 1,
         exercised_mask: |ie|::CLASS_FS_CONTENT_READ
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves, 2, @table, 3) == |ie|::ERR_MISSING_GRANT);
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 2, @table, 3) == |ie|::IE_OK);
+    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 2, @table[..], 3) == |ie|::ERR_MISSING_GRANT);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 2, @table[..], 3) == |ie|::IE_OK);
 
     // Unscoped foreign import with exercised=NONE still rejected due to missing scoped host adapter.
     leaves[0] = |ie|::ClosureLeaf {
@@ -151,7 +151,7 @@ public machine test_scoped_foreign_imports_and_refusals()
         has_exercised: 1,
         exercised_mask: |ie|::CLASS_NONE
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 3) == |ie|::ERR_NO_SCOPED_ADAPTER);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_NO_SCOPED_ADAPTER);
 
     // Compiler intrinsic with MachineControl rejected due to missing grant.
     leaves[0] = |ie|::ClosureLeaf {
@@ -163,43 +163,43 @@ public machine test_scoped_foreign_imports_and_refusals()
         has_exercised: 1,
         exercised_mask: |ie|::CLASS_MACHINE_CONTROL
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 3) == |ie|::ERR_MISSING_GRANT);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_MISSING_GRANT);
 
     // Non-0/1 has_exercised must not bypass unclassified-physical or missing-grant checks.
     leaves[0].has_exercised = 2;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
 
     // Unknown mechanism kind and non-0/1 contract_nonzero must fail closed.
     leaves[0].has_exercised = 1;
     leaves[0].exercised_mask = |ie|::CLASS_PROCESS_OUTPUT;
     leaves[0].mech_kind = 99;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
 
     leaves[0].mech_kind = |ie|::MECH_COMPILER_INTRINSIC;
     leaves[0].contract_nonzero = 2;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
 
     // Non-0/1 grant flags must fail closed (both via captured_process_grant and direct struct).
     let bad_grant: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0, 2);
     require_true(bad_grant.classes_mask == |ie|::CLASS_NONE);
     leaves[0].contract_nonzero = 0;
-    require_true(|ie|::check_isolated_execution_grant(bad_grant, 0, @leaves, 1, @table, 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|ie|::check_isolated_execution_grant(bad_grant, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
 
     // Over-capacity leaf_count or import_count must fail closed instead of silently truncating.
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 17, @table, 3) == |ie|::ERR_CAPACITY);
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @table, 17) == |ie|::ERR_CAPACITY);
-    require_true(|ie|::lookup_scoped_foreign(@table, 17, |ie|::TARGET_WASM32_WASI, 100, 1).found == 0);
-    require_true(|ie|::lookup_scoped_foreign(@table, 3, |ie|::TARGET_WASM32_WASI, 100, 2).found == 0);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 17, @table[..], 3) == |ie|::ERR_CAPACITY);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 17) == |ie|::ERR_CAPACITY);
+    require_true(|ie|::lookup_scoped_foreign(@table[..], 17, |ie|::TARGET_WASM32_WASI, 100, 1).found == 0);
+    require_true(|ie|::lookup_scoped_foreign(@table[..], 3, |ie|::TARGET_WASM32_WASI, 100, 2).found == 0);
 
     // Non-0/1 requires_private_fs and unsorted/duplicate import tables must fail closed.
     mutable bad_table: [|ie|::ScopedImportEntry; 16] = table;
     bad_table[1].requires_private_fs = 2;
-    require_true(|ie|::lookup_scoped_foreign(@bad_table, 3, |ie|::TARGET_WASM32_WASI, 200, 0).found == 0);
-    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves, 1, @bad_table, 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|ie|::lookup_scoped_foreign(@bad_table[..], 3, |ie|::TARGET_WASM32_WASI, 200, 0).found == 0);
+    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 1, @bad_table[..], 3) == |ie|::ERR_INVALID_INPUT);
 
     mutable unsorted_table: [|ie|::ScopedImportEntry; 16] = table;
     unsorted_table[0] = table[1];
     unsorted_table[1] = table[0];
-    require_true(|ie|::lookup_scoped_foreign(@unsorted_table, 3, |ie|::TARGET_WASM32_WASI, 100, 1).found == 0);
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves, 1, @unsorted_table, 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|ie|::lookup_scoped_foreign(@unsorted_table[..], 3, |ie|::TARGET_WASM32_WASI, 100, 1).found == 0);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @unsorted_table[..], 3) == |ie|::ERR_INVALID_INPUT);
 }

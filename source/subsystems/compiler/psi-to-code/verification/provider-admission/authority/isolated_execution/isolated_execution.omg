@@ -235,13 +235,13 @@ machine tuple2_lt(
 
 // Binary search over a sorted `(locator_digest, target)` scoped foreign import table.
 machine binary_search_import(
-    table: @[ScopedImportEntry; 16],
+    table: @[ScopedImportEntry],
     lo: u64,
     hi: u64,
     locator_digest: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= MAX_SCOPED_IMPORTS
+    requires lo <= hi && hi <= MAX_SCOPED_IMPORTS && hi <= table.length
     ensures result <= MAX_SCOPED_IMPORTS
     terminates by hi - lo
 {
@@ -268,11 +268,11 @@ machine binary_search_import(
 }
 
 machine import_table_valid_and_sorted(
-    table: @[ScopedImportEntry; 16],
+    table: @[ScopedImportEntry],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= MAX_SCOPED_IMPORTS
+    requires i <= n && n <= table.length
     terminates by n - i
 {
     transition i < n {
@@ -292,20 +292,20 @@ machine import_table_valid_and_sorted(
 }
 
 public machine lookup_scoped_foreign(
-    table: @[ScopedImportEntry; 16],
+    table: @[ScopedImportEntry],
     table_count: u64,
     target: u64,
     locator_digest: u64,
     private_filesystem: u64
 ) -> ScopedAuthority {
-    match table_count > MAX_SCOPED_IMPORTS || private_filesystem > 1 {
+    match table_count > MAX_SCOPED_IMPORTS || table_count > table.length || private_filesystem > 1 {
         true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
         _ ->
             match !import_table_valid_and_sorted(table, 0, table_count) {
                 true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
                 _ -> {
                     let idx: u64 = binary_search_import(table, 0, table_count, locator_digest, target);
-                    match idx < table_count {
+                    match idx < table_count && idx < table.length {
                         true -> {
                             let e: ScopedImportEntry = table[idx];
                             match e.requires_private_fs == 1 && private_filesystem == 0 {
@@ -323,10 +323,10 @@ public machine lookup_scoped_foreign(
 public machine check_closure_leaf(
     grant: IsolatedExecutionGrant,
     leaf: ClosureLeaf,
-    import_table: @[ScopedImportEntry; 16],
+    import_table: @[ScopedImportEntry],
     import_count: u64
 ) -> u64 {
-    match import_count > MAX_SCOPED_IMPORTS {
+    match import_count > MAX_SCOPED_IMPORTS || import_count > import_table.length {
         true -> ERR_CAPACITY,
         _ ->
             match grant.private_filesystem > 1 || leaf.contract_nonzero > 1 || leaf.has_exercised > 1 || !is_valid_mech_kind(leaf.mech_kind) || !import_table_valid_and_sorted(
@@ -370,13 +370,13 @@ public machine check_closure_leaf(
 
 machine check_leaves_loop(
     grant: IsolatedExecutionGrant,
-    leaves: @[ClosureLeaf; 16],
+    leaves: @[ClosureLeaf],
     leaf_count: u64,
-    import_table: @[ScopedImportEntry; 16],
+    import_table: @[ScopedImportEntry],
     import_count: u64,
     idx: u64
 ) -> u64
-    requires leaf_count <= MAX_LEAVES && idx <= leaf_count
+    requires leaf_count <= leaves.length && idx <= leaf_count
     terminates by leaf_count - idx
 {
     transition idx < leaf_count {
@@ -394,12 +394,12 @@ machine check_leaves_loop(
 public machine check_isolated_execution_grant(
     grant: IsolatedExecutionGrant,
     installed_interrupt_scope_count: u64,
-    leaves: @[ClosureLeaf; 16],
+    leaves: @[ClosureLeaf],
     leaf_count: u64,
-    import_table: @[ScopedImportEntry; 16],
+    import_table: @[ScopedImportEntry],
     import_count: u64
 ) -> u64 {
-    match leaf_count > MAX_LEAVES || import_count > MAX_SCOPED_IMPORTS {
+    match leaf_count > MAX_LEAVES || leaf_count > leaves.length || import_count > MAX_SCOPED_IMPORTS || import_count > import_table.length {
         true -> ERR_CAPACITY,
         _ ->
             match grant.private_filesystem > 1 || !import_table_valid_and_sorted(import_table, 0, import_count) {

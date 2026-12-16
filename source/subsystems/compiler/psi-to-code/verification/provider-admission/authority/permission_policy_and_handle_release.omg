@@ -363,7 +363,7 @@ public machine collect_handle_aliases_sorted_worklist(
                 false -> {
                     mutable worklist: [u64; 64];
                     worklist[0u64] = seed_value;
-                    bfs_aliases(sorted_edges, @mutable worklist, 0u64, 1u64, initial_mask)
+                    bfs_aliases(sorted_edges, @mutable worklist[..], 0u64, 1u64, initial_mask)
                 }
             }
         }
@@ -409,12 +409,12 @@ public machine collect_handle_aliases_sorted_worklist(
         edges: @[AliasFlowEdge],
         source_value: u64,
         edge_index: u64,
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         tail_index: u64,
         alias_mask: u64
     ) -> AliasExpandResult
-        requires edge_index <= edges.length && tail_index <= 64u64
-        ensures result.tail_index <= 64u64
+        requires edge_index <= edges.length && tail_index <= worklist.length
+        ensures result.tail_index <= worklist.length
         terminates by edges.length - edge_index
     {
         transition edge_index < edges.length {
@@ -425,7 +425,7 @@ public machine collect_handle_aliases_sorted_worklist(
                     true -> AliasExpandResult { tail_index: tail_index, alias_mask: alias_mask },
                     false -> {
                         let target: u64 = edge.target_value;
-                        match target < 64u64 && (alias_mask & (1u64 << target)) == 0u64 && tail_index < 64u64 {
+                        match target < 64u64 && (alias_mask & (1u64 << target)) == 0u64 && tail_index < worklist.length {
                             true -> {
                                 worklist[tail_index] = target;
                                 expand_matching_edges(edges, source_value, edge_index + 1u64, worklist, tail_index + 1u64, alias_mask | (1u64 << target))
@@ -440,13 +440,13 @@ public machine collect_handle_aliases_sorted_worklist(
 
     machine bfs_aliases(
         edges: @[AliasFlowEdge],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64,
         alias_mask: u64
     ) -> u64
-        requires head_index <= tail_index && tail_index <= 64u64
-        terminates by 64u64 - head_index
+        requires head_index <= tail_index && tail_index <= worklist.length
+        terminates by worklist.length - head_index
     {
         transition head_index < tail_index {
             false -> alias_mask,

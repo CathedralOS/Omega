@@ -161,14 +161,14 @@ public machine normalized_foreign_terminal_mechanism(
 
 // Returns unique index `< count`, or `MAX_DECLS` when 0 or >= 2 matches.
 machine find_unique_boundary(
-    decls: @[BoundaryDecl; 8],
+    decls: @[BoundaryDecl],
     count: u64,
     boundary: u64,
     idx: u64,
     first_idx: u64,
     matches: u64
 ) -> u64
-    requires count <= MAX_DECLS && idx <= count && first_idx <= MAX_DECLS && matches <= idx
+    requires count <= MAX_DECLS && count <= decls.length && idx <= count && first_idx <= MAX_DECLS && matches <= idx
     ensures result <= MAX_DECLS
     terminates by count - idx
 {
@@ -191,14 +191,14 @@ machine find_unique_boundary(
 }
 
 machine find_unique_structural_type(
-    types: @[StructuralTypeDecl; 8],
+    types: @[StructuralTypeDecl],
     count: u64,
     type_id: u64,
     idx: u64,
     first_idx: u64,
     matches: u64
 ) -> u64
-    requires count <= MAX_TYPES && idx <= count && first_idx <= MAX_TYPES && matches <= idx
+    requires count <= MAX_TYPES && count <= types.length && idx <= count && first_idx <= MAX_TYPES && matches <= idx
     ensures result <= MAX_TYPES
     terminates by count - idx
 {
@@ -221,12 +221,12 @@ machine find_unique_structural_type(
 }
 
 machine accesses_match_loop(
-    call_accesses: @[u64; 8],
-    decl_params: @[StructuralParamDesc; 8],
+    call_accesses: @[u64],
+    decl_params: @[StructuralParamDesc],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_PARAMS && i <= n
+    requires n <= call_accesses.length && n <= decl_params.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -240,7 +240,7 @@ machine accesses_match_loop(
 }
 
 machine stream_check_syscall_calls(
-    calls: @[SyscallCallSite; 16],
+    calls: @[SyscallCallSite],
     call_count: u64,
     boundary: u64,
     decl: @BoundaryDecl,
@@ -248,7 +248,7 @@ machine stream_check_syscall_calls(
     idx: u64,
     has_call: bool
 ) -> u64
-    requires call_count <= MAX_CALLS && struct_n <= MAX_PARAMS && idx <= call_count
+    requires call_count <= calls.length && struct_n <= MAX_PARAMS && idx <= call_count
     terminates by call_count - idx
 {
     transition idx < call_count {
@@ -258,8 +258,8 @@ machine stream_check_syscall_calls(
                 true -> stream_check_syscall_calls(calls, call_count, boundary, decl, struct_n, idx + 1, has_call),
                 _ ->
                     match c.scalar_arg_count != decl.scalar_count || c.structural_arg_count != decl.structural_count || !accesses_match_loop(
-                            @c.structural_accesses,
-                            @decl.structurals,
+                            @c.structural_accesses[..],
+                            @decl.structurals[..],
                             struct_n,
                             0
                         ) {
@@ -277,7 +277,7 @@ machine stream_check_syscall_calls(
 }
 
 machine count_param_lanes(
-    order: @[u64; 8],
+    order: @[u64],
     order_len: u64,
     idx: u64,
     scalars: u64,
@@ -285,7 +285,7 @@ machine count_param_lanes(
     exp_scalars: u64,
     exp_structurals: u64
 ) -> bool
-    requires order_len <= MAX_PARAMS && idx <= order_len && scalars <= idx && structurals <= idx
+    requires order_len <= order.length && idx <= order_len && scalars <= idx && structurals <= idx
     terminates by order_len - idx
 {
     transition idx < order_len {
@@ -307,12 +307,12 @@ machine count_param_lanes(
 }
 
 machine encode_scalars_loop(
-    scalars: @[ScalarParamDesc; 8],
+    scalars: @[ScalarParamDesc],
     n: u64,
     idx: u64,
     acc: u64
 ) -> SyscallMechanismResult
-    requires n <= MAX_PARAMS && idx <= n
+    requires n <= scalars.length && idx <= n
     terminates by n - idx
 {
     transition idx < n {
@@ -356,14 +356,14 @@ machine encode_scalars_loop(
 }
 
 machine encode_structurals_loop(
-    params: @[StructuralParamDesc; 8],
+    params: @[StructuralParamDesc],
     n: u64,
-    types: @[StructuralTypeDecl; 8],
+    types: @[StructuralTypeDecl],
     type_count: u64,
     idx: u64,
     acc: u64
 ) -> SyscallMechanismResult
-    requires n <= MAX_PARAMS && type_count <= MAX_TYPES && idx <= n
+    requires n <= params.length && type_count <= MAX_TYPES && type_count <= types.length && idx <= n
     terminates by n - idx
 {
     transition idx < n {
@@ -386,7 +386,7 @@ machine encode_structurals_loop(
                             },
                         _ -> {
                             let c_idx: u64 = find_unique_structural_type(types, type_count, p.structural_type, 0, MAX_TYPES, 0);
-                            match c_idx < type_count {
+                            match c_idx < type_count && c_idx < types.length {
                                 true -> {
                                     let carrier: StructuralTypeDecl = types[c_idx];
                                     match carrier.identity == 0 {
@@ -434,11 +434,11 @@ public machine conservative_syscall_terminal_mechanism(
     plan_psi: u64,
     closed_psi: u64,
     boundary: u64,
-    decls: @[BoundaryDecl; 8],
+    decls: @[BoundaryDecl],
     decl_count: u64,
-    calls: @[SyscallCallSite; 16],
+    calls: @[SyscallCallSite],
     call_count: u64,
-    types: @[StructuralTypeDecl; 8],
+    types: @[StructuralTypeDecl],
     type_count: u64
 ) -> SyscallMechanismResult {
     mutable fail: SyscallMechanismResult;
@@ -460,14 +460,15 @@ public machine conservative_syscall_terminal_mechanism(
                             fail
                         },
                         _ ->
-                            match decl_count > MAX_DECLS || call_count > MAX_CALLS || type_count > MAX_TYPES {
+                            match decl_count > MAX_DECLS || decl_count > decls.length || call_count > MAX_CALLS || call_count > calls.length || type_count > MAX_TYPES
+                                    || type_count > types.length {
                                 true -> {
                                     fail.status = ERR_CAPACITY;
                                     fail
                                 },
                                 _ -> {
                                     let d_idx: u64 = find_unique_boundary(decls, decl_count, boundary, 0, MAX_DECLS, 0);
-                                    match d_idx < decl_count {
+                                    match d_idx < decl_count && d_idx < decls.length {
                                         true -> {
                                             let decl: BoundaryDecl = decls[d_idx];
                                             match decl.identity == 0 {
@@ -506,14 +507,14 @@ public machine conservative_syscall_terminal_mechanism(
                                                                             fail
                                                                         },
                                                                         _ ->
-                                                                            match !count_param_lanes(@decl.parameter_order, ord_n, 0, 0, 0, sc_n, s_n) {
+                                                                            match !count_param_lanes(@decl.parameter_order[..], ord_n, 0, 0, 0, sc_n, s_n) {
                                                                                 true -> {
                                                                                     fail.status = ERR_INVALID_PARAM_ORDER;
                                                                                     fail
                                                                                 },
                                                                                 _ -> {
                                                                                     let sr: SyscallMechanismResult = encode_scalars_loop(
-                                                                                        @decl.scalars,
+                                                                                        @decl.scalars[..],
                                                                                         sc_n,
                                                                                         0,
                                                                                         target ^ syscall_number ^ ord_n
@@ -522,7 +523,7 @@ public machine conservative_syscall_terminal_mechanism(
                                                                                         true -> sr,
                                                                                         _ -> {
                                                                                             let tr: SyscallMechanismResult = encode_structurals_loop(
-                                                                                                @decl.structurals,
+                                                                                                @decl.structurals[..],
                                                                                                 s_n,
                                                                                                 types,
                                                                                                 type_count,
@@ -566,12 +567,12 @@ public machine conservative_syscall_terminal_mechanism(
 // =========================================================================
 
 machine verify_posix_pairs_loop(
-    pairs: @[PosixCallPair; 16],
+    pairs: @[PosixCallPair],
     n: u64,
     idx: u64,
     acc: u64
 ) -> PosixCheckResult
-    requires n <= MAX_CALLS && idx <= n
+    requires n <= pairs.length && idx <= n
     terminates by n - idx
 {
     transition idx < n {
@@ -599,11 +600,11 @@ public machine verify_posix_checked_mechanism(
     manifest_id: u64,
     entry_id: u64,
     boundary_id: u64,
-    pairs: @[PosixCallPair; 16],
+    pairs: @[PosixCallPair],
     pair_count: u64
 ) -> PosixCheckResult {
     match plan_psi != artifact_psi || locator_matches != 1 || impl_contract_matches != 1 || signature_admitted != 1 || unmatched_original_calls != 0
-            || pair_count == 0 || pair_count > MAX_CALLS {
+            || pair_count == 0 || pair_count > MAX_CALLS || pair_count > pairs.length {
         true -> PosixCheckResult {
                 status: ERR_POSIX_CONTRACT_REFUSED,
                 checked_contract_digest: 0
@@ -613,14 +614,14 @@ public machine verify_posix_checked_mechanism(
 }
 
 machine classify_posix_leaves_loop(
-    leaves: @mutable [PosixLeaf; 8],
+    leaves: @mutable [PosixLeaf],
     n: u64,
     idx: u64,
     checked_digest: u64,
     checked_ok: u64,
     upgraded_count: u64
 ) -> u64
-    requires n <= MAX_LEAVES && idx <= n && upgraded_count <= idx
+    requires n <= leaves.length && idx <= n && upgraded_count <= idx
     terminates by n - idx
 {
     transition idx < n {
@@ -645,12 +646,12 @@ machine classify_posix_leaves_loop(
 }
 
 public machine classify_checked_posix_calls(
-    leaves: @mutable [PosixLeaf; 8],
+    leaves: @mutable [PosixLeaf],
     leaf_count: u64,
     checked_digest: u64,
     checked_ok: u64
 ) -> u64 {
-    transition leaf_count > MAX_LEAVES {
+    transition leaf_count > MAX_LEAVES || leaf_count > leaves.length {
         true -> 0,
         _ -> classify_posix_leaves_loop(leaves, leaf_count, 0, checked_digest, checked_ok, 0)
     }
