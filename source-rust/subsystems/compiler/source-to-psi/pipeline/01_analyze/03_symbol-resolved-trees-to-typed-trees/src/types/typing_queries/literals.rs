@@ -166,7 +166,8 @@ pub(crate) fn scoped_expression_type_reference(
                             None
                         }
                     } else {
-                        program.first_named_value_declared_type(path.symbol, path.head_symbol)
+                        path.resolved_symbol()
+                            .and_then(|symbol| program.machine_owned_data_declared_type(symbol))
                     }
                 }
             }

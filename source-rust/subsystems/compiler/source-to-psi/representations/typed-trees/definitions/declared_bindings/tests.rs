@@ -480,14 +480,48 @@ fn frozen_published_reads_are_concurrent_and_lock_free() {
 }
 
 #[test]
-fn legacy_named_value_and_signature_queries_keep_source_order() {
-    let (mut program, state, binders, reference) = graph(0);
+fn machine_owned_data_declared_type_resolves_through_owning_machine() {
+    let mut symbols = SymbolTableBuilder::default();
+    let binders = std::array::from_fn::<_, 2, _>(|_| {
+        symbols.insert_root(SymbolKind::Local, SymbolNameRef::Static("same"))
+    });
+    let machine_symbol = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("owner"));
+    let owned_symbol = symbols
+        .insert_children(
+            machine_symbol,
+            [(SymbolKind::Field, SymbolNameRef::Static("owned"))],
+        )
+        .handles()
+        .next()
+        .unwrap();
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let reference = program.type_reference_table.insert(TypeReferenceNode::Unit);
+    let parameters = program.state_parameters.insert_many([StateParameter {
+        symbol: binders[0],
+        type_reference: reference,
+        ..Default::default()
+    }]);
+    let statement_nodes = program
+        .statement_table
+        .insert_statements([StatementNode::LocalData(TableLocalData {
+            symbol: binders[1],
+            type_reference: reference,
+            ..Default::default()
+        })]);
+    let state = State {
+        parameters,
+        statement_nodes,
+        ..Default::default()
+    };
     let other = program.type_reference_table.insert(TypeReferenceNode::Unit);
     let owned_data =
         program
             .machine_owned_data
             .insert_many([crate::source_state::machine::OwnedData {
-                symbol: binders[1],
+                symbol: owned_symbol,
                 type_reference: other,
                 ..Default::default()
             }]);
@@ -495,20 +529,18 @@ fn legacy_named_value_and_signature_queries_keep_source_order() {
         .machine_states
         .insert_many([state.clone(), state.clone()]);
     program.push_machine(Machine {
+        symbol: machine_symbol,
         states,
         owned_data,
         ..Default::default()
     });
     assert_eq!(
-        program.first_named_value_declared_type(binders[0], binders[1]),
+        program.machine_owned_data_declared_type(owned_symbol),
         Some(other)
     );
+    assert_eq!(program.machine_owned_data_declared_type(binders[0]), None);
     assert_eq!(
-        program.first_named_value_declared_type(binders[0], binders[0]),
-        Some(reference)
-    );
-    assert_eq!(
-        program.first_named_value_declared_type(SymbolHandle::invalid(), SymbolHandle::invalid()),
+        program.machine_owned_data_declared_type(SymbolHandle::invalid()),
         None
     );
     assert_eq!(program.unique_local_data_for_symbol(binders[1]), None);
