@@ -1934,6 +1934,27 @@ impl Qualifications {
         Ok(id)
     }
 
+    /// Returns the mirrored structural domain ID for a policy-qualified
+    /// `PrimitiveScalar` storage carrier, if registered by `mirror_policy_primitive_domains`.
+    pub(crate) fn policy_structural_domain(
+        &self,
+        carrier: StructuralTypeId,
+        scalar_type: ScalarType,
+        policy: Policy,
+    ) -> Option<StructuralDomainId> {
+        let &(_, _, scalar_id) = self
+            .policies
+            .iter()
+            .find(|&&(ty, declared, _)| ty == scalar_type && declared == policy)?;
+        let semantic_domain = self.scalar_domain_row(scalar_id)?.semantic_domain;
+        self.structural
+            .iter()
+            .find(|existing| {
+                existing.carrier == carrier && existing.semantic_domain == semantic_domain
+            })
+            .map(|existing| existing.id)
+    }
+
     /// Mirrors arithmetic-policy scalar domains (`Wrapping`, `Saturating`, `Trapping`) onto
     /// policy-qualified `PrimitiveScalar` storage records so scalar array element checks
     /// (`primitive_scalar_memberships`) find the exact structural domain corresponding to the

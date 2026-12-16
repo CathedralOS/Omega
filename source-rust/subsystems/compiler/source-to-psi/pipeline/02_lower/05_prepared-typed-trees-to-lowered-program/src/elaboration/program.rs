@@ -611,7 +611,15 @@ pub(super) fn lower_program_with_parallel<'source>(
     for (value_type, structural_type) in declared.records.primitive_types() {
         if let ValueType::Scalar(scalar_type, qualifier) = value_type {
             let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
-            if !set.is_empty() {
+            let is_policy_fixed_array_element = qualifier.policy.is_some()
+                && qualifier.domains.is_empty()
+                && records.iter().any(|(_, record)| {
+                    matches!(
+                        record.shape,
+                        crate::StorageShape::FixedArray { element, .. } if element == structural_type
+                    )
+                });
+            if !set.is_empty() && !is_policy_fixed_array_element {
                 qualifications.catalog.primitives.push(
                     terminal_psi::ScalarPrimitiveQualification {
                         structural_type,
@@ -624,6 +632,17 @@ pub(super) fn lower_program_with_parallel<'source>(
             }
         }
     }
+    for (_, record) in records.iter() {
+        if let crate::StorageShape::PrimitiveScalar {
+            scalar_type,
+            qualification,
+        } = record.shape
+            && qualification.policy.is_some()
+        {
+            let _ = qualifications.scalar(diagnostic, scalar_type, qualification)?;
+        }
+    }
+    qualifications.mirror_policy_primitive_domains(diagnostic, records)?;
     // A standalone atomic cell is a primitive home of its resident. Every
     // atomic cell starts at zero, so each resident domain must hold of zero
     // (concurrency.md, "Atomic operations").
