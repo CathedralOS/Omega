@@ -516,6 +516,65 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)
     }
 
+    fn coerce_reference_field_value(
+        &self,
+        value: &mut Expression,
+        expected_ty: ValueType,
+        source: SourceOrigin,
+    ) -> bool {
+        let ValueType::Record(ref_rec_id, _, _) = expected_ty else {
+            return false;
+        };
+        let Some(StorageShape::Reference {
+            access: ref_access, ..
+        }) = self.context.records.get(ref_rec_id).map(|rec| &rec.shape)
+        else {
+            return false;
+        };
+        if matches!(value.kind, ExpressionKind::Borrow { .. }) {
+            value.result = Some(expected_ty);
+            return true;
+        }
+        if let ExpressionKind::Slot(slot) = value.kind
+            && self.scope.is_borrowed(slot)
+        {
+            let access = match *ref_access {
+                terminal_psi::StructuralAccess::SharedBorrow => {
+                    language_core::ReferenceAccess::Shared
+                }
+                terminal_psi::StructuralAccess::MutableBorrow => {
+                    language_core::ReferenceAccess::Mutable
+                }
+                terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                    language_core::ReferenceAccess::WriteOnly
+                }
+                terminal_psi::StructuralAccess::Owned => language_core::ReferenceAccess::Shared,
+            };
+            let inner = std::mem::replace(
+                value,
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: None,
+                    source,
+                },
+            );
+            *value = Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access,
+                    place: Box::new(inner),
+                    home: None,
+                    window: None,
+                },
+                result: Some(expected_ty),
+                source,
+            };
+            return true;
+        }
+        false
+    }
+
     pub(super) fn coerce_literal_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -1043,10 +1102,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 let target_expr = self.lower_expression(assignment.target)?;
                 let mut value = self.lower_expression(assignment.value)?;
-                if let Some(dest_ty) = target_expr.result
-                    && value.result != Some(dest_ty)
-                {
-                    self.coerce_literal_expression(assignment.value, &mut value, dest_ty);
+                if let Some(dest_ty) = target_expr.result {
+                    let value_source = self.origin_for_expression(assignment.value);
+                    if !self.coerce_reference_field_value(&mut value, dest_ty, value_source)
+                        && value.result != Some(dest_ty)
+                    {
+                        self.coerce_literal_expression(assignment.value, &mut value, dest_ty);
+                    }
                 }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
                     if self.scope.is_borrowed(slot) || self.scope.is_homed(slot) {
@@ -3662,21 +3724,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .position(|name| name == field_name)
                             .unwrap_or(ordinal);
                         let mut value = self.lower_expression(field.value)?;
-                        if let Some(Some(expected_ty)) = case_field_types.get(field_index) {
-                            if matches!(value.kind, ExpressionKind::Borrow { .. })
-                                && let ValueType::Record(ref_rec_id, _, _) = *expected_ty
-                                && self.context.records.get(ref_rec_id).is_some_and(|rec| {
-                                    matches!(rec.shape, StorageShape::Reference { .. })
-                                })
-                            {
-                                value.result = Some(*expected_ty);
-                            } else if value.result != Some(*expected_ty) {
-                                self.coerce_literal_expression(
-                                    field.value,
-                                    &mut value,
-                                    *expected_ty,
-                                );
-                            }
+                        if let Some(Some(expected_ty)) = case_field_types.get(field_index)
+                            && !self.coerce_reference_field_value(&mut value, *expected_ty, source)
+                            && value.result != Some(*expected_ty)
+                        {
+                            self.coerce_literal_expression(field.value, &mut value, *expected_ty);
                         }
                         fields.push((field_index, value));
                     }
@@ -3801,21 +3853,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                         let mut value = self.lower_expression(field.value)?;
-                        if let Some(Some(expected_ty)) = record_field_types.get(field_index) {
-                            if matches!(value.kind, ExpressionKind::Borrow { .. })
-                                && let ValueType::Record(ref_rec_id, _, _) = *expected_ty
-                                && self.context.records.get(ref_rec_id).is_some_and(|rec| {
-                                    matches!(rec.shape, StorageShape::Reference { .. })
-                                })
-                            {
-                                value.result = Some(*expected_ty);
-                            } else if value.result != Some(*expected_ty) {
-                                self.coerce_literal_expression(
-                                    field.value,
-                                    &mut value,
-                                    *expected_ty,
-                                );
-                            }
+                        if let Some(Some(expected_ty)) = record_field_types.get(field_index)
+                            && !self.coerce_reference_field_value(&mut value, *expected_ty, source)
+                            && value.result != Some(*expected_ty)
+                        {
+                            self.coerce_literal_expression(field.value, &mut value, *expected_ty);
                         }
                         fields.push((field_index, value));
                     }
