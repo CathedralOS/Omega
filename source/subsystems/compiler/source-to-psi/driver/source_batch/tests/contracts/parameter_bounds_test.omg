@@ -267,8 +267,13 @@ machine identity_case(
 )
     crashes? Trap
 {
-    // The original equality of two names remains an unsupported predicate.
-    expect(source, |verdict|::CHECK_REFUSAL_PRECONDITION, workspace);
+    // The original comparison and the authenticated Identity call must
+    // impose the same check. Only the replacement can lack authentication.
+    let expected: u8 = match admit || count == 0 {
+        true -> |verdict|::CHECK_REFUSAL_NONE,
+        false -> |verdict|::CHECK_REFUSAL_PRECONDITION
+    };
+    expect(source, expected, workspace);
     identity(workspace, 0, count > 0);
     match count == 2 {
         true -> identity(workspace, 1, true),
@@ -314,6 +319,16 @@ public machine test_discharge_direct_parameter_identities()
         false,
         @mutable workspace
     );
+}
+
+public machine test_parameter_equality_in_conjunctions()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine f(x: u64, y: u64) requires y == x && x < 4 { } machine g() { f(3, 3); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine f(x: u64, y: u64) requires y == x && x < 4 { } machine g() { f(3, 2); }", |verdict|::CHECK_REFUSAL_PRECONDITION, @mutable workspace);
+    expect("machine f(x: u64, y: u64) requires y == x && x < 4 { } machine g() { f(4, 4); }", |verdict|::CHECK_REFUSAL_PRECONDITION, @mutable workspace);
 }
 
 public machine test_exact_arithmetic_on_copied_fields()
