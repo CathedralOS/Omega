@@ -21,6 +21,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use dense_values.omg;
 use zeroed_record_fields.omg as record_fields;
 use canonical_native_pipeline.omg as driver;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 
 public const BRIDGE_STAGE_DECODE: u8 = 10u8;
 public const BRIDGE_ERR_INVALID_PSIART: u32 = 500u32;
@@ -73,21 +74,6 @@ machine arch_for_profile(
                 _ -> 255u8
             },
         false -> 255u8
-    }
-}
-
-machine max_reg_args_for_profile(
-    selected_profile: u8
-) -> u64 {
-    match selected_profile {
-        |target_profile_mod|::PROFILE_LINUX_X64 -> 6u64,
-        |target_profile_mod|::PROFILE_MACOS_X64 -> 6u64,
-        |target_profile_mod|::PROFILE_WINDOWS_X64 -> 4u64,
-        |target_profile_mod|::PROFILE_LINUX_ARM64 -> 8u64,
-        |target_profile_mod|::PROFILE_MACOS_ARM64 -> 8u64,
-        |target_profile_mod|::PROFILE_WINDOWS_ARM64 -> 8u64,
-        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP -> 8u64,
-        _ -> 0u64
     }
 }
 
@@ -1352,23 +1338,24 @@ machine translate_blocks(
 // The current stack transport reads and writes full integer words. Keep
 // narrower stack arguments closed until their exact payload widths are carried.
 machine stack_words(
-    profile: u8,
     params: @[|scalar_body|::ScalarValue],
     first: u64,
-    count: u64
-) -> bool {
+    count: u64,
+    i: u64
+) -> bool
+    requires i <= count
+    terminates by count - i
+{
     transition {
-        profile != |target_profile_mod|::PROFILE_LINUX_X64 || params.length < 7u64 || first > params.length - 7u64 || count < 7 || count > 8 -> false,
-        !word(params[first + 6].scalar_type) -> false,
-        count == 7 -> true,
-        params.length < 8u64 || first > params.length - 8u64 -> false,
-        _ -> word(params[first + 7].scalar_type)
-    }
-
-    machine word(
-        ty: |scalar_body|::ScalarType
-    ) -> bool {
-        is_supported_fixed_int(ty) && ty.width == 64
+        i == count -> true,
+        first > params.length || count > params.length - first -> false,
+        _ -> {
+            let ty: |scalar_body|::ScalarType = params[first + i].scalar_type;
+            transition is_supported_fixed_int(ty) && ty.width == 64 {
+                false -> false,
+                true -> stack_words(params, first, count, i + 1)
+            }
+        }
     }
 }
 
@@ -1378,7 +1365,7 @@ machine translate_machines(
     ops: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
     entry_machine_id: u64,
-    profile: u8,
+    register_count: u64,
     machine_index: u64,
     machine_count: u64,
     block_cursor: u64,
@@ -1412,8 +1399,8 @@ machine translate_machines(
                 false -> 0
             };
             let argument_end: u64 = machine_summary.body.argument_end;
-            let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || (param_count > max_reg_args_for_profile(profile)
-                && !stack_words(profile, params, machine_param_base, param_count));
+            let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || param_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS
+                || (param_count > register_count && !stack_words(params, machine_param_base, param_count, register_count));
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && ((machine_summary.body.crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8
                 || (machine_summary.id == entry_machine_id && !|scalar_body|::same_type(
                 machine_summary.body.result.scalar_type,
@@ -1502,7 +1489,7 @@ machine translate_machines(
                                         ops,
                                         arguments,
                                         entry_machine_id,
-                                        profile,
+                                        register_count,
                                         machine_index + 1u64,
                                         machine_count,
                                         translated.total_blocks,
@@ -1541,7 +1528,7 @@ public machine compile_with_inspection(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult {
     let target_arch: u8 = arch_for_profile(selected_profile);
-    let max_reg_args: u64 = max_reg_args_for_profile(selected_profile);
+    let max_reg_args: u64 = |frame_proto|::argument_register_count(|driver|::abi_for_profile(selected_profile));
     transition target_arch == 255u8 || max_reg_args == 0u64 {
         true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
         false -> {
@@ -1591,7 +1578,7 @@ public machine compile_with_inspection(
                                                 @mutable workspace.operations[..],
                                                 @mutable workspace.arguments[..],
                                                 id,
-                                                selected_profile,
+                                                max_reg_args,
                                                 0u64,
                                                 machine_count,
                                                 0u64,

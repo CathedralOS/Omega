@@ -22,7 +22,7 @@ const MAX_PHYS_POOL: u64 = 16u64;
 const FRAME_ALIGN_BYTES: u64 = 16u64;
 
 // Each selected copy contributes a preference, including separate edge
-// moves into the same block parameter. Calls have up to four arguments.
+// moves into the same block parameter. Calls carry positional scalar operands.
 data SelectedDomains {
     domain_count: u64;
     copies_len: u64;
@@ -92,48 +92,13 @@ machine abi_matches_arch(
     }
 }
 
-machine param_preg_for_abi(
-    abi: u8,
-    param_index: u64
+machine parameter_register(
+    layout: |bound_ir|::ScalarCallLayout,
+    i: u64
 ) -> u8 {
-    match {
-        abi == |frame_proto|::ABI_ALPHA && param_index < |alpha|::ARGUMENT_COUNT -> |alpha|::ARGUMENT_FIRST +% (param_index as u8),
-        abi == |frame_proto|::ABI_SYSV_AMD64 ->
-            match param_index {
-                0u64 -> 7u8, // rdi
-                1u64 -> 6u8, // rsi
-                2u64 -> 2u8, // rdx
-                3u64 -> 1u8, // rcx
-                4u64 -> 8u8, // r8
-                5u64 -> 9u8, // r9
-                _ -> |bound_ir|::PHYS_REG_NONE
-            },
-        abi == |frame_proto|::ABI_MICROSOFT_X64 ->
-            match param_index {
-                0u64 -> 1u8, // rcx
-                1u64 -> 2u8, // rdx
-                2u64 -> 8u8, // r8
-                3u64 -> 9u8, // r9
-                _ -> |bound_ir|::PHYS_REG_NONE
-            },
-        abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 ->
-            match param_index < 8u64 {
-                true -> param_index as u8, // x0..x7
-                false -> |bound_ir|::PHYS_REG_NONE
-            },
-        _ -> |bound_ir|::PHYS_REG_NONE
-    }
-}
-
-machine max_call_args_for_abi(
-    abi: u8
-) -> u64 {
-    match {
-        abi == |frame_proto|::ABI_ALPHA -> |alpha|::ARGUMENT_COUNT,
-        abi == |frame_proto|::ABI_SYSV_AMD64 -> 8u64,
-        abi == |frame_proto|::ABI_MICROSOFT_X64 -> 4u64,
-        abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 -> 8u64,
-        _ -> 0u64
+    match i < layout.register_count && i < layout.registers.length {
+        true -> layout.registers[i],
+        false -> |bound_ir|::PHYS_REG_NONE
     }
 }
 
@@ -1429,7 +1394,7 @@ machine publish_parameter_moves(
                 false -> mask,
                 true -> {
                     program.parameter_moves[function_index * 8u64 + index] = |bound_ir|::ParameterMove {
-                        source: param_preg_for_abi(program.abi, index),
+                        source: parameter_register(program.scalar_calls, index),
                         destination: state.assigned_preg[index + 1u64],
                         spill_slot: state.assigned_spill[index + 1u64]
                     };
@@ -1474,7 +1439,7 @@ machine bind_domains(
 }
 
 machine prebind_parameters(
-    abi: u8,
+    layout: |bound_ir|::ScalarCallLayout,
     param_count: u64,
     param_index: u64,
     state: @mutable VregAllocationState
@@ -1489,8 +1454,8 @@ machine prebind_parameters(
             transition vreg_id >= MAX_TRACKED_VREGS {
                 true -> false,
                 false -> {
-                    let abi_preg: u8 = param_preg_for_abi(abi, param_index);
-                    let stacked: bool = abi == |frame_proto|::ABI_SYSV_AMD64 && param_index >= 6 && param_index < 8;
+                    let abi_preg: u8 = parameter_register(layout, param_index);
+                    let stacked: bool = param_index >= layout.register_count && param_index < layout.registers.length;
                     match abi_preg != |bound_ir|::PHYS_REG_NONE || stacked {
                         false -> false,
                         true -> {
@@ -1512,7 +1477,7 @@ machine prebind_parameters(
                                 },
                                 false -> {}
                             };
-                            prebind_parameters(abi, param_count, param_index + 1u64, state)
+                            prebind_parameters(layout, param_count, param_index + 1u64, state)
                         }
                     }
                 }
@@ -1578,6 +1543,7 @@ public machine allocate_selected_instructions(
                                         true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_CAPACITY, selected.function_count),
                                         false -> {
                                             out_program.frame_protocol_codec = codec;
+                                            out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
                                             mutable vstate: VregAllocationState;
                                             let res: AllocStepResult = allocate_functions(
                                                 selected,
@@ -1856,7 +1822,7 @@ public machine allocate_selected_instructions(
                     false -> {
                         init_vreg_state(selected_abi, state);
                         state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
-                        let p_ok: bool = prebind_parameters(selected_abi, func.parameter_count, 0u64, state);
+                        let p_ok: bool = prebind_parameters(out_prog.scalar_calls, func.parameter_count, 0u64, state);
                         transition !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {
@@ -1865,7 +1831,7 @@ public machine allocate_selected_instructions(
                                     func.blocks_start,
                                     0u64,
                                     func.blocks_len,
-                                    max_call_args_for_abi(selected_abi),
+                                    out_prog.scalar_calls.registers.length,
                                     state
                                 );
                                 transition live_res.status != |bound_ir|::ALLOC_OK {
@@ -1921,8 +1887,8 @@ public machine allocate_selected_instructions(
                                                 }
                                                 ;
                                                 let shadow_bytes: u64 = match
-                                                state.has_calls && selected_abi == |frame_proto|::ABI_MICROSOFT_X64 {
-                                                    true -> 32u64, false -> 0u64
+                                                state.has_calls {
+                                                    true -> out_prog.scalar_calls.shadow_bytes as u64, false -> 0
                                                 }
                                                 ;
                                                 let raw_frame: u64 = spill_bytes + callee_save_bytes + link_save_bytes + shadow_bytes;

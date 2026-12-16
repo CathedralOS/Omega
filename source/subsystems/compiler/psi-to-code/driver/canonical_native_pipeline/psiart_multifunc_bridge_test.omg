@@ -984,14 +984,16 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_six.text_byte_length, 3506504703u32, 0u64));
     require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_six.text_byte_length, 2432762879u32, 0u64));
 
-    // Negative twin: Microsoft x64 supports at most 4 register arguments.
+    // Microsoft x64 passes the last two words after the 32-byte shadow area.
     let win64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub6.written],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(!win64_six.admitted && win64_six.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && win64_six.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+    require_ok(win64_six.admitted && win64_six.failed_stage == |driver|::STAGE_NONE);
+    require_ok((bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 48) == 48);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.scalar_calls.shadow_bytes == 32);
 
     // 2. Eight-argument direct call: AAPCS64 uses x0..x7, Linux x64 uses six registers and two stack words.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -1260,7 +1262,16 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(!mac_eight.admitted && mac_eight.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && mac_eight.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+    require_ok(mac_eight.admitted && mac_eight.failed_stage == |driver|::STAGE_NONE);
+    require_ok((bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 192) == 192);
+    let win_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub8.written],
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_eight.admitted && win_eight.failed_stage == |driver|::STAGE_NONE);
+    require_ok((bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 240) == 240);
 
     // The seventh argument alone still occupies a 16-byte outgoing area.
     bufs.publish_input.param_count = 7;

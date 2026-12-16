@@ -2075,7 +2075,7 @@ CLI_DEPENDENCIES = {
         'native_selected_instructions',),
     'home_assignment': (),
     'native_stage03_frame_layout': (),
-    'native_stage03_frame_protocol': ('bound_framed_machine',),
+    'native_stage03_frame_protocol': ('backend_calling_conventions', 'bound_framed_machine', 'compiler_foundation'),
     'address_mode_fold': (),
     'cleanup_passes': (),
     'scalar_immediates': ('backend_target', 'wire',),

@@ -5,6 +5,9 @@
 // - `frame-admission/src/frame_protocol.rs`
 // - `target-x86_64/src/abi/frame_protocol.rs`
 // - `target-aarch64/src/abi/frame_protocol.rs`
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as call_plan;
+use {backend_calling_conventions}/vocabulary.omg as convention;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
 // Frame protocol encoding policies.
@@ -152,6 +155,59 @@ data ScratchResult [copy] {
 data EffectsResult [copy] {
     status: u8;
     effects: FrameProtocolEffects;
+}
+
+machine policy_for_frame(
+    abi: u8
+) -> u8 {
+    match {
+        abi == ABI_SYSV_AMD64 -> |convention|::POLICY_SYSTEM_V_AMD64,
+        abi == ABI_MICROSOFT_X64 -> |convention|::POLICY_MICROSOFT_X64,
+        abi == ABI_AAPCS64 -> |convention|::POLICY_AAPCS64,
+        abi == ABI_DARWIN_AAPCS64 -> |convention|::POLICY_DARWIN_AAPCS64,
+        abi == ABI_ALPHA -> |convention|::POLICY_ALPHA,
+        _ -> |convention|::POLICY_NONE
+    }
+}
+
+public machine argument_register_count(
+    abi: u8
+) -> u64 {
+    |call_plan|::bank_int_count(policy_for_frame(abi))
+}
+
+public machine scalar_call_layout(
+    abi: u8
+) -> |bound_ir|::ScalarCallLayout {
+    let policy: u8 = policy_for_frame(abi);
+    let count: u64 = |call_plan|::bank_int_count(policy);
+    mutable layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout {
+        register_count: count,
+        shadow_bytes: |call_plan|::policy_shadow_bytes(policy),
+        ..
+    };
+    fill(policy, count, @mutable layout.registers[..], 0);
+    layout
+
+    machine fill(
+        convention_id: u8,
+        count: u64,
+        registers: @mutable [u8],
+        i: u64
+    )
+        requires i <= count && count <=
+        registers.length
+        terminates by count - i
+    {
+        transition i < count {
+            false -> {},
+            true -> {
+                let reg: |arch|::MachineRegister = |call_plan|::bank_int_reg(convention_id, i);
+                registers[i] = reg.index;
+                fill(convention_id, count, registers, i + 1)
+            }
+        }
+    }
 }
 
 public machine frame_protocol_codec(

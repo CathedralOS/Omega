@@ -70,7 +70,7 @@ public data CanonicalNativeResult [copy] {
     program_fingerprint: [u8; 32];
 }
 
-machine abi_for_profile(
+public machine abi_for_profile(
     selected_profile: u8
 ) -> u8 {
     match selected_profile {
