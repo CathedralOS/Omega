@@ -35,8 +35,12 @@ use {product_publication}/output.omg as pub_output;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 
-public const MAX_MANIFEST_TEXT_BYTES: u64 = 4096u64;
-public const MAX_MANIFEST_DEPS: u64 = 32u64;
+// The compiler's semantics package alone registers over 200 sources.
+// Normalization retains the full project-relative locator and its alias.
+public const MAX_MANIFEST_TEXT_BYTES: u64 = 32768u64;
+public const MAX_MANIFEST_DEPS: u64 = 256u64;
+const MAX_DIRECT_PACKAGES: u64 = MAX_MANIFEST_DEPS + 1u64;
+const MAX_DIRECT_OFFSETS: u64 = MAX_DIRECT_PACKAGES + 1u64;
 public const MAX_AUTHORED_BINDINGS: u64 = 128u64;
 public const MAX_GRAPH_PACKAGES: u64 = 16u64;
 public const MAX_GRAPH_EDGES: u64 = 64u64;
@@ -1474,7 +1478,7 @@ machine insert_sorted_edge(
 machine validate_plan_closure(
     plan: @ValidatedBuildPlan
 ) -> u8 {
-    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; 33];
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; MAX_DIRECT_PACKAGES];
     mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; MAX_MANIFEST_DEPS];
     sorted_packages[0u64] = plan.root_package_digest;
     let dep_count: u64 = plan.dependency_count;
@@ -1491,11 +1495,11 @@ machine validate_plan_closure(
                 0u64,
                 0u64
             );
-            mutable offsets: [u64; 34];
+            mutable offsets: [u64; MAX_DIRECT_OFFSETS];
             mutable targets: [u64; MAX_MANIFEST_DEPS];
-            mutable inbound: [u64; 33];
-            mutable visited: [bool; 33];
-            mutable stack: [u64; 33];
+            mutable inbound: [u64; MAX_DIRECT_PACKAGES];
+            mutable visited: [bool; MAX_DIRECT_PACKAGES];
+            mutable stack: [u64; MAX_DIRECT_PACKAGES];
             let closure_code: u8 = |dep_graph|::validate_canonical_closure(
                 @plan.root_package_digest,
                 plan.declaration_kind,
@@ -1525,15 +1529,15 @@ machine validate_plan_closure(
         dep_index: u64
     ) -> u64
         requires limit <= deps.length && dep_index <= limit && pkg_count <= out_packages.length
-        requires limit <= 32u64 && out_packages.length == 33u64 && pkg_count <= dep_index + 1u64
-        ensures result <= 33u64
+        requires limit <= MAX_MANIFEST_DEPS && out_packages.length == MAX_DIRECT_PACKAGES && pkg_count <= dep_index + 1u64
+        ensures result <= MAX_DIRECT_PACKAGES
         terminates by limit - dep_index
     {
         transition dep_index < limit {
             false -> pkg_count,
             true -> {
                 let row: ResolvedDependencyPlan = deps[dep_index];
-                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && pkg_count < 33u64 {
+                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && pkg_count < MAX_DIRECT_PACKAGES {
                     true -> {
                         let next_count: u64 = insert_sorted_digest(out_packages, pkg_count, row.package_digest);
                         collect_sorted_packages(deps, limit, out_packages, next_count, dep_index + 1u64)
