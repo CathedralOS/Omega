@@ -360,7 +360,7 @@ machine bsearch_exact(
     req_id: u64
 ) -> u64
     requires lo <= hi && hi <= arr.length
-    ensures result <= hi
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -376,10 +376,10 @@ machine bsearch_exact(
                                 _ -> bsearch_exact(arr, lo, mid, req_id)
                             }
                     },
-                _ -> hi
+                _ -> arr.length
             }
         },
-        _ -> hi
+        _ -> arr.length
     }
 }
 
