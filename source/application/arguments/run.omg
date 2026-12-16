@@ -129,7 +129,7 @@ machine parse_run_loop(
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTests },
                                 false -> {
                                     state.tests = true;
-                                    parse_run_loop(args, output, scratch, state)
+                                    parse_run_loop(args, output, scratch, retained, state)
                                 }
                             }
                         },
