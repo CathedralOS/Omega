@@ -111,18 +111,29 @@ public machine close_defaults(
             index >= program.field_count || index >= program.fields.length || program.fields[index].erased -> false,
             _ -> {
                 let field: u32 = program.fields[index].type_id;
-                let value: u32 = match |types|::array_length(pool, field) in |types|::FixedArrayLength::Literal {
-                    true -> |types|::type_data_a(pool, field),
-                    false -> field
+                let ready: bool = match |types|::array_length(pool, field) {
+                    // An empty array contains no element to establish.
+                    |types|::FixedArrayLength::Literal { value } -> value == 0 || available(pool, program, |types|::type_data_a(pool, field)),
+                    _ -> available(pool, program, field)
                 };
-                let kind: u8 = |types|::type_kind(pool, value);
-                let ready: bool = value == |types|::TYPE_BOOL || kind == |types|::TY_KIND_INT || (kind == |types|::TY_KIND_DATA && |ir|::can_zero_record(
-                    program,
-                    |types|::type_data_a(pool, value)
-                ));
-                ready && established(pool, program, index + 1, left - 1)
+                transition ready {
+                    false -> false,
+                    true -> established(pool, program, index + 1, left - 1)
+                }
             }
         }
+    }
+
+    machine available(
+        pool: @|types|::TypePool,
+        program: @|ir|::LoweredProgram,
+        value: u32
+    ) -> bool {
+        let kind: u8 = |types|::type_kind(pool, value);
+        value == |types|::TYPE_BOOL || kind == |types|::TY_KIND_INT || (kind == |types|::TY_KIND_DATA && |ir|::can_zero_record(
+            program,
+            |types|::type_data_a(pool, value)
+        ))
     }
 }
 
@@ -188,7 +199,7 @@ public machine plain_storage(
             false -> true,
             true -> {
                 let member: |decl|::DataMember = tables.data_members[slot];
-                let scalar: bool = match member {
+                let supported: bool = match member {
                     |decl|::DataMember::Field { value } -> direct_field(tables, resolved, typed, value, defaulting),
                     |decl|::DataMember::Variant { identity, payload, retired,.. } ->
                         !identity.some && retired.count == 0 && payload_fields(
@@ -200,9 +211,10 @@ public machine plain_storage(
                             defaulting
                         )
                 };
-                transition scalar {
-                    false -> false,
-                    true -> (defaulting && member in |decl|::DataMember::Variant) || eligible(tables, resolved, typed, slot + 1, end, defaulting)
+                transition {
+                    !supported -> false,
+                    defaulting && member in |decl|::DataMember::Variant -> true,
+                    _ -> eligible(tables, resolved, typed, slot + 1, end, defaulting)
                 }
             }
         }

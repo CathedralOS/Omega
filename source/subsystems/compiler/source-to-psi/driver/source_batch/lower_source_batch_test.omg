@@ -223,6 +223,9 @@ public machine test_default_dependencies_follow_the_active_payload()
     check(!(|envelope|::parse_through_check_text(active, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
     let constrained: @[u8] = "data Table [copy] { entries: [Row; 2]; } data Row [copy] requires self.n > 0 { n: u64; } machine fresh() -> Table { let x: Table; x }";
     check(!(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let empty: @[u8] = "data Table [copy] { entries: [Row; 0]; } data Row [copy] requires self.n > 0 { n: u64; } machine fresh() -> Table { let x: Table; x }";
+    check(|envelope|::parse_through_check_text(empty, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted);
     let qualified: @[u8] = "domain u64::Positive requires self > 0; data Table [copy] { entries: [u64 in Positive; 2]; } machine fresh() -> Table { let x: Table; x }";
     check(!(|envelope|::parse_through_check_text(qualified, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 }

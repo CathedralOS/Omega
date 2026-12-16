@@ -28,14 +28,16 @@ public machine direct_storage(
 ) -> bool {
     let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
     match item {
-        |records|::DataItem::Definition { definition } ->
-            !(|lpir|::record_for(program, owner) in |lpir|::SourceRecord::Absent) && |record_storage|::plain_storage(
-                @roots.tables,
-                resolved,
-                typed,
-                definition,
-                false
-            ),
+        |records|::DataItem::Definition { definition } -> {
+            let layout: bool = match |lpir|::record_for(program, owner) {
+                |lpir|::SourceRecord::Fields { first, count } ->
+                    count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length,
+                |lpir|::SourceRecord::Cases { first, count } ->
+                    count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length,
+                _ -> false
+            };
+            layout && |record_storage|::plain_storage(@roots.tables, resolved, typed, definition, false)
+        },
         _ -> false
     }
 }
