@@ -699,6 +699,44 @@ fn lower_from_side_tables_internal(
             Unserved::Typing("upstream Stage 03 TypedSideTable contains refusals"),
         ));
     }
+    let has_entry_main = input.entry_specialization.is_some()
+        || input.syntax.root_items().any(|candidate| {
+            matches!(
+                candidate,
+                syntax_trees::item::Item::Machine(machine)
+                    if machine.name.as_str(input.syntax) == "main"
+            )
+        });
+    if !has_entry_main {
+        for item in input.syntax.root_items() {
+            if let syntax_trees::item::Item::Conformance(conformance) = item
+                && conformance.is_public
+                && conformance.type_parameters.is_empty()
+            {
+                let target_leaf = conformance
+                    .trait_name
+                    .as_str(input.syntax)
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or_default();
+                let targets_boundary_trait = input.syntax.root_items().any(|candidate| {
+                    matches!(
+                        candidate,
+                        syntax_trees::item::Item::Trait(trait_def)
+                            if trait_def.is_boundary
+                                && trait_def.name.as_str(input.syntax) == target_leaf
+                    )
+                });
+                if targets_boundary_trait {
+                    return Err(refuse(
+                        entry_fallback,
+                        Construct::Machine,
+                        Unserved::Contract("public boundary trait provider candidate publication"),
+                    ));
+                }
+            }
+        }
+    }
     if !input.prepared.is_ok() {
         return Err(refuse(
             entry_fallback,
@@ -833,6 +871,56 @@ fn lower_from_side_tables_internal(
             .find(|plan| plan.machine_id == machine_id)
             && let Some(machine_decl) = context.machine_decl(plan.source)
         {
+            if !machine_decl.service_reach_keyword_source_spans.is_empty() {
+                let has_const_trait_param = context
+                    .syntax
+                    .items
+                    .type_parameters(machine_decl.type_parameters)
+                    .iter()
+                    .any(|param| {
+                        let syntax_trees::item::TypeParameterKind::Const { type_reference } =
+                            param.kind
+                        else {
+                            return false;
+                        };
+                        if !type_reference.is_valid() {
+                            return false;
+                        }
+                        let base_name = match context
+                            .syntax
+                            .type_references
+                            .type_reference(type_reference)
+                        {
+                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                                Some(ident.as_str(context.syntax))
+                            }
+                            syntax_trees::types::TypeReferenceNode::Generic {
+                                base_name, ..
+                            } => Some(base_name.as_str(context.syntax)),
+                            _ => None,
+                        };
+                        let Some(name) = base_name else {
+                            return false;
+                        };
+                        let leaf = name.rsplit("::").next().unwrap_or(name);
+                        context.syntax.root_items().any(|candidate| {
+                            matches!(
+                                candidate,
+                                syntax_trees::item::Item::Trait(trait_def)
+                                    if trait_def.name.as_str(context.syntax) == leaf
+                            )
+                        })
+                    });
+                if has_const_trait_param {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Contract(
+                            "open conformance evidence service reach under finite generic ceiling",
+                        ),
+                    ));
+                }
+            }
             if !machine_decl.invokes.is_empty()
                 && let Some(&state_handle) = context
                     .syntax
@@ -854,6 +942,7 @@ fn lower_from_side_tables_internal(
                             }
                             _ => None,
                         };
+                    let mut matched_param = false;
                     if let Some(name) = target_name {
                         let mut runtime_coord = 0u32;
                         for &param_handle in param_handles {
@@ -864,12 +953,22 @@ fn lower_from_side_tables_internal(
                                         runtime_coord,
                                     ),
                                 );
+                                matched_param = true;
                                 break;
                             }
                             if param.relevance == language_core::BindingRelevance::Relevant {
                                 runtime_coord += 1;
                             }
                         }
+                    }
+                    if !matched_param {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Contract(
+                                "synchronous service invocation entry in invokes clause",
+                            ),
+                        ));
                     }
                 }
             } else if machine_decl.invokes.is_empty()
