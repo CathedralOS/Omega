@@ -462,6 +462,7 @@ pub(super) fn fold_select_chains_to_ccmp(
         origin_pairs.sort_unstable();
     }
 
+    let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
     let (mut use_counts, is_multi_def) = count_vreg_uses_and_multi_def(function);
     let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
     let mut rehomed_to_op0: Vec<SelectedInstructionId> = Vec::new();
@@ -469,7 +470,8 @@ pub(super) fn fold_select_chains_to_ccmp(
     let mut any_changed = false;
 
     for block in &mut function.blocks {
-        if block.instructions.len() < 4 {
+        if block.instructions.len() < 4 || (has_settlements && settled_blocks.contains(block.id.0))
+        {
             continue;
         }
         scratch.chain_metas.clear();

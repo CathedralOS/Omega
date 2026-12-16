@@ -308,6 +308,7 @@ pub(super) fn fold_select_flag_reuse(
     }
     let has_mem_accesses = !function.memory_accesses.is_empty();
     let origin_index = OriginInstructionIndex::from_function(function);
+    let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
     let (mut use_counts, is_multi_def) = count_function_vreg_uses_and_multi_def(function);
     let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
     let mut changed = false;
@@ -322,7 +323,7 @@ pub(super) fn fold_select_flag_reuse(
 
     for block in function.blocks.iter_mut() {
         let len = block.instructions.len();
-        if len < 2 {
+        if len < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
             continue;
         }
         let term_inst = terminator_instruction(&block.terminator);
