@@ -31,6 +31,32 @@ fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {
             entry.disqualified = true;
         }
     };
+    let mark_local_slot =
+        |summaries: &mut [RegUseSummary], slot: selected_instructions::LocalStorageSlotId| {
+            if let selected_instructions::LocalStorageSlotId::Spill { register } = slot {
+                mark_disqualified(summaries, register);
+            }
+        };
+    for vreg in &function.virtual_registers {
+        if vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some() {
+            mark_disqualified(&mut summaries, vreg.id);
+        }
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+            mark_disqualified(&mut summaries, register);
+            mark_disqualified(&mut summaries, vreg.id);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        mark_local_slot(&mut summaries, slot.id);
+    }
+    for access in &function.memory_accesses {
+        if let selected_instructions::SelectedMemoryAccessRole::ReadLocal { slot }
+        | selected_instructions::SelectedMemoryAccessRole::WriteLocal { slot }
+        | selected_instructions::SelectedMemoryAccessRole::AddressLocal { slot } = access.role
+        {
+            mark_local_slot(&mut summaries, slot);
+        }
+    }
     for (block_index, block) in function.blocks.iter().enumerate() {
         let terminator = selected_instructions::terminator_instruction(&block.terminator);
         for (instruction_index, (instruction, in_block_body)) in block
@@ -40,6 +66,19 @@ fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {
             .chain(std::iter::once((terminator, false)))
             .enumerate()
         {
+            match instruction.kind.slot_ref() {
+                Some(selected_instructions::InstructionSlotRef::Frame(access)) => {
+                    if let selected_instructions::FrameStorageSlotId::Local(slot) = access.slot {
+                        mark_local_slot(&mut summaries, slot);
+                    }
+                }
+                Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
+                    slot, ..
+                }) => {
+                    mark_local_slot(&mut summaries, slot);
+                }
+                None => {}
+            }
             for operand in &instruction.operands {
                 let Some(entry) = summaries.get_mut(operand.virtual_register.0 as usize) else {
                     continue;
@@ -74,33 +113,43 @@ fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {
                 match binding.transport {
                     selected_instructions::SelectedStructuralTransport::WholeValue {
                         argument,
+                        destination,
                         ..
+                    } => {
+                        mark_disqualified(&mut summaries, argument);
+                        mark_local_slot(&mut summaries, destination);
                     }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(argument),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(argument),
-                        ..
-                    } => mark_disqualified(&mut summaries, argument),
                     selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        base,
+                        destination,
                         ..
                     }
                     | selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Local(_),
+                        base,
+                        destination,
                         ..
+                    } => {
+                        match base {
+                            selected_instructions::SelectedAddressBase::Register(argument) => {
+                                mark_disqualified(&mut summaries, argument);
+                            }
+                            selected_instructions::SelectedAddressBase::Local(slot) => {
+                                mark_local_slot(&mut summaries, slot);
+                            }
+                        }
+                        mark_local_slot(&mut summaries, destination);
                     }
-                    | selected_instructions::SelectedStructuralTransport::Unused => {}
+                    selected_instructions::SelectedStructuralTransport::Unused => {}
                 }
             }
             if let Some(case) = &successor.structural_case {
-                if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
-                    pointer, ..
-                } = case.source
-                {
-                    mark_disqualified(&mut summaries, pointer);
+                match case.source {
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                        pointer, ..
+                    } => mark_disqualified(&mut summaries, pointer),
+                    selected_instructions::SelectedCaseDispatchSource::Local { slot } => {
+                        mark_local_slot(&mut summaries, slot);
+                    }
                 }
                 for payload in &case.payloads {
                     match payload.transport {

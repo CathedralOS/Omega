@@ -205,12 +205,29 @@ fn redensify(
     for access in &mut function.memory_accesses {
         access.instruction =
             lower_instruction(function_index, access.instruction, removed_instructions)?;
+        if let selected_instructions::SelectedMemoryAccessRole::ReadLocal { slot }
+        | selected_instructions::SelectedMemoryAccessRole::WriteLocal { slot }
+        | selected_instructions::SelectedMemoryAccessRole::AddressLocal { slot } =
+            &mut access.role
+        {
+            lower_local_slot(function_index, slot, removed_registers)?;
+        }
+    }
+    for slot in &mut function.local_storage_slots {
+        lower_local_slot(function_index, &mut slot.id, removed_registers)?;
     }
     for register in &mut function.virtual_registers {
         register.id = lower_register(function_index, register.id, removed_registers)?;
         match &mut register.origin {
+            VirtualRegisterOrigin::SpillAddress {
+                instruction,
+                register: subject,
+            } => {
+                *instruction =
+                    lower_instruction(function_index, *instruction, removed_instructions)?;
+                *subject = lower_register(function_index, *subject, removed_registers)?;
+            }
             VirtualRegisterOrigin::InstructionResult { instruction, .. }
-            | VirtualRegisterOrigin::SpillAddress { instruction, .. }
             | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
             | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
             | VirtualRegisterOrigin::InstructionScratch { instruction, .. }
@@ -236,28 +253,49 @@ fn redensify(
         let successors = terminator_successors_mut(&mut block.terminator);
         for successor in successors {
             for binding in &mut successor.structural_bindings {
-                if let selected_instructions::SelectedStructuralTransport::WholeValue {
-                    argument,
-                    ..
-                }
-                | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                    base: selected_instructions::SelectedAddressBase::Register(argument),
-                    ..
-                }
-                | selected_instructions::SelectedStructuralTransport::Address {
-                    base: selected_instructions::SelectedAddressBase::Register(argument),
-                    ..
-                } = &mut binding.transport
-                {
-                    *argument = lower_register(function_index, *argument, removed_registers)?;
+                match &mut binding.transport {
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument,
+                        destination,
+                        ..
+                    } => {
+                        *argument = lower_register(function_index, *argument, removed_registers)?;
+                        lower_local_slot(function_index, destination, removed_registers)?;
+                    }
+                    selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base,
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Address {
+                        base,
+                        destination,
+                        ..
+                    } => {
+                        match base {
+                            selected_instructions::SelectedAddressBase::Register(argument) => {
+                                *argument =
+                                    lower_register(function_index, *argument, removed_registers)?;
+                            }
+                            selected_instructions::SelectedAddressBase::Local(slot) => {
+                                lower_local_slot(function_index, slot, removed_registers)?;
+                            }
+                        }
+                        lower_local_slot(function_index, destination, removed_registers)?;
+                    }
+                    selected_instructions::SelectedStructuralTransport::Unused => {}
                 }
             }
             if let Some(case) = &mut successor.structural_case {
-                if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
-                    pointer, ..
-                } = &mut case.source
-                {
-                    *pointer = lower_register(function_index, *pointer, removed_registers)?;
+                match &mut case.source {
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                        pointer, ..
+                    } => {
+                        *pointer = lower_register(function_index, *pointer, removed_registers)?;
+                    }
+                    selected_instructions::SelectedCaseDispatchSource::Local { slot } => {
+                        lower_local_slot(function_index, slot, removed_registers)?;
+                    }
                 }
                 for payload in &mut case.payloads {
                     match &mut payload.transport {
@@ -312,6 +350,31 @@ fn lower_selected_instruction(
         operand.virtual_register =
             lower_register(function_index, operand.virtual_register, removed_registers)?;
     }
+    instruction.kind.try_visit_slots_mut(
+        |slot, _, _| lower_frame_slot(function_index, slot, removed_registers),
+        |slot, _| lower_local_slot(function_index, slot, removed_registers),
+    )
+}
+
+fn lower_local_slot(
+    function_index: usize,
+    slot: &mut selected_instructions::LocalStorageSlotId,
+    removed_registers: &[VirtualRegisterId],
+) -> Result<(), LiteralFoldError> {
+    if let selected_instructions::LocalStorageSlotId::Spill { register } = slot {
+        *register = lower_register(function_index, *register, removed_registers)?;
+    }
+    Ok(())
+}
+
+fn lower_frame_slot(
+    function_index: usize,
+    slot: &mut selected_instructions::FrameStorageSlotId,
+    removed_registers: &[VirtualRegisterId],
+) -> Result<(), LiteralFoldError> {
+    if let selected_instructions::FrameStorageSlotId::Local(slot) = slot {
+        lower_local_slot(function_index, slot, removed_registers)?;
+    }
     Ok(())
 }
 
@@ -361,4 +424,99 @@ fn lower_register(
         removed,
         |id| id.0,
     )?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedInstructionKind, SelectedLocalStorageSlot,
+    };
+
+    #[test]
+    fn redensify_lowers_spill_address_and_spill_local_slots() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let mut func = caller_and_callee(&environment).caller;
+        let template = func.virtual_registers[0].clone();
+        // Ensure vregs 0, 1, 2, 3 exist where vreg 1 is removed and vreg 2 shifts down to 1.
+        while func.virtual_registers.len() < 4 {
+            let id = VirtualRegisterId(func.virtual_registers.len() as u32);
+            func.virtual_registers
+                .push(selected_instructions::VirtualRegister {
+                    id,
+                    ..template.clone()
+                });
+        }
+        func.virtual_registers[3].origin = VirtualRegisterOrigin::SpillAddress {
+            instruction: SelectedInstructionId(0),
+            register: VirtualRegisterId(2),
+        };
+        func.local_storage_slots.push(SelectedLocalStorageSlot {
+            id: LocalStorageSlotId::Spill {
+                register: VirtualRegisterId(2),
+            },
+            byte_size: 8,
+            alignment: 8,
+        });
+        func.calls.clear();
+        func.memory_accesses.clear();
+        func.blocks.truncate(1);
+        func.blocks[0].instructions.clear();
+        func.blocks[0].instructions.push(SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(2),
+                }),
+                byte_offset: 0,
+            },
+            constraint: environment.selected_keys().copy_i64,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+        func.blocks[0].terminator = selected_instructions::SelectedTerminator::Return {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::ReturnUnit,
+                constraint: environment.selected_keys().copy_i64,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        };
+        func.virtual_registers.remove(1);
+
+        redensify(0, &mut func, &[], &[VirtualRegisterId(1)]).unwrap();
+        assert_eq!(
+            func.virtual_registers[2].origin,
+            VirtualRegisterOrigin::SpillAddress {
+                instruction: SelectedInstructionId(0),
+                register: VirtualRegisterId(1),
+            }
+        );
+        assert_eq!(
+            func.local_storage_slots.last().unwrap().id,
+            LocalStorageSlotId::Spill {
+                register: VirtualRegisterId(1),
+            }
+        );
+        assert_eq!(
+            func.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(1),
+                }),
+                byte_offset: 0,
+            }
+        );
+    }
 }
