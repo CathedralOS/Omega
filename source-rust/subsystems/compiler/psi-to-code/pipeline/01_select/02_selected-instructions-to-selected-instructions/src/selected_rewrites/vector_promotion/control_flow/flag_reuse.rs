@@ -9,9 +9,7 @@
 
 use super::if_convert::merge_provenance_data;
 use super::*;
-use selected_instructions::{
-    SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
-};
+use selected_instructions::SelectI64Condition;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LiveCompare {
@@ -118,61 +116,16 @@ fn count_function_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<u
         .unwrap_or(0);
     let mut uses = vec![0usize; cap];
     let mut def_counts = vec![0u8; cap];
+    let mut block_entry_param_seen = StampSet::new();
     for reg in &function.virtual_registers {
-        if matches!(
-            reg.origin,
-            VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-        ) {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+                && block_entry_param_seen.insert(reg.id.0))
+        {
             bump_vreg_def(&mut def_counts, reg.id);
         }
     }
-    let count_succ = |uses: &mut Vec<usize>, succ: &selected_instructions::SelectedSuccessor| {
-        for b in &succ.bindings {
-            if let SelectedValueTransport::Registers { argument, .. } = b.transport {
-                bump_vreg_use(uses, argument);
-            }
-        }
-        for sb in &succ.structural_bindings {
-            match sb.transport {
-                SelectedStructuralTransport::WholeValue { argument, .. } => {
-                    bump_vreg_use(uses, argument);
-                }
-                SelectedStructuralTransport::ScalarReference {
-                    base: selected_instructions::SelectedAddressBase::Register(argument),
-                    ..
-                }
-                | SelectedStructuralTransport::Address {
-                    base: selected_instructions::SelectedAddressBase::Register(argument),
-                    ..
-                } => {
-                    bump_vreg_use(uses, argument);
-                }
-                SelectedStructuralTransport::ScalarReference {
-                    base: selected_instructions::SelectedAddressBase::Local(_),
-                    ..
-                }
-                | SelectedStructuralTransport::Address {
-                    base: selected_instructions::SelectedAddressBase::Local(_),
-                    ..
-                }
-                | SelectedStructuralTransport::Unused => {}
-            }
-        }
-        if let Some(case) = &succ.structural_case {
-            if let selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } =
-                case.source
-            {
-                bump_vreg_use(uses, pointer);
-            }
-            for p in &case.payloads {
-                if let SelectedCasePayloadTransport::Registers { argument, .. } = p.transport {
-                    bump_vreg_use(uses, argument);
-                }
-            }
-        }
-    };
     for block in function.blocks.iter() {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -199,7 +152,16 @@ fn count_function_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<u
             }
         }
         for succ in terminator_successors(&block.terminator) {
-            count_succ(&mut uses, succ);
+            successor_registers(succ, |role, register| match role {
+                EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case => {
+                    bump_vreg_use(&mut uses, register);
+                }
+                EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
+                    if block_entry_param_seen.insert(register.0) {
+                        bump_vreg_def(&mut def_counts, register);
+                    }
+                }
+            });
         }
     }
     let is_multi_def = def_counts.into_iter().map(|c| c > 1).collect();

@@ -1573,6 +1573,14 @@ fn hoist_invariants(
 
     // Track single-def virtual registers across the entire function.
     let mut def_counts: StampMap<usize> = StampMap::with_capacity(function.virtual_registers.len());
+    for reg in &function.virtual_registers {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+        {
+            *def_counts.get_or_insert_with(reg.id.0, || 0) += 1;
+        }
+    }
     let mut term_used_vregs = StampSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -1587,6 +1595,19 @@ fn hoist_invariants(
         }
         for op in &terminator_instruction(&block.terminator).operands {
             term_used_vregs.insert(op.virtual_register.0);
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, register| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
+                    *def_counts.get_or_insert_with(register.0, || 0) += 1;
+                }
+            });
         }
     }
     let mut reg_class_map: StampMap<RegisterClassId> =
