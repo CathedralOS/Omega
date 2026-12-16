@@ -207,29 +207,7 @@ public machine prepare(
                     mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
                     let valid: bool = match tables.data_members[at] {
                         |decl|::DataMember::Field { value } -> {
-                            child.name = value.name.source_span;
-                            child.has_stable_number = value.identity.some;
-                            child.stable_number = value.identity.value;
-                            child.is_erased = value.is_erased;
-                            child.qualified_type = builtin_type(
-                                value.type_reference,
-                                value.name.source_gen,
-                                true,
-                                tables,
-                                product,
-                                typed,
-                                typed.sym_types[slot],
-                                identities,
-                                @mutable writer
-                            );
-                            child.qualified_type.len != 0 && product.symbol_kind[slot] == |symbols|::KIND_FIELD && authored(
-                                value.name,
-                                file,
-                                source,
-                                first.generation,
-                                @product.names,
-                                product.symbol_name[slot]
-                            )
+                            field(file, source, first.generation, tables, product, typed, value, slot, @mutable child, identities, @mutable writer)
                         },
                         |decl|::DataMember::Variant { identity, name, payload,.. } -> {
                             child.name = name.source_span;
@@ -250,6 +228,144 @@ public machine prepare(
                             true
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine field(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    value: |decl|::DataField,
+    slot: u64,
+    child: @mutable |answers|::Declaration,
+    identities: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool {
+    transition {
+        slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || product.symbol_kind[slot] != |symbols|::KIND_FIELD -> false,
+        !authored(value.name, file, source, generation, @product.names, product.symbol_name[slot]) -> false,
+        _ -> {
+            child.name = value.name.source_span;
+            child.has_stable_number = value.identity.some;
+            child.stable_number = value.identity.value;
+            child.is_erased = value.is_erased;
+            child.qualified_type = builtin_type(value.type_reference, generation, true, tables, product, typed, typed.sym_types[slot], identities, writer);
+            child.qualified_type.len != 0
+        }
+    }
+}
+
+// A case and its fields use separate syntax arenas. First check the case
+// against the data declaration. Only its own payload supplies positions.
+public machine prepare_member(
+    file: @|custody|::SourceFile,
+    source_pool: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |decl|::DataDefinition,
+    selected: u32,
+    rows: @mutable [|answers|::Declaration],
+    identities: @mutable [u8]
+) -> u64
+    requires 3 <= rows.length
+{
+    rows[0] = |answers|::Declaration { .. };
+    rows[1] = |answers|::Declaration { .. };
+    rows[2] = |answers|::Declaration { .. };
+    let slot: u64 = (selected as u64) -| 1;
+    transition {
+        selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        _ -> {
+            let parent: u32 = product.symbol_parent[slot];
+            let owner: u64 = (parent as u64) -| 1;
+            transition {
+                parent <= |symbols|::ROOT_SYMBOL || parent > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS -> 0,
+                product.symbol_kind[owner] != |symbols|::KIND_VARIANT ->
+                    match prepare(file, source_pool, product, typed, tables, definition, selected, rows, identities) {
+                        true -> 2,
+                        false -> 0
+                    },
+                _ -> {
+                    mutable enclosing: [|answers|::Declaration; 2];
+                    let index: u64 = product.symbol_decl_index[owner] as u64;
+                    transition {
+                        index >= tables.data_members.length || !prepare(file, source_pool, product, typed, tables, definition, parent, @mutable enclosing[..], identities) ->
+                            0,
+                        file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> 0,
+                        _ -> {
+                            transition tables.data_members[index] {
+                                |decl|::DataMember::Variant { payload,.. } ->
+                                    payload_field(
+                                        file,
+                                        @source_pool[file.source.start..file.source.start + file.source.len],
+                                        product,
+                                        typed,
+                                        tables,
+                                        definition.members.start.generation,
+                                        payload,
+                                        selected,
+                                        @enclosing,
+                                        rows,
+                                        identities
+                                    ),
+                                _ -> 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine payload_field(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    generation: u32,
+    payload: |syntax|::PageHandleSpan,
+    selected: u32,
+    enclosing: @[|answers|::Declaration; 2],
+    rows: @mutable [|answers|::Declaration],
+    identities: @mutable [u8]
+) -> u64
+    requires 3 <= rows.length
+{
+    let slot: u64 = (selected as u64) -| 1;
+    let base: u64 = (payload.start.arena_index as u64) -| 1;
+    let end: u64 = base + (payload.count as u64);
+    let at: u64 = match slot < |symbols|::MAX_SYMBOLS {
+        true -> product.symbol_decl_index[slot] as u64,
+        false -> 0
+    };
+    let path: |records|::ByteSpan = enclosing[1].identity;
+    transition {
+        selected == 0 || slot >= |symbols|::MAX_SYMBOLS || payload.start.arena_index == 0 || payload.start.generation != generation -> 0,
+        end > tables.payload_field_count || end > tables.payload_fields.length || at < base || at >= end || at >= tables.payload_fields.length -> 0,
+        path.len == 0 || path.start > identities.length || path.len > identities.length - path.start -> 0,
+        _ -> {
+            mutable writer: |encoding|::Writer = |encoding|::Writer { ok: true, length: path.start + path.len };
+            mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
+            |encoding|::append(identities, @mutable writer, "::");
+            |encoding|::append(identities, @mutable writer, |executed|::path(@product.names, product.symbol_name[slot]));
+            child.identity = span(path.start, writer.length);
+            transition {
+                !writer.ok || !field(file, source, payload.start.generation, tables, product, typed, tables.payload_fields[at], slot, @mutable child, identities, @mutable writer) ->
+                    0,
+                _ -> {
+                    rows[0] = enclosing[0];
+                    rows[1] = enclosing[1];
+                    rows[2] = child;
+                    3
                 }
             }
         }

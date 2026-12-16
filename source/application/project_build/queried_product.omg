@@ -2,11 +2,12 @@
 // its Build publication, receiver, authored imports and source acquisition
 // alive throughout. The Product has its own symbol and type workspace.
 use project_build/activation.omg;
-use {build_entry}/host/query_requests.omg as queries;
 use {build_entry}/host/query_product.omg as named;
+use {build_entry}/host/query_requests.omg as queries;
 use {build_entry}/host/query_subject.omg as subject;
 use {build_entry}/product/query_answers.omg as answers;
 use {build_entry}/product/query_identities.omg as identities;
+use {build_entry}/product/query_signatures.omg as formals;
 use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
@@ -29,33 +30,53 @@ machine prepare(
     product: @mutable |frontend|::Stage03Workspace,
     rows: @mutable [|answers|::Declaration],
     encoded: @mutable [u8]
-) -> bool
-    requires 2 <= rows.length
+) -> u64
+    requires 3 <= rows.length
 {
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
+    rows[2] = |answers|::Declaration { .. };
     transition selection {
-        |subject|::Subject::Refused -> false,
-        |subject|::Subject::Data { symbol, owner, root } -> {
+        |subject|::Subject::Refused -> 0,
+        |subject|::Subject::Member { symbol, owner, root } -> {
             let generation: u32 = binding.generation;
             let count: u64 = product.parsed.roots.count;
             transition {
-                !product.resolved.has_file_selection || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope -> false,
-                page.source_id != binding.source_id || generation == 0 || page.generation != generation -> false,
-                product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> false,
-                !|subject|::matches_entry(member, binding.source_id, product.parsed.roots.tables.text.sources[0].text_len as u64) -> false,
-                count > product.parsed.roots.items.length || root >= count || root >= product.parsed.roots.items.length || root >= binding.root_syms.length ->
-                    false,
-                owner <= |symbols|::ROOT_SYMBOL || binding.root_syms[root] != owner -> false,
+                !product.resolved.has_file_selection || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope -> 0,
+                page.source_id != binding.source_id || generation == 0 || page.generation != generation -> 0,
+                product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> 0,
+                !|subject|::matches_entry(member, binding.source_id, product.parsed.roots.tables.text.sources[0].text_len as u64) -> 0,
+                count > product.parsed.roots.items.length || root >= count || root >= product.parsed.roots.items.length || root >= binding.root_syms.length -> 0,
+                owner <= |symbols|::ROOT_SYMBOL || binding.root_syms[root] != owner -> 0,
                 _ -> {
                     let declaration: |parser|::Root = product.parsed.roots.items[root];
+                    |typing|::load_binding(binding, @mutable product.resolved);
+                    |typing|::load_page(page, @mutable product.typed);
                     transition declaration {
+                        |parser|::Root::Trait { declaration as definition } -> {
+                            let n: u64 = product.parsed.roots.used as u64;
+                            transition n <= product.parsed.roots.members.length && |formals|::prepare(
+                                    member,
+                                    pool,
+                                    @product.resolved,
+                                    @product.typed,
+                                    @product.parsed.roots.tables,
+                                    definition,
+                                    @product.parsed.roots.signatures,
+                                    @product.parsed.roots.parameters,
+                                    @product.parsed.roots.members[..n],
+                                    symbol,
+                                    rows,
+                                    encoded
+                                ) {
+                                true -> 3,
+                                false -> 0
+                            }
+                        },
                         |parser|::Root::Data { item } -> {
                             transition item {
                                 |records|::DataItem::Definition { definition } -> {
-                                    |typing|::load_binding(binding, @mutable product.resolved);
-                                    |typing|::load_page(page, @mutable product.typed);
-                                    |identities|::prepare(
+                                    |identities|::prepare_member(
                                         member,
                                         pool,
                                         @product.resolved,
@@ -67,10 +88,10 @@ machine prepare(
                                         encoded
                                     )
                                 },
-                                _ -> false
+                                _ -> 0
                             }
                         },
-                        _ -> false
+                        _ -> 0
                     }
                 }
             }
@@ -122,9 +143,10 @@ public machine resume(
                 @product.resolved,
                 pool
             );
-            mutable rows: [|answers|::Declaration; 2];
+            mutable rows: [|answers|::Declaration; 3];
+            let size: u64 = prepare(selection, member, pool, binding, page, product, @mutable rows[..], encoded);
             transition {
-                !prepare(selection, member, pool, binding, page, product, @mutable rows[..], encoded) -> refuse(@mutable execution.vm),
+                size == 0 || size > rows.length -> refuse(@mutable execution.vm),
                 !|named|::admit(source, member, artifact, @execution.identities[..names], @execution.tables, @mutable execution.dependencies, @execution.vm) ->
                     refuse(@mutable execution.vm),
                 _ ->
@@ -139,7 +161,7 @@ public machine resume(
                         @author.members[..used],
                         member,
                         @product.resolved,
-                        @rows[..],
+                        @rows[..size],
                         encoded,
                         pool,
                         payload,
