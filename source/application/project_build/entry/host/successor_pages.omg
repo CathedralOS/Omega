@@ -1,0 +1,174 @@
+// Materialize the declaration page named by a checked successor import.
+// The caller keeps the verified inventory alive and supplies the root from
+// the selected handoff. Only bytes in the committed prefix are visible.
+use host/successor_libraries.omg as libraries;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as scope;
+use {wire}/codec_bytes.omg as codec;
+
+public data Result [copy] {
+    case Bound;
+    case Capacity;
+    case Refused;
+}
+
+public machine install(
+    selection: |libraries|::Selection,
+    snapshot: @[u8],
+    root: @[u8],
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    chosen: @mutable |scope|::SourceSelection,
+    prepared: @mutable |prelude|::PreparedSources
+) -> Result {
+    let count: u64 = prepared.file_count;
+    let used: u64 = prepared.byte_count;
+    let index: u64 = prepared.import_count;
+    transition selection {
+        |libraries|::Selection::Captured { package_key, file, source_id, generation, ordinal,.. } -> {
+            transition {
+                prepared.units.status != |prelude|::PRELUDE_OK || count > files.length || used > pool.length || index > prepared.imports.length ->
+                    Result::Refused,
+                chosen.kind != |scope|::SEL_EXPLICIT || chosen.flag_len != count || count > chosen.flags.length -> Result::Refused,
+                source_id >= count || (generation as u64) != source_id +| 1 || root.length == 0 -> Result::Refused,
+                file.directory || file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length ->
+                    Result::Refused,
+                occupied(@prepared.imports[..index], source_id, ordinal, 0) -> Result::Refused,
+                index == prepared.imports.length -> Result::Capacity,
+                _ -> {
+                    let existing: |libraries|::Binding = |libraries|::bind_supplied(
+                        selection,
+                        generation,
+                        snapshot,
+                        root,
+                        @files[..count],
+                        chosen,
+                        @pool[..used]
+                    );
+                    transition existing {
+                        |libraries|::Binding::Bound { edge } -> commit(edge, count, used, prepared),
+                        |libraries|::Binding::Refused -> {
+                            transition {
+                                count >= files.length || count >= chosen.flags.length -> Result::Capacity,
+                                _ -> {
+                                    let limit: u64 = write_page(
+                                        @snapshot[file.start..file.end],
+                                        @snapshot[file.body..file.limit],
+                                        root,
+                                        package_key,
+                                        count,
+                                        @mutable files[count],
+                                        pool,
+                                        used
+                                    );
+                                    transition {
+                                        limit <= used || limit > pool.length -> Result::Capacity,
+                                        _ -> {
+                                            chosen.flags[count] = true;
+                                            chosen.flag_len = count + 1;
+                                            // Recheck the extended selection. A conflicting body,
+                                            // invalid issuer or ambiguous path cannot add a row.
+                                            let next: |libraries|::Binding = |libraries|::bind_supplied(
+                                                selection,
+                                                generation,
+                                                snapshot,
+                                                root,
+                                                @files[..count + 1],
+                                                chosen,
+                                                @pool[..limit]
+                                            );
+                                            transition next {
+                                                |libraries|::Binding::Bound { edge } -> commit(edge, count + 1, limit, prepared),
+                                                |libraries|::Binding::Refused -> {
+                                                    chosen.flag_len = count;
+                                                    chosen.flags[count] = false;
+                                                    Result::Refused
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Result::Refused
+    }
+}
+
+// Write outside the active prefixes. A zero result leaves the caller's
+// selection, byte count and binding table unchanged.
+machine write_page(
+    path: @[u8],
+    body: @[u8],
+    root: @[u8],
+    package_key: [u8; 32],
+    id: u64,
+    page: @mutable |custody|::SourceFile,
+    pool: @mutable [u8],
+    used: u64
+) -> u64 {
+    let slash: u64 = used +| root.length;
+    let name: u64 = slash +| 1;
+    let start: u64 = name +| path.length;
+    let limit: u64 = start +| body.length;
+    transition {
+        limit > pool.length || slash >= pool.length || start <= used -> 0,
+        !|codec|::patch_bytes(pool, used, root) || !|codec|::patch_bytes(pool, slash, "/") || !|codec|::patch_bytes(pool, name, path) || !|codec|::patch_bytes(pool, start, body) ->
+            0,
+        _ -> {
+            $page = |custody|::SourceFile {
+                path: |custody|::TextSpan { start: used, len: start - used },
+                package_root: |custody|::TextSpan { start: used, len: root.length },
+                source: |custody|::TextSpan { start: start, len: body.length },
+                origin: |custody|::SOURCE_ORIGIN_USER,
+                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                has_package_identity: true,
+                package_identity: |provenance|::PackageKeyIdentity { digest: package_key },
+                ..
+            };
+            page.source_id.index = id;
+            limit
+        }
+    }
+}
+
+machine occupied(
+    bindings: @[|scope|::SourceImportBinding],
+    source: u64,
+    ordinal: u64,
+    index: u64
+) -> bool
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    transition {
+        index == bindings.length -> false,
+        bindings[index].importer_source_id == source && bindings[index].import_ordinal == ordinal -> true,
+        _ -> occupied(bindings, source, ordinal, index + 1)
+    }
+}
+
+machine commit(
+    edge: |scope|::SourceImportBinding,
+    count: u64,
+    used: u64,
+    prepared: @mutable |prelude|::PreparedSources
+) -> Result {
+    let index: u64 = prepared.import_count;
+    transition index < prepared.imports.length {
+        true -> {
+            prepared.imports[index] = edge;
+            prepared.import_count = index + 1;
+            prepared.file_count = count;
+            prepared.byte_count = used;
+            Result::Bound
+        },
+        false -> Result::Capacity
+    }
+}
