@@ -1155,6 +1155,46 @@ public machine test_dispatch_arrival()
         ..
     };
     require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    // A direct Boolean selector produces a second literal at dispatch.
+    // Keep the branch and arrival distinct and vary just the copied value.
+    mutable repeated: [|body|::ScalarOperation; 4];
+    repeated[0] = |body|::ScalarOperation {
+        id: 1,
+        result: |body|::ScalarValue { id: 4, scalar_type: flag },
+        kind: |body|::BOOLEAN_CONSTANT,
+        ..
+    };
+    repeated[1] = |body|::ScalarOperation {
+        id: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: flag },
+        kind: |body|::BOOLEAN_CONSTANT,
+        ..
+    };
+    repeated[2] = ops[0];
+    repeated[3] = ops[1];
+    repeated[3].left = 3;
+    mutable extended: |body|::ScalarBodyResult = checked;
+    extended.operation_count = 4;
+    rows.rows[0].op_count = 1;
+    rows.rows[1].first_op = 1;
+    rows.rows[2].first_op = 1;
+    rows.rows[2].op_count = 3;
+    rows.rows[3].first_op = 4;
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    repeated[1].constant = 1;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    repeated[0].constant = 1;
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    repeated[1].kind = |body|::INTEGER_CONSTANT;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    repeated[1].kind = |body|::BOOLEAN_CONSTANT;
+    repeated[1].result.scalar_type = |body|::unsigned_type(8);
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    rows.rows[0].op_count = 0;
+    rows.rows[1].first_op = 0;
+    rows.rows[2].first_op = 0;
+    rows.rows[2].op_count = 2;
+    rows.rows[3].first_op = 2;
     // A different argument, polarity or competing predecessor loses the proof.
     arguments[0] = 4;
     require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
