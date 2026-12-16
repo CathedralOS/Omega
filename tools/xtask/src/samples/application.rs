@@ -421,6 +421,28 @@ fn run_artifact(
         .map_err(|e| format!("{}: {e}", directory.display()))
 }
 
+// Only paired runs authorize both compilers built by the gate. Use the
+// identity from the publishing command, never one read from the artifact.
+struct SavedProgram {
+    path: std::path::PathBuf,
+    publication: Vec<u8>,
+}
+
+impl SavedProgram {
+    fn manifest(&self) -> Result<&str, String> {
+        let mut rows = self
+            .publication
+            .split(|&b| b == b'\n')
+            .filter_map(|line| line.strip_prefix(b"Psi manifest "));
+        let id = rows.next().ok_or("missing published Psi manifest")?;
+        let id = id.strip_suffix(b"\r").unwrap_or(id);
+        if id.len() != 64 || !id.iter().all(u8::is_ascii_hexdigit) || rows.next().is_some() {
+            return Err("invalid or ambiguous published Psi manifest".into());
+        }
+        std::str::from_utf8(id).map_err(|e| e.to_string())
+    }
+}
+
 // A saved execution consumes only the published artifact. Keep its build
 // separate from both execution directories so no guest can observe its files.
 fn emit_psi(
@@ -429,7 +451,7 @@ fn emit_psi(
     entry: &Path,
     target: &str,
     evidence: &Path,
-) -> Result<std::path::PathBuf, String> {
+) -> Result<SavedProgram, String> {
     let scratch = evidence.join("emit-psi-cwd");
     fs::create_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
     let artifact = evidence.join("program.psi");
@@ -454,7 +476,10 @@ fn emit_psi(
     if !artifact.is_file() {
         return Err("publication did not produce program.psi".into());
     }
-    Ok(artifact)
+    Ok(SavedProgram {
+        path: artifact,
+        publication: output.stdout,
+    })
 }
 
 pub(super) fn same_psi(source: &Observation, saved: &Observation) -> Result<(), String> {
@@ -473,7 +498,7 @@ enum Execution {
     Native,
     SourcePsi,
     SavedPsi,
-    CrossPsi,
+    TrustedPsi,
 }
 
 pub(super) fn compare(
@@ -505,12 +530,14 @@ pub(super) fn compare(
         }
         emit_psi(cli, project, entry, target, evidence)
     });
-    let run = |execution: Execution| -> Result<Observation, String> {
-        let (name, source) = match execution {
-            Execution::Native => ("native", "native"),
-            Execution::SourcePsi => ("psi", "psi"),
-            Execution::SavedPsi => ("saved-psi", "psi"),
-            Execution::CrossPsi => ("cross-psi", "psi"),
+    let run = |reader: SampleCompiler<'_>,
+               name: &str,
+               execution: Execution|
+     -> Result<Observation, String> {
+        let source = if matches!(execution, Execution::Native) {
+            "native"
+        } else {
+            "psi"
         };
         let scratch = evidence.join(format!("{name}-cwd"));
         fs::create_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
@@ -526,14 +553,7 @@ pub(super) fn compare(
                 cli, project, entry, target, &scratch, &directory, evidence, stdin,
             )?;
         } else {
-            let saved = matches!(execution, Execution::SavedPsi | Execution::CrossPsi);
-            let reader = match execution {
-                Execution::CrossPsi => SampleCompiler {
-                    path: cli.peer.ok_or("missing second compiler")?,
-                    ..cli
-                },
-                _ => cli,
-            };
+            let saved = matches!(execution, Execution::SavedPsi | Execution::TrustedPsi);
             let mut cmd = if let Some(fixture) = cli.fixture {
                 if saved || cli.peer.is_some() {
                     return Err("fixture host only supports Rust source execution".into());
@@ -581,7 +601,10 @@ pub(super) fn compare(
                         .as_ref()
                         .map_err(Clone::clone)?;
                     with_cli_args(&mut cmd, &project.cli_args, CliCommand::RunSaved);
-                    cmd.arg(artifact);
+                    if matches!(execution, Execution::TrustedPsi) {
+                        cmd.args(["--trusted-artifact", artifact.manifest()?]);
+                    }
+                    cmd.arg(&artifact.path);
                 } else {
                     with_cli_args(&mut cmd, &project.cli_args, CliCommand::Run);
                     with_source_inputs(&mut cmd, &project.source_inputs);
@@ -607,19 +630,26 @@ pub(super) fn compare(
             file_outputs::collect(&scratch, &oracle.files, &directory.join("files"))?;
         Ok(observation)
     };
-    let native = run(Execution::Native);
-    let psi = run(Execution::SourcePsi);
-    let saved = saved_psi.then(|| run(Execution::SavedPsi));
-    let cross = (saved_psi && cli.peer.is_some()).then(|| run(Execution::CrossPsi));
+    let native = run(cli, "native", Execution::Native);
+    let psi = run(cli, "psi", Execution::SourcePsi);
+    let mut reads = Vec::new();
+    if saved_psi {
+        for (reader, contained, trusted) in [
+            (Some(cli.path), "saved-psi", "trusted-psi"),
+            (cli.peer, "cross-psi", "cross-trusted-psi"),
+        ] {
+            let Some(path) = reader else { continue };
+            let reader = SampleCompiler { path, ..cli };
+            reads.push((contained, run(reader, contained, Execution::SavedPsi)));
+            if cli.peer.is_some() {
+                reads.push((trusted, run(reader, trusted, Execution::TrustedPsi)));
+            }
+        }
+    }
     let mut failures = Vec::new();
     for (name, observation) in [("native", &native), ("Psi", &psi)]
         .into_iter()
-        .chain(saved.as_ref().map(|out| ("saved Psi", out)))
-        .chain(
-            cross
-                .as_ref()
-                .map(|out| ("other compiler reading saved Psi", out)),
-        )
+        .chain(reads.iter().map(|(name, out)| (*name, out)))
     {
         match observation {
             Ok(observation) => {
@@ -630,8 +660,8 @@ pub(super) fn compare(
             Err(reason) => failures.push(format!("{name} execution: {reason}")),
         }
     }
-    for (label, execution) in [("saved Psi", saved), ("cross-compiler Psi", cross)] {
-        if let (Ok(source), Some(Ok(read))) = (&psi, execution)
+    for (label, execution) in reads {
+        if let (Ok(source), Ok(read)) = (&psi, execution)
             && let Err(reason) = same_psi(source, &read)
         {
             failures.push(format!("{label} comparison: {reason}"));
@@ -661,6 +691,26 @@ pub(super) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_program_requires_one_complete_producer_identity() {
+        let id = "aB09".repeat(16);
+        let mut program = SavedProgram {
+            path: "absent.psi".into(),
+            publication: format!("target: linux_x86_64\nPsi manifest {id}\r\n").into_bytes(),
+        };
+        assert_eq!(program.manifest().unwrap(), id);
+        for output in [
+            id.clone(),
+            format!("Psi manifest {}", &id[1..]),
+            format!("Psi manifest {id}0"),
+            format!("Psi manifest z{}", &id[1..]),
+            format!("Psi manifest {id}\nPsi manifest {id}"),
+        ] {
+            program.publication = output.into_bytes();
+            assert!(program.manifest().is_err());
+        }
+    }
 
     #[test]
     fn paired_programs_compare_raw_streams_and_exact_termination() {
