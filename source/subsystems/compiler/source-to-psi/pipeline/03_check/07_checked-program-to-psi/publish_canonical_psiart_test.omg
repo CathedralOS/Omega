@@ -49,6 +49,10 @@ public trait PublishCanonicalPsiartTests {
         bufs: @mutable CanonicalPsiartTestBufs
     )
         crashes? Trap;
+    machine integer_evidence(
+        bufs: @mutable CanonicalPsiartTestBufs
+    )
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -2156,7 +2160,7 @@ public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_
 public machine test_division_seal_uses_checked_divisor(
     bufs: @mutable CanonicalPsiartTestBufs
 )
-    satisfies PublishCanonicalPsiartTests::run
+    satisfies PublishCanonicalPsiartTests::integer_evidence
     crashes? Trap
 {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -2212,7 +2216,7 @@ public machine test_division_seal_uses_checked_divisor(
 public machine test_exact_shift_obligations(
     bufs: @mutable CanonicalPsiartTestBufs
 )
-    satisfies PublishCanonicalPsiartTests::run
+    satisfies PublishCanonicalPsiartTests::integer_evidence
     crashes? Trap
 {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -2222,11 +2226,14 @@ public machine test_exact_shift_obligations(
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
-    verdict.exact_arithmetic_proved[2] = true;
+    verdict.exact_arithmetic_proved[1] = true;
     verdict.ranges[0] = |checked_verdict|::unsigned_interval(19, 19);
     verdict.ranges[1] = |checked_verdict|::unsigned_interval(23, 23);
     program.insts[1].type_id = |typed_table|::TYPE_U8;
     program.insts[2].op = |lowered_ir|::OP_SHL;
+    // A proof on the count cannot authorize the shift, even with valid literal ranges.
+    check(@resolved, @typed, @program, @verdict, bufs, 0);
+    verdict.exact_arithmetic_proved[2] = true;
     check(@resolved, @typed, @program, @verdict, bufs, |structural|::OP_EXACT_INTEGER_SHIFT_LEFT);
     // A valid count can still discard high bits. A stale proof bit cannot
     // authorize a wrapping shift in place of the unproved left shift.
@@ -2277,7 +2284,7 @@ public machine test_exact_shift_obligations(
 public machine test_publish_trapping_shift_sites(
     bufs: @mutable CanonicalPsiartTestBufs
 )
-    satisfies PublishCanonicalPsiartTests::run
+    satisfies PublishCanonicalPsiartTests::integer_evidence
     crashes? Trap
 {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;

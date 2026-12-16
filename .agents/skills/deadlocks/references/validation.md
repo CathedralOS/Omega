@@ -67,7 +67,7 @@ Use the same compiler and library root as in [the integration commands](#command
 ```bash
 compiler=source/subsystems/compiler
 stage="$compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi"
-timeout 3600 "$OMEGA_BIN" run --tests --group PublishCanonicalPsiartTests::run --target linux_x86_64 "$stage/build.omg" </dev/null
+timeout 3600 "$OMEGA_BIN" run --tests --group PublishCanonicalPsiartTests::run --group PublishCanonicalPsiartTests::integer_evidence --target linux_x86_64 "$stage/build.omg" </dev/null
 timeout 3600 "$OMEGA_BIN" run --tests --group ModuleReportTests::run --target linux_x86_64 "$compiler/psi/artifact/codec/build.omg" </dev/null
 ```
 
