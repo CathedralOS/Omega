@@ -16,8 +16,11 @@ public data LoadHoistQuery [copy] {
     load_width: u32;
     slot_size: u64;
     has_unknown_write: bool;
+    has_unknown_ptr_write: bool;
     is_written: bool;
     is_escaped: bool;
+    is_preheader_settled: bool;
+    is_loop_block_settled: bool;
 }
 
 machine bit_mask_u64(
@@ -541,13 +544,13 @@ public machine load_hoist_is_safe(
     q: LoadHoistQuery
 ) -> bool {
     let total_off: u64 = (q.base_off as u64) + (q.byte_offset as u64);
-    match q.load_width > 0u32 && total_off <= 4294967295u64 {
+    match !q.is_preheader_settled && !q.is_loop_block_settled && q.load_width > 0u32 && total_off <= 4294967295u64 {
         false -> false,
         true ->
             match q.root_kind {
                 1u8 -> true,
-                2u8 -> !q.has_unknown_write && !q.is_written,
-                3u8 -> !q.has_unknown_write && !q.is_escaped && !q.is_written,
+                2u8 -> !q.has_unknown_write && !q.has_unknown_ptr_write && !q.is_written,
+                3u8 -> !q.has_unknown_write && !q.has_unknown_ptr_write && !q.is_escaped && !q.is_written,
                 4u8 -> {
                     let end: u64 = total_off + (q.load_width as u64);
                     !q.has_unknown_write && !q.is_escaped && !q.is_written && end <= q.slot_size
