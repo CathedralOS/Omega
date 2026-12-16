@@ -1,4 +1,4 @@
-// 1:1 Omega port of `source-rust/subsystems/source/analysis/access.rs`:
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/access/access.rs`:
 // direct indexed field observation over a checked Psi control cycle,
 // induction-variable filtering, element-byte utilization threshold checking,
 // and `access.sparse_fields` finding emission.

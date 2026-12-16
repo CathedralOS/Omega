@@ -4,4 +4,4 @@
 
 [Activity counters](src/compile_timings/counters.rs) track process-wide Build activations by purpose: the program's main Build and separate provider-default companions. Build evaluation increments them, and tests read them to confirm a Build ran once. These counters are diagnostic only—not per-request records, verification proofs, or atomic snapshots.
 
-Trust reports and validation live in [realization admission](../../compilation/realization/trust-model/README.md).
+Trust reports and validation live in [realization admission](../../psi-to-code/verification/provider-correspondence/src/trust/mod.rs).

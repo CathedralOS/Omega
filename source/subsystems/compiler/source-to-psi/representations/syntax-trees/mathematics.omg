@@ -1,7 +1,7 @@
 // Mathematical types share ordinary type and expression handles with the
 // rest of the file. Application arguments index the expression handle page.
-use identifiers.omg as ids;
-use relocation.omg as spans;
+use names/identifiers.omg as ids;
+use storage/relocation.omg as spans;
 
 public data TypeNode [copy] {
     case Ordinary(reference: |spans|::PageHandle);

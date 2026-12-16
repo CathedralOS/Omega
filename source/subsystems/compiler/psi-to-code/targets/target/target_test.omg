@@ -4,22 +4,22 @@
 // `elf_loader.rs`, `target_semantics.rs`, and `lib.rs`.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
-use {compiler_foundation}/language-core/float_operations.omg as fops;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/intrinsics/float_operations.omg as fops;
 use target_profile.omg as tp;
 use explicit_target_set.omg as ets;
-use linux_filesystem.omg as lfs;
-use aarch64_features.omg as af;
-use x86_features.omg as xf;
-use elf_loader.omg as el;
+use image/linux_filesystem.omg as lfs;
+use features/aarch64_features.omg as af;
+use features/x86_features.omg as xf;
+use image/elf_loader.omg as el;
 use target_semantics.omg as ts;
-use foreign_locator.omg as fl;
-use component_locator.omg as cl;
-use float_realization.omg as fr;
-use simd_features.omg as sf;
-use image_request.omg as ir;
-use entry_contract.omg as ec;
-use cpu_feature_policies.omg as cfp;
+use image/foreign_locator.omg as fl;
+use image/component_locator.omg as cl;
+use features/float_realization.omg as fr;
+use features/simd_features.omg as sf;
+use image/image_request.omg as ir;
+use image/entry_contract.omg as ec;
+use features/cpu_feature_policies.omg as cfp;
 
 public data TargetTestBufs {
     enc: |dde|::DomainDigestEncoder;

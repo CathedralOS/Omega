@@ -1,13 +1,13 @@
 use {omega}/language/core/cryptography/blake3.omg;
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
-use semantic_prefix.omg as prefix;
-use module_catalog.omg as catalog;
-use scalar_module_declarations.omg as scalar_scope;
-use scalar_machine_body.omg as scalar_values;
+use codecs/values/semantic_prefix.omg as prefix;
+use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/scalars/scalar_module_declarations.omg as scalar_scope;
+use codecs/machines/scalar_machine_body.omg as scalar_values;
 use observation_profile.omg as obs;
 use verification.omg as ver;
 

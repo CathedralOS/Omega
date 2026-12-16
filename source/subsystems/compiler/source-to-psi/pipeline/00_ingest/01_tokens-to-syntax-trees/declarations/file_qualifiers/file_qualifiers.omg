@@ -1,6 +1,6 @@
 // Stage 01 file qualifier occurrences, sorted by opening bar offset.
-use {syntax_trees_text}/import_qualifiers.omg as imports;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/names/import_qualifiers.omg as imports;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 
 public data QualifierUse [copy] {
     case Host;

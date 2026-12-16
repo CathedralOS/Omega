@@ -5,7 +5,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/package/package.rs`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const PURPOSE_PRODUCT: u8 = 0u8;
 public const PURPOSE_BUILD: u8 = 1u8;

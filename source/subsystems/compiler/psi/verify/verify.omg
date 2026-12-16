@@ -5,18 +5,18 @@
 // packages to fail closed on any malformed, tampered, or semantically invalid
 // saved Psi artifact crossing a trust or foreign-package boundary.
 
-use {wire}/digest_encoder.omg;
+use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
-use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
-use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
-use {psi_artifact_codec}/inspection_records.omg;
-use {psi_artifact_codec}/module_inspection.omg;
-use {psi_artifact_codec}/scalar_inspection.omg;
+use {psi_artifact_codec}/inspection/inspection_records.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
-use {psi_artifact_wire}/module_catalog.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_publication_records}/published_entry.omg;
 use {psi_program_identity}/identity.omg as program_identity;
 use {control_graph}/control_graph.omg;

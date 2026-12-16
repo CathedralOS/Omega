@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-#[path = "build/build.rs"]
+#[path = "project_build/project_build.rs"]
 pub mod build;
 
 #[path = "execution/observation.rs"]

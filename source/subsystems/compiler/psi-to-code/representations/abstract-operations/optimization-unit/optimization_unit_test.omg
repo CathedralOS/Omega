@@ -1,4 +1,4 @@
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use dominance.omg as dom;
 use proof_and_graph.omg as pg;
 use graph_queries.omg as gq;

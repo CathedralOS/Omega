@@ -4,8 +4,8 @@
 use {omega_source}/source.omg as source_text;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/mathematics.omg as math;
-use {syntax_trees_text}/identifiers.omg;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data Issue [copy] {
     case NoDomain;

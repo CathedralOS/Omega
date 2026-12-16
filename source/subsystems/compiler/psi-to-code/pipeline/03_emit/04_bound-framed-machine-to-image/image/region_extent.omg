@@ -3,8 +3,8 @@
 // Mirrors `region_extent.rs`, `symbols.rs`, `exports.rs`, and `align_to_u64`
 // in the self-host Omega subset with zero heap allocations.
 
-use {wire}/digest_encoder.omg as de;
-use {wire}/fnv1a.omg as fnv;
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/fnv1a.omg as fnv;
 use relocations.omg as rel;
 
 public const EXTENT_OK: u8 = 0u8;

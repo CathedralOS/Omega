@@ -4,8 +4,8 @@
 // The emitted sequence clobbers the destination register and NZCV and uses no stack space.
 
 use {wire}/codec_bytes.omg as codec;
-use {backend_target}/aarch64_features.omg;
-use immediate_offset.omg;
+use {backend_target}/features/aarch64_features.omg;
+use encoding/immediate_offset.omg;
 
 public const CPACR_EL1: u32 = 0xd5381040u32;
 public const ID_AA64PFR0_EL1: u32 = 0xd5380400u32;

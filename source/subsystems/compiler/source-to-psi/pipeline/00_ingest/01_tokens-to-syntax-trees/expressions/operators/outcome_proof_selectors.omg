@@ -1,0 +1,188 @@
+// expressions/parse.rs::destructure_fields. No expression can interrupt
+// this suffix. Write directly into the dispatch page and commit at '}'.
+use parse.omg as expressions;
+use patterns/match_arms.omg as arms;
+use patterns/match_fields.omg as fields;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/punctuation.omg;
+use {source_parser_token_input}/token_input.omg as input;
+
+public machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |flow|::DispatchPage,
+    frame: @mutable |arms|::Frame
+) -> |expressions|::ExpressionResult {
+    let first: u64 = page.used.outcome_proof_selectors as u64;
+    read(source, stream, cursor, generation, page, frame, first, first)
+}
+
+machine read(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |flow|::DispatchPage,
+    frame: @mutable |arms|::Frame,
+    first: u64,
+    index: u64
+) -> |expressions|::ExpressionResult
+    requires first <= index && index <= 4294967295
+    terminates by 4294967295 - index
+{
+    transition {
+        |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE -> {
+            frame.decomposition.proof_selectors = |values|::appended_span(first as u32, generation, index - first);
+            page.used.outcome_proof_selectors = index as u32;
+            |expressions|::ExpressionResult::Parsed {
+                handle: |spans|::PageHandle { .. },
+                rest: |input|::cursor_advance(stream, cursor)
+            }
+        },
+        index >= page.outcome_proof_selectors.length || index == 4294967295 -> |expressions|::ExpressionResult::Incomplete,
+        _ -> {
+            transition |input|::take_identifier(stream, cursor, generation) {
+                |input|::IdentifierResult::Refused { .. } -> |expressions|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
+                |input|::IdentifierResult::Taken { member as output_field, rest as after_field } -> {
+                    let renamed: bool = |input|::cursor_code(stream, after_field) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
+                    let target: |input|::ParserCursor = match renamed {
+                        true -> |input|::cursor_advance(stream, after_field),
+                        false -> cursor
+                    };
+                    let local: |input|::IdentifierResult = match renamed {
+                        true -> |input|::take_identifier(stream, target, generation),
+                        false -> |input|::IdentifierResult::Taken { member: output_field, rest: after_field }
+                    };
+                    transition local {
+                        |input|::IdentifierResult::Refused { .. } -> |expressions|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
+                        |input|::IdentifierResult::Taken { member as binding, rest } -> {
+                            let field: |tokens|::TokenSpan = spelling_span(output_field.source_span.span);
+                            let name: |tokens|::TokenSpan = spelling_span(binding.source_span.span);
+                            let conflict: Conflict = check_prior(source, @page.outcome_proof_selectors[first..index], field, name, false);
+                            let separator: u8 = |input|::cursor_code(stream, rest);
+                            transition {
+                                conflict in Conflict::Output ->
+                                    |expressions|::ExpressionResult::Refused {
+                                        error: |expressions|::ExpressionError::DuplicateProofSelector { name: field },
+                                        site: cursor
+                                    },
+                                |keywords|::lexeme_equals(|text|::spelling(source, name), "_") ->
+                                    |expressions|::ExpressionResult::Refused {
+                                        error: |expressions|::ExpressionError::OmittedProofBinding,
+                                        site: cursor
+                                    },
+                                conflict in Conflict::Binding ->
+                                    |expressions|::ExpressionResult::Refused {
+                                        error: |expressions|::ExpressionError::DuplicateEvidenceTerm { name: name },
+                                        site: cursor
+                                    },
+                                separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_BRACE ->
+                                    |expressions|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: rest },
+                                _ -> {
+                                    page.outcome_proof_selectors[index] = |flow|::TableOutcomeProofSelector { output_field: output_field, binding: binding };
+                                    let next: |input|::ParserCursor = match separator == |input|::PUNCT_COMMA {
+                                        true -> |input|::cursor_advance(stream, rest),
+                                        false -> rest
+                                    };
+                                    read(source, stream, next, generation, page, frame, first, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Conflict [copy] {
+    case Distinct;
+    case Output;
+    case Binding;
+}
+
+// A repeated output takes precedence even if an earlier row bound the name.
+machine check_prior(
+    source: @[u8],
+    prior: @[|flow|::TableOutcomeProofSelector],
+    field: |tokens|::TokenSpan,
+    name: |tokens|::TokenSpan,
+    repeated_binding: bool
+) -> Conflict
+    terminates by prior.length
+{
+    transition {
+        prior.length == 0 ->
+            match repeated_binding {
+                true -> Conflict::Binding,
+                false -> Conflict::Distinct
+            },
+        |tokens|::same_spelling(source, field, spelling_span(prior[0].output_field.source_span.span)) -> Conflict::Output,
+        _ ->
+            check_prior(
+                source,
+                @prior[1..],
+                field,
+                name,
+                repeated_binding || |tokens|::same_spelling(source, name, spelling_span(prior[0].binding.source_span.span))
+            )
+    }
+}
+
+machine spelling_span(
+    span: |spans|::SyntaxSpan
+) -> |tokens|::TokenSpan {
+    transition span.start <= span.end && span.end <= 4294967295 {
+        true -> |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 },
+        false -> |tokens|::TokenSpan { .. }
+    }
+}
+
+public machine bind(
+    source: @[u8],
+    page: @|flow|::DispatchPage,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame
+) -> bool {
+    let selectors: |spans|::PageHandleSpan = frame.decomposition.proof_selectors;
+    let first: u64 = selectors.start.arena_index as u64;
+    let end: u64 = page.used.outcome_proof_selectors as u64;
+    // check_prior already proved the aliases distinct. Keep the field
+    // range fixed while new aliases hide bindings in the enclosing arm.
+    let field_end: u64 = pending.bound;
+    transition {
+        selectors.count == 0 -> true,
+        first > 0 && first - 1 <= end && end <= page.outcome_proof_selectors.length && end - (first - 1) == selectors.count as u64 ->
+            bind_names(source, @page.outcome_proof_selectors[first - 1..end], pending, frame, field_end),
+        _ -> false
+    }
+}
+
+machine bind_names(
+    source: @[u8],
+    selectors: @[|flow|::TableOutcomeProofSelector],
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    field_end: u64
+) -> bool
+    terminates by
+    selectors.length
+{
+    transition selectors.length == 0 {
+        true -> true,
+        false -> {
+            let name: |tokens|::TokenSpan = spelling_span(selectors[0].binding.source_span.span);
+            transition |fields|::bind_name(source, pending, frame, field_end, |spans|::PageHandle { .. }, 0, name) {
+                false -> false,
+                true -> bind_names(source, @selectors[1..], pending, frame, field_end)
+            }
+        }
+    }
+}

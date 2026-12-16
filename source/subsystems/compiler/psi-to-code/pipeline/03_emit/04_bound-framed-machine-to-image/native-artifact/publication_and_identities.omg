@@ -4,7 +4,7 @@
 // `component_description.rs` in `native-artifact`.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public const SITE_OPERATION: u8 = 0u8;
 public const SITE_EXTERNAL_COMPLETION: u8 = 1u8;
@@ -503,8 +503,7 @@ machine sort_seals_loop(
             table.entries[pos] = item;
             sort_seals_loop(table, s + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

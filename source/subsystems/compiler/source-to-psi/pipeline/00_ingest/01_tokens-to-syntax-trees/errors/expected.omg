@@ -26,7 +26,7 @@ use {stage01_parameters_and_properties}/callable.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data MathError [copy] {
     case PropositionLifetimes;

@@ -1,7 +1,7 @@
 // Canonical AArch64 `FPCR` save and restore sequences around returning foreign calls.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-aarch64/src/floating_control.rs` 1:1.
 
-use immediate_offset.omg as io;
+use encoding/immediate_offset.omg as io;
 
 const SCRATCH_REGISTER: u8 = 9u8;
 public const SAVE_ADDRESS_REGISTER: u8 = 16u8;

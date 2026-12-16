@@ -1,18 +1,18 @@
 use wasm_envelope_test.omg as wasm_env_test;
 use {omega}/build/dependency.omg;
-use component_validator_test.omg as cv_test;
+use components/component_validator_test.omg as cv_test;
 use saved_psi_to_wasm_test.omg as saved_psi_wasm_tests;
-use simd_emit_test.omg as simd_test;
+use simd/simd_emit_test.omg as simd_test;
 use wasm_test.omg as wtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_wasm" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "emit_and_component_wrap" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lower_function_and_coroutine" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "id_table_and_imports_exports" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lower_ops" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components/emit_and_component_wrap" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowering/function_and_coroutine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components/id_table_and_imports_exports" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowering/ops" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();

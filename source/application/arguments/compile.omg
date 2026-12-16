@@ -1,0 +1,306 @@
+use arguments/cursor.omg;
+use arguments/invocation.omg as request;
+use arguments/build_inputs.omg as capture;
+use project_build/staged_entry.omg as staged;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {cli_options}/compile.omg;
+use {system}/arguments.omg as argv;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {cli_options}/validation.omg as policies;
+use {cli_options}/subcommands.omg as tokens;
+
+// A staged Build consumes the whole command before deciding whether
+// --help wins. Option values are literal, including a following --verbose.
+public machine parse_build(
+    bare: bool,
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    names: @mutable |compile|::TargetNames,
+    inputs: @mutable |capture|::Inventory
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    mutable options: |compile|::BuildOptions = |compile|::BuildOptions { bare: bare, .. };
+    blocks? build_arguments(args, output, names, inputs, @mutable options)
+}
+
+machine build_arguments(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    names: @mutable |compile|::TargetNames,
+    inputs: @mutable |capture|::Inventory,
+    options: @mutable |compile|::BuildOptions
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition |cursor|::next_argument(args, output, false) {
+        |argv|::ArgumentRead::End -> {
+            options.verbose = args.verbose;
+            let decision: |compile|::BuildDecision = |compile|::finish_build_arguments(options);
+            // Build source capture must be valid before querying the host for a root.
+            let issue: |capture|::Issue = |capture|::finish(inputs);
+            let selected: |compile|::BuildDecision = match decision in |compile|::BuildDecision::DiscoverRoot && issue in |capture|::Issue::None {
+                false -> decision,
+                true -> {
+                    options.discovered_length = blocks? |staged|::discover_check_root(output);
+                    |compile|::finish_build_arguments(options)
+                }
+            };
+            transition selected {
+                |compile|::BuildDecision::Help -> |request|::Invocation::Help,
+                |compile|::BuildDecision::Refused { reason } -> |request|::Invocation::BuildUsage { reason: reason },
+                |compile|::BuildDecision::Unavailable -> |request|::Invocation::Unavailable,
+                |compile|::BuildDecision::DiscoverRoot ->
+                    match issue in |capture|::Issue::None {
+                        true -> |request|::Invocation::DiscoveryFailed,
+                        false -> |request|::Invocation::InputUsage { issue: issue }
+                    },
+                |compile|::BuildDecision::Build { request } -> {
+                    transition {
+                        request.input.saved && (inputs.count > 0 || !(issue in |capture|::Issue::None)) ->
+                            |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::SavedFlags },
+                        issue in |capture|::Issue::None -> |request|::Invocation::Build { request: request },
+                        _ -> |request|::Invocation::InputUsage { issue: issue }
+                    }
+                }
+            }
+        },
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length && args.index > 0 {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let step: BuildStep = build_option(@output[..length], args.index - 1, options);
+                    transition step {
+                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options),
+                        BuildStep::Stop { command } -> command,
+                        BuildStep::Value { kind } -> {
+                            let value_index: u64 = args.index;
+                            transition |cursor|::next_value(args, output) {
+                                |argv|::ArgumentRead::End -> missing_build_value(kind, false),
+                                |argv|::ArgumentRead::Ok { length as n } -> {
+                                    transition n <= output.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true -> {
+                                            transition accept_build_value(kind, @output[..n], value_index, options, names, inputs) {
+                                                BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options),
+                                                BuildStep::Stop { command } -> command,
+                                                _ -> |request|::Invocation::ReadError
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> |request|::Invocation::ReadError
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+data BuildValue [copy] {
+    case Directory;
+    case Target;
+    case Psi;
+    case Quota;
+    case Input(optional: bool);
+    case InputLimit;
+    case Trust;
+}
+
+machine missing_build_value(
+    kind: BuildValue,
+    invalid: bool
+) -> |request|::Invocation {
+    transition kind {
+        BuildValue::Input { optional } -> |request|::Invocation::InputUsage { issue: |capture|::Issue::Missing { optional: optional } },
+        _ ->
+            |request|::Invocation::BuildUsage {
+                reason: match kind {
+                    BuildValue::Target ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidTarget,
+                            false -> |compile|::BuildRefusal::MissingTarget
+                        },
+                    BuildValue::Psi ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidPsi,
+                            false -> |compile|::BuildRefusal::MissingPsi
+                        },
+                    BuildValue::Trust ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidTrust,
+                            false -> |compile|::BuildRefusal::MissingTrust
+                        },
+                    BuildValue::InputLimit ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidInputLimit,
+                            false -> |compile|::BuildRefusal::MissingInputLimit
+                        },
+                    BuildValue::Quota ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidQuota,
+                            false -> |compile|::BuildRefusal::MissingQuota
+                        },
+                    _ -> |compile|::BuildRefusal::MissingDirectory
+                }
+            }
+    }
+}
+
+machine accept_build_value(
+    kind: BuildValue,
+    value: @[u8],
+    index: u64,
+    options: @mutable |compile|::BuildOptions,
+    names: @mutable |compile|::TargetNames,
+    inputs: @mutable |capture|::Inventory
+) -> BuildStep {
+    let valid: bool = match kind {
+        BuildValue::Input { .. } -> |policies|::option_value_admissible(value),
+        BuildValue::Directory -> |policies|::option_value_admissible(value),
+        _ -> |policies|::take_value_admissible(value)
+    };
+    transition {
+        !valid -> BuildStep::Stop { command: missing_build_value(kind, true) },
+        kind in BuildValue::Psi && !|tokens|::has_psi_extension(value) ->
+            BuildStep::Stop {
+                command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::PsiExtension }
+            },
+        kind in BuildValue::Trust -> {
+            transition |policies|::decode_trusted_artifact(value, @mutable options.input.identity) {
+                false -> BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MalformedDigest }
+                    },
+                true -> {
+                    options.input.trusted = true;
+                    BuildStep::Next
+                }
+            }
+        },
+        kind in BuildValue::Quota || kind in BuildValue::InputLimit -> {
+            let number: |policies|::OptionalU64 = match value.length > 0 && value[0] == 43u8 {
+                true -> |cursor|::parse_u64_decimal(@value[1..]),
+                false -> |cursor|::parse_u64_decimal(value)
+            };
+            transition number.found {
+                false ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage {
+                            reason: match kind {
+                                BuildValue::InputLimit -> |compile|::BuildRefusal::InputLimitNumber,
+                                _ -> |compile|::BuildRefusal::QuotaNumber
+                            }
+                        }
+                    },
+                true -> {
+                    match kind {
+                        BuildValue::InputLimit -> {
+                            options.input.limited = true;
+                            options.input.limit = number.value;
+                        },
+                        _ -> {
+                            options.psi.limited = true;
+                            options.psi.limit = number.value;
+                        }
+                    };
+                    BuildStep::Next
+                }
+            }
+        },
+        _ -> {
+            match kind {
+                BuildValue::Input { optional } -> |capture|::add(inputs, value, optional),
+                BuildValue::Target -> |compile|::add_target(names, value),
+                BuildValue::Directory -> {
+                    options.directory_arg_index = index;
+                },
+                BuildValue::Psi -> {
+                    options.psi.path_index = index;
+                },
+                _ -> {}
+            };
+            BuildStep::Next
+        }
+    }
+}
+
+data BuildStep [copy] {
+    case Next;
+    case Value(kind: BuildValue);
+    case Stop(command: |request|::Invocation);
+}
+
+machine set_build_switch(
+    flag: @mutable bool,
+    length: u64
+) -> BuildStep {
+    transition $flag {
+        true -> BuildStep::Stop {
+                command: |request|::Invocation::BuildUsage {
+                    reason: |compile|::BuildRefusal::Duplicate { length: length }
+                }
+            },
+        false -> {
+            $flag = true;
+            BuildStep::Next
+        }
+    }
+}
+
+machine build_value(
+    kind: BuildValue,
+    duplicate: bool,
+    length: u64
+) -> BuildStep {
+    match duplicate {
+        true -> BuildStep::Stop {
+                command: |request|::Invocation::BuildUsage {
+                    reason: |compile|::BuildRefusal::Duplicate { length: length }
+                }
+            },
+        false -> BuildStep::Value { kind: kind }
+    }
+}
+
+machine build_option(
+    token: @[u8],
+    index: u64,
+    options: @mutable |compile|::BuildOptions
+) -> BuildStep {
+    transition {
+        |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "-h") -> set_build_switch(@mutable options.help, token.length),
+        |tokens|::bytes_equal(token, "--offline") -> set_build_switch(@mutable options.offline, token.length),
+        |tokens|::bytes_equal(token, "--check") -> set_build_switch(@mutable options.check_only, token.length),
+        |tokens|::bytes_equal(token, "--floor-only") -> set_build_switch(@mutable options.floor_only, token.length),
+        |tokens|::bytes_equal(token, "--verify") -> set_build_switch(@mutable options.verify, token.length),
+        |tokens|::bytes_equal(token, "--tests") -> set_build_switch(@mutable options.tests, token.length),
+        |tokens|::bytes_equal(token, "--compare-tests") -> set_build_switch(@mutable options.compare_tests, token.length),
+        |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
+        |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
+        |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
+        |tokens|::bytes_equal(token, "--build-dir") -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
+        |tokens|::bytes_equal(token, "--emit-psi") -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
+        |tokens|::bytes_equal(token, "--trusted-artifact") -> build_value(BuildValue::Trust, options.input.trusted, token.length),
+        |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> build_value(BuildValue::InputLimit, options.input.limited, token.length),
+        |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
+        token.length > 0 && token[0] == 45u8 -> BuildStep::Stop { command: |request|::Invocation::Unavailable },
+        options.root_arg_index != 0 ->
+            BuildStep::Stop {
+                command: |request|::Invocation::BuildUsage {
+                    reason: |compile|::BuildRefusal::Extra { length: token.length }
+                }
+            },
+        _ -> {
+            options.root_arg_index = index;
+            options.input.saved = |tokens|::has_psi_extension(token);
+            BuildStep::Next
+        }
+    }
+}

@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/trees/staged_output_tree/staged_output_tree.rs`
 // and `materialization.rs` (`checked_retained_commitment`) 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use portable_paths.omg as pp;
 
 public const STAGED_OUTPUT_TREE_SCHEMA_VERSION: u32 = 2;

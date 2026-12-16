@@ -6,7 +6,7 @@
 // codecs/package_wire.rs}` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 
 // ---- Loading work budgets (`loading.rs`) ----

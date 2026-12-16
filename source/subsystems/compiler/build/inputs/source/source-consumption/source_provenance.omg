@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/source-provenance/source_provenance.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 // Wire tag values (`append_canonical_consumed_unit`, `source_provenance.rs:174-181`).
 public const UNIT_KIND_PACKAGE_AUTHORED: u8 = 0u8;

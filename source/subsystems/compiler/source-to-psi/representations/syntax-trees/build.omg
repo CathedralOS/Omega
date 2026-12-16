@@ -1,8 +1,8 @@
 use {omega}/build/dependency.omg;
 use syntax_trees_test.omg as sttest;
-use owner_test.omg as owntest;
-use float_spelling_test.omg as fstest;
-use type_preparation_test.omg as tptest;
+use storage/owner_test.omg as owntest;
+use types/float_spelling_test.omg as fstest;
+use types/type_preparation_test.omg as tptest;
 
 machine build(
     builder: @mutable BuildPlan

@@ -2,9 +2,9 @@
 // signature identity for a selected `ProgramEntry` slot.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/program-entry-contracts/entry_signature.rs` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/entry_contract.omg as ec;
+use {backend_target}/image/entry_contract.omg as ec;
 
 // ProgramStorageEntryRootRole tags (1..=5, matching v4 identity wire tags).
 public const ROLE_IMAGE: u8 = 1;

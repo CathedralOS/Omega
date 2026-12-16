@@ -1,23 +1,23 @@
 // expressions/parse.rs. Each expression publishes one handle and the
 // remaining cursor. Preserve source spans independently of the value.
-use operators.omg;
-use membership.omg;
-use unary.omg;
-use match_arms.omg as arms;
-use struct_literals.omg as constructors;
-use record_heads.omg as records;
-use match_fields.omg as named_fields;
+use operators/operators.omg;
+use operators/membership.omg;
+use operators/unary.omg;
+use patterns/match_arms.omg as arms;
+use primary/struct_literals.omg as constructors;
+use primary/record_heads.omg as records;
+use patterns/match_fields.omg as named_fields;
 use {source_parser_patterns}/positional.omg;
-use outcome_proof_selectors.omg as selectors;
+use operators/outcome_proof_selectors.omg as selectors;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as heads;
-use calls.omg;
-use static_calls.omg as generic;
-use primary.omg as lookahead;
+use primary/calls.omg;
+use primary/static_calls.omg as generic;
+use primary/primary.omg as lookahead;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use {source_parser_token_input}/token_input.omg as input;
-use postfix.omg;
-use paths.omg;
+use operators/postfix.omg;
+use primary/paths.omg;
 use {source_parser_token_input}/literals.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
@@ -25,9 +25,9 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/identifiers.omg;
-use {syntax_trees_text}/types.omg;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 
 public data TypeIssue [copy] {
     case ExpectedStaticArgument;

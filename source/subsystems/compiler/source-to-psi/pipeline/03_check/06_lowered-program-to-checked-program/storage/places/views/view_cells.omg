@@ -4,7 +4,7 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/view_cells.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/byte_views.rs
 
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 
 public const ABSENT_U64: u64 = 18446744073709551615u64;
 

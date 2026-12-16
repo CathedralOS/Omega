@@ -2,16 +2,16 @@
 
 For CPU feature queries, each deployment supplies a normalized Build policy. Lowering folds guaranteed and disabled queries in both executable expressions and contracts. Runtime queries retain the ISA and feature in Psi. Packed operations carry their non-guaranteed catalog requirements into the checking tables with a Trap coverage obligation at the instruction.
 
-This stage accepts the `PreparedTypedTrees` issued by [stage 04](../04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [read/typing/casts.rs](src/read/typing/casts.rs) reads the `ResolvedDomainCast` side-table published by stage 03 (`ExpressionTable::resolved_domain_cast`) instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:
+This stage accepts the `PreparedTypedTrees` issued by [stage 04](../../01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [read/typing/casts.rs](src/read/typing/casts.rs) reads the `ResolvedDomainCast` side-table published by stage 03 (`ExpressionTable::resolved_domain_cast`) instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:
 records (literals, field reads, stores, whole copies) and sums (case literals,
 case tests, dispatch and `match` with payload bindings). It is the second
-piece of [check on the lowered form](../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
+piece of [check on the lowered form](../../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
 it proves nothing and reads no checker fact. It records every proof
 obligation the lowered form implies and leaves all of them for stage 06 to
 discharge. The product driver runs this stage before stage 06; source outside
 what it supports is refused. To check a source program without running its
 Build, see
-[Running the checker on a source program](../06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
+[Running the checker on a source program](../../03_check/06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
 A mathematical proof parameter may take dependent arguments. Lowering binds the resolved arrow symbol while reading the codomain and applies a relation to the authored terms in order. The kernel checks each premise against that relation at those exact arguments.
 
@@ -48,7 +48,7 @@ universe sorts. When multiple arguments instantiate the same level, the kernel
 checks each against the level inferred from the first. An `Identity` observing a value of an inductive
 or bound carrier uses these same kernel terms even when the observation
 returns `bool`. The bare `bool` argument of `Identity` denotes the Boolean
-type used by the observation's result and its literals. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
+type used by the observation's result and its literals. [Named mathematical definitions](../../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
 
 A mathematical function can construct a generic sum and match its cases.
 Stage 05 uses the same inductive declaration for open type parameters and
@@ -65,7 +65,7 @@ a payload with the same sum at a smaller type argument, as in
 When a match returns a proof of a strict proposition, its constructor branches
 produce boxed proofs at the proposition's declared level. A recursive branch
 opens the boxed hypothesis to obtain the proof for its child. The match opens
-the final box to return the original strict result. [Strict elimination](../../../../../../wiki/spec/proofs/inductive_profile.md#primitive-rules)
+the final box to return the original strict result. [Strict elimination](../../../../../../../wiki/spec/proofs/inductive_profile.md#primitive-rules)
 
 A theorem can inspect an erased sum to prove that two inductive values are
 equal or to prove a proposition about arbitrary mathematical functions.
@@ -79,14 +79,14 @@ runs. Such declarations take a second route: [mathematics.rs](src/compilation/ma
 reads them with the same reader, in a reader of its own so none of them is
 lowered, and [read/typing/signature/signature.rs](src/read/typing/signature/signature.rs) turns what was read
 into the compilation's
-[mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature).
+[mathematical signature](../../../representations/lowered-program/README.md#the-mathematical-signature).
 [read/clauses/proof_stratum.rs](src/read/clauses/proof_stratum.rs) decides which declarations
 those are. A recursive proof family can use a static machine parameter. An
 ordinary field or case declaration cannot use that parameter to select a
 finite layout. An opaque boundary declaration can use it to identify the
 worker whose execution the provider owns. A result that contains such an
-owner remains executable. See [machine parameters](../../../../../../wiki/spec/language/generics.md)
-and [boundary data](../../../../../../wiki/spec/resources/authority.md).
+owner remains executable. See [machine parameters](../../../../../../../wiki/spec/language/generics.md)
+and [boundary data](../../../../../../../wiki/spec/resources/authority.md).
 
 A law whose requirement states associativity or commutativity of
 an operation is read first, and the signature records it as a license for
@@ -155,7 +155,7 @@ relations and trait relation arguments select those same definitions.
 The parser rejects transparent, formula-less and evidence-bearing authored
 `proposition` declarations. Only compiler-known assembly effects retain the
 primitive declaration form.
-See [mathematical bindings](../../../../../../wiki/spec/proofs/mathematical_bindings.md#scope).
+See [mathematical bindings](../../../../../../../wiki/spec/proofs/mathematical_bindings.md#scope).
 
 A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
@@ -177,7 +177,7 @@ records the quotient's relation read at their representatives
 A generic quotient (`data Counted<T> = Tagged<T> % same_count<T> requires
 same_count<T> satisfies MereEquivalence<Tagged<T>, same_count<T>> as
 SameCount<T>;`) is read only at a closed application, as
-[quotient formation](../../../../../../wiki/spec/proofs/quotients.md#formation-and-representation)
+[quotient formation](../../../../../../../wiki/spec/proofs/quotients.md#formation-and-representation)
 asks. Typed preparation
 closes the application's relation and named conformance at its arguments
 (`specialization/quotients.rs` in stage 04), and the reader takes them
@@ -350,7 +350,7 @@ negative: the family's values are integers and do not say so. Stage 06 proves
 each from what the data requires of the case. The induction itself is over
 the evidence and does not rest on the rank; the rank is the source's own
 claim, and it is checked as the
-[citation rule](../../../../../../wiki/spec/proofs/contracts.md#citation-and-induction)
+[citation rule](../../../../../../../wiki/spec/proofs/contracts.md#citation-and-induction)
 requires.
 
 A machine that runs may hold such evidence in `[erased]` formals and locals,
@@ -362,7 +362,7 @@ and nothing reads it, so the two readers split the work:
   not read its initializer. A citation `vector_bound::<Length, Total>(evidence);`
   emits no call. The caller imports the theorem's `ensures` at the call's
   values from there on, as the
-  [citation rule](../../../../../../wiki/spec/proofs/contracts.md#citation-and-induction)
+  [citation rule](../../../../../../../wiki/spec/proofs/contracts.md#citation-and-induction)
   says, and the citing machine's `requires` stays as its author wrote it.
   The theorem itself is read as a machine with its formals, its contract and
   no statements: its body is an induction over evidence, which nothing runs,
@@ -494,12 +494,12 @@ machine, what any call of that row returns: the operation applied to the
 call's own arguments (`record_applied_operation`,
 `MachineTables::applied_operations`). Stage 06 states it after each such
 call, so `requires a == b` proves a body's `a == b` true by call congruence
-([contracts](../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
+([contracts](../../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
 "Repeated admitted pure comparisons with the same selected operation and
 exact unchanged arguments have the same Boolean denotation").
 The core equality evidence traits `EqualImpliesIdentity<T>` and
 `IdentityImpliesEqual<T>` inherit `Equatable<T>`, and each law names the
-inherited `equals` ([contracts](../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
+inherited `equals` ([contracts](../../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
 "Each law refers to the final selected implementation of that member").
 Read in the trait, that `equals` is `Equatable`'s requirement at the
 arguments the inheriting trait gives it, and it needs no envelope of its own
@@ -532,7 +532,7 @@ names it: `CoinEq::equals(@a, @b)`, the requirement's `equals(@left,
 @right)` read for a member, or `E::equals` in a copy
 (`synthesized_comparison`, `unfold_synthesized_comparison`). That body is
 stage 03's field-by-field expansion, so the clause states the field
-comparisons `a == b` does ([contracts](../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
+comparisons `a == b` does ([contracts](../../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
 "Compiler-synthesized structural equality is proof-transparent through its
 ordinary checked body"). Each operand must lend a formal in scope, as
 `@a` of a by-value formal or a shared borrowed formal. A copied
@@ -565,7 +565,7 @@ is no second typing pass and no classification of diagnostics by their text.
 
 Data declarations do not own machines or provide code namespaces. The
 reader rejects retained data-attachment metadata, even with explicit
-arguments, under [static declarations and explicit state](../../../../../../wiki/spec/language/machines.md#static-declarations-and-explicit-state).
+arguments, under [static declarations and explicit state](../../../../../../../wiki/spec/language/machines.md#static-declarations-and-explicit-state).
 Module and trait qualification still identify ordinary static declarations;
 they supply no implicit arguments.
 
@@ -598,7 +598,7 @@ unserved forms are refused explicitly. Callable values and boundary calls keep
 their complete declared contracts; retaining one does not supply an executable
 implementation or prove its obligations. A
 refusal anywhere in the compilation refuses the whole compilation.
-For an [assembly-bodied machine](../../../../../../wiki/spec/language/assembly.md#explicit-control-flow),
+For an [assembly-bodied machine](../../../../../../../wiki/spec/language/assembly.md#explicit-control-flow),
 [the instruction reader](src/read/bodies/assembly.rs) tracks which working-register
 slots a reached move has initialized. An explicit `transition -> finish;`
 carries those values as scalar parameters of the next Psi block. A local
@@ -620,7 +620,7 @@ instruction site, alongside the checked service reach. For immediate writes
 the target can classify the exact port. Computed ports require the receiving
 provider's scope. The existing terminal permission rows describe grants to
 service requirements. Direct instruction effects need their own review
-evidence. See [package review](../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
+evidence. See [package review](../../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
 
 A public trait requirement keeps its review metadata (`review_requirements`)
 whether or not it has a default body: the default is checked against the same
@@ -689,7 +689,7 @@ and callable rows. The authored-versus-inferred distinction also remains in the
 neutral checking input. Stage 06 checks that calls fit the caller's ceiling;
 source preparation does not prove that judgment. Open static bounds remain
 explicit in static schema questions and never become an empty runtime promise.
-See [effects](../../../../../../wiki/spec/language/effects.md).
+See [effects](../../../../../../../wiki/spec/language/effects.md).
 
 When a generic machine calls a boundary such as `Sensor::<K>::read()`, the
 requirement header records which enclosing const parameters it takes, in
@@ -711,7 +711,7 @@ is `None`) and carries only its uses, which are requirement instances at
 their actual arguments and regions; a published module never holds an open
 size. The template's clauses are read, and their operators captured, only by
 its own form; a program's source capture leaves them to it. See
-[generics](../../../../../../wiki/spec/language/generics.md#publication-and-assumptions).
+[generics](../../../../../../../wiki/spec/language/generics.md#publication-and-assumptions).
 
 Calls through a static implementation parameter use its declared trait
 application. Forwarding that parameter keeps the same requirement header.
@@ -726,7 +726,7 @@ Every machine the check covers is lowered, not only those the entry calls. A
 machine nothing calls can still overflow, break its own `ensures` or call
 another machine without its `requires`; if it were left out, it would be
 accepted unchecked.
-[Validation subjects](../../../../../../wiki/spec/build/validation_subjects.md)
+[Validation subjects](../../../../../../../wiki/spec/build/validation_subjects.md)
 sets the scope: "every declaration of the subject packages is valid, and
 every declaration they depend on is valid", and the closure "starts from
 every declaration of every subject, including unused ones".
@@ -857,7 +857,7 @@ executes":
 ### Generic machines
 
 As an experiment for
-[the checker's generic bodies](../06_lowered-program-to-checked-program/README.md#generic-bodies-experiment),
+[the checker's generic bodies](../../03_check/06_lowered-program-to-checked-program/README.md#generic-bodies-experiment),
 three kinds of generic parameter are read: an implementation parameter
 (`Selected satisfies Step`), through which the body calls members
 (`Selected::apply(x)`); a value parameter (`const Units: u64`), which the
@@ -955,7 +955,7 @@ requires T == u32 || T == u64 { transition T == u32 { true -> (37u32), _ ->
 (73u64) } }` for `u32` still holds `requires u32 == u32 || u32 == u64`, a
 local bound to `u32 == u32`, both arms, and an arm that returns a `u64`
 from a machine whose result is `u32`. Such an equation is static
-([generics.md](../../../../../../wiki/spec/language/generics.md#static-type-equality):
+([generics.md](../../../../../../../wiki/spec/language/generics.md#static-type-equality):
 "a branch with established `T == u32` may use that equality to check its
 operations and values as u32. On leaving the branch, only facts common to
 its surviving predecessors remain"), so the reader decides it
@@ -1001,7 +1001,7 @@ A contract clause that is the literal `true` adds no clause: like an absent
 
 `operand as T` is read when both the operand's type and `T` are builtin
 integers and neither carries a domain
-([domains](../../../../../../wiki/spec/language/domains.md#carrier-casts): "The
+([domains](../../../../../../../wiki/spec/language/domains.md#carrier-casts): "The
 operand of a carrier cast must carry no domain."). Lowering emits the one
 exact conversion the two carriers determine: `IntegerWiden` when every
 operand value is representable in `T` (a wider carrier of the same sign, or
@@ -1018,7 +1018,7 @@ into `Trapping`, a cast that changes the carrier of a policy-qualified
 integer ([Arithmetic policies](#arithmetic-policies) serves the one that
 keeps it), and an operand with no carrier of its own (an anonymous
 literal or rational expression, which the
-[numeric landing rules](../../../../../../wiki/spec/language/numeric_values.md#fractional-intermediate-diagnostics)
+[numeric landing rules](../../../../../../../wiki/spec/language/numeric_values.md#fractional-intermediate-diagnostics)
 land) are each refused as `Unsupported`.
 
 ### Arithmetic policies
@@ -1026,18 +1026,18 @@ land) are each refused as `Unsupported`.
 An integer formal, local, result or field may be of type `T in Wrapping` or
 `T in Saturating`, for a builtin integer `T`. Such a type is a different
 type from `T` (`ValueType::Qualified`), stored and compared as `T`
-([numeric values](../../../../../../wiki/spec/language/numeric_values.md#overflow-policies):
+([numeric values](../../../../../../../wiki/spec/language/numeric_values.md#overflow-policies):
 "Adding and removing a policy domain ... change future operations, not
 existing payloads"). Every typing rule compares the whole type, so a
 destination takes only a value whose type carries exactly its policy
-([domains](../../../../../../wiki/spec/language/domains.md#literals-and-expected-types):
+([domains](../../../../../../../wiki/spec/language/domains.md#literals-and-expected-types):
 "the supplied expression's static type must carry exactly the domains the
 destination declares").
 
 - **Operators.** `+`, `-`, `*`, `/`, `%`, `<<` and `>>` over two operands of
   one policy, or over one such operand and a literal, are that policy's
   operation and their result carries the policy
-  ([policy domains](../../../../../../wiki/spec/language/numeric_values.md#policy-domains)).
+  ([policy domains](../../../../../../../wiki/spec/language/numeric_values.md#policy-domains)).
   Lowering names the operation, `WrappingIntegerAdd`, `SaturatingIntegerAdd`
   and so on. A Wrapping or Saturating add, subtract and multiply is total
   and owes nothing; a divide and a remainder owe their divisor under either
@@ -1052,7 +1052,7 @@ destination declares").
   first by the one exact conversion of [Casts](#casts), with its
   `OperationSafety` obligation when it narrows: a policy never makes `as`
   truncate or clamp
-  ([domains](../../../../../../wiki/spec/language/domains.md#domain-casts):
+  ([domains](../../../../../../../wiki/spec/language/domains.md#domain-casts):
   "`as` never calls user code, rounds, saturates, traps"). A literal operand
   lands in the carrier the cast names, so `5 as u32 in Wrapping` is the
   Wrapping constant.
@@ -1095,11 +1095,11 @@ Refused by name:
 A machine's `requires`, `ensures` or crash guard may compare mathematical integers:
 `requires embed(rest) + embed(count) * 10 <= 99`. `embed` takes a runtime
 integer into the unbounded integers
-([proof contracts](../../../../../../wiki/spec/proofs/contracts.md#mathematical-values-and-quantification):
+([proof contracts](../../../../../../../wiki/spec/proofs/contracts.md#mathematical-values-and-quantification):
 "Runtime integer/address values enter mathematical integer arithmetic through
 the total `embed` projection, retaining exact carrier range"), where `+`, `-`
 and `*` cannot overflow
-([mathematical values](../../../../../../wiki/spec/terminal-psi/mathematical_values.md#integer-terms):
+([mathematical values](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md#integer-terms):
 "These terms denote unbounded mathematical integers and cannot overflow"). So
 such a clause computes nothing in a carrier and owes no formation condition
 (a proof that the term can be computed at all). Carrier arithmetic in a
@@ -1169,18 +1169,18 @@ structural formal whose actual has no canonical path`).
 ### Erased scalar bindings
 
 A scalar formal or local may be `[erased]`
-([proof contracts](../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings):
+([proof contracts](../../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings):
 "The binding remains in checking and semantic identity but contributes no
 runtime field, address, read, or cleanup. It may supply proof computation or
 static authorization; it cannot determine runtime data or control."). This is
 the first slice of the
-[proofs, evidence and quotients lane](../../../../../../wiki/drafts/designs/proofs_evidence_lane.md).
+[proofs, evidence and quotients lane](../../../../../../../wiki/drafts/designs/proofs_evidence_lane.md).
 
 - **An erased scalar formal** has a value identity, so `requires` and `ensures`
   clauses name it like any formal, and no runtime lane: Terminal Psi declares
   it in `MachineContract::erased_scalar_formals`, not in `parameters` or
   `parameter_order`
-  ([encoding](../../../psi/artifact/wire/encoding.md): "Erased
+  ([encoding](../../../../psi/artifact/wire/encoding.md): "Erased
   formals occupy no tag."). Its identity comes after the result
   pseudo-value; `Signature::formal_values` is the one numbering the reader
   and lowering share.
@@ -1216,7 +1216,7 @@ scalar machines when every call between its members stands in terminal
 position (an arm's target, or the body's final value): `machine spin(n: u32)
 -> u32 { transition n > 0 { true -> spin(n - 1), false -> 0 } }`, and the
 same through two or more machines.
-[termination](../../../../../../wiki/spec/language/termination.md#calls-and-productive-loops):
+[termination](../../../../../../../wiki/spec/language/termination.md#calls-and-productive-loops):
 "A productive terminal-transfer cycle without a termination promise may run
 forever and owes no rank". [Call cycles as loops](#call-cycles-as-loops)
 gives the lowered form.
@@ -1304,7 +1304,7 @@ serves:
   bound field is the ordinary local that follows the pattern's marker, a
   field read of the subject, and the marker itself lowers to nothing. The
   pattern is served when its roster names every field of the subject's
-  record ([patterns](../../../../../../wiki/spec/language/patterns.md#irrefutable-data-bindings):
+  record ([patterns](../../../../../../../wiki/spec/language/patterns.md#irrefutable-data-bindings):
   "A pattern that can fail rejects; a binding introduces no hidden branch,
   trap, fallback or runtime assertion."). One that omits a field is refused
   as `statement record pattern that omits a field`. The positional pattern
@@ -1331,7 +1331,7 @@ value which is not `[copy]` moves once is the custody replay's judgment
 (`terminal_semantics::plain_affine`), which works on places, not leaves.
 
 `[copy]` is required, not inferred
-([ownership](../../../../../../wiki/spec/language/ownership.md): "A record still
+([ownership](../../../../../../../wiki/spec/language/ownership.md): "A record still
 requires an explicit `[copy]` declaration; copyable fields do not change the
 affine default."). Plain data without it moves at most once. The exact
 parts moved out become unavailable, and disjoint sibling fields stay
@@ -1354,7 +1354,7 @@ the program for it instead, at its own site.
 A declaration may state lifetime parameters, `data Outer<'a>`, and a field
 may apply such data at them, `inner: Inner<'a>`. A lifetime argument selects
 nothing a value is made of
-([lifetimes](../../../../../../wiki/spec/language/lifetimes.md#binders-and-source-applications):
+([lifetimes](../../../../../../../wiki/spec/language/lifetimes.md#binders-and-source-applications):
 "Lifetime arguments are erased regions, separate from runtime generic arity,
 layout and monomorphization."), so the declaration is one record type
 whatever lifetimes a use applies it at, and a formal, local or result may
@@ -1398,11 +1398,11 @@ writable referent is also fixed because the callee can replace that view.
 When another argument supplies an unrelated declared lifetime, the reader
 reports the mismatch at that argument. For example, a helper cannot install
 a source view at `'input` into a caller's writable holder at `'slot` unless
-the caller can establish that relationship. [Lifetime rules](../../../../../../wiki/spec/language/lifetimes.md#returned-views)
+the caller can establish that relationship. [Lifetime rules](../../../../../../../wiki/spec/language/lifetimes.md#returned-views)
 
 The reader currently still refuses a shared-only call with independent view
 lifetimes (`CALL-SHARED-VIEW-LIFETIME-INTERSECTION`); under the ratified
-[call-site shared-view lifetime intersection](../../../../../../wiki/spec/language/lifetimes.md#call-site-shared-view-lifetime-intersection)
+[call-site shared-view lifetime intersection](../../../../../../../wiki/spec/language/lifetimes.md#call-site-shared-view-lifetime-intersection)
 rule, covariant read-only arguments infer their common shorter lifetime while
 keeping every contributing loan active.
 
@@ -1413,7 +1413,7 @@ that changes an owned value first binds it to a writable local, for example
 `mutable updated: Pair = input;`. The body can assign to the local, write its
 fields, or lend it with `@mutable`. The parameter name in a contract still
 denotes the original argument. A reference parameter grants the access written
-in its type. [Contract inputs and working values](../../../../../../wiki/spec/language/state_contracts.md#contract-inputs-and-working-values)
+in its type. [Contract inputs and working values](../../../../../../../wiki/spec/language/state_contracts.md#contract-inputs-and-working-values)
 
 ### References
 
@@ -1425,7 +1425,7 @@ call forms for it.
   beside it (`Signature::borrowed`). It is a place whatever its referent: a
   root `Parameter` place declared with the reference's access
   (`SharedBorrow`, `MutableBorrow`), holding the caller's storage for the
-  activation ([ownership](../../../../../../wiki/spec/language/ownership.md#borrows-and-aliases):
+  activation ([ownership](../../../../../../../wiki/spec/language/ownership.md#borrows-and-aliases):
   "Borrowed arguments continue to denote the original storage, not a
   caller-side snapshot chosen because the referent is small."). A scalar
   referent is a place of its primitive type, read with
@@ -1438,7 +1438,7 @@ call forms for it.
   (`$x < 10`) or a field of a borrowed record (`cell.value > 0`): what the
   storage holds at entry. A bare `x < 10` is refused as it is in a body,
   since Omega never inserts a dereference
-  ([explicit dereference](../../../../../../wiki/spec/language/expressions.md#explicit-dereference)).
+  ([explicit dereference](../../../../../../../wiki/spec/language/expressions.md#explicit-dereference)).
 - **A loan** is the argument for a borrowed formal: `@place` or `@mutable
   place` with the formal's access, the place a slot or a field path beneath
   one (`ExpressionKind::Borrow`), or a borrowed formal of the caller named
@@ -1449,7 +1449,7 @@ call forms for it.
   invocation row names that exact place, and one `Loan` obligation is
   minted at the point before the call: captured place, access, and lender
   (`Lender::Owner` for owned storage, `Lender::Incoming` beneath a borrowed
-  formal). [loans](../../../../../../wiki/spec/terminal-psi/loans.md): "Loan
+  formal). [loans](../../../../../../../wiki/spec/terminal-psi/loans.md): "Loan
   formation captures a place, not a live selector expression." A scalar
   local that is an SSA value gets a home holding its current value first
   (`EstablishPrimitiveLocal`), and the slot names that home from then on.
@@ -1466,14 +1466,14 @@ call forms for it.
   logs `Overwritten` on the lent place at the call's normal continuation:
   the callee may have stored anything beneath it, and nothing else changes,
   so a sibling field keeps what it held
-  ([exact projected-path scoping](../../../../../../AGENTS.md)). A shared loan
+  ([exact projected-path scoping](../../../../../../../AGENTS.md)). A shared loan
   logs nothing.
 
 A borrow of a case payload uses the saved match subject and the selected field path. When a call produced the subject, the arm borrows that call's result in place. The subject's cleanup on the outgoing edge bounds the loan.
 
 Whether two loans of one call may both be formed, and whether a reborrow
 asks for more than its parent holds, is the checker's judgment
-([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#loans)). The reader
+([terminal-psi-to-terminal-psi](../../03_check/06_lowered-program-to-checked-program/README.md#loans)). The reader
 refuses, by name, what the slice does not serve:
 
 | Construct | Refusal detail |
@@ -1516,11 +1516,11 @@ payload field, and an argument. A payload field is a builtin integer,
 
 Whether a payload may be named where it is named is not decided here. It is
 the checker's payload judgment
-([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#payload-access)), and so
+([terminal-psi-to-terminal-psi](../../03_check/06_lowered-program-to-checked-program/README.md#payload-access)), and so
 is the completeness of every dispatch it is handed.
 
 An `[erased]` field or payload field is a plain scalar or plain data
-([proof contracts](../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings)).
+([proof contracts](../../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings)).
 A scalar one keeps the term its literal supplies, for clauses. One of data
 keeps no term: the literal names a constructor without fields
 (`proof: Evidence::Only`), which is checked and dropped, or omits the field
@@ -1606,7 +1606,7 @@ The cast check and the published route use the same declaration lookup.
   pattern head and the right operand of a case test are matched to the
   declaration by the case symbol; a payload field by its field symbol, as a
   field is. A case of another type than its subject's is refused
-  ([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#case-observation):
+  ([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#case-observation):
   "Its case identity must belong to the exact selected sum type; matching
   case spellings in another type supply no authority."). A member's
   `case_variant` is a spelling and is never read.
@@ -1656,7 +1656,7 @@ The cast check and the published route use the same declaration lookup.
 
 ## Evaluation order and control
 
-From [the evaluation schedule](../../../../../../wiki/spec/language/expressions.md#evaluation-schedule):
+From [the evaluation schedule](../../../../../../../wiki/spec/language/expressions.md#evaluation-schedule):
 strict binary operands left then right, call arguments left to right, each
 operation emitted after its operands, so block order is evaluation order.
 `a > b` lowers to `IntegerLessThan(b, a)` over already evaluated operands;
@@ -1670,7 +1670,7 @@ is the result there. The join's one Boolean block parameter is the result.
 
 A crash is a `Crash` terminator with its cause and its site guard: the exact
 incoming conjunction of branch decisions on the path to it, each the branch
-value equal to the Boolean its edge took ([crash](../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#crash):
+value equal to the Boolean its edge took ([crash](../../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#crash):
 "The guard retains the exact incoming conjunction"). Canonical consequences
 used as route witnesses are proof information and are not added here. A call
 of a machine with no normal completion is an `InvokeNoNormal` terminator whose
@@ -1690,7 +1690,7 @@ goes on after it, so the crash site is the operation
 subset mints no conserved obligation, and if one existed the edge is refused
 rather than given a guessed fate (a crash abandons; `Fate::Abandoned`).
 
-What a machine publishes ([guarded crashes](../../../../../../wiki/spec/language/effects.md#guarded-crashes)):
+What a machine publishes ([guarded crashes](../../../../../../../wiki/spec/language/effects.md#guarded-crashes)):
 an authored `crashes` clause is its ceiling; a public body with none publishes
 no route; a private body with none publishes each cause its body may reach,
 from a `crash` statement or a callee's route, as the alternative `Truth`.
@@ -1704,7 +1704,7 @@ machine publishes no route and nothing is inferred for it, whether or not its
 body can reach a crash by structure. effects.md says an explicit empty value
 "promises the empty value and rejects any body or selection that violates
 it": each crash site the body reaches owes coverage by no route, which
-[terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md) proves only where the
+[terminal-psi-to-terminal-psi](../../03_check/06_lowered-program-to-checked-program/README.md) proves only where the
 site is unreachable (`requires d != 0` against a `d == 0` guard) and rejects
 everywhere else.
 
@@ -1715,7 +1715,7 @@ local, evaluated once, followed by one `Transition` statement per arm
 a `Conditional`: true enters the arm, which completes the machine; false
 continues with the next statement. An unguarded arm completes the machine and
 must be last. An arm's target is a value, a terminal call (a call whose
-result completes the machine, [state contracts](../../../../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms):
+result completes the machine, [state contracts](../../../../../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms):
 lowered as a call followed by a return) or Unit.
 
 Stage 01 writes dispatch over a sum the same way: a local holds the
@@ -1733,12 +1733,12 @@ alternative for that case, or the one shared wildcard block. Untested tags
 also reach that block. A tested field does not cover the complete case: a
 case without an unconditional alternative or a wildcard is refused as
 `Unestablished`, rather than gaining an implicit trap or fallthrough
-([patterns](../../../../../../wiki/spec/language/patterns.md)).
+([patterns](../../../../../../../wiki/spec/language/patterns.md)).
 
 An earlier unconditional case alternative or wildcard shadows later matching
 alternatives. The reader still checks those alternatives for well-formedness,
 and source advisories identify the earlier and later patterns
-([state contracts](../../../../../../wiki/spec/language/state_contracts.md#unreachable-branches)).
+([state contracts](../../../../../../../wiki/spec/language/state_contracts.md#unreachable-branches)).
 A redundant wildcard with no incoming path is also advisory.
 
 Scalar payload fields arrive as parameters on the tag edge. They can serve
@@ -1766,7 +1766,7 @@ implies none.
 
 [components/components.rs](src/components/components.rs) finds the call components of the bodies
 read: the strongly connected sets of the call graph. Nesting plays no part
-([control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md):
+([control flow](../../../../../../../wiki/spec/terminal-psi/control_flow.md):
 "Source nesting does not bound the component or justify any edge."). Each
 machine still has its own callable entry. A machine that implements the loop
 holds its whole component in its own graph
@@ -1804,7 +1804,7 @@ machine, destination block, scalar predicate, and one obligation for every
 actual incoming edge."). Every edge into the head mints one
 `ArrivalInvariant` obligation at that edge and one arrival in the row: the
 entry's jump, and each jump back. That is
-[state contracts](../../../../../../wiki/spec/language/state_contracts.md#bindings-and-arrivals)
+[state contracts](../../../../../../../wiki/spec/language/state_contracts.md#bindings-and-arrivals)
 on the lowered form: "Machine `requires` applies at every invocation,
 including terminal and recursive calls." A member with no `requires` has no
 row and its head owes nothing. The predicate is the authored one; nothing
@@ -1828,7 +1828,7 @@ declared completion, which the typed trees own
 (`boundary_completions::boundary_requirement_completion`) and the reader
 records beside the requirement's signature (`Signatures::completions`). The
 canonical process-exit requirement is the one requirement that completes
-externally ([process exit](../../../../../../wiki/spec/language/process_exit.md):
+externally ([process exit](../../../../../../../wiki/spec/language/process_exit.md):
 "It produces no normal result or continuation and permits no source crash").
 It is the leaf of the same fixed point: a machine whose every path ends in an
 exit never completes, and its callers end in `InvokeNoNormal`.
@@ -1839,14 +1839,14 @@ returns: arguments left to right, the invocation row and its
 `CallRequirement` obligations at the point before, then the terminator, an
 `InvokeNoNormal` for a machine and an `ExternalCompletion` naming the
 requirement and its completion kind for a boundary
-([calls and outcomes](../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#external-process-exit):
+([calls and outcomes](../../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#external-process-exit):
 "a terminal transfer retaining the exact requirement and ordered arguments,
 with no normal successor, return postconditions, or implicit cleanup"). Its
 edge goes to `Destination::NoNormal`. Nothing of the machine runs after it,
 so no home is retired and no cleanup is emitted there. A loan the call
 carries is formed at the point before it like any call's and is handed to
 the transfer: the edge's one kind of disposition is `Fate::Consumed` for each
-such loan ([state contracts](../../../../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms):
+such loan ([state contracts](../../../../../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms):
 "A caller-local loan carried into a terminal machine call closes at the last
 use of that loan and of every loan derived from it, even when that use is
 inside the callee's terminal chain"). An external completion whose
@@ -1871,7 +1871,7 @@ and one `RankComparison` per edge. Body edges preserve their member's rank;
 transfers record the target measure and claim strict descent when it changes.
 
 Lowering proves none of these claims. The
-[checker](../06_lowered-program-to-checked-program/README.md#rankings) verifies the
+[checker](../../03_check/06_lowered-program-to-checked-program/README.md#rankings) verifies the
 actual graph, substitutions and comparisons. A promise that reaches an unranked
 cycle is refused. An acyclic witness emits its formation obligations without
 empty cycle metadata; its private measure does not become a caller guarantee.
@@ -1904,7 +1904,7 @@ value at entry, and follows descriptor stores and mutable calls before
 equating any new measurement with it. Saved scalar values keep their
 original meaning. Whole descriptor reads and copies name the same entry
 metadata through the ordinary leaf mechanism; only formal roots get entry
-values. See [byte observations](../../../../../../wiki/spec/terminal-psi/byte_views.md#values-and-observations).
+values. See [byte observations](../../../../../../../wiki/spec/terminal-psi/byte_views.md#values-and-observations).
 Measuring fixed arrays, lowering ranges and indexes, and call requirements
 that need the length substituted each still need their own operations.
 Loops over source storage are still refused; the storage checker's backedge
@@ -1952,7 +1952,7 @@ the leaf `second`; a plain field has no declared range, so `range_obligation` is
 `None`. `segment.from = point` constructs the value first (a literal is its own root, a
 local is copied whole) and replaces the field with one
 `StoreStructuralField`, never with member stores
-([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
+([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
 "A whole record assignment constructs its operands before replacing the
 destination through the ordinary structural replacement operation ... Root,
 field, and indexed destinations do not change construction semantics or
@@ -1971,7 +1971,7 @@ A data local is zero-established. Its declaration logs one row for the
 root's new contents and, on each scalar leaf of the zero value, a constant
 zero of the leaf's type, emitted just before the establishment. The zero
 value of a sum is its first declared case with a zeroed payload
-([data and literals](../../../../../../wiki/spec/language/data_and_literals.md):
+([data and literals](../../../../../../../wiki/spec/language/data_and_literals.md):
 "The ordinary zero representation of a sum selects the first declared case
 and a recursively zeroed payload."), so only that case's payload leaves get a
 row. The constants give each leaf's content a value identity inside the
@@ -1979,14 +1979,14 @@ module, as a scalar home's constant does. The establishment owes the
 `requires` clauses of the type and of every data-typed place of the zero
 value, and the checker decides from them whether the storage is an
 established value or the type is gated
-([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#zero-establishment)).
+([terminal-psi-to-terminal-psi](../../03_check/06_lowered-program-to-checked-program/README.md#zero-establishment)).
 
 A scalar local is zero-constructed by the same rule
 (`local-without-initializer`): `mutable count: u32; consume(count)` reads zero.
 Lowering logs `Content::Value(zero)` on the scalar
 home at its `EstablishPrimitiveLocal`, naming the zero constant emitted just
 before it
-([dependent values](../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
+([dependent values](../../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
 "If zero satisfies the default domain, the value is zero-constructible.
 Otherwise the type is gated: construction or checked qualification must
 establish the domain before observation."). Every scalar type the reader
@@ -1995,14 +1995,14 @@ domain is refused, and a policy-qualified local without an initializer is
 refused, so a scalar home owes no domain
 clause and no gated scalar occurs in this subset. The sentence "An
 unestablished local cannot be read"
-([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md))
+([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md))
 governs declared shared view locals, which this route does not serve. Such a
 scalar local is a storage home, written by `WriteOnlyPrimitiveStore` and read
 by `PrimitiveScalarRead`; every other scalar local stays an SSA value.
 
 <a id="data-requires"></a>
 **Data `requires`.** A declaration's `requires` is the type's default domain
-([dependent values](../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
+([dependent values](../../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
 "A data declaration's field qualifications and `requires` clauses define its
 default domain"). The reader reads each clause with the clause reader the
 machine contracts use (`read/clauses/contracts/contracts.rs`, whose terms `clause_term` reads), with `self`, its fields named
@@ -2019,7 +2019,7 @@ the module text, and its declarations state none. The checker reads them
 from the unsealed module's declarations.
 
 **Domain predicates.** A named domain's `requires`
-([domains](../../../../../../wiki/spec/language/domains.md#declaration-and-membership))
+([domains](../../../../../../../wiki/spec/language/domains.md#declaration-and-membership))
 is not a kind of fact of its own. `read/clauses/predicates.rs` states each clause as
 the contract the place declared in the domain already has, with the domain's
 `self` standing for that place:
@@ -2041,7 +2041,7 @@ predicate at each index.
 
 Lowering mints one `DataDomain` obligation per owed clause, at the point
 before the operation that owes it
-([data and literals](../../../../../../wiki/spec/language/data_and_literals.md):
+([data and literals](../../../../../../../wiki/spec/language/data_and_literals.md):
 "Construction and every restoring write prove the owning default-domain
 clauses."):
 
@@ -2119,7 +2119,7 @@ An origin is the authored span, or `Unpositioned` with the reason
 `LoweredSourceCustody` was not used: it records call occurrences only and
 depended on a removed representation.
 
-`Elaboration::names` ([names.rs](../../representations/lowered-program/names.rs)) is what diagnostics call
+`Elaboration::names` ([names.rs](../../../representations/lowered-program/names.rs)) is what diagnostics call
 those constructs, because the lowered form carries identities and spans but
 no binder names. The reader records, per machine, its name (a template's for
 a generated specialization) and its state's, its formals' names, the
@@ -2184,7 +2184,7 @@ worked around by adding to `terminal-check-tables`.
 8. **Stage 04 leaves some literals unlanded.** An integer literal with no
    landing takes the type its context expects (initializer, assignment,
    argument, return, arm result, or the other operand), per
-    [literals and expected types](../../../../../../wiki/spec/language/domains.md#literals-and-expected-types);
+    [literals and expected types](../../../../../../../wiki/spec/language/domains.md#literals-and-expected-types);
     with no expected type it is refused.
 9. **Every machine carries a reach row.** A machine with no reach holds
     `ServiceReachRowTable::EMPTY_ROW`, not `NULL`, and the row alone does not
@@ -2193,7 +2193,7 @@ worked around by adding to `terminal-check-tables`.
 10. **A field read is `ScalarStructuralField`, not `PrimitiveScalarRead`.**
     The lane plan's table names `PrimitiveScalarRead`; the specification
     gives a static field path the other form
-    ([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
+    ([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
     "A carrier with neither a runtime element nor a reference crossing keeps
     the canonical `ScalarStructuralField` or `BooleanStructuralField` read.").
     It is also the form with no text in it: its path is `CanonicalStructuralPathSegment::Field(StructuralFieldId)`.
@@ -2224,7 +2224,7 @@ worked around by adding to `terminal-check-tables`.
 16. **A transition's payload bindings are block parameters, not reads.** The
     lane plan's table gives "payload reads on the selected edge". The
     specification gives a root sum's payload the other form
-    ([control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md):
+    ([control flow](../../../../../../../wiki/spec/terminal-psi/control_flow.md):
     "Selected payload fields become scalar parameters on that case's edge
     before cleanup."; structural access: "producers read a root sum's
     payload as parameters of its dispatch block").
@@ -2258,7 +2258,7 @@ worked around by adding to `terminal-check-tables`.
     field, bound or waived) that typed preparation resolves against the subject's declared
     record (`pattern_subject`), and this reader decides coverage from those
     symbols.
-    [Patterns](../../../../../../wiki/spec/language/patterns.md#irrefutable-data-bindings)
+    [Patterns](../../../../../../../wiki/spec/language/patterns.md#irrefutable-data-bindings)
     requires the pattern to name every field, so a roster that omits one is
     refused.
 21. **A crash inside a case arm has no exact site guard.** The guard is the
@@ -2283,13 +2283,13 @@ worked around by adding to `terminal-check-tables`.
     produces. A plain integer field under a data `requires`, one-sided or
     two-sided, lowers with `range_obligation: None`, so this slice mints no `OperationSafety` for a field.
 26. **Invariant windows mint nothing new here.**
-    [Dependent values](../../../../../../wiki/spec/language/dependent_values.md#invariant-windows):
+    [Dependent values](../../../../../../../wiki/spec/language/dependent_values.md#invariant-windows):
     "A write known to preserve the default domain keeps it established.
     Otherwise the write opens a window on the place ... The domain must be
     proved again at the next consumption point". The store's or zero
     establishment's own `DataDomain` row is the window's identity, and
     discharge finds the consumption points from the lowered form
-    ([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#invariant-windows)).
+    ([terminal-psi-to-terminal-psi](../../03_check/06_lowered-program-to-checked-program/README.md#invariant-windows)).
     `ObligationKind::DomainDebt` is not minted: it names a
     `DomainSemanticId`, which a data `requires` clause does not have, and a
     conserved row would need a disposition on every edge, which
@@ -2323,7 +2323,7 @@ worked around by adding to `terminal-check-tables`.
     and `crashes` axes on `StateSignature::contract_axes` (and `crashes none`
     on `Machine::declares_no_crash_route`), and the reader takes `crashes none`
     as `DeclaredNone`.
-    [Generics](../../../../../../wiki/spec/language/generics.md#requirements-and-conformance-evidence)
+    [Generics](../../../../../../../wiki/spec/language/generics.md#requirements-and-conformance-evidence)
     gives the two spellings different meanings ("omitted `crashes` defers to
     its published routes"; "`crashes none` admitting only crash-free
     members"). Both publish no route in the generic form, so the generic

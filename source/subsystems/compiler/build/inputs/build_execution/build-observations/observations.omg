@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/{observations.rs,observation_identity.rs}` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
 
 public const BUILD_OBSERVATION_SCHEMA_VERSION: u32 = 86u32;

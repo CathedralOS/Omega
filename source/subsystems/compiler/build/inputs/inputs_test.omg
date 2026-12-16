@@ -1,6 +1,6 @@
 // Tests for build/inputs dependency closure validation and canonical input identity framing.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use build_handoffs.omg as handoffs;
 use dependency_graph.omg as dg;
 use input_identity.omg as id;

@@ -1,4 +1,4 @@
-use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as cm;
 use pattern_bindings.omg as pb;

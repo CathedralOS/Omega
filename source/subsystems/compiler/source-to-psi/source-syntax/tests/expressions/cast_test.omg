@@ -1,0 +1,193 @@
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/types/types.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/expressions/values.omg;
+
+public trait CastTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_cast_reuses_type_and_retains_target_spelling()
+    satisfies CastTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("const ByteCount = 1 as u32;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 1 && file.roots.tables.expressions.count == 2);
+    match file.roots.items[0] {
+        |parser|::Root::Constant { declaration } -> {
+            check(declaration.type_reference.arena_index == 1 && declaration.initializer.arena_index == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(expression.value.arena_index == 1 && expression.target_type.arena_index == 1);
+            check(expression.target_label.start == 23 && expression.target_label.end == 26);
+            check(expression.form.tag == |semantics|::CAST_FORM_VALUE);
+            check(file.roots.tables.expressions.spans[1].span.start == 20);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_cast_after_borrow_before_infix()
+    satisfies CastTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine compare_bytes() { @buffer as @mutable Byte in Encoding<u8> == expected }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Borrow);
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(expression.value.arena_index == 2 && expression.target_type.arena_index == 1);
+            check(expression.form.tag == |semantics|::CAST_FORM_RECAST && expression.form.recast_access == |semantics|::REF_MUTABLE);
+            check(expression.semantic_domain.name.path.count == 1 && expression.semantic_domain.arguments.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Binary);
+}
+
+public machine test_cast_preserves_each_entry_and_sign()
+    satisfies CastTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("const Distances: Samples = samples as [=Kilometers -Positive +Distance];", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 4);
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Unit);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(expression.form.entry.first && expression.form.entry.slice_element && expression.form.entry.kind == |semantics|::CAST_ENTRY_KEEP);
+            check(file.roots.tables.expressions.spans[1].span.start == 39);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(!expression.form.entry.first && expression.form.entry.slice_element && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE);
+            check(expression.value.arena_index == 2 && file.roots.tables.expressions.spans[2].span.start == 51);
+        },
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(!expression.form.entry.first && expression.form.entry.slice_element && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD);
+            check(expression.value.arena_index == 3 && file.roots.tables.expressions.spans[3].span.start == 61);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine remaining_bytes() { (capacity as u32 +Bytes +Aligned) - used }", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(!expression.form.entry.first && expression.form.entry.after_carrier && expression.value.arena_index == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_cast_resumes_expression_inside_type_inside_expression()
+    satisfies CastTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine send_frame() { send(header, data_bytes as [u8; (count as usize) * 2], trailer) }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.handle_count == 3);
+    check(file.roots.tables.expressions.expression_handles[0].arena_index == 2);
+    check(file.roots.tables.expressions.expression_handles[1].arena_index == 8);
+    check(file.roots.tables.expressions.expression_handles[2].arena_index == 9);
+    check(file.roots.tables.type_references.nodes[3] in |types|::TypeReferenceNode::FixedArray);
+    check(|syntax|::parse_text("machine read_header() { (packet as Frame<Buffer<u8>, 4>).header }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.argument_count == 3);
+}
+
+public machine test_cast_labels_cover_the_complete_consumed_spelling()
+    satisfies CastTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let carrier: @[u8] = "machine convert(samples: u8) { samples as [ /* type */ u8; 4] /* carrier */ +Bytes /* units */ +Aligned }";
+    check(|syntax|::parse_text(carrier, @mutable file) in |syntax|::ParseResult::Complete);
+    // Each label ends at the next grammar token, including the intervening trivia.
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Cast { expression } -> check(expression.target_label.start == 42 && expression.target_label.end == 76),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Cast { expression } -> check(expression.target_label.start == 76 && expression.target_label.end == 95),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.nodes[4] {
+        |values|::ExpressionNode::Cast { expression } -> check(expression.target_label.start == 95 && expression.target_label.end == 104),
+        _ -> check(false)
+    };
+    let recast: @[u8] = "machine view_packet(packet: @u64) { packet as @mutable u8 /* width */ in Marker }";
+    check(|syntax|::parse_text(recast, @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Cast { expression } -> check(expression.target_label.start == 55 && expression.target_label.end == 70),
+        _ -> check(false)
+    };
+}
+
+public machine test_value_casts_require_explicit_domain_entries()
+    satisfies CastTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine convert(value: u64) { let tagged: u64 in Wrapping = value as u64 in Wrapping; }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 73 && error.end == 75),
+        _ -> check(false)
+    };
+    match |syntax|::parse_text("machine convert(value: u64) { let tagged: u64 in Marker = value as u64 in Marker; }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 71 && error.end == 73),
+        _ -> check(false)
+    };
+    match |syntax|::parse_text("machine convert(value: u64) { let tagged: u64 in Family<true> = value as u64 in Family<true>; }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 77 && error.end == 79),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("machine convert(value: u64) { let tagged: u64 in Marker = value as +Marker; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine widen(value: u8) { let widened: u64 in Wrapping = value as u64 +Wrapping; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine view_packet(packet: @u64) { let view: @u8 in Marker = packet as @u8 in Marker; }", @mutable file) in |syntax|::ParseResult::Complete);
+}
+
+public machine test_cast_refusal_rewinds_both_pages()
+    satisfies CastTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("const ByteCount = 1 as u32 in Bytes;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("const ByteCount = 1 as @u32 +Bytes;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("const ByteCount = 1 as u32 -Bytes;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("const ByteCount = 1 as +Aligned<u32> +;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.type_references.count == 0);
+    check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.type_references.used == 0);
+}

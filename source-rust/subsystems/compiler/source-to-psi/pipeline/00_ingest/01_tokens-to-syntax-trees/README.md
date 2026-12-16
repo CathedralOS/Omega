@@ -1,17 +1,17 @@
 # Parsing
 
 Start at [src/parser.rs](src/parser.rs). `parse_into` and `parse_with_origin` read one
-5-byte/token SoA [`tokens::TokenStream`](../../representations/tokens/token_stream.rs)
+5-byte/token SoA [`tokens::TokenStream`](../../../representations/tokens/token_stream.rs)
 into a syntax page and return its declaration roots. It dispatches declarations
 through [declarations/items.rs](src/declarations/items.rs). The
-[streaming caller](../../driver/parse_source_batch/parse_source_batch.rs) calls
+[streaming caller](../../../driver/parse_source_batch/parse_source_batch.rs) calls
 `parse_with_origin` as it lexes each file, recycling each token buffer after parsing.
 
 The binary expression in a compound assignment carries the span of its operator
 token. For example, the addition in `count += step` points to `+=`, so typing
 can retain the declaration or core arithmetic rule selected at that site.
 
-The [source-files input](../../representations/source-files/source_files.rs) defines the origin and dependency scope retained on each parsed page. Run the parser unit, diagnostic and sample tests with `mbx test --locked -p source-parser`. Multi-file page scheduling and parallel dispatch live in [parse_source_batch](../../driver/parse_source_batch/batch.rs).
+The [source-files input](../../../representations/source-files/source_files.rs) defines the origin and dependency scope retained on each parsed page. Run the parser unit, diagnostic and sample tests with `mbx test --locked -p source-parser`. Multi-file page scheduling and parallel dispatch live in [parse_source_batch](../../../driver/parse_source_batch/batch.rs).
 
 | Follow this path | It owns |
 | --- | --- |
@@ -31,15 +31,15 @@ The [source-files input](../../representations/source-files/source_files.rs) def
 
 For `(registry.store)(key, value)`, [postfix parsing](src/expressions/postfix.rs)
 records a call on a member and retains both arguments. Follow the receiver into
-[typing](../03_symbol-resolved-trees-to-typed-trees/src/expressions/atomic_calls.rs) to see
+[typing](../../01_analyze/03_symbol-resolved-trees-to-typed-trees/src/expressions/atomic_calls.rs) to see
 why an atomic cell's `store` checks its ordering argument. For a transition,
 [dispatch preparation](../02_syntax-trees-to-symbol-resolved-trees/src/declarations/dispatches.rs)
 takes the authored arms and arranges to evaluate the subjects once.
 
-The output belongs to [syntax-trees](../../representations/syntax-trees/syntax_trees.rs).
+The output belongs to [syntax-trees](../../../representations/syntax-trees/syntax_trees.rs).
 Converting `ParseError` to a diagnostic retains the existing path, line, column and message format.
-Generic spans come from [foundation/arena](../../../../../foundation/arena/src/arena/arena.rs);
-[tree copying](../../representations/syntax-trees/copying/statement_paths.rs) belongs
+Generic spans come from [foundation/arena](../../../../../../foundation/arena/src/arena/arena.rs);
+[tree copying](../../../representations/syntax-trees/copying/statement_paths.rs) belongs
 to the representation. The parser accesses its public tables directly.
 This stage preserves authored syntax and source spans. Symbol resolution, typing
 and proof checking follow it. It neither changes the token representation nor
@@ -60,7 +60,7 @@ whitespace between tokens move spans and change nothing else in the tree.
 [tests/positional_patterns.rs](tests/positional_patterns.rs) checks what a
 positional pattern and a final `..` hand to the next stage: each place, the
 two bytes of the `..`, and the reads of the bindings by place.
-Small fixtures use [tests/support/frontend_operations.rs](../../../../../tests/support/frontend_operations.rs)
+Small fixtures use [tests/support/frontend_operations.rs](../../../../../../../tests/support/frontend_operations.rs)
 to construct complete stage inputs. Private grammar tests can still inspect
 partial construction directly.
 There are no inline test bodies in production files.
@@ -103,6 +103,6 @@ mbx bench -p source-compiler --features test-support --bench parsing_parser_timi
 
 Use the repository's host build budget. Cargo runs the harness from its package
 directory, so use absolute input paths. For standardized stage-throughput
-comparisons, use [tools/bench](../../../../../../tools/bench/README.md) (`suite/v1`).
+comparisons, use [tools/bench](../../../../../../../tools/bench/README.md) (`suite/v1`).
 Published per-host compiler baselines live in
-[wiki/benchmarks](../../../../../../wiki/benchmarks/README.md).
+[wiki/benchmarks](../../../../../../../wiki/benchmarks/README.md).

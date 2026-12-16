@@ -3,9 +3,9 @@
 use {stage05_publication}/reach.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/machine_declarations.omg as machines;
-use {syntax_trees_text}/relocation.omg as rel;
-use {syntax_trees_text}/types.omg as references;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/types/types.omg as references;
 
 public machine retain(
     types: @|references|::TypeReferenceTable,

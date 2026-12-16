@@ -1,0 +1,623 @@
+// Round-trip & negative refusal parity tests for `structural_fields.omg`,
+// `quotients.omg`, and `content_projections.omg`.
+
+use error.omg as err;
+use wire.omg as w;
+use declarations/structural_fields.omg as sf;
+use terms/quotients.omg as qt;
+use terms/content_projections.omg as cp;
+use terms/integer_term_leaves.omg as leaf;
+use declarations/structural_requirements.omg as clauses;
+
+public data FinalCodecsTestBufs {
+    wire_a: [u8; 512];
+    wire_b: [u8; 512];
+    field_in: |sf|::CanonicalStructuralField;
+    field_out: |sf|::CanonicalStructuralField;
+    cat_in: |qt|::QuotientCatalogWire;
+    cat_out: |qt|::QuotientCatalogWire;
+    cp_in: |cp|::ContentProjectionExprWire;
+    cp_out: |cp|::ContentProjectionExprWire;
+}
+
+public trait FinalCodecsTests {
+    machine run(
+        bufs: @mutable FinalCodecsTestBufs
+    )
+        crashes? Trap;
+}
+
+public data FinalCodecsTestFn = machine(bufs: @mutable FinalCodecsTestBufs) crashes? Trap;
+
+public machine with_final_codecs_bufs<const Test: FinalCodecsTestFn>()
+    crashes? Trap
+{
+    mutable bufs: FinalCodecsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Adjacent operands of a Rust-encoded structural LessOrEqual clause.
+public machine test_integer_leaf_operands(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x0b\0\0\0\0\0\0\0\x01\x1c\0\0\0\0\0\0\0\x02\x40\0";
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    mutable term: |leaf|::IntegerLeaf;
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(reader.offset == 25 && term.tag == |leaf|::LITERAL && term.low == 1 && term.high == 0);
+    assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64 && term.segment_count == 0);
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(reader.offset == bytes.length && term.tag == |leaf|::CURRENT_FIELD && term.root == 1 && term.segment_count == 2);
+    assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64);
+    assert_check(bufs.field_out.segments[0].tag == |sf|::SEG_CASE && bufs.field_out.segments[0].value == 11);
+    assert_check(bufs.field_out.segments[1].tag == |sf|::SEG_FIELD && bufs.field_out.segments[1].value == 28);
+}
+
+public machine test_compact_literal_ranges(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let all: u64 = 18446744073709551615u64;
+    let top: u64 = 9223372036854775808u64;
+    let bad: u8 = |err|::CODEC_ERR_MALFORMED_PROPOSITION;
+    let ok: u8 = |err|::CODEC_OK;
+    check(bufs, 1, 1, 1, all, all, ok);
+    check(bufs, 1, 1, 1, 1, 0, bad);
+    check(bufs, 1, 64, 1, top, all, ok);
+    check(bufs, 1, 64, 1, top, 0, bad);
+    check(bufs, 1, 65, 1, 0, all, ok);
+    check(bufs, 1, 65, 1, all, all - 1, bad);
+    check(bufs, 2, 65, 2, all, 1, ok);
+    check(bufs, 2, 65, 2, 0, 2, bad);
+    check(bufs, 2, 127, 2, 0, top, bad);
+    check(bufs, 2, 128, 2, all, all, ok);
+    check(bufs, 1, 256, 1, 0, top, ok);
+    check(bufs, 3, 64, 2, all, 0, ok);
+    check(bufs, 3, 64, 2, 0, 1, bad);
+    check(bufs, 4, 0, 1, 0, top, ok);
+    check(bufs, 5, 0, 1, 0, 0, bad);
+    check(bufs, 2, 128, 1, 0, 0, bad);
+    check(bufs, 2, 128, 3, 0, 0, |err|::CODEC_ERR_INVALID_TAG);
+
+    machine check(
+        scratch: @mutable FinalCodecsTestBufs,
+        kind: u8,
+        width: u16,
+        sign: u8,
+        low: u64,
+        high: u64,
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable writer: |w|::WireWriter = |w|::writer_new();
+        assert_check(|w|::write_u32(@mutable writer, @mutable scratch.wire_a[..], 1) == |err|::CODEC_OK);
+        assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], 3) == |err|::CODEC_OK);
+        assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], kind) == |err|::CODEC_OK);
+        match kind <= 3 {
+            true -> assert_check(|w|::write_u16(@mutable writer, @mutable scratch.wire_a[..], width) == |err|::CODEC_OK),
+            false -> {}
+        };
+        assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], sign) == |err|::CODEC_OK);
+        assert_check(|w|::write_u64(@mutable writer, @mutable scratch.wire_a[..], low) == |err|::CODEC_OK);
+        assert_check(|w|::write_u64(@mutable writer, @mutable scratch.wire_a[..], high) == |err|::CODEC_OK);
+        mutable reader: |w|::WireReader = |w|::reader_new();
+        mutable term: |leaf|::IntegerLeaf;
+        assert_check(|leaf|::decode_integer_leaf(@mutable reader, @scratch.wire_a[..], @mutable scratch.field_out.segments[..], @mutable term) == expected);
+        match expected == |err|::CODEC_OK {
+            true -> assert_check(term.low == low && term.high == high && term.integer.width_bits == width && reader.offset == writer.offset),
+            false -> {}
+        };
+    }
+}
+
+public machine test_integer_leaf_paths_and_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "\x01\0\0\0\x2b\x09\0\0\0\0\0\0\0\x01\0\0\0\x04\x04";
+    let extent: @[u8] = "\x01\0\0\0\x24\x09\0\0\0\0\0\0\0\0\0\0\0\x02\x40\0";
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    mutable term: |leaf|::IntegerLeaf;
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(term.tag == |leaf|::ENTRY_FIELD && term.root == 9 && term.segment_count == 1 && reader.offset == entry.length);
+    assert_check(bufs.field_out.segments[0].tag == |sf|::SEG_REFERENT && term.integer.sub_tag == 4);
+    reader = |w|::reader_new();
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, extent, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(term.tag == |leaf|::VIEW_EXTENT && term.root == 9 && term.segment_count == 0 && reader.offset == extent.length);
+    reader = |w|::reader_new();
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.field_out.segments[0..0], @mutable term) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_check(term.tag == |leaf|::VIEW_EXTENT);
+    reject(bufs, "\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x02\0\0\0\x03\x03", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x03\x02\x08\0\x02\0", |err|::CODEC_ERR_UNEXPECTED_END);
+    reject(bufs, "\x01\0\0\0\x23\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
+    reject(bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\0\0\0\0\x03\x81\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+
+    machine reject(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable r: |w|::WireReader = |w|::reader_new();
+        mutable row: |leaf|::IntegerLeaf;
+        assert_check(|leaf|::decode_integer_leaf(@mutable r, bytes, @mutable scratch.field_out.segments[..], @mutable row) == expected);
+    }
+}
+
+public machine test_structural_requirements_preserve_order_and_extent(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Truth and Falsehood are distinct tables in the Rust record fixture.
+    let bytes: @[u8] = "\xff\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02\xaa";
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    reader.offset = 1;
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable bufs.field_out.segments[..]);
+    assert_check(span.status == |err|::CODEC_OK && span.clause_count == 2);
+    assert_check(span.start == 1 && span.end == 15 && reader.offset == span.end);
+    assert_check(|w|::read_u8(@mutable reader, bytes).value == 170);
+}
+
+public machine test_requirement_connectives_and_membership(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Rows 1 and 2 form a conjunction. The disjunction consumes rows 0 and 3.
+    let nested: @[u8] = "\x01\0\0\0\x05\0\0\0\x02\x01\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x0b\0\0\0\0\0\0\0\x07\x02\0\0\0\x01\0\0\0\x02\0\0\0\x0a\x02\0\0\0\0\0\0\0\x03\0\0\0";
+    // Atom implies truth. Wrap it with IsMere, Squash, Boxed and Universal.
+    let unary: @[u8] = "\x01\0\0\0\x07\0\0\0\x03\x01\0\0\0\0\0\0\0\x01\x08\0\0\0\0\x01\0\0\0\x18\x02\0\0\0\x1a\x03\0\0\0\x1b\x04\0\0\0\x19\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x05\0\0\0";
+    check_list(bufs, nested);
+    check_list(bufs, unary);
+    // One LessOrEqual with a projected current field and a compact integer.
+    check_list(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x48\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+    // One Equal with a 1-row IntegerField on the left and a 3-row ExactIntegerMultiply (field * 4) on the right.
+    check_list(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1b\x02\x40\0\0\0\0\0\x01\0\0\0"
+    );
+
+    machine check_list(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable reader: |w|::WireReader = |w|::reader_new();
+        let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+        assert_check(span.status == |err|::CODEC_OK && span.clause_count == 1 && span.start == 0 && span.end == bytes.length);
+    }
+}
+
+public machine test_domain_guards(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Rust floor domain propositions. ValidUtf8(subject) == true, then
+    // Extent::Granted's two projected integers summed and compared to 2^64.
+    check_guard(bufs, "\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x01");
+    check_guard(
+        bufs,
+        "\x01\0\0\0\x10\x03\0\0\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x40\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    );
+    // IntegerMathLessThan with a negative literal and an unsigned MathValue.
+    check_guard(bufs, "\x01\0\0\0\x0f\x01\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0");
+
+    machine check_guard(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable reader: |w|::WireReader = |w|::reader_new();
+        assert_check(|clauses|::decode_proposition(@mutable reader, bytes, @mutable scratch.field_out.segments[..]) == |err|::CODEC_OK);
+        assert_check(reader.offset == bytes.length);
+        assert_check(reject_prefixes(scratch, bytes, bytes.length));
+    }
+
+    machine reject_prefixes(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8],
+        length: u64
+    ) -> bool
+        requires length <= bytes.length
+        terminates by length
+    {
+        match length > 0 {
+            false -> true,
+            true -> {
+                mutable reader: |w|::WireReader = |w|::reader_new();
+                let status: u8 = |clauses|::decode_proposition(@mutable reader, @bytes[..length - 1], @mutable scratch.field_out.segments[..]);
+                match status == |err|::CODEC_OK {
+                    true -> false,
+                    false -> reject_prefixes(scratch, bytes, length - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine test_domain_guard_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Byte predicates are required single bits. Reject absent and combined masks.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\0", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x03", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02", |err|::CODEC_ERR_INVALID_BOOLEAN);
+    // Mathematical sign and magnitude reject a bad sign and negative zero.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x02", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0e\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    // An embedding cannot borrow the surrounding table's handles.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\x01\0\0\0\x0a\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    // Multi-row scalar tables reject leftover roots, swapped child handles, and non-canonical WideInteger payloads.
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x02\0\0\0\x02\x01\x02\x00", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x03\0\0\0\x02\x01\x02\x00\x0b\x01\0\0\0\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x02\x40\0\x01", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x2d\x01\x40\0\x00\x01\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    // Reversed arguments to Add, a forward handle and two leftover math roots.
+    reject(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x10\x03\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
+    );
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x10\x01\0\0\0\x09\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
+    );
+}
+
+public machine test_requirement_table_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let noncanonical: u8 = |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE;
+    reject(bufs, "\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    reject(bufs, "\x01\0\0\0\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x02\0\0\0\x01\x02", noncanonical);
+    // The second clause cannot consume the first clause's root.
+    reject(bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x18\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    // Swapped, reused and forward child handles.
+    reject(bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x08\x01\0\0\0\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x07\x02\0\0\0\0\0\0\0\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x02\0\0\0\x01\x0a\x01\0\0\0\x01\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x06\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x07\x01\0\0\0", |err|::CODEC_ERR_UNEXPECTED_END);
+    reject(bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+}
+
+machine reject(
+    scratch: @mutable FinalCodecsTestBufs,
+    bytes: @[u8],
+    expected: u8
+)
+    crashes? Trap
+{
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+    assert_check(span.status == expected && span.clause_count == 0 && span.start == 0 && span.end == 0);
+}
+
+machine slices_equal(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length != b.length {
+        true -> false,
+        _ -> scan(a, b, 0u64)
+    }
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates by a.length - i
+    {
+        transition i < a.length {
+            true ->
+                match a[i] != b[i] {
+                    true -> false,
+                    _ -> scan(a, b, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_structural_fields_round_trip_and_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    mutable wr: |w|::WireWriter = |w|::writer_new();
+    assert_check(|sf|::encode_ieee_float_format(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_FORMAT_BINARY32) == |err|::CODEC_OK);
+    assert_check(|sf|::encode_ieee_float_format(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_FORMAT_BINARY64) == |err|::CODEC_OK);
+    assert_check(|sf|::encode_ieee_float_format(@mutable wr, @mutable bufs.wire_a[..], 9u8) == |err|::CODEC_ERR_INVALID_TAG);
+
+    assert_check(|sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_CMP_LESS_OR_EQUAL) == |err|::CODEC_OK);
+    assert_check(|sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_CMP_NOT_LESS_OR_EQUAL) == |err|::CODEC_OK);
+    assert_check(|sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable bufs.wire_a[..], 7u8) == |err|::CODEC_ERR_INVALID_TAG);
+
+    bufs.field_in.root = 7u64;
+    bufs.field_in.seg_len = 4u64;
+    bufs.field_in.segments[0u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIELD, value: 11u64 };
+    bufs.field_in.segments[1u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIXED_INDEX, value: 3u64 };
+    bufs.field_in.segments[2u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_CASE, value: 5u64 };
+    bufs.field_in.segments[3u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_REFERENT, value: 0u64 };
+    assert_check(|sf|::encode_canonical_structural_field(@mutable wr, @mutable bufs.wire_a[..], @bufs.field_in) == |err|::CODEC_OK);
+
+    let len_a: u64 = wr.offset;
+    match len_a <= 512u64 {
+        true -> {
+            mutable rd: |w|::WireReader = |w|::reader_new();
+            let f1: |w|::ReadU8Result = |sf|::decode_ieee_float_format(@mutable rd, @bufs.wire_a[..len_a]);
+            let f2: |w|::ReadU8Result = |sf|::decode_ieee_float_format(@mutable rd, @bufs.wire_a[..len_a]);
+            let c1: |w|::ReadU8Result = |sf|::decode_ieee_float_comparison_kind(@mutable rd, @bufs.wire_a[..len_a]);
+            let c2: |w|::ReadU8Result = |sf|::decode_ieee_float_comparison_kind(@mutable rd, @bufs.wire_a[..len_a]);
+            assert_check(f1.status == |err|::CODEC_OK && f1.value == |sf|::IEEE_FORMAT_BINARY32);
+            assert_check(f2.status == |err|::CODEC_OK && f2.value == |sf|::IEEE_FORMAT_BINARY64);
+            assert_check(c1.status == |err|::CODEC_OK && c1.value == |sf|::IEEE_CMP_LESS_OR_EQUAL);
+            assert_check(c2.status == |err|::CODEC_OK && c2.value == |sf|::IEEE_CMP_NOT_LESS_OR_EQUAL);
+
+            assert_check(|sf|::decode_canonical_structural_field(@mutable rd, @bufs.wire_a[..len_a], @mutable bufs.field_out) == |err|::CODEC_OK);
+            assert_check(|w|::reader_remaining(@rd, @bufs.wire_a[..len_a]) == 0u64);
+            assert_check(bufs.field_out.root == 7u64 && bufs.field_out.seg_len == 4u64);
+            assert_check(bufs.field_out.segments[0u64].tag == 1u8 && bufs.field_out.segments[0u64].value == 11u64);
+            assert_check(bufs.field_out.segments[1u64].tag == 2u8 && bufs.field_out.segments[1u64].value == 3u64);
+            assert_check(bufs.field_out.segments[2u64].tag == 3u8 && bufs.field_out.segments[2u64].value == 5u64);
+            assert_check(bufs.field_out.segments[3u64].tag == 4u8);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: invalid format tag rejected.
+    bufs.wire_b[0u64] = 99u8;
+    mutable bad_rd: |w|::WireReader = |w|::reader_new();
+    assert_check(|sf|::decode_ieee_float_format(@mutable bad_rd, @bufs.wire_b[..1u64]).status == |err|::CODEC_ERR_INVALID_TAG);
+}
+
+public machine test_quotient_catalog_round_trip_and_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    |qt|::quotient_catalog_reset(@mutable bufs.cat_in);
+    let t_decl: [u8; 4] = [100u8, 101u8, 99u8, 108u8];
+    let t_qt: [u8; 2] = [81u8, 84u8];
+    let t_ct: [u8; 2] = [67u8, 84u8];
+    let t_rel: [u8; 3] = [114u8, 101u8, 108u8];
+    let r_decl: |qt|::TextRange = |qt|::quotient_append_text(@mutable bufs.cat_in, @t_decl[..]);
+    let r_qt: |qt|::TextRange = |qt|::quotient_append_text(@mutable bufs.cat_in, @t_qt[..]);
+    let r_ct: |qt|::TextRange = |qt|::quotient_append_text(@mutable bufs.cat_in, @t_ct[..]);
+    let r_rel: |qt|::TextRange = |qt|::quotient_append_text(@mutable bufs.cat_in, @t_rel[..]);
+    let rel: |qt|::QuotientRelationWire = |qt|::QuotientRelationWire {
+        quotient_declaration: r_decl,
+        quotient_type: r_qt,
+        carrier_type: r_ct,
+        relation: r_rel
+    };
+
+    bufs.cat_in.rep_len = 1u64;
+    bufs.cat_in.reps[0u64] = |qt|::QuotientRepresentationWire {
+        quotient: 10u64,
+        carrier: 20u64,
+        quotient_storage_identity: 1u32,
+        carrier_storage_identity: 2u32,
+        formation: rel
+    };
+
+    bufs.cat_in.pos_pool_len = 1u64;
+    bufs.cat_in.pos_pool[0u64] = |qt|::QuotientPositionalWire {
+        tag: |qt|::QPOS_QUOTIENT,
+        identity: rel,
+        public_type: |qt|::TextRange { start: 0u64, len: 0u64 },
+        representative_type: |qt|::TextRange { start: 0u64, len: 0u64 }
+    };
+    bufs.cat_in.op_len = 1u64;
+    bufs.cat_in.ops[0u64] = |qt|::QuotientOperationWire {
+        public_machine: 30u64,
+        representative_machine: 31u64,
+        call: 32u64,
+        input_start: 0u64,
+        input_len: 1u64,
+        result_relation: |qt|::QuotientPositionalWire {
+            tag: |qt|::QPOS_EXACT_EQUALITY,
+            identity: rel,
+            public_type: r_qt,
+            representative_type: r_ct
+        }
+    };
+
+    bufs.cat_in.adapt_len = 2u64;
+    bufs.cat_in.adapts[0u64] = |qt|::QuotientAdaptationWire {
+        machine_id: 40u64,
+        copy_id: 41u64,
+        source: 42u64,
+        result: 43u64,
+        source_type: 44u64,
+        result_type: 45u64,
+        representation: 0u32,
+        license: |qt|::QuotientLicenseWire { tag: |qt|::QLIC_INPUT, operation: 0u32, position: 1u32 }
+    };
+    bufs.cat_in.adapts[1u64] = |qt|::QuotientAdaptationWire {
+        machine_id: 50u64,
+        copy_id: 51u64,
+        source: 52u64,
+        result: 53u64,
+        source_type: 54u64,
+        result_type: 55u64,
+        representation: 0u32,
+        license: |qt|::QuotientLicenseWire { tag: |qt|::QLIC_MINT, operation: 0u32, position: 0u32 }
+    };
+
+    mutable wr1: |w|::WireWriter = |w|::writer_new();
+    assert_check(|qt|::encode_quotient_catalog(@mutable wr1, @mutable bufs.wire_a[..], @bufs.cat_in) == |err|::CODEC_OK);
+    let len1: u64 = wr1.offset;
+    match len1 < 512u64 {
+        true -> {
+            assert_check(|qt|::decode_quotient_catalog(@bufs.wire_a[..len1], @mutable bufs.cat_out) == |err|::CODEC_OK);
+            assert_check(bufs.cat_out.rep_len == 1u64 && bufs.cat_out.op_len == 1u64 && bufs.cat_out.adapt_len == 2u64);
+            assert_check(bufs.cat_out.adapts[0u64].license.tag == |qt|::QLIC_INPUT && bufs.cat_out.adapts[0u64].license.position == 1u32);
+            assert_check(bufs.cat_out.adapts[1u64].license.tag == |qt|::QLIC_MINT);
+
+            // Byte-for-byte canonical re-encode check.
+            mutable wr2: |w|::WireWriter = |w|::writer_new();
+            assert_check(|qt|::encode_quotient_catalog(@mutable wr2, @mutable bufs.wire_b[..], @bufs.cat_out) == |err|::CODEC_OK);
+            let len2: u64 = wr2.offset;
+            match len2 <= 512u64 {
+                true -> {
+                    assert_check(slices_equal(@bufs.wire_a[..len1], @bufs.wire_b[..len2]));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+
+            // Negative twin: trailing byte rejected.
+            bufs.wire_a[len1] = 0u8;
+            assert_check(|qt|::decode_quotient_catalog(@bufs.wire_a[..len1 + 1u64], @mutable bufs.cat_out) == |err|::CODEC_ERR_TRAILING_BYTES);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_content_projection_postorder_round_trip_and_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Build CountedQuantity: Add(Successor(SubjectField(["len"])), Natural("4"))
+    // Postorder rows:
+    //   0: SubjectField(["len"])
+    //   1: Successor(0)
+    //   2: Natural("4")
+    //   3: Add(1, 2)
+    |cp|::cp_table_reset(@mutable bufs.cp_in.table);
+    let s_len_bytes: [u8; 3] = [108u8, 101u8, 110u8];
+    let s_four_bytes: [u8; 1] = [52u8];
+    let idx_len: u64 = |cp|::cp_table_push_string(@mutable bufs.cp_in.table, @s_len_bytes[..]);
+    let idx_four: u64 = |cp|::cp_table_push_string(@mutable bufs.cp_in.table, @s_four_bytes[..]);
+    assert_check(idx_len == 0u64 && idx_four == 1u64);
+
+    bufs.cp_in.table.row_len = 4u64;
+    bufs.cp_in.table.rows[0u64] = |cp|::CapacityRowWire {
+        tag: |cp|::CP_SCALAR_SUBJECT_FIELD,
+        str_start: 0u64,
+        str_len: 1u64,
+        left: 0u32,
+        right: 0u32
+    };
+    bufs.cp_in.table.rows[1u64] = |cp|::CapacityRowWire {
+        tag: |cp|::CP_SCALAR_SUCCESSOR,
+        str_start: 0u64,
+        str_len: 0u64,
+        left: 0u32,
+        right: 0u32
+    };
+    bufs.cp_in.table.rows[2u64] = |cp|::CapacityRowWire {
+        tag: |cp|::CP_SCALAR_NATURAL,
+        str_start: 1u64,
+        str_len: 1u64,
+        left: 0u32,
+        right: 0u32
+    };
+    bufs.cp_in.table.rows[3u64] = |cp|::CapacityRowWire {
+        tag: |cp|::CP_SCALAR_ADD,
+        str_start: 0u64,
+        str_len: 0u64,
+        left: 1u32,
+        right: 2u32
+    };
+    bufs.cp_in.tag = |cp|::CP_EXPR_COUNTED_QUANTITY;
+    bufs.cp_in.interval_len = 0u64;
+    bufs.cp_in.counted_row_offset = 0u64;
+    bufs.cp_in.counted_row_len = 4u64;
+
+    mutable wr1: |w|::WireWriter = |w|::writer_new();
+    assert_check(|cp|::encode_content_projection_expression(@mutable wr1, @mutable bufs.wire_a[..], @bufs.cp_in) == |err|::CODEC_OK);
+    let len1: u64 = wr1.offset;
+    match len1 >= 4u64 && len1 <= 512u64 {
+        true -> {
+            mutable rd1: |w|::WireReader = |w|::reader_new();
+            assert_check(|cp|::decode_content_projection_expression(@mutable rd1, @bufs.wire_a[..len1], @mutable bufs.cp_out) == |err|::CODEC_OK);
+            assert_check(|w|::reader_remaining(@rd1, @bufs.wire_a[..len1]) == 0u64);
+            assert_check(bufs.cp_out.tag == |cp|::CP_EXPR_COUNTED_QUANTITY && bufs.cp_out.counted_row_len == 4u64);
+            assert_check(bufs.cp_out.table.rows[3u64].tag == |cp|::CP_SCALAR_ADD && bufs.cp_out.table.rows[3u64].left == 1u32 && bufs.cp_out.table.rows[3u64].right == 2u32);
+
+            // Byte-for-byte canonical re-encode check.
+            mutable wr2: |w|::WireWriter = |w|::writer_new();
+            assert_check(|cp|::encode_content_projection_expression(@mutable wr2, @mutable bufs.wire_b[..], @bufs.cp_out) == |err|::CODEC_OK);
+            let len2: u64 = wr2.offset;
+            match len2 <= 512u64 {
+                true -> {
+                    assert_check(slices_equal(@bufs.wire_a[..len1], @bufs.wire_b[..len2]));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+
+            // Negative twin 1: forward reference in last Add row (right handle = 3 == row_i) refused with CODEC_ERR_TERM_TABLE_FORWARD_REF.
+            bufs.wire_a[len1 - 4u64] = 3u8;
+            mutable rd_fwd: |w|::WireReader = |w|::reader_new();
+            assert_check(|cp|::decode_content_projection_expression(@mutable rd_fwd, @bufs.wire_a[..len1], @mutable bufs.cp_out) == |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+            // Negative twin 2: non-canonical child handle (right handle = 0 instead of 2) refused with CODEC_ERR_NON_CANONICAL_TERM_TABLE.
+            bufs.wire_a[len1 - 4u64] = 0u8;
+            mutable rd_nc: |w|::WireReader = |w|::reader_new();
+            assert_check(|cp|::decode_content_projection_expression(@mutable rd_nc, @bufs.wire_a[..len1], @mutable bufs.cp_out) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

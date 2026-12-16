@@ -4,14 +4,14 @@ A packed instruction can fault when any required CPU extension is absent. The ch
 
 This crate is the lowered-form checker: it decides whether a program's
 proof obligations hold, and its verdict is the compiler's only verdict.
-[Structure-only elaboration](../05_prepared-typed-trees-to-lowered-program/README.md)
+[Structure-only elaboration](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md)
 (stage 05) writes each machine’s local obligations into the lowered form (Terminal Psi), and
 this crate accepts one only when the proof kernel accepted a proof evidence record for
 it. It is the third piece of
-[check on the lowered form](../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
+[check on the lowered form](../../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
 every other outcome is a `Refusal` with reason `Unproved`. There is no
 interval verdict, no admitted route and no assumption, so a discharged
-obligation is one that [stage trust](../../../../../../wiki/drafts/designs/stage_trust.md)
+obligation is one that [stage trust](../../../../../../../wiki/drafts/designs/stage_trust.md)
 rule 2 lets remove a runtime check. The product driver passes the complete
 Terminal checking input to `judge_compilation`; this stage never elaborates
 typed source or calls stage 05. [The route's verdict](#the-routes-verdict) is
@@ -29,7 +29,7 @@ worker and run a queued job on the branch that leaves the loop. The checker
 tests whether the poll can exit, then follows that branch to see which job
 actually completes. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
-a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/storage/synchronization/synchronization.rs)
+a deadlock diagnostic. [Synchronization checking](../../../../psi/semantics/src/storage/synchronization/synchronization.rs)
 
 Time the synchronization judgment with
 `mbx test --release -p lowered-program-to-checked-program --lib finite_branch_timing -- --ignored --nocapture`.
@@ -38,7 +38,7 @@ reachable private wait. Source compilation and publication happen before the tim
 
 Formation builds the control-flow graph and value-type context once for each machine. Return inference, entry inference and final checking share that structure. Each phase judges its obligations against the contracts available in that phase.
 
-Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules (`allow_writers`) are decoupled under [domains.md](../../../../../../wiki/spec/language/domains.md) and [access.md](../../../../../../wiki/spec/resources/access.md#plans-and-admitted-supply): field writes beneath an issued value are governed by `allow_writers`, predicates, `Content`, and borrows rather than `Issuance::Only`.
+Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules (`allow_writers`) are decoupled under [domains.md](../../../../../../../wiki/spec/language/domains.md) and [access.md](../../../../../../../wiki/spec/resources/access.md#plans-and-admitted-supply): field writes beneath an issued value are governed by `allow_writers`, predicates, `Content`, and borrows rather than `Issuance::Only`.
 
 ## Find the code
 
@@ -52,7 +52,7 @@ Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in o
 - [Proofs](src/proofs/) derives and reuses evidence and judges laws. The kernel decides the proof evidence records submitted to it.
 - [Reports](src/reports/) explains refusals and unreachable branches.
 
-The law checker applies the root Build’s `index_expansion_terms` allowance to automatic distributive product expansion in standalone mathematical laws as well as record-index compatibility proofs, reporting exhaustion under [proof-work policy](../../../../../../wiki/spec/build/configuration.md#proof-work-policy) as [code 38 (`proof_index_expansion_terms`)](../../../../../../wiki/spec/build/compiler_request.md#outcomes).
+The law checker applies the root Build’s `index_expansion_terms` allowance to automatic distributive product expansion in standalone mathematical laws as well as record-index compatibility proofs, reporting exhaustion under [proof-work policy](../../../../../../../wiki/spec/build/configuration.md#proof-work-policy) as [code 38 (`proof_index_expansion_terms`)](../../../../../../../wiki/spec/build/compiler_request.md#outcomes).
 
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records
@@ -70,14 +70,14 @@ value when all cases are payload-free. Its reconstruction proof uses
 induction over the declared constructors.
 
 For a concrete record determined by its fields, the
-[automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
+[automatic discharge rule](../../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
 requires a kernel proof built from their identities. A raw float field's
 identity is one of them: an entry `Identity<f64>(a.x, b.x)` is known over the
 values the fields held, and a float defined as a literal or as another value
 is that literal's or value's exact bits, so `0.0f64` is identical to itself
 and not to `-0.0f64`. A float computed by arithmetic stays opaque, and IEEE
 `==` is neither evidence of raw identity nor proved by it
-([float equality and source identity](../../../../../../wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)).
+([float equality and source identity](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)).
 Builtin `==` of two operands of one integer type is the kernel operation
 `IntegerEquality` at that type, and the
 [same-type integer identity](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#same-type-integer-identity)
@@ -104,7 +104,7 @@ the same entry contract after publication.
 
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one
-[mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature)
+[mathematical signature](../../../representations/lowered-program/README.md#the-mathematical-signature)
 for the compilation. [laws.rs](src/proofs/laws/laws.rs) has the kernel check its
 declarations once, then proves each law against the entries before that law's
 own statement. For a law that dispatches on a formal it proves one equality
@@ -306,7 +306,7 @@ counted before anything is built; a larger one stops the proof as out of
 budget, never as wrong. The customer is `mul(add(a, b), add(c, d))` equal to
 its four-term expansion over the library's `Nat`, judged in 993 conversion
 steps on `mul_distributes`, `mul_comm`, `add_comm` and `add_assoc`
-([polynomial_expansion.rs](src/tests/polynomial_expansion.rs)).
+([polynomial_expansion.rs](src/tests/proofs/algebra/polynomial_expansion.rs)).
 
 When every part is accepted, publication writes one Psi mathematical carrier
 row per data declaration into the root module
@@ -316,7 +316,7 @@ canonical trees) under the declarations up to its own. The laws' proof evidence 
 stay in the judgment and are not published, by the owner's decision of
 2026-11-23: a receiver trusts the producer and does not replay carried
 proof evidence records
-([publication and separate consumption](../../../../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption)).
+([publication and separate consumption](../../../../../../../wiki/spec/terminal-psi/product.md#publication-and-separate-consumption)).
 Neither existing table fits one in any case. An indexed theorem root row names
 an erased evidence formal, and an Id formation row names an erased formal's
 Identity type and the source subjects it captures; a law over plain data has
@@ -325,7 +325,7 @@ neither.
 The checker always uses branch conditions, dispatch bindings and value
 relations as premises; no mode compares results with less knowledge. That is
 separate from the specified
-[automatic-discharge floor](../../../../../../wiki/spec/build/command_line.md#checker-conformance),
+[automatic-discharge floor](../../../../../../../wiki/spec/build/command_line.md#checker-conformance),
 which keeps cited lemmas, branches and contracts, and from explicit stage
 validators, which add checks without changing which sources are accepted.
 
@@ -419,7 +419,7 @@ storage can state on its own value (`OperationSemantics` of the read; see
 [What a read learns from its type](#what-a-read-learns-from-its-type)), per
 callee `ensures` clause (`CalleeGuarantee`, after the call, with the
 callee's `result` replaced by the value the call defines;
-[calls and outcomes](../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#call-contracts):
+[calls and outcomes](../../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#call-contracts):
 "Normal guarantees refer to the actual result and appropriate parameter
 versions."),
 per edge of a conditional (`BranchCondition`: the condition is `true` on the
@@ -435,7 +435,7 @@ equality discharge cites a congruence row only when nothing in the machine
 writes the places it names, a `mutable` by-value formal included, and a
 Boolean goal such as `result` or `!result` the arithmetic prover leaves open
 is retried as an Identity at `bool` when a congruence row exists
-([contracts](../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
+([contracts](../../../../../../../wiki/spec/proofs/contracts.md#equality-bridges-and-comparison-facts):
 "Changed argument values or relevant observed referent versions ...
 invalidate that reasoning"). A call of another member of the machine's own
 implementation also adds, after the call, each clause that member's own
@@ -461,7 +461,7 @@ index obligations.
 
 A `requires` or `ensures` may compare mathematical integers,
 `embed(rest) + embed(count) * 10 <= 99`
-([structure elaboration](../05_prepared-typed-trees-to-lowered-program/README.md#mathematical-integers-in-a-clause)).
+([structure elaboration](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#mathematical-integers-in-a-clause)).
 The one substitution (`substitute`) states such a clause wherever a scalar
 clause is stated: at a call each embedded formal is the actual embedded, in
 the actual's carrier, and a literal actual is the integer it denotes
@@ -469,7 +469,7 @@ the actual's carrier, and a literal actual is the integer it denotes
 value embedded (`returned_for_result`). The arithmetic around the embeddings
 is over unbounded integers and is kept as written, so stating the clause
 adds no obligation of its own
-([mathematical values](../../../../../../wiki/spec/terminal-psi/mathematical_values.md#integer-terms):
+([mathematical values](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md#integer-terms):
 "These terms denote unbounded mathematical integers and cannot overflow").
 
 What the prover does with the goal is narrower than what a clause can say:
@@ -488,7 +488,7 @@ an equation fixes to a literal read as that literal, the reading
 ## Erased formals at a call
 
 A callee clause may name an `[erased]` scalar formal
-([proof contracts](../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings):
+([proof contracts](../../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings):
 the binding "remains in checking and semantic identity"). At a call, each
 such formal is replaced by the term the call supplies for it, in the
 callee's `requires` (the `CallRequirement` goal) and in its `ensures` (the
@@ -684,7 +684,7 @@ rows end a path and in what an edge can establish:
   whatever case that write selected. A shared byte view is one leaf too,
   whether it is held whole (a formal, a literal, a copy) or stored in a
   record, where it is a byte field of that record
-  ([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
+  ([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
   "`StructuralByteViewFieldStore` replaces the descriptor of one shared
   borrowed-view field"). The leaf is the descriptor: a view store supplies
   what its source held, and the zero of a record holds the empty shared view
@@ -702,7 +702,7 @@ the continuation, and a store before the branch reaches both sides.
 
 A read produces a fresh value. It gets the row `read == v` when `v` is the
 one value its place holds on every path to it
-([fact validity](../../../../../../wiki/spec/terminal-psi/fact_validity.md):
+([fact validity](../../../../../../../wiki/spec/terminal-psi/fact_validity.md):
 "A primitive read may introduce an equality between its copied SSA result
 and an exact reaching stored SSA value. Every actual predecessor must supply
 that same value"). Different values on different arrivals, or contents with
@@ -725,7 +725,7 @@ A local declared without an initializer is zero-constructed
 (`local-without-initializer`), so in an elaborated program every path
 supplies at least the declaration's zeros, which are a value unless the type
 is gated (described next). The sentence "An unestablished local cannot be read"
-([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary))
+([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary))
 governs declared shared view locals, which belong to the references work and
 which this checker refuses; it does not govern a plain scalar or data local.
 
@@ -736,7 +736,7 @@ the zero value with a zero constant the read equation can name, and a sum
 with its first declared case. The declaration owes the `requires` clauses of
 the zero value as `DataDomain` obligations. When one is not proved, the type
 is gated
-([dependent values](../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
+([dependent values](../../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
 "If zero satisfies the default domain, the value is zero-constructible.
 Otherwise the type is gated: construction or checked qualification must
 establish the domain before observation."). The refusal then sits at the
@@ -761,7 +761,7 @@ borrow, return or scope cleanup can consume it. A direct assignment places
 the same obligation on the assigned storage. The checker verifies which
 constructor supplied that store and which fields received synthesized
 defaults. Ordinary nested literals prove their own clauses when constructed.
-[Explicit field omission](../../../../../../wiki/spec/language/data_and_literals.md#explicit-field-omission)
+[Explicit field omission](../../../../../../../wiki/spec/language/data_and_literals.md#explicit-field-omission)
 
 A scalar local declared without an initializer is zero-constructed by the
 same rule: elaboration logs the zero constant on its home at
@@ -778,7 +778,7 @@ prover.
 ### Data `requires`
 
 <a id="data-requires"></a>
-[Data and literals](../../../../../../wiki/spec/language/data_and_literals.md):
+[Data and literals](../../../../../../../wiki/spec/language/data_and_literals.md):
 "Construction and every restoring write prove the owning default-domain
 clauses." Elaboration mints one `DataDomain` obligation per clause an
 operation owes; `Storage::owed` recomputes which data-typed places those
@@ -810,7 +810,7 @@ normal continuation:
 
 So the goal names values and literals only, and it is proved from the
 knowledge available before the operation
-([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#complete-record-construction):
+([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#complete-record-construction):
 "The obligation binds the initializer or replacement SSA value, never the
 old field contents."). The stored value enters the goal from the store the
 operation makes, not from a knowledge row, so the completed write contributes no fact to
@@ -825,7 +825,7 @@ described next; it is never refused at the store.
 
 ### Invariant windows
 
-[Dependent values](../../../../../../wiki/spec/language/dependent_values.md#invariant-windows):
+[Dependent values](../../../../../../../wiki/spec/language/dependent_values.md#invariant-windows):
 "A write known to preserve the default domain keeps it established.
 Otherwise the write opens a window on the place, whose actual new contents
 remain available to ordinary flow reasoning. The domain must be proved again
@@ -870,7 +870,7 @@ s.low = 12; s.high = 20; width(s)` is valid: the first store breaks
   | --- | --- |
   | "A read relying on the domain or a dependent coupling." | a whole read of the place or of a place containing it: `StructuralLeafCopy`, `StructuralCaseLeafCopy`, a record operand of a literal, a record stored into a field; and a field read or a dispatch's bound payload beneath the place that takes a clause of its storage's type as a premise (`read_premises` or `payload_premises` not empty). A field read or dispatch with no premise, and a case test, rely on nothing and consume nothing. |
   | "Borrow creation or a call consuming the affected domain." | a call's record argument; this route passes records by value, copied first, so it is that copy, and the call itself (next row). |
-  | "Transfer, return, scope expiration or loan handback ..." | a record passed to a successor on a `Jump`, `Conditional` or `StructuralCase` edge; and every `Return`, `ReturnUnit`, `ReturnStructural` and `InvokeNoNormal`, on its edge, which ends the scope of every place of the machine. A `Crash` consumes nothing: "A crash may abandon an open window". An `ExternalCompletion` consumes nothing either: process exit "may abandon outstanding in-domain obligations, including linear obligations, without cleanup or discharge claims" ([process exit](../../../../../../wiki/spec/language/process_exit.md#abandonment-and-survivors)); a record it took as an argument would be read like a `Jump`'s. |
+  | "Transfer, return, scope expiration or loan handback ..." | a record passed to a successor on a `Jump`, `Conditional` or `StructuralCase` edge; and every `Return`, `ReturnUnit`, `ReturnStructural` and `InvokeNoNormal`, on its edge, which ends the scope of every place of the machine. A `Crash` consumes nothing: "A crash may abandon an open window". An `ExternalCompletion` consumes nothing either: process exit "may abandon outstanding in-domain obligations, including linear obligations, without cleanup or discharge claims" ([process exit](../../../../../../../wiki/spec/language/process_exit.md#abandonment-and-survivors)); a record it took as an argument would be read like a `Jump`'s. |
   | "Boundary/capability-carrying calls that may observe or expose the affected storage" | every call operation, for every window open at it. |
 
   "A call need not close an unrelated domain window when its complete
@@ -930,7 +930,7 @@ identity.
 
 ### What a read learns from its type
 
-[Structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#complete-record-construction):
+[Structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#complete-record-construction):
 "A validated field read or selected-case payload copy instantiates that
 invariant on its fresh scalar snapshot; other fields and unselected cases
 provide no premise. The snapshot survives later writes".
@@ -944,7 +944,7 @@ lies in, stated on the read's fresh value and justified by the read
   leaf of the root a call returned that this machine never stored over. The
   clause must belong to a type inside that value, on the path from its root
   to the leaf; a type this machine built around it lends nothing
-  ([dependent values](../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
+  ([dependent values](../../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
   "no consumption sees the value outside its required domain", and a call
   and a return each consume the value they pass). A leaf this machine wrote
   gets no such row: its `DataDomain` obligation proved the clause of the
@@ -974,7 +974,7 @@ parameter ([What a dispatch binds](#what-a-dispatch-binds)).
 
 A case's payload overlays its sum's storage, so naming one is sound only
 where the sum holds that case.
-[Structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
+[Structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
 "Each `Case` step requires source admission to establish the selected case
 for the same root and prefix at the read's observation epoch. A dominating
 membership test or dispatch supplies that fact." and "A write to the sum or
@@ -1040,7 +1040,7 @@ boundary's name of the case proved true at the access. A refusal has reason
 A `StructuralCase` terminator is one more use, named by its block. Its
 subject must be established, and its roster must list every declared case
 of the sum it observes exactly once; a declared case with no edge is
-`Unestablished` ([patterns](../../../../../../wiki/spec/language/patterns.md):
+`Unestablished` ([patterns](../../../../../../../wiki/spec/language/patterns.md):
 "Every dispatch must cover the admitted subject. Missing runtime coverage is
 a compile error, not an implicit trap or fallthrough."). Any other fault in
 a roster (a case of another sum, a case twice, a payload field that is no
@@ -1050,7 +1050,7 @@ scalar field of its case) refuses the module.
 
 A dispatch delivers the scalar payload fields of the selected case as the
 parameters of its arm's block
-([control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md):
+([control flow](../../../../../../../wiki/spec/terminal-psi/control_flow.md):
 "Selected payload fields become scalar parameters on that case's edge before
 cleanup."). Each parameter gets the row a payload read would get: it equals
 the one value its payload leaf holds on every path to the dispatch, when
@@ -1089,7 +1089,7 @@ formal.
 
 A machine that writes `reaches A + B` promises that its body reaches no
 other service, and a call that breaks the promise is a compile error at that
-call ([effects.md](../../../../wiki/spec/language/effects.md#declarations):
+call ([effects.md](../../../../../../../wiki/spec/language/effects.md#declarations):
 "A derived reach that exceeds its ceiling rejects at the call that
 contributes the excess"). `service_reach.rs` judges this on the lowered
 module after the proof obligations: every machine publishes a row of
@@ -1119,7 +1119,7 @@ called yet.
 
 ## Loans
 A call that passes a place to a borrowed formal lends it for the call
-([prepared-typed-trees-to-lowered-program](../05_prepared-typed-trees-to-lowered-program/README.md#references)):
+([prepared-typed-trees-to-lowered-program](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#references)):
 the structural argument names the place with the loan's access, and one
 `Loan` row stands for it. [places/loans.rs](src/storage/places/loans/loans.rs) recomputes
 the rows from the lowered form, as for every other row
@@ -1165,7 +1165,7 @@ keeps what it held, so a read of it still has its read equation; a read of
 the lent field has none. A shared loan stores nothing.
 
 Whether a loan may be formed is a resource judgment, not a proposition
-([loans](../../../../../../wiki/spec/terminal-psi/loans.md): "Loan descent,
+([loans](../../../../../../../wiki/spec/terminal-psi/loans.md): "Loan descent,
 access attenuation, temporal containment and restoration are resource
 judgments. Logical facts cannot create, amplify, transfer, extend, return,
 consume or duplicate authority."), so it has no proof evidence. A loan that may
@@ -1194,7 +1194,7 @@ call.
 Elaboration lowers a call cycle as a loop: one head block per machine of the
 cycle, the machine's formals as the head's parameters, and a jump to the
 head for each call
-([structure elaboration](../05_prepared-typed-trees-to-lowered-program/README.md#call-cycles-as-loops)).
+([structure elaboration](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#call-cycles-as-loops)).
 A machine's `requires` is its head's invariant, a row of the module's
 `scalar_block_invariants`. [arrivals.rs](src/control_flow/arrivals.rs) does three things
 with a row, and the prover does the rest unchanged.
@@ -1203,7 +1203,7 @@ with a row, and the prover does the rest unchanged.
   own parameters, the head is not the machine's entry, and every edge into
   the head is one of the row's arrivals exactly once with an
   `ArrivalInvariant` obligation of its own
-  ([control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md#safety-and-progress):
+  ([control flow](../../../../../../../wiki/spec/terminal-psi/control_flow.md#safety-and-progress):
   "Missing or duplicate arrivals, wrong scope or carriers, and stale edge
   coordinates reject."). A row that fails refuses the machine: its predicate
   would otherwise be a hypothesis nobody proved.
@@ -1229,7 +1229,7 @@ that value does not change.
 The invariant is used before it is proved, as an induction hypothesis must
 be. That is sound only because a closure is accepted whole: `judge` accepts
 when every obligation is discharged, every arrival among them
-([fact validity](../../../../../../wiki/spec/terminal-psi/fact_validity.md#premise-availability):
+([fact validity](../../../../../../../wiki/spec/terminal-psi/fact_validity.md#premise-availability):
 "Every arrival must check before the destination predicate can justify
 downstream obligations."). A single discharged obligation inside a loop is
 not evidence on its own while an arrival of its head is unproved.
@@ -1242,7 +1242,7 @@ Elaboration records each loop's private measure in `ranked_scc`, including
 measures computed from borrowed slice lengths and transfers between member
 heads. [rankings.rs](src/control_flow/rankings.rs) admits the complete claim before any
 proof runs (`prepare` calls `admit`). Following
-[control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md#safety-and-progress),
+[control flow](../../../../../../../wiki/spec/terminal-psi/control_flow.md#safety-and-progress),
 it reconstructs the actual cyclic components and checks:
 
 - Exact ordered membership, every internal edge, and exactly one shared
@@ -1296,7 +1296,7 @@ bitwise and or a bitwise or gets its bound from a one-step endpoint chain
 that is a value, cites the result equation as its only definition and lands
 the other operand on the earlier equation that fixes it to a literal, and the
 kernel replays the step on the root's bound. This is the range propagation
-that [required automatic discharge](../../../../../../wiki/spec/proofs/contracts.md#required-automatic-discharge)
+that [required automatic discharge](../../../../../../../wiki/spec/proofs/contracts.md#required-automatic-discharge)
 asks of every checker. A cast's result takes its operand's bounds restated
 in the result's carrier (`IntegerCastBound`), and an exact cast's
 representability goal is the operand's bound, restated over its mathematical
@@ -1325,7 +1325,7 @@ split over a disjunctive fact (a disequality guard transports to `v < k or
 k < v`): each alternative proves the goal as a local assumption or
 contradicts what is known (`DisjunctionElimination`, contradiction
 elimination). Only a disjunction whose atoms share a subject with the goal
-is split ([case splits](../../../../../../wiki/spec/proofs/contracts.md#required-automatic-discharge)):
+is split ([case splits](../../../../../../../wiki/spec/proofs/contracts.md#required-automatic-discharge)):
 a value, a field read or an application such as `size_of::<u32>()`, where a
 value also shares the subjects of its exact definition. `Falsehood` names no
 subject, and any disjunction may close it. An arm's own search splits the
@@ -1373,7 +1373,7 @@ dividend: it lies between zero and the dividend, so `-7 <= value <= 7` gives
 minus one (`remainder_within_dividend`). Like the two rules below, this rests
 on a provisional kernel rule: the kernel trusts the statement
 (`IntegerRemainderWithinDividend` in
-[classicality](../../../../../../wiki/spec/proofs/classicality.md)), and its
+[classicality](../../../../../../../wiki/spec/proofs/classicality.md)), and its
 mathematical core does not derive it.
 
 An exact quotient is at most its dividend when the dividend is nonnegative and
@@ -1389,7 +1389,7 @@ divisible by that divisor or carries an independently checked zero-remainder
 premise for that same carrier and divisor (`multiple_remainder_bound`), resting
 on the provisional kernel rule `IntegerMultipleRemainder`
 ([integer proof evidence records](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#integeraffinebound)).
-Under the [arithmetic rule freeze and retirement policy](../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule),
+Under the [arithmetic rule freeze and retirement policy](../../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule),
 no new provisional integer proof evidence rules may be added; wiring checked
 zero-remainder premises into `IntegerMultipleRemainder` and retiring all
 provisional and unmarked `rule_instance` fallbacks into checked core derivations
@@ -1615,9 +1615,8 @@ proof evidence and checks each seal's fingerprint and goal against its module.
 
 ## The route's verdict
 
-An obligation the prover cannot discharge is a compile error for the program,
-never a slower guarded form
-([route one](../../../../../../wiki/drafts/designs/check_on_lowered_form.md#route-one-before-anything-else-is-built-on-it)).
+An obligation the prover cannot discharge causes a compile error. See the
+[verification requirements](../../../../../../../wiki/drafts/designs/check_on_lowered_form.md#the-gate).
 `judge` ([verdict.rs](src/verdict/verdict.rs)) is the one function callers take the
 decision from. It discharges an elaborated closure and returns:
 
@@ -1661,9 +1660,9 @@ decision from. It discharges an elaborated closure and returns:
   at the consumption, with
   `opening_diagnostic()` placed at the write. It says what was not proved and never that the obligation is
   false: "Failure to find a proof is not proof of falsehood"
-  ([compiler_request.md](../../../../../../wiki/spec/build/compiler_request.md#outcomes)),
+  ([compiler_request.md](../../../../../../../wiki/spec/build/compiler_request.md#outcomes)),
   and "Unproved source contracts reject in Psi checking"
-  ([review.md](../../../../../../wiki/spec/packages/review.md)). A published
+  ([review.md](../../../../../../../wiki/spec/packages/review.md)). A published
   clause that fails only because a return's guarantee failed is reported
   once, at that return.
 - `Incomplete`: every unproved obligation's goal has a form the prover has no
@@ -1675,7 +1674,7 @@ decision from. It discharges an elaborated closure and returns:
   artifact and no fallback either. `Reject` wins when both kinds occur. Each
   such goal's diagnostic carries code 36, `coverage_proof_goal_forms` (limit
   0, requested 1), with the unproved obligation's identity as its coordinate
-  ([unproved goal form publication](../../../../../../wiki/spec/build/compiler_request.md#unproved-goal-form-publication)),
+  ([unproved goal form publication](../../../../../../../wiki/spec/build/compiler_request.md#unproved-goal-form-publication)),
   so the request ends `Incomplete`; the message ends
   `[Incomplete code 36 (coverage_proof_goal_forms): obligation N]`. A closed contract
   implication's refusal names its site's owner, so the refusal carries the
@@ -1692,9 +1691,9 @@ arrives, so a module with an undischarged obligation must never reach it. Any
 other refusal is a compiler defect and comes back as `Err`.
 
 The product producer's
-[source driver](../../driver/judge_lowered_source.rs)
+[source driver](../../../driver/judge_lowered_source.rs)
 lowers the compilation, calls `judge_publication` and hands the returned
-[checked program](../../representations/checked-program/checked_program.rs) to
+[checked program](../../../representations/checked-program/checked_program.rs) to
 stage 07. The driver keeps the advisories and reads them only when the
 compilation is reported. Tests can call `judge` on one elaborated closure directly.
 
@@ -1712,7 +1711,7 @@ complete program can produce portable Psi bytes or native code.
 A call with no normal completion is a terminator: `InvokeNoNormal` for a
 machine no path of which returns, `ExternalCompletion` for the boundary
 requirement that ends the process
-([calls and outcomes](../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#external-process-exit)).
+([calls and outcomes](../../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#external-process-exit)).
 Both are read through one view (`Terminator::declared_invocation`, the
 terminator form of `OperationKind::declared_invocation`), so the row checks,
 the `CallRequirement` goals, the loans and the ceilings treat the two
@@ -1735,7 +1734,7 @@ declaration classes alike:
   `NormalGuarantee` is minted for it, and no window is consumed
   ([Invariant windows](#invariant-windows)): exit "creates no return value,
   consumption receipt, cleanup successor, or post-exit frontier"
-  ([ownership](../../../../../../wiki/spec/terminal-psi/ownership.md)). An arm
+  ([ownership](../../../../../../../wiki/spec/terminal-psi/ownership.md)). An arm
   that returns beside one that exits owes its guarantees as before.
 
 The route mints no claim yet, so `frontier_lower_bound` is empty and there is
@@ -1748,8 +1747,8 @@ A machine's header may bound two things by naming boundary services: the
 services its calls may reach (`reaches`) and the callbacks or inbound entries
 that may run before it returns (`invokes`). Each is a written upper bound
 (ceiling) on what the body's calls contribute, published to callers
-([effects](../../../../../../wiki/spec/language/effects.md#declarations),
-[direct synchronous invocation](../../../../../../wiki/spec/language/effects.md#direct-synchronous-invocation):
+([effects](../../../../../../../wiki/spec/language/effects.md#declarations),
+[direct synchronous invocation](../../../../../../../wiki/spec/language/effects.md#direct-synchronous-invocation):
 "the callee's published `invokes` joins the caller's, as its reach does"), so
 one mechanism serves both, with the axis as its only parameter. Three crates
 each do one part, and the fact travels in the module:
@@ -1836,7 +1835,7 @@ whose values a body can only pass on. No production path calls any of it. A
 type parameter the body branches on (`requires T == u32 || T == u64`) has no
 generic form yet: each machine generated from one is read and judged as a
 closed machine, under its own type
-([prepared-typed-trees-to-lowered-program](../05_prepared-typed-trees-to-lowered-program/README.md#generic-machines)),
+([prepared-typed-trees-to-lowered-program](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#generic-machines)),
 and [what is missing](#what-the-lowered-form-does-not-carry) says what a
 generic form of it needs.
 
@@ -1861,7 +1860,7 @@ selects `Shift` and `Hold`, which returns `value` and promises
 give.
 
 **The generic check form.** Elaboration lowers `advance` once with
-`Selected` rigid ([prepared-typed-trees-to-lowered-program](../05_prepared-typed-trees-to-lowered-program/README.md#generic-machines)):
+`Selected` rigid ([prepared-typed-trees-to-lowered-program](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#generic-machines)):
 the requirement `Step::apply` is a machine of the module that has its
 formals, result and contract and no block, and the call through the
 parameter is an ordinary direct call of it. Nothing else is new. The call's
@@ -1940,12 +1939,12 @@ ensures result <= Units
 
 **The generic check form.** `Units` is a scalar formal of the machine, after
 `input`, that no caller passes
-([prepared-typed-trees-to-lowered-program](../05_prepared-typed-trees-to-lowered-program/README.md#generic-machines)).
+([prepared-typed-trees-to-lowered-program](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#generic-machines)).
 Nothing else is new: the `requires` row is `input <= Units` over two values,
 and the guarantee is proved from it like any relation between formals. What
 is known of `Units` is its carrier's range and what the `requires` say, so a
 proof found here holds at every admitted value
-([generics.md](../../../../../../wiki/spec/language/generics.md#static-type-equality):
+([generics.md](../../../../../../../wiki/spec/language/generics.md#static-type-equality):
 "An unspecialized body checks every admitted alternative; one consumer
 cannot authorize an otherwise invalid generic body").
 
@@ -1987,7 +1986,7 @@ refinement of its requirement is proved once per tuple of value arguments in
 use, not once for every value.
 
 **What the tests show.**
-[tests/value_parameters.rs](src/tests/value_parameters.rs):
+[tests/value_parameters.rs](src/tests/types/value_parameters.rs):
 
 | Test | Shows |
 | --- | --- |
@@ -2047,7 +2046,7 @@ says which type parameter it is of (`ValueRow::rigid`). The lowered form can
 declare a value only with a `ScalarType`, so it is declared there with a
 stand-in, `RigidType::DECLARED_AS`, which is not its type and from which
 nothing may be concluded.
-[lowered type generics](../../../../../../wiki/drafts/designs/lowered_type_generics.md#opaque-type-parameters-a-rigid-sort)
+[lowered type generics](../../../../../../../wiki/drafts/designs/lowered_type_generics.md#opaque-types)
 proposes a sort beside `ScalarType`; `ScalarType` is matched at 263 places
 across the compiler and its back ends, so the sort lives in the check
 tables, which only this route reads.
@@ -2064,7 +2063,7 @@ The checker accepts a declared implementation requirement's contract only
 with the corresponding checked conformance.
 
 **No proposition names a rigid value.** Under
-[generics.md](../../../../../../wiki/spec/language/generics.md#requirements-and-conformance-evidence)
+[generics.md](../../../../../../../wiki/spec/language/generics.md#requirements-and-conformance-evidence)
 a body can move, pass and return a value of an opaque `Item`; no operator or
 comparison selects on it, and the reader refuses one applied to it, because
 a rigid type is neither a scalar nor a record. So no goal and no knowledge
@@ -2078,7 +2077,7 @@ added.
 
 **A value of `Item` is used at most once.** A type parameter not declared
 `[copy]` is affine
-([ownership.md](../../../../../../wiki/spec/language/ownership.md#property-declarations):
+([ownership.md](../../../../../../../wiki/spec/language/ownership.md#property-declarations):
 "every use of `T` receives the property fixed by `T`'s declaration"). The
 route has no judgment of moves, so the reader refuses a generic body that
 names such a slot twice, on any paths, and refuses a `[linear]` parameter,
@@ -2107,7 +2106,7 @@ are moved as they are: none names a rigid value, so none changes. The
 kernel decides each against the specialization's own goal and hypotheses.
 
 **What the tests show.**
-[tests/type_parameters.rs](src/tests/type_parameters.rs):
+[tests/type_parameters.rs](src/tests/types/type_parameters.rs):
 
 | Test | Shows |
 | --- | --- |

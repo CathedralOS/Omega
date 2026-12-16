@@ -1,7 +1,7 @@
 // Service contract commitment digests (`declared_type_signature` and v9 contract encoder helpers).
 // Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/commitment.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 const DOMAIN_DECLARED_TYPES: [u8; 32] = "omega.service-declared-types.v1\0";
 const DOMAIN_SERVICE_SCHEMA_V9: [u8; 31] = "omega.service-schema.blake3.v9\0";

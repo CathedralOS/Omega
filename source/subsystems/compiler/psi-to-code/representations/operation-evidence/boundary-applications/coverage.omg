@@ -4,7 +4,7 @@
 // and `boundary_applications.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use opaque_applications.omg as oa;
 use realization.omg as real;
 

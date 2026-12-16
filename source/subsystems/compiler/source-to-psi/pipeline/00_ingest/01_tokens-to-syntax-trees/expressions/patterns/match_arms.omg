@@ -1,0 +1,374 @@
+// expressions/parse.rs::MatchFrame. A nested match finishes before its
+// parent. Its pending arms occupy the free end of the syntax page.
+use patterns/row_publication.omg;
+use primary/paths.omg;
+use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+public data Phase [copy] {
+    case Subject;
+    case TupleSubject(subject_base: u32);
+    case TuplePattern(offset: u32, start_token: u32);
+    case Condition;
+    case Guard;
+    case Value;
+}
+
+public data Frame [copy] {
+    phase: Phase;
+    match_start_token: u64;
+    arm_base: u64;
+    arm_start_token: u64;
+    input_end: u64;
+    subjects: |rel|::PageHandleSpan;
+    // First reserved pattern slot for a tuple or positional record, including ().
+    row_start: u32;
+    pattern: |rel|::PageHandle;
+    decomposition: |values|::TableDestructurePattern;
+    binding_base: u64;
+    duplicate: |tokens|::TokenSpan;
+    guard: |rel|::PageHandle;
+}
+
+public data Pending {
+    // Only simultaneously live bindings occupy this stack. Completing an
+    // arm restores binding_base so the next arm can reuse its slots.
+    bindings: [|bindings|::BoundFieldDescriptor; 384];
+    bound: u64;
+}
+
+// patterns/rows.rs::parse_decomposition. The pattern keeps the written
+// name. Its guard and value read the captured subject at their own spans.
+public data SubjectBinding [copy] {
+    name: |rel|::PageHandle;
+    saved: |rel|::PageHandle;
+}
+
+public machine bind_subject(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    capture: |rel|::PageHandle
+) -> |rel|::PageHandle {
+    let pair: SubjectBinding = capture_subject(source, stream, cursor, table, capture);
+    transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(pending, |tokens|::stream_span(stream, cursor.pos), pair.saved, 0) {
+        true -> pair.name,
+        false -> |rel|::PageHandle { .. }
+    }
+}
+
+// In a tuple, collect all captures before introducing any of their
+// bindings. Sibling value patterns still see the enclosing scope.
+public machine capture_subject(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    capture: |rel|::PageHandle
+) -> SubjectBinding {
+    let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
+    let binding: |rel|::PageHandle = binding_name(source, stream, cursor, table, capture.generation);
+    transition binding.arena_index == 0 {
+        true -> SubjectBinding { .. },
+        false -> SubjectBinding { name: binding, saved: save_subject(table, capture, missing) }
+    }
+}
+
+public machine binding_name(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    generation: u32
+) -> |rel|::PageHandle {
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
+        |paths|::PathResult::Parsed { name, members,.. } -> {
+            let head: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
+            |values|::insert(table, generation, name.source_span, head)
+        },
+        _ -> |rel|::PageHandle { .. }
+    }
+}
+
+public machine save_subject(
+    table: @mutable |values|::ExpressionTable,
+    capture: |rel|::PageHandle,
+    head: |rel|::PageHandle
+) -> |rel|::PageHandle {
+    let id: u64 = capture.arena_index as u64;
+    transition id > 0 && id <= table.subjects.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let original: u64 = table.subjects[id - 1].subject.arena_index as u64;
+            insert_saved(table, capture, original, head)
+        }
+    }
+}
+
+machine insert_saved(
+    table: @mutable |values|::ExpressionTable,
+    capture: |rel|::PageHandle,
+    original: u64,
+    head: |rel|::PageHandle
+) -> |rel|::PageHandle {
+    transition original > 0 && original <= table.spans.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let span: |rel|::SyntaxSourceSpan = table.spans[original - 1];
+            let saved: |values|::ExpressionNode = |values|::ExpressionNode::SavedSubject {
+                value: |values|::TableSavedSubject { capture: capture, pattern_head: head, .. }
+            };
+            |values|::insert(table, capture.generation, span, saved)
+        }
+    }
+}
+
+machine token_span(
+    span: |rel|::SyntaxSpan
+) -> |tokens|::TokenSpan {
+    transition span.start <= 4294967295 && span.end <= 4294967295 {
+        true -> |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 },
+        false -> |tokens|::TokenSpan { .. }
+    }
+}
+
+// The resolver examines the innermost binding first. Store active names
+// from the end so a nested arm can shadow one without copying the rest.
+public machine introduce(
+    pending: @mutable Pending,
+    name: |tokens|::TokenSpan,
+    subject: |rel|::PageHandle,
+    member_id: u32
+) -> bool {
+    let count: u64 = pending.bound;
+    transition count < pending.bindings.length {
+        false -> false,
+        true -> {
+            pending.bindings[pending.bindings.length - count - 1] = |bindings|::BoundFieldDescriptor {
+                binding: name,
+                subject_expression: subject,
+                member_id: member_id,
+                ..
+            };
+            pending.bound = count + 1;
+            true
+        }
+    }
+}
+
+// The initializer can still read the outer binding. A local only hides
+// that name in subsequent statements and the tail of this block.
+public machine shadow_local(
+    pending: @mutable Pending,
+    span: |rel|::SyntaxSpan
+) -> bool {
+    transition {
+        pending.bound == 0 || span.start >= span.end -> true,
+        span.start <= 4294967295 && span.end <= 4294967295 -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0),
+        _ -> false
+    }
+}
+
+// patterns/bindings.rs::RewritePlan::Name. A new operand is still private
+// to the parser, so it can keep its use-site handle and source span.
+public machine rewrite_name(
+    source: @[u8],
+    pending: @Pending,
+    table: @mutable |values|::ExpressionTable,
+    handle: |rel|::PageHandle
+) {
+    let count: u64 = pending.bound;
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= table.nodes.length && count > 0 && count <= pending.bindings.length {
+        false -> {},
+        true -> {
+            transition table.nodes[index - 1] {
+                |values|::ExpressionNode::Name { name, members, application } -> {
+                    let word: |tokens|::TokenSpan = token_span(name.source_span.span);
+                    let base: u64 = pending.bindings.length - count;
+                    let read: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(
+                        source,
+                        |values|::has_application(application),
+                        members.count as u64,
+                        word,
+                        @pending.bindings[base..]
+                    );
+                    let saved: u64 = read.subject_expression.arena_index as u64;
+                    let field: u64 = read.member_id as u64;
+                    transition {
+                        read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length -> {
+                            let value: |values|::ExpressionNode = table.nodes[saved - 1];
+                            table.nodes[index - 1] = value;
+                        },
+                        read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length -> {
+                            let member: |values|::TableMatchField = table.match_fields[field - 1];
+                            let projection: |values|::TableMemberExpression = |values|::TableMemberExpression {
+                                receiver: read.subject_expression,
+                                member: member.member,
+                                selector: member.selector,
+                                ..
+                            };
+                            table.nodes[index - 1] = |values|::ExpressionNode::Member { value: projection };
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+public machine capture(
+    table: @mutable |values|::ExpressionTable,
+    subject: |rel|::PageHandle
+) -> |rel|::PageHandleSpan {
+    let single: [|rel|::PageHandle; 1] = [subject];
+    capture_subjects(table, subject.generation, @single[..])
+}
+
+public machine capture_subjects(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    subjects: @[|rel|::PageHandle]
+) -> |rel|::PageHandleSpan {
+    let used: u64 = table.subject_count as u64;
+    transition used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            let captures: |rel|::PageHandleSpan = |values|::insert_subjects(
+                @mutable table.subjects[..],
+                table.subject_count,
+                generation,
+                subjects,
+                |values|::SubjectCapturePurpose::Match
+            );
+            table.subject_count = (used + subjects.length) as u32;
+            captures
+        }
+    }
+}
+
+// A wildcard covers the entire row and contributes no pattern. For a
+// subjectless match the condition is stored as the guard instead.
+public machine push(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    frame: Frame,
+    value: |rel|::PageHandle,
+    rest: |input|::ParserCursor
+) -> bool {
+    let next: u64 = table.pending_arms;
+    let slot: u32 = table.pattern_count;
+    let destructure: bool = frame.decomposition.subject_binding.arena_index != 0 || frame.decomposition.head.arena_index != 0;
+    let has_pattern: bool = destructure || frame.pattern.arena_index != 0u32;
+    transition {
+        next >= table.arms.length || (table.arm_count as u64) >= table.arms.length - next -> false,
+        has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
+        _ -> {
+            mutable patterns: |rel|::PageHandleSpan = match frame.row_start > 0 {
+                true ->
+                    |rel|::PageHandleSpan {
+                        start: |rel|::PageHandle { arena_index: frame.row_start, generation: value.generation },
+                        count: frame.subjects.count
+                    },
+                false -> |rel|::PageHandleSpan { .. }
+            };
+            match has_pattern && (slot as u64) < table.patterns.length && slot < 4294967295u32 {
+                true -> {
+                    table.patterns[slot as u64] = match destructure {
+                        true -> |values|::MatchPattern::Destructure { pattern: frame.decomposition },
+                        false -> |values|::MatchPattern::Value { value: frame.pattern }
+                    };
+                    table.pattern_count = slot + 1u32;
+                    patterns = |values|::appended_span(slot, value.generation, 1);
+                },
+                false -> {}
+            };
+            table.arms[table.arms.length - next - 1] = |values|::TableMatchArm {
+                patterns: patterns,
+                guard: frame.guard,
+                value: value,
+                source_span: |rel|::SyntaxSourceSpan {
+                    source_id: rest.source_id as u64,
+                    span: |rel|::SyntaxSpan {
+                        start: |tokens|::stream_span(stream, frame.arm_start_token).start as u64,
+                        end: arm_end(stream, rest.pos)
+                    }
+                }
+            };
+            pending.bound = frame.binding_base;
+            table.pending_arms = next + 1;
+            true
+        }
+    }
+}
+
+machine arm_end(
+    stream: @|tokens|::CompactTokenStream,
+    end: u64
+) -> u64
+    terminates by end
+{
+    transition {
+        end == 0 || end > stream.kinds.length -> 0,
+        |tokens|::compact_is_trivia(stream.kinds[end - 1]) -> arm_end(stream, end - 1),
+        _ -> |tokens|::stream_span(stream, end - 1).end as u64
+    }
+}
+
+public machine publish(
+    table: @mutable |values|::ExpressionTable,
+    base: u64,
+    generation: u32
+) -> |rel|::PageHandleSpan {
+    let end: u64 = table.pending_arms;
+    let used: u64 = table.arm_count as u64;
+    transition base < end && end - base <= 4294967295u64 - used && publish_rows(@mutable table.arms[..], used, end, base, 0) {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            let rows: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);
+            table.arm_count = (used + (end - base)) as u32;
+            table.pending_arms = base;
+            rows
+        }
+    }
+}
+
+machine publish_rows(
+    rows: @mutable [|values|::TableMatchArm],
+    published: u64,
+    pending: u64,
+    base: u64,
+    offset: u64
+) -> bool
+    requires offset <= rows.length
+    terminates by rows.length - offset
+{
+    transition |row_publication|::placement(rows.length, published, pending, base, offset) {
+        |row_publication|::Placement::Invalid -> false,
+        |row_publication|::Placement::Done -> true,
+        |row_publication|::Placement::Move { first, last, swap } -> {
+            transition offset < rows.length && first < last && last < rows.length {
+                false -> false,
+                true -> {
+                    let next: |values|::TableMatchArm = rows[last];
+                    match swap {
+                        true -> {
+                            rows[last] = rows[first];
+                        },
+                        false -> {}
+                    };
+                    rows[first] = next;
+                    publish_rows(rows, published, pending, base, offset + 1)
+                }
+            }
+        }
+    }
+}

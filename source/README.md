@@ -2,13 +2,30 @@
 
 The Omega implementation has a hosted application, shared foundations and
 compiler subsystems corresponding to the [Rust implementation](../source-rust).
-The compiler subsystems follow
-[compiler_pipeline_architecture.md](../wiki/drafts/designs/compiler_pipeline_architecture.md)
-(also summarized in [subsystems/compiler/README.md](subsystems/compiler/README.md)):
-numbered `NN_x-to-y` / `NN_x-to-x` stages, additive zero-copy side-tables over
-frozen `Ast` and `TerminalPsi`, 1:1 differential parity with `source-rust/`,
-and measured backporting of proven improvements to `source-rust/`.
-This tree also ships the language libraries that Omega programs import.
+The [compiler map](subsystems/compiler/README.md) shows the numbered source
+and native stages. Both implementations use these stage names. Their
+[design](../wiki/drafts/designs/compiler_pipeline_architecture.md) calls
+for differential testing against Rust. A matching path alone says nothing
+about which inputs the hosted compiler accepts.
+This tree also ships the [libraries](library/README.md) that programs import.
+
+## Follow a request across both trees
+
+| Decision | Omega | Rust |
+| --- | --- | --- |
+| Which command did the user request? | [Parse](application/arguments/arguments.omg) and [dispatch](application/application.omg) | [Parse](../source-rust/application/src/arguments/arguments.rs) and [dispatch](../source-rust/application/src/main.rs) |
+| What project and dependencies are available? | [Project build](application/project_build/project_build.omg) and [package manager](subsystems/package-manager/README.md) | [Project build](../source-rust/application/src/project_build/project_build.rs) and [package manager](../source-rust/subsystems/package-manager/README.md) |
+| How does source become Psi? | [Source stages](subsystems/compiler/source-to-psi/README.md) | [Source stages](../source-rust/subsystems/compiler/source-to-psi/pipeline/README.md) |
+| What does the program mean? | [Psi semantics](subsystems/compiler/psi/semantics/README.md) | [Psi semantics](../source-rust/subsystems/compiler/psi/semantics/src/lib.rs) |
+| How does the host run it? | [Interpreter](subsystems/interpreter/README.md) or [native pipeline](subsystems/compiler/psi-to-code/README.md) | [Interpreter](../source-rust/subsystems/interpreter/README.md) or [native pipeline](../source-rust/subsystems/compiler/psi-to-code/README.md) |
+
+For an Omega import like `use {cli_options}/compile.omg`, look in the
+caller's [product plan](application/product.omg) for the dependency path.
+The package's [build.omg](application/arguments/options/build.omg) declares
+its name. An unqualified import starts at the package root. In Rust, follow
+the module declaration and any `#[path]` on it.
+
+## Package responsibilities
 
 The compiler foundations, source, compiler, interpreter and package manager
 subsystems stay within the
@@ -27,9 +44,9 @@ Omega and are not restricted to that subset.
 | [foundation/wire](foundation/wire) | Little-endian wire codecs, bounded cursor, FNV-1a, BLAKE3 domain digest encoder, and collision-checked SHA-1DC (`wire`). |
 | [subsystems/source](subsystems/source) | Source lexer and lexical tests (`omega_source`). |
 | [subsystems/compiler/foundation](subsystems/compiler/foundation) | Shared compiler arenas, handles, and foundation primitives (`compiler_foundation`). |
-| [subsystems/compiler/psi](subsystems/compiler/psi) | Portable Psi `TerminalMachine` IR (`psi.omg`), domain resolution (`types/domains.omg`), constant byte observation (`semantics/constant_bytes.omg`), storage geometry, packing, and codec/semantic tables (`compiler_psi`). |
-| [subsystems/compiler/source-to-psi](subsystems/compiler/source-to-psi) | The [driver](subsystems/compiler/source-to-psi/driver/source_to_psi_driver.omg) checks a source file or indexed project using the indexer, monomorphizer, lowerer and lowered-form checker (`compiler_source_to_psi`). |
+| [subsystems/compiler/psi](subsystems/compiler/psi) | Portable machine and type records, storage geometry, semantic checks and artifact codecs (`compiler_psi`). |
+| [subsystems/compiler/source-to-psi](subsystems/compiler/source-to-psi) | The [batch path](subsystems/compiler/source-to-psi/driver/source_batch) parses, resolves, types, prepares and lowers source (`compiler_source_to_psi`). |
 | [subsystems/compiler/psi-to-code](subsystems/compiler/psi-to-code) | The [native driver](subsystems/compiler/psi-to-code/driver/psi_to_native.omg) selects the x86-64 or ARM64 emitter and patches calls. PE32+, ELF64 and Mach-O64 writers produce the image (`compiler_psi_to_code`). |
-| [subsystems/interpreter](subsystems/interpreter) | Psi wire encoder and interpreter support (`omega_interpreter`). |
+| [subsystems/interpreter](subsystems/interpreter) | Execute source and saved Psi through the interpreter (`omega_interpreter`). |
 | [subsystems/package-manager](subsystems/package-manager) | Dependency graphs, package identities, lockfiles, snapshots and build-action review (`omega_package_manager`). |
 | [library](library) | Expose core, allocation and standard-library code to Omega programs. |

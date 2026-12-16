@@ -2,7 +2,7 @@
 
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/punctuation.omg;
-use {syntax_trees_text}/owner.omg;
+use {syntax_trees_text}/storage/owner.omg;
 use token_input.omg as ti;
 
 public data TokenInputTestBufs {

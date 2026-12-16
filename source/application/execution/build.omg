@@ -1,0 +1,14 @@
+use policy_test.omg as policy_tests;
+use {omega}/build/dependency.omg;
+use run_test.omg as run_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_execution" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host_cpu" }));
+    _ = builder.tests.group::<|run_tests|::RunAndSavedProgramTests::run>();
+    _ = builder.tests.group::<|policy_tests|::ExecutionPolicyTests::run>();
+}

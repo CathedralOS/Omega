@@ -2,7 +2,7 @@
 // Ports unit tests from `source-rust/subsystems/compiler/build/model/`:
 // `tests/accounts.rs`, `tests/cached_usage.rs`, `receipts/tests.rs`, and `values.rs`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use contracts.omg as c;
 use accounting.omg as acc;
 use receipts.omg as rec;

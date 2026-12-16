@@ -1,0 +1,158 @@
+// declarations/constants.rs::initializer_shown_type. Read only the
+// initializer's syntax. A reference to another name needs typing later.
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/types/float_spelling.omg as floats;
+
+public data Result [copy] {
+    case Parsed(value: |spans|::PageHandle);
+    case Anonymous;
+    case Incomplete;
+}
+
+machine needs_typing(
+) -> Result {
+    Result::Parsed { value: |spans|::PageHandle { .. } }
+}
+
+machine shown_operand(
+    table: @|values|::ExpressionTable,
+    value: |spans|::PageHandle
+) -> |spans|::PageHandle
+    terminates by value.arena_index
+{
+    let index: u64 = value.arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> |spans|::PageHandle { .. },
+        true -> {
+            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Unary { expression } -> {
+                    transition expression.operand.arena_index < value.arena_index {
+                        true -> shown_operand(table, expression.operand),
+                        false -> |spans|::PageHandle { .. }
+                    }
+                },
+                _ -> value
+            }
+        }
+    }
+}
+
+public machine initializer_shown_type(
+    source: @[u8],
+    tables: @mutable |trees|::SyntaxTreeTables,
+    value: |spans|::PageHandle,
+    region: |input|::SourceSpan,
+    first: u64
+) -> Result {
+    let shown: |spans|::PageHandle = shown_operand(@tables.expressions, value);
+    let index: u64 = shown.arena_index as u64;
+    transition first < index && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+        false -> Result::Incomplete,
+        true -> {
+            let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
+            transition node {
+                |values|::ExpressionNode::Cast { expression } -> {
+                    transition expression.semantic_domain.name.path.count == 0 {
+                        true -> Result::Parsed { value: expression.target_type },
+                        false -> needs_typing()
+                    }
+                },
+                |values|::ExpressionNode::Boolean { .. } -> named(@mutable tables.type_references, value.generation, region, "bool"),
+                |values|::ExpressionNode::Integer { value as literal, digits, spelling_end } -> {
+                    let end: u64 = spelling_end;
+                    transition {
+                        !literal.has_landing -> Result::Anonymous,
+                        digits.end < end && end <= source.length -> named(@mutable tables.type_references, value.generation, region, @source[digits.end..end]),
+                        _ -> Result::Incomplete
+                    }
+                },
+                |values|::ExpressionNode::Float { spelling } -> {
+                    transition |floats|::landing(@spelling, @tables.text, source) {
+                        |floats|::FloatLanding::Invalid -> Result::Incomplete,
+                        |floats|::FloatLanding::Anonymous -> Result::Anonymous,
+                        |floats|::FloatLanding::F32 -> named(@mutable tables.type_references, value.generation, region, "f32"),
+                        |floats|::FloatLanding::F64 -> named(@mutable tables.type_references, value.generation, region, "f64")
+                    }
+                },
+                |values|::ExpressionNode::Binary { .. } -> {
+                    transition wholly_anonymous(source, tables, first, index) {
+                        true -> Result::Anonymous,
+                        false -> needs_typing()
+                    }
+                },
+                _ -> needs_typing()
+            }
+        }
+    }
+}
+
+// The expression cursor appends the initializer in postorder and
+// rewinds abandoned probes. A typed operand makes the whole chain a
+// typing question, even if the other operands are anonymous literals.
+machine wholly_anonymous(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    index: u64,
+    end: u64
+) -> bool
+    requires index <= end && end <= tables.expressions.nodes.length
+    terminates by end - index
+{
+    transition index == end {
+        true -> true,
+        false -> {
+            let node: |values|::ExpressionNode = tables.expressions.nodes[index];
+            let anonymous: bool = match node {
+                |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
+                |values|::ExpressionNode::Float { spelling } -> |floats|::landing(@spelling, @tables.text, source) in |floats|::FloatLanding::Anonymous,
+                |values|::ExpressionNode::Unary { .. } -> true,
+                |values|::ExpressionNode::Binary { .. } -> true,
+                _ -> false
+            };
+            transition anonymous {
+                false -> false,
+                true -> wholly_anonymous(source, tables, index + 1, end)
+            }
+        }
+    }
+}
+
+machine named(
+    table: @mutable |types|::TypeReferenceTable,
+    generation: u32,
+    region: |input|::SourceSpan,
+    text: @[u8]
+) -> Result {
+    let slot: u64 = table.count;
+    let first: u64 = table.used;
+    transition slot < table.nodes.length && first < table.names.length {
+        false -> Result::Incomplete,
+        true -> {
+            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: region.source_id as u64,
+                span: |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 }
+            };
+            let member: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.generated_names, text, location);
+            transition member.kind == |ids|::IDENT_KIND_OWNED {
+                false -> Result::Incomplete,
+                true -> {
+                    table.names[first] = member;
+                    table.used = first + 1;
+                    let head: |spans|::PageHandle = |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation };
+                    let name: |types|::StaticName = |types|::StaticName { path: |spans|::PageHandleSpan { start: head, count: 1 }, .. };
+                    table.nodes[slot] = |types|::TypeReferenceNode::Named { name: name };
+                    table.count = slot + 1;
+                    Result::Parsed {
+                        value: |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }
+                    }
+                }
+            }
+        }
+    }
+}

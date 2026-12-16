@@ -11,7 +11,7 @@ identity_and_unoptimized.omg:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public const CARRIER_FIXED: u8 = 0u8;
 public const CARRIER_ADDRESS: u8 = 1u8;

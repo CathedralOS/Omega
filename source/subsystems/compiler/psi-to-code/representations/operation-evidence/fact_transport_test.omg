@@ -1,8 +1,8 @@
 // Unit & parity tests for `source/subsystems/compiler/psi-to-code/representations/operation-evidence/fact_transport.omg`.
 // Mirrors the Rust test suite in `operation-evidence/src/fact_transport.rs`.
 
-use {wire}/digest_encoder.omg as dde;
-use {compiler_foundation}/semantic-records/fact_transport.omg as ft;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/proofs/fact_transport.omg as ft;
 use value_ranges.omg as vr;
 use fact_transport.omg as oft;
 

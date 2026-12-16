@@ -11,10 +11,10 @@
 //   Stage 04 (`03_emit`: `bound_framed_machine_to_image`)
 //     -> validated ELF64 / PE32+ / SHA-256 signed Mach-O executable image bytes
 
-use {psi_artifact_codec}/closed_module.omg;
-use {psi_artifact_codec}/scalar_inspection.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;

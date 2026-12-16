@@ -1,0 +1,46 @@
+// expressions/postfix.rs::parse_member_suffix
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use primary/paths.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+public data MemberResult [copy] {
+    case Parsed(value: |values|::TableMemberExpression, after: |input|::ParserCursor);
+    case Full;
+    case ExpectedIdentifier(site: |input|::ParserCursor);
+}
+
+public machine parse_member_suffix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    dot: |input|::ParserCursor,
+    receiver: |rel|::PageHandle,
+    table: @mutable |values|::ExpressionTable
+) -> MemberResult {
+    let start: |input|::ParserCursor = |input|::cursor_advance(stream, dot);
+    transition |paths|::field_name(source, stream, start, receiver.generation, |paths|::FieldSite::Member, table) {
+        |paths|::FieldName::Full -> MemberResult::Full,
+        |paths|::FieldName::ExpectedIdentifier { site } -> MemberResult::ExpectedIdentifier { site: site },
+        |paths|::FieldName::Parsed { alias, qualifier, name, rest } -> {
+            let access: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                source_id: dot.source_id as u64,
+                span: |rel|::SyntaxSpan {
+                    start: |tokens|::stream_span(stream, dot.pos).start as u64,
+                    end: name.source_span.span.end
+                }
+            };
+            MemberResult::Parsed {
+                value: |values|::TableMemberExpression {
+                    receiver: receiver,
+                    access_source_span: access,
+                    file_qualifier: alias,
+                    qualifier: qualifier.source_span.span,
+                    member: name,
+                    ..
+                },
+                after: rest
+            }
+        }
+    }
+}

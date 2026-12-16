@@ -2,10 +2,10 @@
 // canonical Omega-written `psi-to-code` pipeline (Stages 00 -> 01 -> 02 -> 03 -> 04)
 // across Linux ELF64 (x86-64 + ARM64), Windows PE64 (x86-64), and signed macOS Mach-O (ARM64).
 
-use {psi_artifact_codec}/canonical_publish.omg;
-use {psi_artifact_codec}/closed_module.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;

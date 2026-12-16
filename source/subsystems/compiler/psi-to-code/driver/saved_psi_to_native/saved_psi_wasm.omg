@@ -1,8 +1,8 @@
 // Lower only stack-shaped u64 expressions. Every operand must be the
 // actual value at the corresponding stack position. No calls, globals,
 // imports, memory, tables or externally supplied instructions.
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
-use {backend_wasm}/atomics_and_memory64.omg as wasm;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {backend_wasm}/lowering/atomics_and_memory64.omg as wasm;
 
 machine lower(
     block: |scalar|::ScalarBlock,

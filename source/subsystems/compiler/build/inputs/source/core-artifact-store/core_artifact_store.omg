@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/core_artifact_store.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 // 1 MiB leaf chunk size (`core_artifact_store.rs:11`).
 public const PARALLEL_HASH_CHUNK_BYTES: u64 = 1048576u64;

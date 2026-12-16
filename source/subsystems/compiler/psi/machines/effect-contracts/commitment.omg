@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/machines/effect-contracts/commitment.rs`
 // and the portable commitment hashing helpers of `write_frames.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use effect_contracts.omg as ec;
 
 const DOMAIN_MACHINE_TEMPLATE_V7: [u8; 26] = "omega.machine-template.v7\0";

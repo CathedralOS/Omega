@@ -1,5 +1,5 @@
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use core_artifact_store.omg as cas;
 use declaration_queries.omg as dq;
 

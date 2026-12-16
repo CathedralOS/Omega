@@ -3,7 +3,7 @@ Semantics/partial-affine/sum_and_vacancy.omg:
 1:1 Omega port of strict sortedness + prefix-free validation,
 `structural_region_is_vacant` preflight (overlap and exact coverage),
 and `Sum`/`Mixed` active-case selection and common/payload residual
-partitioning from `source-rust/subsystems/compiler/psi/semantics/src/structural/partial_affine.rs`.
+partitioning from `source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/partial_affine.rs`.
 */
 
 use {omega}/language/core/numeric/integer.omg;

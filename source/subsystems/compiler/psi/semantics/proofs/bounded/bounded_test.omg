@@ -1,12 +1,12 @@
-use admission_and_classicality.omg as bd;
-use open_terms_and_order.omg as ot;
-use equality_and_order_rules.omg as eo;
-use propositional_and_traversal.omg as pt;
-use ieee_and_shift_cast_chains.omg as isc;
-use kernel_decision_rules.omg as kdr;
-use wrapping_forbidden_and_truth.omg as wft;
-use float_meaning_and_denotation.omg as fmd;
-use affine_prefix_and_mapping.omg as apm;
+use admission/admission_and_classicality.omg as bd;
+use integer_rules/arithmetic/open_terms_and_order.omg as ot;
+use kernel/equality_and_order_rules.omg as eo;
+use predicate_denotation/propositional_and_traversal.omg as pt;
+use floating_point/ieee_and_shift_cast_chains.omg as isc;
+use kernel/kernel_decision_rules.omg as kdr;
+use admission/wrapping_forbidden_and_truth.omg as wft;
+use floating_point/float_meaning_and_denotation.omg as fmd;
+use integer_rules/affine/affine_prefix_and_mapping.omg as apm;
 
 public trait PsiProofAdmissionTests {
     machine run()

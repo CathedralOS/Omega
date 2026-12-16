@@ -12,7 +12,7 @@ Custody-verified bundled build store envelope/key derivation and local project p
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
 
-use {wire}/sha256.omg as sha;
+use {wire}/hashes/sha256.omg as sha;
 
 public const PURPOSE_PRODUCT: u8 = 1;
 public const PURPOSE_BUILD: u8 = 2;

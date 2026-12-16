@@ -2,7 +2,7 @@
 // occurrence contexts, source replacements, and issuer provenance.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/fingerprints.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use merge.omg as mrg;
 
 public const SITE_ROOT: u8 = 0u8;
@@ -40,12 +40,10 @@ machine write_checked_context(
                     };
                     |dde|::dde_bytes(enc, @ctx.build_profile[0u64..blen]);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -92,8 +90,7 @@ public machine init_comparison_context(
     |dde|::dde_bool(enc, has_accepted);
     match has_accepted {
         true -> |dde|::dde_bytes(enc, accepted_source_bytes),
-        _ -> {
-        }
+        _ -> {}
     };
     |dde|::dde_bytes(enc, candidate_source_bytes);
 }
@@ -165,20 +162,17 @@ public machine stamp_row_change_fingerprints(
                 |dde|::dde_bool(enc, delta.has_baseline);
                 match delta.has_baseline {
                     true -> write_acceptance_row(enc, @delta.baseline),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |dde|::dde_bool(enc, delta.has_candidate);
                 match delta.has_candidate {
                     true -> write_acceptance_row(enc, @delta.candidate),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 rows[i].fingerprint = |dde|::dde_finish(enc);
                 stamp_loop(enc, package_fp, rows, count, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

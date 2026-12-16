@@ -4,7 +4,7 @@
 use {omega_source_text}/source_text.omg as st;
 use {compiler_foundation}/declaration-identity/builtin.omg as bi;
 use {compiler_foundation}/declaration-identity/symbol.omg as sym;
-use {compiler_foundation}/semantic-records/source_selections.omg as ssel;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as ssel;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use {source_admission}/custody.omg as cu;
 use {source_declarations}/declaration_selection.omg as ds;
@@ -39,8 +39,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -71,8 +70,7 @@ machine copy_bytes(
                 dst[offset + idx] = src[idx];
                 loop (src, dst, offset, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

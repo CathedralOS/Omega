@@ -6,7 +6,7 @@ use references.omg as refs;
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data Result [copy] {
     case Parsed(span: |spans|::PageHandleSpan, rest: |input|::ParserCursor);

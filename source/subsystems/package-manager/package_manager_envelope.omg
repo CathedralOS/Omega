@@ -77,7 +77,7 @@ use {pm_subject_validation_and_pins}/git_pin_policy.omg as pm_sub_75;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as pm_sub_76;
 use {policy_rows_encoding}/policy_rows_encoding.omg as pm_sub_77;
 use {recovery_clauses_and_external}/recovery_clauses_and_external.omg as pm_sub_78;
-use {review_evidence}/baseline_validation.omg as pm_sub_79;
+use {review_evidence}/validation/baseline_validation.omg as pm_sub_79;
 use {review_evidence_baseline_and_domain_encoding}/baseline_and_domain_encoding.omg as pm_sub_80;
 use {review_evidence_baseline_and_external_checks}/baseline_and_external_checks.omg as pm_sub_81;
 use {review_evidence_calling_and_signatures}/review_evidence_calling_and_signatures.omg as pm_sub_82;

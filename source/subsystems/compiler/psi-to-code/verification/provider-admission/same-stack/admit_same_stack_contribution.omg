@@ -2,8 +2,8 @@
 // requirement, and admission receipt.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/same-stack/src/admit_same_stack_contribution.rs` 1:1.
 
-use {wire}/digest_encoder.omg as de;
-use {wire}/fnv1a.omg as fnv;
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/fnv1a.omg as fnv;
 
 public const MAX_HOSTED_FOREIGN_FRAMES: u64 = 64u64;
 

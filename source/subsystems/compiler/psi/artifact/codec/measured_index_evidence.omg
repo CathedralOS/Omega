@@ -1,8 +1,8 @@
 // A borrowed view has a measured extent. The goal must mention the
 // length instruction's result even when its lower bound is a literal.
-use canonical_publish.omg as publish;
+use publication/canonical_publish.omg as publish;
 use integer_evidence.omg as integer;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {wire}/codec_bytes.omg as bytes;
 

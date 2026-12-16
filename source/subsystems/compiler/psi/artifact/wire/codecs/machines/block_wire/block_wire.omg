@@ -1,0 +1,757 @@
+// Block and operation fields shared by publication and inspection.
+use {wire}/codec_bytes.omg;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_INVALID_TAG: u32 = 3u32;
+public const ERR_INVALID_BOOLEAN: u32 = 4u32;
+public const ERR_ZERO_IDENTITY: u32 = 5u32;
+public const ERR_NEEDS_ONE_PAYLOAD: u32 = 6u32;
+public const ERR_COLLECTION_TOO_LONG: u32 = 7u32;
+public const ERR_INVALID_PATH: u32 = 8u32;
+
+public const TAG_OP_RESULT_UNIT: u8 = 0u8;
+public const TAG_OP_RESULT_SCALAR: u8 = 1u8;
+public const TAG_OP_RESULT_STRUCTURAL: u8 = 2u8;
+
+// Paired optional-obligation opcodes (absent | present).
+public const OP_BYTE_VIEW_FIELD_STORE_PLAIN: u8 = 100u8;
+public const OP_BYTE_VIEW_FIELD_STORE_PREDICATE: u8 = 106u8;
+public const OP_SCALAR_FIELD_STORE_PLAIN: u8 = 46u8;
+public const OP_SCALAR_FIELD_STORE_RANGED: u8 = 75u8;
+public const OP_SCALAR_REPR_VIEW_PLAIN: u8 = 101u8;
+public const OP_SCALAR_REPR_VIEW_LANDING: u8 = 102u8;
+
+// Custom encode/decode opcodes in `block_wire.rs`.
+public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 43u8;
+public const OP_PRIMITIVE_SCALAR_READ: u8 = 62u8;
+public const OP_ESTABLISH_REFERENCE: u8 = 69u8;
+public const OP_RELEASE_REFERENCE: u8 = 70u8;
+public const OP_STORE_STRUCTURAL_FIELD_VACANT: u8 = 78u8;
+public const OP_ELEMENT_VIEW_READ: u8 = 81u8;
+public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 85u8;
+public const OP_PRIMITIVE_SCALAR_READ_PROJECTED: u8 = 89u8;
+public const OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED: u8 = 90u8;
+public const OP_ELEMENT_VIEW_READ_PROJECTED: u8 = 92u8;
+public const OP_ATOMIC_ACCESS: u8 = 93u8;
+public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
+public const OP_ESTABLISH_REFERENCE_STORAGE: u8 = 111u8;
+public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
+public const OP_STORE_STRUCTURAL_FIELD_REPLACE: u8 = 118u8;
+public const OP_REGISTER_ACCESS_SERVICE: u8 = 121u8;
+public const OP_TRANSFORM_CONTENT: u8 = 125u8;
+public const OP_REGISTER_ACCESS_PLAIN: u8 = 126u8;
+public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131u8;
+public const OP_STORE_STRUCTURAL_FIELD_STREAMING: u8 = 157u8;
+
+public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158u8;
+public const OP_CPU_SUPPORTS: u8 = 159u8;
+
+public const MAX_ASSIGNED_OP_TAG: u8 = OP_CPU_SUPPORTS;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU8 [copy] {
+    code: u32;
+    offset: u64;
+    value: u8;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data ReadU64 [copy] {
+    code: u32;
+    offset: u64;
+    value: u64;
+}
+
+public data OperationPrefix [copy] {
+    operation_id: u64;
+    has_static_reach_binding: bool;
+    static_reach_binding: u32;
+    has_required_contract: bool;
+    required_contract: u64;
+    result_tag: u8;
+}
+
+public data DecodeOperationPrefix [copy] {
+    code: u32;
+    offset: u64;
+    value: OperationPrefix;
+}
+
+public data PairedObligationResult [copy] {
+    code: u32;
+    offset: u64;
+    has_obligation: bool;
+    obligation_id: u64;
+}
+
+public data BlockHeader [copy] {
+    block_id: u64;
+    param_count: u32;
+}
+
+public data DecodeBlockHeader [copy] {
+    code: u32;
+    offset: u64;
+    value: BlockHeader;
+}
+
+public data PathQualificationWire [copy] {
+    path: |places|::StructuralPathList;
+    domain: u64;
+}
+
+public data BlockStructuralParamHeader [copy] {
+    place_id: u64;
+    position: u32;
+    structural_type: u64;
+    multiplicity: u8;
+    access: u8;
+}
+
+public data StructuralResultHeader [copy] {
+    place_id: u64;
+    structural_type: u64;
+    multiplicity: u8;
+}
+
+public data QualificationEstablishmentWire [copy] {
+    domain: u64;
+    route: u32;
+}
+
+public data ClaimBindingWire [copy] {
+    claim: u64;
+    path: |places|::StructuralPathList;
+}
+
+machine written(
+    result: |codec_bytes|::WriteResult
+) -> WireCursor {
+    transition result.ok {
+        true -> WireCursor { code: OK, offset: result.next_pos },
+        _ -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: result.next_pos }
+    }
+}
+
+public machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    written(|codec_bytes|::write_byte(buf, offset, value))
+}
+
+public machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    written(|codec_bytes|::write_u32(buf, offset, value))
+}
+
+public machine write_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> WireCursor {
+    written(|codec_bytes|::write_u64(buf, offset, value))
+}
+
+public machine read_u8(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU8Result = |cursor|::cursor_byte(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU8 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
+    }
+}
+
+public machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU32Result = |cursor|::cursor_u32(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU32 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
+    }
+}
+
+public machine read_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU64 {
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU64Result = |cursor|::cursor_u64(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU64 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
+    }
+}
+
+public machine is_assigned_operation_tag(
+    tag: u8
+) -> bool {
+    match tag == 0u8 || tag > MAX_ASSIGNED_OP_TAG {
+        true -> false,
+        false ->
+            match tag == 48u8 || tag == 49u8 || (tag >= 51u8 && tag <= 57u8) || tag == 61u8 || tag == 63u8 || tag == 67u8 || (tag >= 71u8 && tag <= 74u8)
+                    || tag == 76u8 || tag == 80u8 || tag == 82u8 || tag == 87u8 || tag == 88u8 || tag == 109u8 || tag == 110u8 {
+                true -> false,
+                false -> true
+            }
+    }
+}
+
+public machine encode_operation_prefix(
+    buf: @mutable [u8],
+    offset: u64,
+    pref: OperationPrefix
+) -> WireCursor {
+    match pref.operation_id == 0u64 || (pref.has_required_contract && pref.required_contract == 0u64) {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        false ->
+            match pref.result_tag > TAG_OP_RESULT_STRUCTURAL {
+                true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+                false -> {
+                    let r0: WireCursor = write_u64_le(buf, offset, pref.operation_id);
+                    match r0.code == OK {
+                        false -> r0,
+                        true -> {
+                            let r1: WireCursor = match pref.has_static_reach_binding {
+                                false -> write_u8(buf, r0.offset, 0u8),
+                                true -> {
+                                    let rt: WireCursor = write_u8(buf, r0.offset, 1u8);
+                                    match rt.code == OK {
+                                        false -> rt,
+                                        true -> write_u32_le(buf, rt.offset, pref.static_reach_binding)
+                                    }
+                                }
+                            };
+                            match r1.code == OK {
+                                false -> r1,
+                                true -> {
+                                    let r2: WireCursor = match pref.has_required_contract {
+                                        false -> write_u8(buf, r1.offset, 0u8),
+                                        true -> {
+                                            let rt: WireCursor = write_u8(buf, r1.offset, 1u8);
+                                            match rt.code == OK {
+                                                false -> rt,
+                                                true -> write_u64_le(buf, rt.offset, pref.required_contract)
+                                            }
+                                        }
+                                    };
+                                    match r2.code == OK {
+                                        false -> r2,
+                                        true -> write_u8(buf, r2.offset, pref.result_tag)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine decode_operation_prefix(
+    buf: @[u8],
+    offset: u64
+) -> DecodeOperationPrefix {
+    let fallback: OperationPrefix = OperationPrefix {
+        operation_id: 0u64,
+        has_static_reach_binding: false,
+        static_reach_binding: 0u32,
+        has_required_contract: false,
+        required_contract: 0u64,
+        result_tag: 0u8
+    };
+    let r_id: ReadU64 = read_u64_le(buf, offset);
+    match r_id.code == OK {
+        false -> DecodeOperationPrefix { code: r_id.code, offset: offset, value: fallback },
+        true ->
+            match r_id.value == 0u64 {
+                true -> DecodeOperationPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                false -> {
+                    let r_sb_flag: ReadU8 = read_u8(buf, r_id.offset);
+                    match r_sb_flag.code == OK {
+                        false -> DecodeOperationPrefix { code: r_sb_flag.code, offset: offset, value: fallback },
+                        true ->
+                            match r_sb_flag.value > 1u8 {
+                                true -> DecodeOperationPrefix { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
+                                false -> {
+                                    let r_sb: ReadU32 = match r_sb_flag.value == 1u8 {
+                                        true -> read_u32_le(buf, r_sb_flag.offset),
+                                        false -> ReadU32 { code: OK, offset: r_sb_flag.offset, value: 0u32 }
+                                    };
+                                    match r_sb.code == OK {
+                                        false -> DecodeOperationPrefix { code: r_sb.code, offset: offset, value: fallback },
+                                        true -> {
+                                            let r_rc_flag: ReadU8 = read_u8(buf, r_sb.offset);
+                                            match r_rc_flag.code == OK {
+                                                false -> DecodeOperationPrefix { code: r_rc_flag.code, offset: offset, value: fallback },
+                                                true ->
+                                                    match r_rc_flag.value > 1u8 {
+                                                        true -> DecodeOperationPrefix { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
+                                                        false -> {
+                                                            let r_rc: ReadU64 = match r_rc_flag.value == 1u8 {
+                                                                true -> read_u64_le(buf, r_rc_flag.offset),
+                                                                false -> ReadU64 { code: OK, offset: r_rc_flag.offset, value: 0u64 }
+                                                            };
+                                                            match r_rc.code == OK {
+                                                                false -> DecodeOperationPrefix { code: r_rc.code, offset: offset, value: fallback },
+                                                                true ->
+                                                                    match r_rc_flag.value == 1u8 && r_rc.value == 0u64 {
+                                                                        true ->
+                                                                            DecodeOperationPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                                                        false -> {
+                                                                            let r_res: ReadU8 = read_u8(buf, r_rc.offset);
+                                                                            match r_res.code == OK {
+                                                                                false ->
+                                                                                    DecodeOperationPrefix { code: r_res.code, offset: offset, value: fallback },
+                                                                                true ->
+                                                                                    match r_res.value > TAG_OP_RESULT_STRUCTURAL {
+                                                                                        true ->
+                                                                                            DecodeOperationPrefix {
+                                                                                                code: ERR_INVALID_TAG,
+                                                                                                offset: offset,
+                                                                                                value: fallback
+                                                                                            },
+                                                                                        false ->
+                                                                                            DecodeOperationPrefix {
+                                                                                                code: OK,
+                                                                                                offset: r_res.offset,
+                                                                                                value: OperationPrefix {
+                                                                                                    operation_id: r_id.value,
+                                                                                                    has_static_reach_binding: r_sb_flag.value == 1u8,
+                                                                                                    static_reach_binding: r_sb.value,
+                                                                                                    has_required_contract: r_rc_flag.value == 1u8,
+                                                                                                    required_contract: r_rc.value,
+                                                                                                    result_tag: r_res.value
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine select_paired_opcode(
+    absent_tag: u8,
+    present_tag: u8,
+    has_obligation: bool
+) -> u8 {
+    match has_obligation {
+        false -> absent_tag,
+        true -> present_tag
+    }
+}
+
+public machine decode_paired_tail_obligation(
+    buf: @[u8],
+    offset: u64,
+    is_present: bool
+) -> PairedObligationResult {
+    match is_present {
+        false -> PairedObligationResult {
+                code: OK,
+                offset: offset,
+                has_obligation: false,
+                obligation_id: 0u64
+            },
+        true -> {
+            let r: ReadU64 = read_u64_le(buf, offset);
+            match r.code == OK {
+                false -> PairedObligationResult {
+                        code: r.code,
+                        offset: offset,
+                        has_obligation: false,
+                        obligation_id: 0u64
+                    },
+                true ->
+                    match r.value == 0u64 {
+                        true -> PairedObligationResult {
+                                code: ERR_ZERO_IDENTITY,
+                                offset: offset,
+                                has_obligation: false,
+                                obligation_id: 0u64
+                            },
+                        false -> PairedObligationResult {
+                                code: OK,
+                                offset: r.offset,
+                                has_obligation: true,
+                                obligation_id: r.value
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `TransformContent` tag-125 decode: validates `count == 1`
+// directly without allocating an intermediate argument vector.
+public machine decode_transform_content_payload_count(
+    buf: @[u8],
+    offset: u64
+) -> WireCursor {
+    let r: ReadU32 = read_u32_le(buf, offset);
+    match r.code == OK {
+        false -> WireCursor { code: r.code, offset: offset },
+        true ->
+            match r.value != 1u32 {
+                true -> WireCursor { code: ERR_NEEDS_ONE_PAYLOAD, offset: offset },
+                false -> WireCursor { code: OK, offset: r.offset }
+            }
+    }
+}
+
+// Only the identity and first list length precede the block parameters.
+// Every subsequent list length follows the preceding list's values.
+public machine encode_block_header(
+    buf: @mutable [u8],
+    offset: u64,
+    hdr: BlockHeader
+) -> WireCursor {
+    transition hdr.block_id == 0 {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        _ -> {
+            let id: WireCursor = write_u64_le(buf, offset, hdr.block_id);
+            transition id.code == OK {
+                true -> write_u32_le(buf, id.offset, hdr.param_count),
+                _ -> id
+            }
+        }
+    }
+}
+
+public machine decode_block_header(
+    buf: @[u8],
+    offset: u64
+) -> DecodeBlockHeader {
+    let fallback: BlockHeader = BlockHeader { block_id: 0, param_count: 0 };
+    let id: ReadU64 = read_u64_le(buf, offset);
+    transition {
+        id.code != OK -> DecodeBlockHeader { code: id.code, offset: offset, value: fallback },
+        id.value == 0 -> DecodeBlockHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+        _ -> {
+            let count: ReadU32 = read_u32_le(buf, id.offset);
+            transition count.code == OK {
+                true -> DecodeBlockHeader {
+                        code: OK,
+                        offset: count.offset,
+                        value: BlockHeader { block_id: id.value, param_count: count.value }
+                    },
+                _ -> DecodeBlockHeader { code: count.code, offset: offset, value: fallback }
+            }
+        }
+    }
+}
+
+machine codec_status_to_error(
+    status: u8
+) -> u32 {
+    transition {
+        status == |codec|::CODEC_OK -> OK,
+        status == |codec|::CODEC_ERR_UNEXPECTED_END -> ERR_BUFFER_TOO_SMALL,
+        status == |codec|::CODEC_ERR_ZERO_IDENTITY -> ERR_ZERO_IDENTITY,
+        status == |codec|::CODEC_ERR_INVALID_TAG -> ERR_INVALID_TAG,
+        status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> ERR_COLLECTION_TOO_LONG,
+        _ -> ERR_INVALID_PATH
+    }
+}
+
+machine write_path_qualifications(
+    writer: @mutable |decl_wire|::WireWriter,
+    buf: @mutable [u8],
+    items: @[PathQualificationWire]
+) -> u8 {
+    let s0: u8 = |decl_wire|::write_len(writer, buf, items.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(writer, buf, items, 0u64)
+    }
+
+    machine write_loop(
+        writer: @mutable |decl_wire|::WireWriter,
+        buf: @mutable [u8],
+        items: @[PathQualificationWire],
+        idx: u64
+    ) -> u8
+        requires idx <= items.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let item: PathQualificationWire = items[idx];
+                let s_path: u8 = |places|::encode_qualification_path(writer, buf, @item.path);
+                let s_dom: u8 = match s_path == |codec|::CODEC_OK {
+                    true -> |decl_wire|::write_id(writer, buf, item.domain),
+                    false -> s_path
+                };
+                match s_dom == |codec|::CODEC_OK {
+                    false -> s_dom,
+                    true -> write_loop(writer, buf, items, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_qualification_establishments(
+    writer: @mutable |decl_wire|::WireWriter,
+    buf: @mutable [u8],
+    items: @[QualificationEstablishmentWire]
+) -> u8 {
+    let s0: u8 = |decl_wire|::write_len(writer, buf, items.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(writer, buf, items, 0u64)
+    }
+
+    machine write_loop(
+        writer: @mutable |decl_wire|::WireWriter,
+        buf: @mutable [u8],
+        items: @[QualificationEstablishmentWire],
+        idx: u64
+    ) -> u8
+        requires idx <= items.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let item: QualificationEstablishmentWire = items[idx];
+                let s_dom: u8 = |decl_wire|::write_id(writer, buf, item.domain);
+                let s_route: u8 = match s_dom == |codec|::CODEC_OK {
+                    true -> |decl_wire|::write_u64(writer, buf, item.route as u64),
+                    false -> s_dom
+                };
+                match s_route == |codec|::CODEC_OK {
+                    false -> s_route,
+                    true -> write_loop(writer, buf, items, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine write_claim_bindings(
+    writer: @mutable |decl_wire|::WireWriter,
+    buf: @mutable [u8],
+    items: @[ClaimBindingWire]
+) -> u8 {
+    let s0: u8 = |decl_wire|::write_len(writer, buf, items.length);
+    match s0 == |codec|::CODEC_OK {
+        false -> s0,
+        true -> write_loop(writer, buf, items, 0u64)
+    }
+
+    machine write_loop(
+        writer: @mutable |decl_wire|::WireWriter,
+        buf: @mutable [u8],
+        items: @[ClaimBindingWire],
+        idx: u64
+    ) -> u8
+        requires idx <= items.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let item: ClaimBindingWire = items[idx];
+                let s_id: u8 = |decl_wire|::write_id(writer, buf, item.claim);
+                let s_path: u8 = match s_id == |codec|::CODEC_OK {
+                    true -> |places|::encode_structural_path(writer, buf, @item.path),
+                    false -> s_id
+                };
+                match s_path == |codec|::CODEC_OK {
+                    false -> s_path,
+                    true -> write_loop(writer, buf, items, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Encodes one `StructuralParameterDeclaration` matching `machine_body_catalog.omg:966-1021`
+// and Rust `psi_callable_encoding::signatures::StructuralParameter`.
+public machine encode_block_structural_param(
+    buf: @mutable [u8],
+    offset: u64,
+    param: BlockStructuralParamHeader,
+    qualifications: @[u64],
+    projected_qualifications: @[PathQualificationWire],
+    additional_input_qualifications: @[PathQualificationWire]
+) -> WireCursor {
+    transition {
+        param.place_id == 0u64 || param.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        |tags|::decode_multiplicity_tag(param.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        |tags|::decode_structural_access_tag(param.access).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        offset > buf.length || buf.length - offset < 34u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let s0: u8 = |decl_wire|::write_id(@mutable writer, buf, param.place_id);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u32(@mutable writer, buf, param.position),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, param.structural_type),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable writer, buf, param.multiplicity),
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable writer, buf, param.access),
+                false -> s3
+            };
+            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_ids(@mutable writer, buf, qualifications),
+                false -> s4
+            };
+            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                true -> write_path_qualifications(@mutable writer, buf, projected_qualifications),
+                false -> s5
+            };
+            let s7: u8 = match s6 == |codec|::CODEC_OK {
+                true -> write_path_qualifications(@mutable writer, buf, additional_input_qualifications),
+                false -> s6
+            };
+            match s7 == |codec|::CODEC_OK {
+                true -> WireCursor { code: OK, offset: writer.offset },
+                false -> WireCursor { code: codec_status_to_error(s7), offset: offset }
+            }
+        }
+    }
+}
+
+// Encodes `StructuralOperationResult` payload without the leading result tag byte,
+// matching `machine_body_catalog.omg:1098-1129` and Rust `structural_result_wire.rs`.
+public machine encode_structural_operation_result_payload(
+    buf: @mutable [u8],
+    offset: u64,
+    header: StructuralResultHeader,
+    qualifications: @[u64],
+    projected_qualifications: @[PathQualificationWire],
+    additional_input_qualifications: @[PathQualificationWire],
+    establishments: @[QualificationEstablishmentWire],
+    claims: @[ClaimBindingWire]
+) -> WireCursor {
+    transition {
+        header.place_id == 0u64 || header.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        |tags|::decode_multiplicity_tag(header.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        offset > buf.length || buf.length - offset < 37u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let s0: u8 = |decl_wire|::write_id(@mutable writer, buf, header.place_id);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buf, header.structural_type),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable writer, buf, header.multiplicity),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_ids(@mutable writer, buf, qualifications),
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> write_path_qualifications(@mutable writer, buf, projected_qualifications),
+                false -> s3
+            };
+            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                true -> write_path_qualifications(@mutable writer, buf, additional_input_qualifications),
+                false -> s4
+            };
+            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                true -> write_qualification_establishments(@mutable writer, buf, establishments),
+                false -> s5
+            };
+            let s7: u8 = match s6 == |codec|::CODEC_OK {
+                true -> write_claim_bindings(@mutable writer, buf, claims),
+                false -> s6
+            };
+            match s7 == |codec|::CODEC_OK {
+                true -> WireCursor { code: OK, offset: writer.offset },
+                false -> WireCursor { code: codec_status_to_error(s7), offset: offset }
+            }
+        }
+    }
+}
+
+// Encodes `OperationResult::Structural` (result tag 2 + `StructuralOperationResult` payload),
+// matching `machine_body_catalog.omg:1082-1129` and Rust `block_wire.rs::OperationResultField`.
+public machine encode_structural_operation_result(
+    buf: @mutable [u8],
+    offset: u64,
+    header: StructuralResultHeader,
+    qualifications: @[u64],
+    projected_qualifications: @[PathQualificationWire],
+    additional_input_qualifications: @[PathQualificationWire],
+    establishments: @[QualificationEstablishmentWire],
+    claims: @[ClaimBindingWire]
+) -> WireCursor {
+    transition {
+        header.place_id == 0u64 || header.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        |tags|::decode_multiplicity_tag(header.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        offset > buf.length || buf.length - offset < 38u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let r_tag: WireCursor = write_u8(buf, offset, TAG_OP_RESULT_STRUCTURAL);
+            match r_tag.code == OK {
+                false -> WireCursor { code: r_tag.code, offset: offset },
+                true -> {
+                    let r_body: WireCursor = encode_structural_operation_result_payload(
+                        buf,
+                        r_tag.offset,
+                        header,
+                        qualifications,
+                        projected_qualifications,
+                        additional_input_qualifications,
+                        establishments,
+                        claims
+                    );
+                    match r_body.code == OK {
+                        true -> r_body,
+                        false -> WireCursor { code: r_body.code, offset: offset }
+                    }
+                }
+            }
+        }
+    }
+}

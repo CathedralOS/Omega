@@ -6,7 +6,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target_x86_64}/hosted_kernel.omg as thk;
+use {backend_target_x86_64}/entry/hosted_kernel.omg as thk;
 use ieee_float.omg as ifl;
 
 public const X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET: u16 = 3u16;

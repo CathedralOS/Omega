@@ -3,8 +3,8 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/declarations.omg;
-use {syntax_trees_text}/identifiers.omg;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data PackageResult [copy] {
     case Parsed(declaration: |declarations|::PackageDeclaration, rest: |input|::ParserCursor);

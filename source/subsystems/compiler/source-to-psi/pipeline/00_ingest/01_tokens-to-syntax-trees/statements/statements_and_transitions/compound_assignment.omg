@@ -1,0 +1,179 @@
+// statements/local_data.rs::copy_compound_assignment_target. Read the
+// target through fresh nodes. A name's immutable path can be shared.
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+public data CopyResult [copy] {
+    case Copied(read: |rel|::PageHandle);
+    case NotPlace;
+    case Full;
+}
+
+data Frame [copy] {
+    original: |rel|::PageHandle;
+    collection: |rel|::PageHandle;
+}
+
+data Step [copy] {
+    case Descend(current: |rel|::PageHandle, indexing: bool, depth: u64);
+    case Ascend(copied: |rel|::PageHandle, depth: u64);
+    case Stop(result: CopyResult);
+}
+
+public machine copy_target(
+    table: @mutable |values|::ExpressionTable,
+    target: |rel|::PageHandle
+) -> CopyResult {
+    let frontier: u64 = table.count;
+    mutable stack: [Frame; 128];
+    let first: Step = Step::Descend { current: target, indexing: false, depth: 0 };
+    // Every descent or ascent either copies one node, pushes a frame,
+    // or resumes a pending index. The original tree and the copies must fit.
+    let budget: u64 = 4 * table.nodes.length + 2;
+    let result: CopyResult = run(table, target.generation, frontier, @mutable stack[..], first, budget);
+    match result {
+        CopyResult::Copied { .. } -> {},
+        _ -> {
+            table.count = frontier;
+        }
+    };
+    result
+}
+
+machine run(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    frontier: u64,
+    stack: @mutable [Frame],
+    step: Step,
+    remaining: u64
+) -> CopyResult
+    terminates by remaining
+{
+    transition remaining > 0 {
+        false -> CopyResult::NotPlace,
+        true -> {
+            transition step {
+                Step::Stop { result } -> result,
+                Step::Descend { current, indexing, depth } -> {
+                    let next: Step = descend(table, generation, frontier, stack, current, indexing, depth);
+                    run(table, generation, frontier, stack, next, remaining - 1)
+                },
+                Step::Ascend { copied, depth } -> {
+                    let next: Step = ascend(table, stack, copied, depth);
+                    run(table, generation, frontier, stack, next, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine descend(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    frontier: u64,
+    stack: @mutable [Frame],
+    current: |rel|::PageHandle,
+    indexing: bool,
+    depth: u64
+) -> Step {
+    let index: u64 = current.arena_index as u64;
+    transition generation != 0 && current.generation == generation && index > 0 && index <= frontier && index <= table.nodes.length && depth < frontier
+            && depth < stack.length {
+        false -> Step::Stop { result: CopyResult::NotPlace },
+        true -> {
+            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            stack[depth] = Frame { original: current, .. };
+            transition node {
+                |values|::ExpressionNode::Member { value } -> Step::Descend { current: value.receiver, indexing: false, depth: depth + 1 },
+                |values|::ExpressionNode::Indexed { expression } -> {
+                    transition indexing {
+                        true -> Step::Stop { result: CopyResult::NotPlace },
+                        false -> Step::Descend {
+                                current: expression.collection,
+                                indexing: false,
+                                depth: depth + 1
+                            }
+                    }
+                },
+                |values|::ExpressionNode::Name { application,.. } -> {
+                    transition |values|::has_application(application) {
+                        true -> Step::Stop { result: CopyResult::NotPlace },
+                        false -> emit(table, current, node, depth)
+                    }
+                },
+                _ -> {
+                    let literal: bool = node in |values|::ExpressionNode::Integer || node in |values|::ExpressionNode::Boolean;
+                    transition indexing && literal {
+                        true -> emit(table, current, node, depth),
+                        false -> Step::Stop { result: CopyResult::NotPlace }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ascend(
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable [Frame],
+    copied: |rel|::PageHandle,
+    depth: u64
+) -> Step {
+    transition {
+        depth == 0 -> Step::Stop { result: CopyResult::Copied { read: copied } },
+        depth > 0 && depth <= stack.length -> {
+            let frame: Frame = stack[depth - 1];
+            let index: u64 = frame.original.arena_index as u64;
+            transition index > 0 && index <= table.nodes.length {
+                false -> Step::Stop { result: CopyResult::NotPlace },
+                true -> {
+                    transition table.nodes[index - 1] {
+                        |values|::ExpressionNode::Member { value } -> {
+                            mutable member: |values|::TableMemberExpression = value;
+                            member.receiver = copied;
+                            emit(table, frame.original, |values|::ExpressionNode::Member { value: member }, depth - 1)
+                        },
+                        |values|::ExpressionNode::Indexed { expression } -> {
+                            transition frame.collection.arena_index == 0 {
+                                true -> {
+                                    stack[depth - 1] = Frame { original: frame.original, collection: copied };
+                                    Step::Descend { current: expression.index, indexing: true, depth: depth }
+                                },
+                                false -> {
+                                    let indexed: |values|::TableIndexedExpression = |values|::TableIndexedExpression {
+                                        collection: frame.collection,
+                                        index: copied
+                                    };
+                                    emit(table, frame.original, |values|::ExpressionNode::Indexed { expression: indexed }, depth - 1)
+                                }
+                            }
+                        },
+                        _ -> Step::Stop { result: CopyResult::NotPlace }
+                    }
+                }
+            }
+        },
+        _ -> Step::Stop { result: CopyResult::NotPlace }
+    }
+}
+
+machine emit(
+    table: @mutable |values|::ExpressionTable,
+    original: |rel|::PageHandle,
+    node: |values|::ExpressionNode,
+    depth: u64
+) -> Step {
+    let index: u64 = original.arena_index as u64;
+    transition index > 0 && index <= table.spans.length {
+        false -> Step::Stop { result: CopyResult::NotPlace },
+        true -> {
+            let span: |rel|::SyntaxSourceSpan = table.spans[index - 1];
+            let copied: |rel|::PageHandle = |values|::insert(table, original.generation, span, node);
+            transition copied.arena_index == 0 {
+                true -> Step::Stop { result: CopyResult::Full },
+                false -> Step::Ascend { copied: copied, depth: depth }
+            }
+        }
+    }
+}

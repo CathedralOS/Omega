@@ -1,9 +1,9 @@
 use {omega}/build/dependency.omg;
 use declaration_encoding_test.omg as detest;
-use integer_types_crash_routes_test.omg as ictest;
-use places_results_test.omg as prtest;
-use invocations_test.omg as invtest;
-use final_codecs_test.omg as fctest;
+use tests/integer_types_crash_routes_test.omg as ictest;
+use tests/places_results_test.omg as prtest;
+use tests/invocations_test.omg as invtest;
+use tests/final_codecs_test.omg as fctest;
 
 machine build(
     builder: @mutable BuildPlan

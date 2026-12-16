@@ -3,7 +3,7 @@
 // mirroring `proof.rs`, `construction.rs`, `unoptimized.rs`, and
 // `structural_places.rs` in `optimization-unit`.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public const OWNER_OPERATION: u8 = 0u8;
 public const OWNER_EDGE: u8 = 1u8;

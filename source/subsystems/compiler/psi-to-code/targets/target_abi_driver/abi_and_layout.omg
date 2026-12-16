@@ -7,9 +7,9 @@
 // `{backend_calling_conventions}`.
 
 use {omega}/language/core/cryptography/blake3.omg;
-use {wire}/digest_encoder.omg;
+use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg;
-use {compiler_foundation}/semantic-records/scalars.omg as scalar_records;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_records;
 use {backend_target}/target_profile.omg;
 use {backend_target_layout}/layout.omg as target_layout;
 use {backend_target_layout}/boundary_values.omg;

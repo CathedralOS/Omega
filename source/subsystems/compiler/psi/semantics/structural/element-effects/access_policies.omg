@@ -1,4 +1,4 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/access_policies.rs`.
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/access_policies.rs`.
 
 public const ATOM_BOOL: u8 = 0u8;
 public const ATOM_ADDRESS: u8 = 1u8;

@@ -3826,25 +3826,42 @@ fn fuse_movemask_bitwise_ops(
     any_changed
 }
 
+#[path = "vectors/aarch64_bitops_pack.rs"]
 mod aarch64_bitops_pack;
+#[path = "addressing/address_cse.rs"]
 mod address_cse;
+#[path = "addressing/address_mode_fold.rs"]
 mod address_mode_fold;
 mod block_promotion;
 mod block_state;
+#[path = "control_flow/ccmp.rs"]
 mod ccmp;
+#[path = "cleanup/cleanup.rs"]
 pub(crate) mod cleanup;
+#[path = "cleanup/cleanup_passes.rs"]
 mod cleanup_passes;
+#[path = "scalar/encoded_scalar_specialization.rs"]
 mod encoded_scalar_specialization;
+#[path = "cleanup/external_coalescing.rs"]
 mod external_coalescing;
+#[path = "control_flow/flag_reuse.rs"]
 mod flag_reuse;
+#[path = "control_flow/if_convert.rs"]
 mod if_convert;
+#[path = "cleanup/licm.rs"]
 mod licm;
+#[path = "vectors/packed_inst_promotion.rs"]
 mod packed_inst_promotion;
+#[path = "addressing/pair_memory.rs"]
 mod pair_memory;
+#[path = "scalar/scalar_float_promotion.rs"]
 mod scalar_float_promotion;
+#[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;
 mod slot_analysis;
+#[path = "scalar/strength_reduce/strength_reduce.rs"]
 mod strength_reduce;
+#[path = "vectors/vec256_promotion.rs"]
 mod vec256_promotion;
 
 use block_promotion::is_call_like_inst;

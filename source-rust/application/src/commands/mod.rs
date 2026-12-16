@@ -2,7 +2,9 @@
 
 #[path = "analyze/analyze.rs"]
 pub(crate) mod analyze;
+#[path = "compile/compile.rs"]
 pub(crate) mod compile;
+#[path = "inspect/inspect.rs"]
 pub(crate) mod inspect;
 #[path = "packages/packages.rs"]
 pub(crate) mod packages;

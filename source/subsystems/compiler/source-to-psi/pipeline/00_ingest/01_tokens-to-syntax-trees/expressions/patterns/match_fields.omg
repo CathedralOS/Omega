@@ -1,0 +1,434 @@
+// expressions/parse.rs::destructure_fields. A rest marker is a flag,
+// not a field. A waiver retains its written member without introducing a name.
+use operators/field_conditions.omg;
+use patterns/match_arms.omg as arms;
+use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {psi_tokens}/token_stream.omg as text;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+// A field test may itself contain a match. Keep each unfinished list on
+// the expression stack until its closing brace, then publish its suffix.
+public data Pending {
+    items: [|values|::TableMatchField; 128];
+    used: u64;
+}
+
+public data TestField [copy] {
+    first: u64;
+    member: |ids|::Identifier;
+    site: |input|::ParserCursor;
+}
+
+public data Result [copy] {
+    case Parsed(rest: |input|::ParserCursor);
+    case ProofSelectors(start: |input|::ParserCursor);
+    case Test(field: TestField, start: |input|::ParserCursor);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case RetiredCase(site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    pending: @mutable Pending,
+    frame: @mutable |arms|::Frame,
+    first: u64,
+    after_field: bool
+) -> Result {
+    fields(source, stream, cursor, pending, frame, first, after_field, |tokens|::COMPACT_MAX_TOKENS)
+}
+
+machine fields(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    pending: @mutable Pending,
+    frame: @mutable |arms|::Frame,
+    first: u64,
+    after_field: bool,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
+        code == |input|::PUNCT_SEMICOLON -> Result::ProofSelectors { start: |input|::cursor_advance(stream, cursor) },
+        remaining == 0 -> Result::Incomplete,
+        after_field && code != |input|::PUNCT_COMMA -> Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: cursor },
+        after_field -> fields(source, stream, |input|::cursor_advance(stream, cursor), pending, frame, first, false, remaining - 1),
+        _ -> {
+            let result: Result = match code == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
+                true -> {
+                    frame.decomposition.has_rest = true;
+                    Result::Parsed { rest: |input|::cursor_advance(stream, cursor) }
+                },
+                false -> field(source, stream, cursor, pending, first, frame.decomposition.head.generation)
+            };
+            transition result {
+                Result::Parsed { rest } -> fields(source, stream, rest, pending, frame, first, true, remaining - 1),
+                _ -> result
+            }
+        }
+    }
+}
+
+machine field(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    pending: @mutable Pending,
+    first: u64,
+    generation: u32
+) -> Result {
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            transition {
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON ->
+                    Result::Test {
+                        field: TestField { first: first, member: member, site: cursor },
+                        start: |input|::cursor_advance(stream, rest)
+                    },
+                code != |tokens|::KEYWORD_BASE + |keywords|::KW_AS -> {
+                    let action: |values|::MatchFieldAction = |values|::MatchFieldAction::Bind { binding: member };
+                    finish_binding(source, stream, cursor, pending, member, action, rest)
+                },
+                _ -> {
+                    let target: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition |input|::take_identifier(stream, target, generation) {
+                        |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
+                        |input|::IdentifierResult::Taken { member as binding, rest as after } -> {
+                            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, target.pos);
+                            let waive: bool = |keywords|::lexeme_equals(|text|::spelling(source, name), "_");
+                            let action: |values|::MatchFieldAction = match waive {
+                                true -> |values|::MatchFieldAction::Waive,
+                                false -> |values|::MatchFieldAction::Bind { binding: binding }
+                            };
+                            finish_binding(source, stream, cursor, pending, member, action, after)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// An incomplete alias is diagnosed before the retired member spelling.
+machine finish_binding(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    site: |input|::ParserCursor,
+    pending: @mutable Pending,
+    member: |ids|::Identifier,
+    action: |values|::MatchFieldAction,
+    rest: |input|::ParserCursor
+) -> Result {
+    transition {
+        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, site.pos)), "case") -> Result::RetiredCase { site: site },
+        append(pending, member, action) -> Result::Parsed { rest: rest },
+        _ -> Result::Incomplete
+    }
+}
+
+public machine append(
+    pending: @mutable Pending,
+    member: |ids|::Identifier,
+    action: |values|::MatchFieldAction
+) -> bool {
+    let index: u64 = pending.used;
+    transition index < pending.items.length {
+        false -> false,
+        true -> {
+            pending.items[index] = |values|::TableMatchField { member: member, action: action, .. };
+            pending.used = index + 1;
+            true
+        }
+    }
+}
+
+// A value test sees the enclosing bindings only. Introduce this row's
+// names together once its expressions have finished.
+public machine publish(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    pending: @mutable Pending,
+    first: u64
+) -> bool {
+    let head: |rel|::PageHandle = frame.decomposition.head;
+    let end: u64 = pending.used;
+    let base: u32 = table.match_field_count;
+    let used: u64 = base as u64;
+    transition first <= end && end <= pending.items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used
+            && end - first <= 4294967295u64 - used {
+        false -> false,
+        true -> {
+            let expression_count: u64 = table.count;
+            let bound: u64 = bindings.bound;
+            let duplicate: |tokens|::TokenSpan = frame.duplicate;
+            // Tuple fields and selectors share a local duplicate check.
+            // The completed row saves each subject at its own offset.
+            let tuple: bool = frame.phase in |arms|::Phase::TuplePattern;
+            let saved: |rel|::PageHandle = match tuple {
+                true -> |rel|::PageHandle { .. },
+                false -> |arms|::save_subject(table, frame.subjects.start, head)
+            };
+            let span: |rel|::PageHandleSpan = |values|::appended_span(base, head.generation, end - first);
+            transition (tuple || saved.arena_index != 0) && copy_fields(
+                    source,
+                    @mutable table.match_fields[used..],
+                    bindings,
+                    frame,
+                    saved,
+                    base,
+                    @pending.items[first..end]
+                ) && (tuple || |field_conditions|::build(table, saved, span, @mutable frame.decomposition.condition)) {
+                false -> {
+                    // Only the unused page suffix was written. Discard the
+                    // saved subject and any names introduced by this suffix.
+                    table.count = expression_count;
+                    bindings.bound = bound;
+                    frame.duplicate = duplicate;
+                    false
+                },
+                true -> {
+                    frame.decomposition.fields = span;
+                    table.match_field_count = (used + (end - first)) as u32;
+                    pending.used = first;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine copy_fields(
+    source: @[u8],
+    output: @mutable [|values|::TableMatchField],
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    base: u32,
+    items: @[|values|::TableMatchField]
+) -> bool
+    requires items.length <= output.length
+    terminates by items.length
+{
+    transition {
+        items.length == 0 -> true,
+        base == 4294967295u32 -> false,
+        _ -> {
+            let member_id: u32 = base + 1u32;
+            output[0] = items[0];
+            transition bind_field(source, bindings, frame, saved, member_id, items[0].action) {
+                true -> copy_fields(source, @mutable output[1..], bindings, frame, saved, member_id, @items[1..]),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bind_field(
+    source: @[u8],
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    member_id: u32,
+    action: |values|::MatchFieldAction
+) -> bool {
+    transition action {
+        |values|::MatchFieldAction::Bind { binding } -> {
+            let span: |rel|::SyntaxSpan = binding.source_span.span;
+            let field_end: u64 = bindings.bound;
+            span.end <= 4294967295 && span.start <= span.end && bind_name(
+                source,
+                bindings,
+                frame,
+                field_end,
+                saved,
+                member_id,
+                |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
+            )
+        },
+        _ -> true
+    }
+}
+
+machine bind_row_fields(
+    source: @[u8],
+    bindings: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    saved: |rel|::PageHandle,
+    fields: @[|values|::TableMatchField],
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        first == 0 || first > fields.length || first > 4294967295 -> false,
+        !bind_field(source, bindings, frame, saved, first as u32, fields[first - 1].action) -> false,
+        _ -> bind_row_fields(source, bindings, frame, saved, fields, first + 1, count - 1)
+    }
+}
+
+// Component tests see the enclosing scope. Introduce the row's bindings
+// only after all its patterns are complete, before reading the guard.
+public machine bind_row(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    offset: u64
+) -> bool
+    requires offset <= |values|::MATCH_ARM_CAPACITY
+    terminates by |values|::MATCH_ARM_CAPACITY - offset
+{
+    let first: u64 = frame.row_start as u64;
+    let subject: u64 = frame.subjects.start.arena_index as u64;
+    transition {
+        offset == (frame.subjects.count as u64) -> true,
+        subject + offset > 4294967295 -> false,
+        offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || subject == 0 || first + offset - 1 >= table.patterns.length -> false,
+        _ -> {
+            let component: |values|::MatchPattern = table.patterns[first + offset - 1];
+            let bound: bool = match component {
+                |values|::MatchPattern::Destructure { pattern } -> {
+                    let capture: |rel|::PageHandle = |rel|::PageHandle {
+                        arena_index: (subject + offset) as u32,
+                        generation: frame.subjects.start.generation
+                    };
+                    mutable updated: |values|::TableDestructurePattern = pattern;
+                    let success: bool = bind_component(source, table, pending, frame, @mutable updated, capture);
+                    match success && first + offset > 0 && first + offset - 1 < table.patterns.length {
+                        true -> {
+                            table.patterns[first + offset - 1] = |values|::MatchPattern::Destructure { pattern: updated };
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                _ -> true
+            };
+            transition bound {
+                false -> false,
+                true -> bind_row(source, table, pending, frame, offset + 1)
+            }
+        }
+    }
+}
+
+public machine bind_component(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    pattern: @mutable |values|::TableDestructurePattern,
+    capture: |rel|::PageHandle
+) -> bool {
+    let binding: u64 = pattern.subject_binding.arena_index as u64;
+    let saved: |rel|::PageHandle = |arms|::save_subject(table, capture, pattern.head);
+    transition {
+        saved.arena_index == 0 -> false,
+        binding == 0 ->
+            |field_conditions|::build(table, saved, pattern.fields, @mutable pattern.condition) && bind_row_fields(
+                source,
+                pending,
+                frame,
+                saved,
+                @table.match_fields[..],
+                pattern.fields.start.arena_index as u64,
+                pattern.fields.count as u64
+            ),
+        binding <= table.spans.length -> {
+            let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
+            let field_end: u64 = pending.bound;
+            name.start <= name.end && name.end <= 4294967295 && bind_name(
+                source,
+                pending,
+                frame,
+                field_end,
+                saved,
+                0,
+                |tokens|::TokenSpan { start: name.start as u32, end: name.end as u32 }
+            )
+        },
+        _ -> false
+    }
+}
+
+// Only bindings in this arm conflict. Syntax errors in the guard come
+// before duplicate-name diagnostics in patterns/rows.rs::into_pattern.
+public machine bind_name(
+    source: @[u8],
+    pending: @mutable |arms|::Pending,
+    frame: @mutable |arms|::Frame,
+    field_end: u64,
+    saved: |rel|::PageHandle,
+    member_id: u32,
+    name: |tokens|::TokenSpan
+) -> bool {
+    let base: u64 = frame.binding_base;
+    let evidence: bool = saved.arena_index == 0 && member_id == 0;
+    transition {
+        base > field_end || field_end > pending.bound || pending.bound > pending.bindings.length -> false,
+        // An enclosing binding may be shadowed. Only this arm can conflict.
+        base == field_end -> (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id),
+        _ -> {
+            let start: u64 = pending.bindings.length - field_end;
+            let end: u64 = pending.bindings.length - base;
+            transition start <= end && end <= pending.bindings.length {
+                false -> false,
+                true -> {
+                    let prior: |tokens|::TokenSpan = first_binding(source, name, @pending.bindings[start..end]);
+                    // patterns/rows.rs::into_pattern reports conflicts in field
+                    // order, even if the selectors name those fields in reverse.
+                    let conflict: |tokens|::TokenSpan = match evidence {
+                        true -> prior,
+                        false -> name
+                    };
+                    match prior.end != 0 && (frame.duplicate.end == 0 || conflict.start < frame.duplicate.start) {
+                        true -> {
+                            frame.duplicate = conflict;
+                        },
+                        false -> {}
+                    };
+                    // Evidence names hide outer captures but have no projection.
+                    (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id)
+                }
+            }
+        }
+    }
+}
+
+// The pending stack grows backwards. Start at the oldest binding in this arm.
+machine first_binding(
+    source: @[u8],
+    name: |tokens|::TokenSpan,
+    prior: @[|bindings|::BoundFieldDescriptor]
+) -> |tokens|::TokenSpan
+    terminates by prior.length
+{
+    transition prior.length == 0 {
+        true -> |tokens|::TokenSpan { .. },
+        false -> {
+            let last: u64 = prior.length - 1;
+            transition |tokens|::same_spelling(source, name, prior[last].binding) {
+                true -> prior[last].binding,
+                false -> first_binding(source, name, @prior[..last])
+            }
+        }
+    }
+}

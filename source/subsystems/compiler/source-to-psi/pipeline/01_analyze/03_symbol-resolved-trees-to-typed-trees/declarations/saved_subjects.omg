@@ -1,0 +1,142 @@
+// expression/table/lowerer/match_dispatch.rs::lower_saved_subject.
+// The capture points to the completed subject. A case head selects the
+// payload's fields without changing the type arguments of the subject.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+// A missing handle must never alias slot zero. Every consumer checks
+// the slot against its own live count and page capacity.
+public machine slot(
+    handle: |rel|::PageHandle,
+    offset: u32
+) -> u64 {
+    transition handle.arena_index > 0 {
+        true -> ((handle.arena_index - 1) as u64) + (offset as u64),
+        false -> |exprs|::EXPRESSION_CAPACITY
+    }
+}
+
+public machine subject_type(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    saved: |exprs|::TableSavedSubject,
+    generation: u32,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let original: |rel|::PageHandle = |exprs|::captured_subject(table, saved.capture, generation);
+    let at: u64 = slot(original, 0);
+    transition original.arena_index != 0 && at < typed.expr_types.length {
+        false -> invalid(span, typed),
+        true -> {
+            let subject: u32 = typed.expr_types[at];
+            let head: u64 = slot(saved.pattern_head, 0);
+            transition {
+                subject == |types|::TYPE_NONE || saved.component != |semantics|::PATTERN_COMPONENT_FIELDS -> invalid(span, typed),
+                saved.pattern_head.arena_index == 0 -> subject,
+                saved.pattern_head.generation == generation && head < table.count && head < resolved.expr_syms.length -> {
+                    let target: u32 = resolved.expr_syms[head];
+                    transition matches(typed, subject, target) {
+                        true -> subject,
+                        false -> {
+                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, target, subject);
+                            |types|::TYPE_NONE
+                        }
+                    }
+                },
+                _ -> invalid(span, typed)
+            }
+        }
+    }
+
+    machine invalid(
+        span: |rel|::SyntaxSpan,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    ) -> u32 {
+        |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+        |types|::TYPE_NONE
+    }
+}
+
+public machine matches(
+    typed: @|types|::TypedSyntaxSideTable,
+    subject: u32,
+    target: u32
+) -> bool {
+    let value: u32 = match |types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_REFERENCE {
+        true -> |types|::type_data_a(@typed.pool, subject),
+        false -> subject
+    };
+    let kind: u8 = |types|::type_kind(@typed.pool, value);
+    let record: bool = (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(@typed.pool, value) == target;
+    target != 0 && (record || |types|::case_matches_subject(typed, target, subject))
+}
+
+// Only a saved projection from a checked case can see that case's fields.
+// A normal member access on the sum must not see any payload.
+public machine field_owner(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: |rel|::PageHandle,
+    carrier: u32
+) -> u32 {
+    let id: u64 = slot(receiver, 0);
+    transition id < table.count && id < table.nodes.length {
+        false -> 0,
+        true ->
+            match table.nodes[id] {
+                |exprs|::ExpressionNode::SavedSubject { value } -> {
+                    let head: u64 = slot(value.pattern_head, 0);
+                    match {
+                        value.pattern_head.arena_index == 0 -> carrier,
+                        head < resolved.expr_syms.length -> resolved.expr_syms[head],
+                        _ -> 0
+                    }
+                },
+                _ -> carrier
+            }
+    }
+}
+
+// Record children are indexed in semantic declaration order, before
+// lowering assigns a layout. Both a pattern and its projected reads
+// must count those children, regardless of the local binding name.
+public machine select_field(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    selector: |semantics|::PatternSelector,
+    name: u32
+) -> u32 {
+    transition {
+        owner == 0 || owner > resolved.symbol_count || (owner as u64) > |symbols|::MAX_SYMBOLS -> 0,
+        selector.tag == |semantics|::PATTERN_SELECTOR_NAME && name != 0 -> |symbols|::find_child_by_name_and_kind(resolved, owner, name, |symbols|::KIND_FIELD),
+        selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && resolved.symbol_kind[(owner - 1) as u64] == |symbols|::KIND_DATA ->
+            position(resolved, owner, selector.position, owner as u64),
+        _ -> 0
+    }
+
+    machine position(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        remaining: u32,
+        index: u64
+    ) -> u32
+        requires index <= |symbols|::MAX_SYMBOLS
+        terminates by |symbols|::MAX_SYMBOLS - index
+    {
+        transition index < |symbols|::MAX_SYMBOLS && index < (resolved.symbol_count as u64) {
+            false -> 0,
+            true -> {
+                let field: bool = resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |symbols|::KIND_FIELD;
+                transition {
+                    !field -> position(resolved, owner, remaining, index + 1),
+                    remaining == 0 -> (index + 1) as u32,
+                    _ -> position(resolved, owner, remaining - 1, index + 1)
+                }
+            }
+        }
+    }
+}

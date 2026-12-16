@@ -1,5 +1,5 @@
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use source_provenance.omg as sp;
 use source_consumption.omg as sc;
 

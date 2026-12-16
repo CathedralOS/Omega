@@ -1,6 +1,6 @@
 // Unit tests for `source/subsystems/compiler/psi/interfaces/service-surface/`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use identities.omg as id;
 use service_surface.omg as ss;
 use commitment.omg as cmt;

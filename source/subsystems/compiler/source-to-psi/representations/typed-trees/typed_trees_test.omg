@@ -1,8 +1,8 @@
 // Unit & parity tests for `package_openings.omg`, `symbol_rebinding.omg`, and `selection_exclusions.omg`.
 
 use package_openings.omg as po;
-use selection_exclusions.omg as se;
-use symbol_rebinding.omg as sr;
+use selection/selection_exclusions.omg as se;
+use storage/symbol_rebinding.omg as sr;
 
 public data TypedTreesTestBufs {
     proj: |po|::PackageProjectionTable;

@@ -1567,12 +1567,12 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "access capabilities must remain independent of their analysis consumers",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/references/descriptor-regions",
+        "source/subsystems/compiler/psi/semantics/descriptors/lifetimes/regions",
         &["omega", "psi_access_capabilities"],
         "descriptor regions may only depend on omega and access capabilities",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/references/reference-views",
+        "source/subsystems/compiler/psi/semantics/references/views",
         &["omega", "psi_access_capabilities"],
         "reference views may only depend on omega and access capabilities",
     ),
@@ -1582,7 +1582,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "resident references may only depend on omega and access capabilities",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/structural/structural-projections",
+        "source/subsystems/compiler/psi/semantics/structural/projections",
         &["omega", "compiler_foundation", "psi_access_capabilities"],
         "structural projections may only depend on omega, compiler foundation and access capabilities",
     ),
@@ -1594,19 +1594,19 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "machine calls must remain independent of their analysis consumers",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/descriptors/descriptor-results-core",
+        "source/subsystems/compiler/psi/semantics/descriptors/results-core",
         &["omega", "psi_machine_calls"],
         "descriptor results may only depend on omega and machine calls",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/access/access-ram",
+        "source/subsystems/compiler/psi/semantics/access/ram",
         &["omega", "psi_machine_calls"],
         "access RAM may only depend on omega and machine calls",
     ),
     // Match the protocol adapter before its enclosing Psi subsystem. The
     // standalone model has no dependency on its callers.
     (
-        "source/subsystems/compiler/psi/semantics/storage/synchronization",
+        "source/subsystems/compiler/psi/semantics/storage/synchronization/adapter",
         &["omega", "sync_model"],
         "the synchronization adapter may only depend on omega and the portable protocol model",
     ),
@@ -1760,7 +1760,7 @@ const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[(
         "source/subsystems/compiler/psi/artifact/wire",
         "source/subsystems/compiler/psi/artifact/codec",
         "source/subsystems/source/lexer-literals",
-        "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_bounds_and_open_terms",
+        "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/integer_bounds_and_open_terms",
     ],
 )];
 
@@ -1781,11 +1781,11 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "psi_access_capabilities",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/references/descriptor-regions",
+        "source/subsystems/compiler/psi/semantics/descriptors/lifetimes/regions",
         "descriptor_regions",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/references/reference-views",
+        "source/subsystems/compiler/psi/semantics/references/views",
         "psi_semantics_reference_views",
     ),
     (
@@ -1793,7 +1793,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "psi_semantics_resident_references",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/structural/structural-projections",
+        "source/subsystems/compiler/psi/semantics/structural/projections",
         "psi_semantics_structural_projections",
     ),
     (
@@ -1801,11 +1801,11 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "psi_machine_calls",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/descriptors/descriptor-results-core",
+        "source/subsystems/compiler/psi/semantics/descriptors/results-core",
         "descriptor_results_core",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/access/access-ram",
+        "source/subsystems/compiler/psi/semantics/access/ram",
         "psi_semantics_access_ram",
     ),
     (
@@ -1821,7 +1821,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "psi_default_integer_layouts",
     ),
     (
-        "source/subsystems/compiler/psi/semantics/storage/sync-model",
+        "source/subsystems/compiler/psi/semantics/storage/synchronization/model",
         "sync_model",
     ),
     (
@@ -2014,11 +2014,11 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
     (
-        "source/subsystems/interpreter/memory/byte-sequences",
+        "source/subsystems/interpreter/instructions/structural/byte-sequences",
         "interpreter_byte_sequences",
     ),
     (
-        "source/subsystems/interpreter/memory/extents",
+        "source/subsystems/interpreter/memory/memory-extents",
         "interpreter_memory_extents",
     ),
     (
@@ -2034,7 +2034,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "interpreter_numeric_imports",
     ),
     (
-        "source/subsystems/interpreter/instructions/atomics-and-call-args",
+        "source/subsystems/interpreter/instructions/execution/atomics-and-call-args",
         "interpreter_atomics_and_call_args",
     ),
     ("source/subsystems/package-manager", "omega_package_manager"),
@@ -2047,7 +2047,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "pm_dependency_graph_reconcile",
     ),
     (
-        "source/subsystems/package-manager/source-acquisition/local-capture-policy-and-identity",
+        "source/subsystems/package-manager/source-acquisition/local/capture-policy-and-identity",
         "package_manager_local_capture_policy_and_identity",
     ),
     (
@@ -3605,31 +3605,29 @@ mod tests {
             }
         };
         for (consumer, name) in [
-            ("references/descriptor-regions", "descriptor_regions"),
-            (
-                "references/reference-views",
-                "psi_semantics_reference_views",
-            ),
+            ("descriptors/lifetimes/regions", "descriptor_regions"),
+            ("references/views", "psi_semantics_reference_views"),
             (
                 "references/resident-references",
                 "psi_semantics_resident_references",
             ),
             (
-                "structural/structural-projections",
+                "structural/projections",
                 "psi_semantics_structural_projections",
             ),
         ] {
+            let psi = "../".repeat(consumer.split('/').count() + 1);
             let owner = format!("psi/semantics/{consumer}");
             check(
                 &owner,
                 "psi_access_capabilities",
-                "../../../access/capabilities",
+                &format!("{psi}access/capabilities"),
                 true,
             );
             check(
                 &owner,
                 "compiler_source_to_psi",
-                "../../../../source-to-psi",
+                &format!("{psi}../source-to-psi"),
                 false,
             );
             check(
@@ -3640,41 +3638,38 @@ mod tests {
             );
         }
         check(
-            "psi/semantics/structural/structural-projections",
+            "psi/semantics/structural/projections",
             "compiler_foundation",
             "../../../../foundation",
             true,
         );
         check(
-            "psi/semantics/structural/structural-projections",
+            "psi/semantics/structural/projections",
             "psi_semantics_reference_views",
-            "../../references/reference-views",
+            "../../references/views",
             false,
         );
         check(
-            "psi/semantics/references/descriptor-regions",
+            "psi/semantics/descriptors/lifetimes/regions",
             "psi_semantics_reference_views",
-            "../reference-views",
+            "../../../references/views",
             false,
         );
         check(
-            "psi/semantics/references/reference-views",
+            "psi/semantics/references/views",
             "descriptor_regions",
-            "../descriptor-regions",
+            "../../descriptors/lifetimes/regions",
             false,
         );
         check(
-            "psi/semantics/access/access-ram",
+            "psi/semantics/access/ram",
             "psi_access_capabilities",
             "../../../access/capabilities",
             false,
         );
         for (consumer, name) in [
-            ("access/access-ram", "psi_semantics_access_ram"),
-            (
-                "descriptors/descriptor-results-core",
-                "descriptor_results_core",
-            ),
+            ("access/ram", "psi_semantics_access_ram"),
+            ("descriptors/results-core", "descriptor_results_core"),
         ] {
             let owner = format!("psi/semantics/{consumer}");
             check(&owner, "psi_machine_calls", "../../../machines/calls", true);
@@ -3692,15 +3687,15 @@ mod tests {
             );
         }
         check(
-            "psi/semantics/access/access-ram",
+            "psi/semantics/access/ram",
             "descriptor_results_core",
-            "../../descriptors/descriptor-results-core",
+            "../../descriptors/results-core",
             false,
         );
         check(
-            "psi/semantics/descriptors/descriptor-results-core",
+            "psi/semantics/descriptors/results-core",
             "psi_semantics_access_ram",
-            "../../access/access-ram",
+            "../../access/ram",
             false,
         );
         let wire = "psi/artifact/wire";
@@ -3838,7 +3833,8 @@ mod tests {
             "use {compiler_foundation}/check_state.omg as chk;\n",
         )
         .unwrap();
-        let adapter = dir.join("source/subsystems/compiler/psi/semantics/storage/synchronization");
+        let adapter =
+            dir.join("source/subsystems/compiler/psi/semantics/storage/synchronization/adapter");
         fs::create_dir_all(&adapter).unwrap();
         fs::write(
             adapter.join("kernel.omg"),
@@ -3847,7 +3843,7 @@ mod tests {
         .unwrap();
         fs::write(
             adapter.join("build.omg"),
-            build_fixture("consumer", &["../sync-model"]),
+            build_fixture("consumer", &["../model"]),
         )
         .unwrap();
         let source_to_psi = dir.join("source/subsystems/compiler/source-to-psi");
@@ -3882,7 +3878,7 @@ mod tests {
         fs::write(
             source_to_psi.join("parser.omg"),
             "use {psi_tokens}/compact.omg as compact;\n\
-             use {syntax_trees_text}/relocation.omg;\n",
+             use {syntax_trees_text}/storage/relocation.omg;\n",
         )
         .unwrap();
         fs::write(
@@ -3892,7 +3888,10 @@ mod tests {
         .unwrap();
         fs::write(
             source_to_psi.join("build.omg"),
-            build_fixture("consumer", &["../psi/semantics/storage/sync-model"]),
+            build_fixture(
+                "consumer",
+                &["../psi/semantics/storage/synchronization/model"],
+            ),
         )
         .unwrap();
         fs::write(
@@ -3936,7 +3935,7 @@ mod tests {
             build_fixture(
                 "consumer",
                 &[
-                    "../compiler/psi/semantics/storage/sync-model",
+                    "../compiler/psi/semantics/storage/synchronization/model",
                     "../compiler/source-to-psi/representations/tokens",
                     "../compiler/source-to-psi/representations/syntax-trees",
                     "../compiler/source-to-psi/driver/advisories",
@@ -4284,8 +4283,10 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         let facade_dir = dir.join("source/subsystems/interpreter/facade");
-        let funding_dir = dir.join("source/subsystems/interpreter/instructions/activation-funding");
-        let vm_dir = dir.join("source/subsystems/interpreter/instructions/vm-and-processor");
+        let funding_dir =
+            dir.join("source/subsystems/interpreter/instructions/execution/activation-funding");
+        let vm_dir =
+            dir.join("source/subsystems/interpreter/instructions/execution/vm-and-processor");
         let embed_dir = dir.join("source/subsystems/interpreter/embedding/instance-and-program");
         for directory in [&facade_dir, &funding_dir, &vm_dir, &embed_dir] {
             fs::create_dir_all(directory).unwrap();
@@ -4314,8 +4315,8 @@ mod tests {
             build_fixture(
                 "interpreter_facade",
                 &[
-                    "../instructions/activation-funding",
-                    "../instructions/vm-and-processor",
+                    "../instructions/execution/activation-funding",
+                    "../instructions/execution/vm-and-processor",
                     "../embedding/instance-and-program",
                 ],
             ),
@@ -4364,13 +4365,15 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         let verifier_dir = dir
-            .join("source/subsystems/compiler/psi/semantics/verifiers/dataflow-and-cells-verifier");
-        let dataflow_dir = dir.join(
-            "source/subsystems/compiler/psi/semantics/descriptors/descriptor-dataflow-engine",
+            .join("source/subsystems/compiler/psi/semantics/verifiers/dataflow_and_cells_verifier");
+        let dataflow_dir =
+            dir.join("source/subsystems/compiler/psi/semantics/descriptors/dataflow/engine");
+        let cells_dir = dir.join(
+            "source/subsystems/compiler/psi/semantics/storage/synchronization/private_cells/engine",
         );
-        let cells_dir =
-            dir.join("source/subsystems/compiler/psi/semantics/storage/private-cells-engine");
-        let spin_dir = dir.join("source/subsystems/compiler/psi/semantics/storage/spin-conditions");
+        let spin_dir = dir.join(
+            "source/subsystems/compiler/psi/semantics/storage/synchronization/spin/conditions",
+        );
         for directory in [&verifier_dir, &dataflow_dir, &cells_dir, &spin_dir] {
             fs::create_dir_all(directory).unwrap();
         }
@@ -4398,9 +4401,9 @@ mod tests {
             build_fixture(
                 "psi_dataflow_and_cells_verifier",
                 &[
-                    "../../descriptors/descriptor-dataflow-engine",
-                    "../../storage/private-cells-engine",
-                    "../../storage/spin-conditions",
+                    "../../descriptors/dataflow/engine",
+                    "../../storage/synchronization/private_cells/engine",
+                    "../../storage/synchronization/spin/conditions",
                 ],
             ),
         )
@@ -4449,13 +4452,13 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         let verifier_dir = dir.join(
-            "source/subsystems/compiler/psi/semantics/verifiers/callables-packages-and-content-verifier",
+            "source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier",
         );
         let envelopes_dir =
             dir.join("source/subsystems/compiler/psi/semantics/invocations/callable-envelopes");
         let packages_dir = dir.join("source/subsystems/compiler/psi/semantics/supply/packages");
         let closed_reach_dir =
-            dir.join("source/subsystems/compiler/psi/semantics/invocations/closed-reach");
+            dir.join("source/subsystems/compiler/psi/semantics/proofs/claims/closed-reach");
         for directory in [
             &verifier_dir,
             &envelopes_dir,
@@ -4490,7 +4493,7 @@ mod tests {
                 &[
                     "../../invocations/callable-envelopes",
                     "../../supply/packages",
-                    "../../invocations/closed-reach",
+                    "../../proofs/claims/closed-reach",
                 ],
             ),
         )

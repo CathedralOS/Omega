@@ -1,11 +1,11 @@
 // Normal returns settle live affine subtrees in reverse establishment
 // order. Operation results precede the parameters that were live on entry.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {psi_artifact_codec}/canonical_publish.omg as codec;
-use {psi_artifact_wire}/structural_operation_encode.omg as structural;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 
 // Both successors must discharge the same whole roots when the

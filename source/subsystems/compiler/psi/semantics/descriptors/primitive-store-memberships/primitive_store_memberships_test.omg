@@ -1,4 +1,4 @@
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use primitive_store_memberships.omg as psm;
 
 public trait PrimitiveStoreMembershipsTests {

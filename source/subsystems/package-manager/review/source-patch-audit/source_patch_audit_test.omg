@@ -1,6 +1,6 @@
 // Functional tests for `pm_source_patch_audit`.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use source_patch_audit.omg as spa;
 
 public data AuditTestBufs {

@@ -1,4 +1,4 @@
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
 use observations.omg as obs;
 use completed_outputs.omg as co;

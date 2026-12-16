@@ -1,0 +1,289 @@
+use arguments/cursor.omg;
+use arguments/invocation.omg as request;
+use {system}/arguments.omg as argv;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {cli_options}/validation.omg as policies;
+use {cli_options}/subcommands.omg as tokens;
+
+data InspectParseState {
+    help: bool;
+    has_artifact: bool;
+    artifact_len: u64;
+    has_root_path: bool;
+    root_is_psi_ext: bool;
+    has_machine: bool;
+    has_target: bool;
+    has_output: bool;
+    has_profile: bool;
+    profile_kind: |request|::ProfileActionKind;
+    profile_arg_index: u64;
+    has_max_bytes: bool;
+    max_bytes: u64;
+}
+
+machine finalize_psi_inspect(
+    state: @InspectParseState
+) -> |request|::Invocation {
+    match state.help {
+        true -> |request|::Invocation::InspectHelp,
+        false ->
+            match |policies|::validate_inspect_flag_combinations(
+                    state.has_artifact,
+                    state.has_root_path,
+                    state.has_machine,
+                    state.has_target,
+                    state.has_output,
+                    state.has_profile,
+                    state.has_max_bytes,
+                    state.root_is_psi_ext
+                ) {
+                |policies|::InspectFlagValidation::ArtifactMode ->
+                    |request|::Invocation::InspectArtifact {
+                        length: state.artifact_len,
+                        has_max_bytes: state.has_max_bytes,
+                        max_bytes: state.max_bytes,
+                        profile_kind: state.profile_kind,
+                        profile_arg_index: state.profile_arg_index
+                    },
+                |policies|::InspectFlagValidation::SourceMode -> |request|::Invocation::Unavailable,
+                |policies|::InspectFlagValidation::ArtifactMixedWithSource ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::ArtifactMixedWithSource
+                    },
+                |policies|::InspectFlagValidation::ProfileRequiresArtifact ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::ProfileRequiresArtifact
+                    },
+                |policies|::InspectFlagValidation::MaxBytesRequiresArtifact ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::MaxBytesRequiresArtifact
+                    },
+                |policies|::InspectFlagValidation::MissingRootPath ->
+                    |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingRootPath },
+                |policies|::InspectFlagValidation::SourceModeGivenPsiFile ->
+                    |request|::Invocation::InspectUsage {
+                        reason: |request|::InspectUsageReason::SourceModeGivenPsiFile
+                    },
+                |policies|::InspectFlagValidation::MissingMachine ->
+                    |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingMachine }
+            }
+    }
+}
+
+machine parse_psi_inspect_loop(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    state: @mutable InspectParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
+    transition next {
+        |argv|::ArgumentRead::End -> finalize_psi_inspect(state),
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @scratch[0..length];
+                    transition {
+                        |tokens|::bytes_equal(token, "--artifact") -> {
+                            match state.has_artifact {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateArtifact },
+                                false ->
+                                    match |cursor|::take_option_value(args, output) {
+                                        |argv|::ArgumentRead::Ok { length as path_len } -> {
+                                            state.has_artifact = true;
+                                            state.artifact_len = path_len;
+                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> {
+                            match state.has_max_bytes {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateMaxBytes },
+                                false ->
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                            transition val_len <= scratch.length {
+                                                false -> |request|::Invocation::ReadError,
+                                                true -> {
+                                                    let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@scratch[0..val_len]);
+                                                    match parsed.found {
+                                                        false -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::InvalidMaxBytes },
+                                                        true -> {
+                                                            state.has_max_bytes = true;
+                                                            state.max_bytes = parsed.value;
+                                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
+                            match state.help {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateHelp },
+                                false -> {
+                                    state.help = true;
+                                    parse_psi_inspect_loop(args, output, scratch, state)
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--emit-observation-profile") -> {
+                            match state.has_profile {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MultipleProfiles },
+                                false -> {
+                                    let val_index: u64 = args.index;
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_profile = true;
+                                            state.profile_kind = |request|::ProfileActionKind::Emit;
+                                            state.profile_arg_index = val_index;
+                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--verify-observation-profile") -> {
+                            match state.has_profile {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MultipleProfiles },
+                                false -> {
+                                    let val_index: u64 = args.index;
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_profile = true;
+                                            state.profile_kind = |request|::ProfileActionKind::Verify;
+                                            state.profile_arg_index = val_index;
+                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--output") -> {
+                            match state.has_output {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateOutput },
+                                false ->
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_output = true;
+                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--machine") -> {
+                            match state.has_machine {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateMachine },
+                                false ->
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_machine = true;
+                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--target") -> {
+                            match state.has_target {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateTarget },
+                                false ->
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_target = true;
+                                            parse_psi_inspect_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            }
+                        },
+                        length > 0u64 && token[0u64] == 45u8 -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::UnknownFlag },
+                        _ -> {
+                            match state.has_root_path {
+                                true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::UnexpectedPositional },
+                                false -> {
+                                    state.has_root_path = true;
+                                    state.root_is_psi_ext = |tokens|::has_psi_extension(token);
+                                    parse_psi_inspect_loop(args, output, scratch, state)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+machine parse_psi_inspect(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable scratch: [u8; 4096];
+    mutable state: InspectParseState = InspectParseState {
+        help: false,
+        has_artifact: false,
+        artifact_len: 0u64,
+        has_root_path: false,
+        root_is_psi_ext: false,
+        has_machine: false,
+        has_target: false,
+        has_output: false,
+        has_profile: false,
+        profile_kind: |request|::ProfileActionKind::None,
+        profile_arg_index: 0u64,
+        has_max_bytes: false,
+        max_bytes: 0u64
+    };
+    parse_psi_inspect_loop(args, output, @mutable scratch[..], @mutable state)
+}
+
+public machine psi_command(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
+    transition action {
+        |argv|::ArgumentRead::End -> |request|::Invocation::MissingPsi,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @output[0..length];
+                    transition {
+                        |tokens|::bytes_equal(token, "inspect") -> parse_psi_inspect(args, output),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::PsiHelp,
+                        _ -> |request|::Invocation::UnknownPsi { length: length }
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}

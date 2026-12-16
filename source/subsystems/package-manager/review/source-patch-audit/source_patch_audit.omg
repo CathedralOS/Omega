@@ -12,7 +12,7 @@ Bounded package source patch audit, Myers shortest-edit-script diff, and source 
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public const AUDIT_OK: u8 = 0;
 public const ERR_OUTPUT_EXCEEDED: u8 = 1;

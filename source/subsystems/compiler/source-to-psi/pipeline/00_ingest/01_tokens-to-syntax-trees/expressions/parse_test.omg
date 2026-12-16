@@ -1,19 +1,19 @@
-use postfix.omg;
+use operators/postfix.omg;
 use parse.omg;
-use struct_literals.omg as constructors;
-use outcome_proof_selectors.omg as selectors;
-use match_arms.omg as arms;
-use match_fields.omg as named_fields;
+use primary/struct_literals.omg as constructors;
+use operators/outcome_proof_selectors.omg as selectors;
+use patterns/match_arms.omg as arms;
+use patterns/match_fields.omg as named_fields;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
-use calls.omg;
-use static_calls.omg;
+use primary/calls.omg;
+use primary/static_calls.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/identifiers.omg;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 
 public trait ExpressionListTests {
     machine run()

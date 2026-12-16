@@ -6,8 +6,8 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
-use {wire}/digest_encoder.omg as de;
-use closed_module.omg as cm;
+use {wire}/hashes/digest_encoder.omg as de;
+use publication/closed_module.omg as cm;
 
 public const ARTIFACT_FORMAT_MARKER: u16 = 3u16;
 public const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = 4u16;

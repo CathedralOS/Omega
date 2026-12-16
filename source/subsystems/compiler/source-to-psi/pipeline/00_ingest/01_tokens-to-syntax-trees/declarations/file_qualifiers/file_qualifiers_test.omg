@@ -1,6 +1,6 @@
-use {syntax_trees_text}/import_qualifiers.omg as imports;
+use {syntax_trees_text}/names/import_qualifiers.omg as imports;
 use file_qualifiers.omg as qualifiers;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 
 public trait Stage01FileQualifiersTests {
     machine run()

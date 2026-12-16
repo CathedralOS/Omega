@@ -2,7 +2,7 @@
 
 Every program's typed trees pass through [`prepare_typed_trees`](src/preparation.rs),
 which runs an explicit ordered list of passes and returns
-[`PreparedTypedTrees`](../../representations/prepared-source/lib.rs). That
+[`PreparedTypedTrees`](../../../representations/prepared-source/lib.rs). That
 representation verifies that computation inputs belong to this source and keep
 their exact declarations before freezing them. Stage 05 depends only on this
 representation crate, not on stage 04 code, and its readers still refuse missing
@@ -33,7 +33,7 @@ coverage and ownership rules.
 For a reflected sum visitor, specialization checks both callback interfaces and
 generates a candidate helper per declared case. Stage 05 tests the applied sum's
 type contracts during dispatch and accepts callbacks only for reachable cases.
-[Active-case expansion](src/passes/specialization/reflected_fields/active_cases.rs) · [Dispatch lowering](../05_prepared-typed-trees-to-lowered-program/src/read/bodies/transitions.rs)
+[Active-case expansion](src/passes/specialization/reflected_fields/active_cases.rs) · [Dispatch lowering](../../02_lower/05_prepared-typed-trees-to-lowered-program/src/read/bodies/transitions.rs)
 
 Specialization handles single-state generic machines with bodies for two kinds of
 arguments, bound through one operand shape:
@@ -141,7 +141,7 @@ stay explicit. Build reads constant dependencies from this result after lowering
 and source validation rejects unsupported wire demands before evaluation.
 
 When a compile-time call supplies a type argument such as `Buffer<capacity()>`,
-[constant argument settlement](../../representations/typed-trees/type_records/constant_arguments.rs)
+[constant argument settlement](../../../representations/typed-trees/type_records/constant_arguments.rs)
 writes the typed literal at the original type site and updates dependent array
 lengths, domain facts and data members. The evaluator runs this step before
 evaluating the next argument, and specialization runs it on expressions copied
@@ -155,7 +155,7 @@ machine call. Literal extents like `[u8; 4]` store their length directly.
 The Product driver binds Build-selected operands against authored typed
 declarations before specialization, so source calls and applied Product
 requirements share the same static argument binding and closed requirement header.
-[Product policy](../../driver/compile_product/policy/product_policy.rs) · [Static operand binding](../../representations/typed-trees/callables/static_operand_binding/static_operand_binding.rs)
+[Product policy](../../../driver/compile_product/policy/product_policy.rs) · [Static operand binding](../../../representations/typed-trees/callables/static_operand_binding/static_operand_binding.rs)
 
 Because this stage sees the entire bundled library without knowing what an entry
 uses, an immediate error would reject every program—even ones that never reach

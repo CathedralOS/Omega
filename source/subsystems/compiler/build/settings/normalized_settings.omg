@@ -1,11 +1,11 @@
 // Normalized target and runtime choices produced by a returned Build value.
 // Mirrors `source-rust/subsystems/compiler/build/settings/normalized/settings.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/elf_loader.omg as el;
-use {backend_target}/x86_features.omg as xf;
+use {backend_target}/image/elf_loader.omg as el;
+use {backend_target}/features/x86_features.omg as xf;
 
 // Default summand limit for automatic compatibility-proof product expansion.
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = 64u64;

@@ -32,10 +32,10 @@
 
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
-use {wire}/digest_encoder.omg as digest_enc;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {backend_target}/target_profile.omg;
-use {backend_target}/elf_loader.omg;
-use {backend_target}/x86_features.omg;
+use {backend_target}/image/elf_loader.omg;
+use {backend_target}/features/x86_features.omg;
 use {compiler_foundation}/optimization-selections/selections.omg as opt_selections;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;

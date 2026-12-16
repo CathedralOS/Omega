@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/completed_outputs/completed_outputs.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const COMPLETED_STATUS_OK: u8 = 0u8;
 public const COMPLETED_STATUS_EMPTY: u8 = 1u8;

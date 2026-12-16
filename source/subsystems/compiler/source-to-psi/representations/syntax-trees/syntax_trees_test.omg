@@ -2,8 +2,8 @@
 
 use expressions/values.omg;
 use statements/control_flow.omg;
-use identifiers.omg as id;
-use relocation.omg as rel;
+use names/identifiers.omg as id;
+use storage/relocation.omg as rel;
 
 public data SyntaxTreesTestBufs {
     arena: |id|::IdentifierTextArena;

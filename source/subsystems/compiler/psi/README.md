@@ -1,0 +1,16 @@
+# Portable Psi
+
+[Source publication](../source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg)
+hands a program to the [interpreter](../../interpreter/README.md) or
+[native compiler](../psi-to-code/README.md). A saved artifact crosses the
+[wire boundary](artifact/wire/README.md) before a receiving host can use it.
+
+| If you have… | Start here |
+| --- | --- |
+| A machine or operation | [Machine records](machines/core), [operations](machines/operations) or [calls](machines/calls) |
+| An entry point | [Execution roots](execution/roots.omg), [reachability](execution/static_reach_and_activation.omg) and [execution inputs](execution-inputs) |
+| A value or reference | [Types](types), [layouts](layouts) and [access](access) |
+| A question about legality | [Semantic checks](semantics/README.md) and the [verifiers](semantics/verifiers) |
+| An artifact rejection | [Verification](verify/verify.omg) and [refusal reasons](verify/refusals.omg) |
+
+[Compiler](../README.md) · [Rust Psi](../../../../source-rust/subsystems/compiler/psi/README.md)

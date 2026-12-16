@@ -6,7 +6,7 @@
 //   - `dependencies/edit/layout.rs`
 //   - `editable_build/dependency_import.rs`
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 // BuildDependencyEditPlan tags (`edit.rs`).
 public const PLAN_UNCHANGED: u8 = 0u8;

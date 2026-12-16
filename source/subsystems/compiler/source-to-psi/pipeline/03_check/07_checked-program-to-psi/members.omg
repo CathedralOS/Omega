@@ -1,7 +1,7 @@
 // Resolve a source member and its published identity through the same
 // declaration slice for construction, membership and projection.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 
 public data Roster [copy] {
     valid: bool;

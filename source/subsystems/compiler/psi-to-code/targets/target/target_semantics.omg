@@ -4,9 +4,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/target_semantics.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use target_profile.omg as tp;
-use aarch64_features.omg as af;
+use features/aarch64_features.omg as af;
 
 public const PROJECTION_GUARANTEED_ENTRY_STACK: u8 = 1u8;
 public const SUBJECT_UEFI_X86_64: u8 = 1u8;

@@ -3,10 +3,10 @@
 // and signed Mach-O (ARM64).
 
 use {wire}/codec_bytes.omg;
-use {psi_artifact_codec}/canonical_publish.omg;
-use {psi_artifact_codec}/closed_module.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/headers.omg as pe_headers;

@@ -1,0 +1,304 @@
+// A field ordinal addresses its immediate source declaration. The wire
+// operand uses published field IDs. Scalar accesses carry the leaf
+// separately. Replacing a whole structural field includes it in the path.
+use members.omg;
+use production/storage_types.omg as storage;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+
+// Follow the SSA chain from the leaf to the parameter. The canonical
+// writer accepts at most sixteen enclosing path segments.
+public data Projection {
+    root: u64;
+    count: u64;
+    // Canonical paths encode declaration identities. Operand paths
+    // encode zero-based ordinals within each immediate record.
+    segments: [|codec|::PublishedPathSeg; 17];
+}
+
+public machine trace(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    input: @|codec|::CanonicalPublishInput,
+    slot: u64,
+    path: @mutable Projection
+) -> bool
+    terminates by slot
+{
+    transition {
+        slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
+        _ -> {
+            let op: |ir|::LoweredInst = program.insts[slot];
+            let base: u64 = op.arg_a as u64;
+            let write: bool = op.op == |ir|::OP_FIELD_WRITE;
+            let depth: u64 = path.count;
+            transition {
+                op.op != |ir|::OP_FIELD_READ && !write -> {
+                    path.root = slot;
+                    true
+                },
+                write && depth != 0 -> false,
+                depth >= path.segments.length || base == 0 || base > slot || base > program.insts.length -> false,
+                _ -> {
+                    let receiver: u32 = program.insts[base - 1].type_id;
+                    let ty: u32 = |types|::reference_carrier(@typed.pool, receiver);
+                    let ordinal: u64 = match write {
+                        true -> op.imm_u64,
+                        false -> op.arg_b as u64
+                    };
+                    let member: Member = field(typed, program, map, input, ty, ordinal, op);
+                    transition {
+                        member.id == 0 || ordinal > 4294967295u64 -> false,
+                        member.variant != 0 && depth + 1 >= path.segments.length -> false,
+                        _ -> {
+                            path.segments[depth] = |codec|::PublishedPathSeg {
+                                tag: |places|::SEG_FIELD,
+                                field_index: ordinal as u32,
+                                u64_a: member.id,
+                                ..
+                            };
+                            path.count = depth + 1;
+                            // Trace runs backwards. The case precedes its field on the wire.
+                            match member.variant != 0 {
+                                true -> {
+                                    path.segments[depth + 1] = |codec|::PublishedPathSeg { tag: |places|::SEG_CASE, u64_a: member.variant, .. };
+                                    path.count = depth + 2;
+                                },
+                                false -> {}
+                            };
+                            trace(typed, program, map, input, base - 1, path)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Lifetime-only applications have a nominal declaration too. The storage
+// map admits the instance and validates the binder before any projection.
+public machine nominal(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    let kind: u8 = |types|::type_kind(pool, ty);
+    kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
+}
+
+data Member [copy] {
+    id: u64;
+    variant: u64;
+}
+
+machine field(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    input: @|codec|::CanonicalPublishInput,
+    ty: u32,
+    ordinal: u64,
+    op: |ir|::LoweredInst
+) -> Member {
+    let slot: u64 = (ty as u64) -| 1;
+    let owner: u32 = |types|::type_data_a(@typed.pool, ty);
+    transition {
+        ty == 0 || slot >= map.ids.length || !nominal(@typed.pool, ty) -> Member { .. },
+        _ -> {
+            let id: u64 = map.ids[slot];
+            let index: u64 = id -| 1;
+            transition {
+                id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
+                _ -> {
+                    let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
+                    let fields: |members|::Roster = |members|::roster(program, input, owner, op, row);
+                    let source: u64 = fields.source +| ordinal;
+                    let at: u64 = fields.published +| ordinal;
+                    transition {
+                        row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
+                        source >= program.field_count || source >= program.fields.length || program.fields[source].type_id != op.type_id -> Member { .. },
+                        at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
+                        _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verified_payload(
+    program: @|ir|::LoweredProgram,
+    read: |ir|::LoweredInst,
+    evidence: u32
+) -> bool {
+    let slot: u64 = (evidence as u64) -| 1;
+    transition {
+        evidence == 0 || evidence > program.inst_count || slot >= program.insts.length -> false,
+        _ -> {
+            let test: |ir|::LoweredInst = program.insts[slot];
+            test.op == |ir|::OP_CASE_TEST && test.arg_a == read.arg_a && test.imm_u64 == read.imm_u64
+        }
+    }
+}
+
+public machine append_path(
+    path: @Projection,
+    input: @mutable |codec|::CanonicalPublishInput,
+    remaining: u64,
+    omit_leaf: bool
+) -> bool
+    terminates by remaining
+{
+    let at: u64 = input.path_seg_count;
+    transition {
+        remaining == 0 || (remaining == 1 && omit_leaf) -> true,
+        remaining > path.segments.length || at >= input.path_segs.length -> false,
+        _ -> {
+            input.path_segs[at] = path.segments[remaining - 1];
+            input.path_seg_count = at + 1;
+            append_path(path, input, remaining - 1, omit_leaf)
+        }
+    }
+}
+
+// A reference identifies the root place and the exact path lent to a call.
+// Its storage is the referent's declaration, not the enclosing record's.
+public data Place [copy] {
+    id: u64;
+    storage: u64;
+    access: u8;
+    first_seg: u32;
+    seg_count: u32;
+}
+
+public machine whole(
+    value: Place
+) -> u64 {
+    match value.seg_count == 0 {
+        true -> value.id,
+        false -> 0
+    }
+}
+
+// Stage 06 assigns a unique call argument to the field read. Capture
+// the owned field when evaluated, before subsequent sibling borrows.
+public machine transfer(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    values: @[Place],
+    slot: u64,
+    producer: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Place {
+    mutable path: Projection;
+    let valid: bool = trace(typed, program, map, input, slot, @mutable path);
+    let root: u64 = path.root;
+    let invalid: Place = Place { .. };
+    transition {
+        !valid || (path.count != 1 && !(path.count == 2 && path.segments[1].tag == |places|::SEG_CASE)) || root >= values.length || root >= program.insts.length || slot >= program.insts.length ->
+            invalid,
+        _ -> {
+            let parent: Place = values[root];
+            let base: |ir|::LoweredInst = program.insts[root];
+            let local: u64 = (base.arg_a as u64) -| 1;
+            let key: u64 = (program.insts[slot].type_id as u64) -| 1;
+            let first: u64 = input.path_seg_count;
+            transition {
+                base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> invalid,
+                base.arg_a == 0 || local >= program.locals.length || !program.locals[local].is_param -> invalid,
+                parent.access != |tags|::ACCESS_OWNED || whole(parent) == 0 || key >= map.ids.length -> invalid,
+                _ -> {
+                    let id: u64 = map.ids[key];
+                    transition id != 0 && append_path(@path, input, path.count, false) {
+                        false -> invalid,
+                        true -> Place {
+                                id: |codec|::push_projected_move(input, producer, id, parent.id, first),
+                                access: |tags|::ACCESS_OWNED,
+                                storage: id,
+                                ..
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine borrow_access(
+    access: u32
+) -> u8 {
+    match access {
+        |types|::REF_ACCESS_SHARED -> |tags|::ACCESS_SHARED_BORROW,
+        |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
+        _ -> 0
+    }
+}
+
+// loans.rs::lent_from. The checked reference expression does not copy a
+// field into a temporary. Its consumer receives the original field path.
+public machine lend(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    values: @[Place],
+    slot: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Place
+    requires slot < program.insts.length
+{
+    let invalid: Place = Place { .. };
+    let loan: |ir|::LoweredInst = program.insts[slot];
+    let source: u64 = loan.arg_a as u64;
+    let ty: u32 = |types|::type_data_a(@typed.pool, loan.type_id);
+    let key: u64 = (ty as u64) -| 1;
+    let access: u8 = borrow_access(loan.arg_b);
+    transition {
+        source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
+        |types|::type_kind(@typed.pool, loan.type_id) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id) != loan.arg_b -> invalid,
+        !nominal(@typed.pool, ty) || ty != program.insts[source - 1].type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,
+        _ -> {
+            mutable path: Projection;
+            let target: u64 = source - 1;
+            let valid: bool = trace(typed, program, map, input, target, @mutable path);
+            let root: u64 = path.root;
+            let count: u64 = path.count;
+            let first: u64 = input.path_seg_count;
+            transition {
+                !valid || root >= slot || root >= values.length || count > 16 -> invalid,
+                first > |codec|::CANONICAL_MAX_PATH_SEGS || count > |codec|::CANONICAL_MAX_PATH_SEGS - first -> invalid,
+                _ -> {
+                    let base: |ir|::LoweredInst = program.insts[root];
+                    let local: u64 = base.arg_a as u64;
+                    let place: u64 = whole(values[root]);
+                    transition {
+                        place == 0 || (base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM) -> invalid,
+                        local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
+                        program.locals[local - 1].type_id != base.type_id -> invalid,
+                        access == |tags|::ACCESS_MUTABLE_BORROW && !writable(typed, program.locals[local - 1]) -> invalid,
+                        !append_path(@path, input, count, false) -> invalid,
+                        _ -> Place {
+                                id: place,
+                                storage: map.ids[key],
+                                access: access,
+                                first_seg: first as u32,
+                                seg_count: count as u32
+                            }
+                    }
+                }
+            }
+        }
+    }
+    machine writable(
+        typed: @|types|::TypedSyntaxSideTable,
+        local: |ir|::LoweredLocal
+    ) -> bool {
+        match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_REFERENCE {
+            true -> |types|::type_data_b(@typed.pool, local.type_id) == |types|::REF_ACCESS_MUTABLE,
+            false -> local.is_mutable
+        }
+    }
+}

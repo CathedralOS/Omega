@@ -1,0 +1,829 @@
+use arguments/cursor.omg;
+use arguments/invocation.omg as request;
+use {system}/arguments.omg as argv;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {cli_options}/validation.omg as policies;
+use {cli_options}/subcommands.omg as tokens;
+
+data GrantParseState {
+    allow_network: bool;
+    allow_program_launch: bool;
+    has_peer: bool;
+    has_max_datagram: bool;
+    has_program_bindings: bool;
+    has_program_timeout: bool;
+}
+
+data PackagesAuditParseState {
+    help: bool;
+    details: bool;
+    offline: bool;
+    has_project: bool;
+    project_length: u64;
+    has_targets: bool;
+    has_build_inputs: bool;
+    has_source_kind: bool;
+    is_local_kind: bool;
+    has_rev: bool;
+    has_locator: bool;
+    locator_length: u64;
+    locator_nonempty: bool;
+    grants: GrantParseState;
+}
+
+data PackagesCommandParseState {
+    kind: |tokens|::PackageCommandKind;
+    help: bool;
+    offline: bool;
+    resume: bool;
+    discard_review: bool;
+    accept_all: bool;
+    has_project: bool;
+    project_length: u64;
+    has_revision: bool;
+    has_package: bool;
+    has_alias: bool;
+    has_targets: bool;
+    has_build_inputs: bool;
+    positional_count: u64;
+    grants: GrantParseState;
+}
+
+machine package_usage_for_kind(
+    kind: |tokens|::PackageCommandKind,
+    reason: |request|::PackagesUsageReason
+) -> |request|::Invocation {
+    match kind {
+        |tokens|::PackageCommandKind::Install -> |request|::Invocation::PackagesInstallUsage { reason: reason },
+        |tokens|::PackageCommandKind::Update -> |request|::Invocation::PackagesUpdateUsage { reason: reason }
+    }
+}
+
+machine map_package_argument_status(
+    status: |tokens|::PackageArgumentStatus
+) -> |request|::PackagesUsageReason {
+    match status {
+        |tokens|::PackageArgumentStatus::OptionNotValidForKind -> |request|::PackagesUsageReason::OptionNotValidForKind,
+        |tokens|::PackageArgumentStatus::PackageOnlyInstall -> |request|::PackagesUsageReason::PackageOnlyInstall,
+        |tokens|::PackageArgumentStatus::AsOnlyInstall -> |request|::PackagesUsageReason::AsOnlyInstall,
+        |tokens|::PackageArgumentStatus::EmptyPositional -> |request|::PackagesUsageReason::EmptyPositional,
+        |tokens|::PackageArgumentStatus::InstallMultipleSources -> |request|::PackagesUsageReason::InstallMultipleSources,
+        |tokens|::PackageArgumentStatus::DuplicatePositional -> |request|::PackagesUsageReason::DuplicatePositional,
+        |tokens|::PackageArgumentStatus::DiscardReviewWithGrants -> |request|::PackagesUsageReason::DiscardReviewWithGrants,
+        |tokens|::PackageArgumentStatus::ResumeAndDiscardReview -> |request|::PackagesUsageReason::ResumeAndDiscardReview,
+        |tokens|::PackageArgumentStatus::DiscardReviewAndAcceptAll -> |request|::PackagesUsageReason::DiscardReviewAndAcceptAll,
+        |tokens|::PackageArgumentStatus::ResumeOrDiscardWithSelection -> |request|::PackagesUsageReason::ResumeOrDiscardWithSelection,
+        |tokens|::PackageArgumentStatus::InstallMissingSource -> |request|::PackagesUsageReason::InstallMissingSource,
+        |tokens|::PackageArgumentStatus::Valid -> |request|::PackagesUsageReason::UnknownFlag
+    }
+}
+
+data GrantTakeOutcome [copy] {
+    case NotGrant;
+    case Consumed;
+    case Usage(reason: |request|::PackagesUsageReason);
+    case ReadError;
+}
+
+machine take_root_build_grant(
+    token: @[u8],
+    args: @mutable |cursor|::Arguments,
+    grants: @mutable GrantParseState
+) -> GrantTakeOutcome
+    reaches |process|::ProcessArguments
+{
+    mutable value_scratch: [u8; 4096];
+    transition {
+        |tokens|::bytes_equal(token, "--allow") ->
+            match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
+                |argv|::ArgumentRead::Ok { length as value_len } -> {
+                    transition value_len <= value_scratch.length {
+                        false -> GrantTakeOutcome::ReadError,
+                        true ->
+                            match |tokens|::classify_grant_service(|tokens|::GrantScope::RootBuild, @value_scratch[0u64..value_len]) {
+                                |tokens|::GrantService::Network -> {
+                                    grants.allow_network = true;
+                                    GrantTakeOutcome::Consumed
+                                },
+                                |tokens|::GrantService::ProgramLaunch -> {
+                                    grants.allow_program_launch = true;
+                                    GrantTakeOutcome::Consumed
+                                },
+                                |tokens|::GrantService::Unsupported -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::InvalidGrantService }
+                            }
+                    }
+                },
+                |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
+                _ -> GrantTakeOutcome::ReadError
+            },
+        |tokens|::bytes_equal(token, "--network-peer") ->
+            match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
+                |argv|::ArgumentRead::Ok { length as _ } -> {
+                    grants.has_peer = true;
+                    GrantTakeOutcome::Consumed
+                },
+                |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
+                _ -> GrantTakeOutcome::ReadError
+            },
+        |tokens|::bytes_equal(token, "--network-max-datagram") ->
+            match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
+                |argv|::ArgumentRead::Ok { length as _ } -> {
+                    grants.has_max_datagram = true;
+                    GrantTakeOutcome::Consumed
+                },
+                |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
+                _ -> GrantTakeOutcome::ReadError
+            },
+        |tokens|::bytes_equal(token, "--program") ->
+            match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
+                |argv|::ArgumentRead::Ok { length as _ } ->
+                    match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
+                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                            grants.has_program_bindings = true;
+                            grants.has_program_timeout = false;
+                            GrantTakeOutcome::Consumed
+                        },
+                        |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
+                        _ -> GrantTakeOutcome::ReadError
+                    },
+                |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
+                _ -> GrantTakeOutcome::ReadError
+            },
+        |tokens|::bytes_equal(token, "--program-read") || |tokens|::bytes_equal(token, "--program-write") || |tokens|::bytes_equal(token, "--program-timeout") -> {
+            let is_timeout: bool = |tokens|::bytes_equal(token, "--program-timeout");
+            match !grants.has_program_bindings {
+                true -> GrantTakeOutcome::Usage {
+                        reason: |request|::PackagesUsageReason::InvalidGrantCombination
+                    },
+                false ->
+                    match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
+                        |argv|::ArgumentRead::Ok { length as value_len } -> {
+                            transition value_len <= value_scratch.length {
+                                false -> GrantTakeOutcome::ReadError,
+                                true -> {
+                                    let timeout_valid: bool = match is_timeout {
+                                        true -> |tokens|::is_positive_u64_decimal(@value_scratch[0u64..value_len]),
+                                        false -> true
+                                    };
+                                    match |tokens|::validate_program_modifier(
+                                            grants.has_program_bindings,
+                                            false,
+                                            false,
+                                            is_timeout,
+                                            grants.has_program_timeout,
+                                            timeout_valid
+                                        ) {
+                                        |tokens|::ProgramModifierStatus::Valid -> {
+                                            match is_timeout {
+                                                true -> {
+                                                    grants.has_program_timeout = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            GrantTakeOutcome::Consumed
+                                        },
+                                        _ -> GrantTakeOutcome::Usage {
+                                                reason: |request|::PackagesUsageReason::InvalidGrantCombination
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
+                        _ -> GrantTakeOutcome::ReadError
+                    }
+            }
+        },
+        _ -> GrantTakeOutcome::NotGrant
+    }
+}
+
+machine finalize_packages_audit(
+    state: @PackagesAuditParseState
+) -> |request|::Invocation {
+    match state.help {
+        true -> |request|::Invocation::PackagesAuditHelp,
+        false -> {
+            let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
+                state.grants.has_program_bindings,
+                state.grants.allow_program_launch,
+                state.grants.has_peer,
+                state.grants.allow_network,
+                state.grants.has_max_datagram
+            );
+            let grants_ok: bool = match grant_verdict {
+                |policies|::GrantValidation::Valid -> true,
+                _ -> false
+            };
+            match !grants_ok {
+                true -> |request|::Invocation::PackagesAuditUsage {
+                        reason: |request|::PackagesUsageReason::InvalidGrantCombination
+                    },
+                false -> {
+                    let has_grants: bool = state.grants.allow_program_launch || state.grants.allow_network;
+                    let has_project_args: bool = has_grants || state.has_project || state.has_targets || state.details || state.offline || state.has_build_inputs;
+                    let has_locator_args: bool = state.has_source_kind || state.has_rev || state.has_locator;
+                    match |policies|::validate_audit_flag_combinations(
+                            has_project_args,
+                            has_locator_args,
+                            state.has_source_kind,
+                            state.is_local_kind,
+                            state.has_rev,
+                            state.has_locator
+                        ) {
+                        |policies|::AuditFlagValidation::ProjectAudit ->
+                            |request|::Invocation::PackagesAuditProject {
+                                has_project: state.has_project,
+                                project_length: state.project_length,
+                                details: state.details,
+                                offline: state.offline
+                            },
+                        |policies|::AuditFlagValidation::LocatorAudit ->
+                            match !state.locator_nonempty {
+                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::EmptyLocator },
+                                false ->
+                                    |request|::Invocation::PackagesAuditSource {
+                                        is_git: !state.is_local_kind,
+                                        locator_length: state.locator_length,
+                                        has_rev: state.has_rev
+                                    }
+                            },
+                        |policies|::AuditFlagValidation::MixedLocatorAndProject ->
+                            |request|::Invocation::PackagesAuditUsage {
+                                reason: |request|::PackagesUsageReason::MixedLocatorAndProject
+                            },
+                        |policies|::AuditFlagValidation::MissingSourceKind ->
+                            |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingSourceKind },
+                        |policies|::AuditFlagValidation::RevDisallowedForLocal ->
+                            |request|::Invocation::PackagesAuditUsage {
+                                reason: |request|::PackagesUsageReason::RevDisallowedForLocal
+                            },
+                        |policies|::AuditFlagValidation::MissingLocator ->
+                            |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingLocator }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_packages_audit_loop(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    state: @mutable PackagesAuditParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
+    transition next {
+        |argv|::ArgumentRead::End -> finalize_packages_audit(state),
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @scratch[0u64..length];
+                    transition {
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") ->
+                            match state.help {
+                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
+                                false -> {
+                                    state.help = true;
+                                    parse_packages_audit_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--details") ->
+                            match state.details {
+                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
+                                false -> {
+                                    state.details = true;
+                                    parse_packages_audit_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--offline") ->
+                            match state.offline {
+                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
+                                false -> {
+                                    state.offline = true;
+                                    parse_packages_audit_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") ->
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as input_len } -> {
+                                    transition input_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true ->
+                                            match |policies|::option_value_admissible(@scratch[0u64..input_len]) {
+                                                false -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingValue },
+                                                true -> {
+                                                    state.has_build_inputs = true;
+                                                    parse_packages_audit_loop(args, output, scratch, state)
+                                                }
+                                            }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            },
+                        |tokens|::bytes_equal(token, "--kind") ->
+                            match state.has_source_kind {
+                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
+                                false ->
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as kind_len } -> {
+                                            transition kind_len <= scratch.length {
+                                                false -> |request|::Invocation::ReadError,
+                                                true ->
+                                                    match |tokens|::classify_audit_source_kind(@scratch[0u64..kind_len]) {
+                                                        |tokens|::AuditSourceKind::Local -> {
+                                                            state.has_source_kind = true;
+                                                            state.is_local_kind = true;
+                                                            parse_packages_audit_loop(args, output, scratch, state)
+                                                        },
+                                                        |tokens|::AuditSourceKind::Git -> {
+                                                            state.has_source_kind = true;
+                                                            state.is_local_kind = false;
+                                                            parse_packages_audit_loop(args, output, scratch, state)
+                                                        },
+                                                        |tokens|::AuditSourceKind::Invalid ->
+                                                            |request|::Invocation::PackagesAuditUsage {
+                                                                reason: |request|::PackagesUsageReason::InvalidSourceKind
+                                                            }
+                                                    }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End ->
+                                            |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            },
+                        |tokens|::bytes_equal(token, "--rev") ->
+                            match state.has_rev {
+                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
+                                false ->
+                                    match |cursor|::take_option_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as _ } -> {
+                                            state.has_rev = true;
+                                            parse_packages_audit_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End ->
+                                            |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            },
+                        |tokens|::bytes_equal(token, "--project") ->
+                            match state.has_project {
+                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
+                                false ->
+                                    match |cursor|::take_option_value(args, output) {
+                                        |argv|::ArgumentRead::Ok { length as dir_len } -> {
+                                            state.has_project = true;
+                                            state.project_length = dir_len;
+                                            parse_packages_audit_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End ->
+                                            |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            },
+                        |tokens|::bytes_equal(token, "--target") ->
+                            match |cursor|::take_option_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as _ } -> {
+                                    state.has_targets = true;
+                                    parse_packages_audit_loop(args, output, scratch, state)
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            },
+                        _ -> {
+                            let grant_outcome: GrantTakeOutcome = take_root_build_grant(token, args, @mutable state.grants);
+                            transition grant_outcome {
+                                GrantTakeOutcome::Consumed -> parse_packages_audit_loop(args, output, scratch, state),
+                                GrantTakeOutcome::Usage { reason } -> |request|::Invocation::PackagesAuditUsage { reason: reason },
+                                GrantTakeOutcome::ReadError -> |request|::Invocation::ReadError,
+                                GrantTakeOutcome::NotGrant -> {
+                                    transition length > 0u64 && token[0u64] == 45u8 {
+                                        true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::UnknownFlag },
+                                        false ->
+                                            match state.has_locator {
+                                                true ->
+                                                    |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::UnexpectedPositional },
+                                                false -> {
+                                                    transition length <= output.length {
+                                                        false -> |request|::Invocation::ReadError,
+                                                        true -> {
+                                                            |cursor|::copy_bytes_loop(token, output, 0u64);
+                                                            state.has_locator = true;
+                                                            state.locator_length = length;
+                                                            state.locator_nonempty = |tokens|::is_trimmed_non_empty(token);
+                                                            parse_packages_audit_loop(args, output, scratch, state)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+machine parse_packages_audit(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable scratch: [u8; 4096];
+    mutable state: PackagesAuditParseState = PackagesAuditParseState {
+        help: false,
+        details: false,
+        offline: false,
+        has_project: false,
+        project_length: 0u64,
+        has_targets: false,
+        has_build_inputs: false,
+        has_source_kind: false,
+        is_local_kind: false,
+        has_rev: false,
+        has_locator: false,
+        locator_length: 0u64,
+        locator_nonempty: false,
+        grants: GrantParseState {
+            allow_network: false,
+            allow_program_launch: false,
+            has_peer: false,
+            has_max_datagram: false,
+            has_program_bindings: false,
+            has_program_timeout: false
+        }
+    };
+    parse_packages_audit_loop(args, output, @mutable scratch[..], @mutable state)
+}
+
+machine finalize_packages_command(
+    state: @PackagesCommandParseState
+) -> |request|::Invocation {
+    match state.help {
+        true ->
+            match state.kind {
+                |tokens|::PackageCommandKind::Install -> |request|::Invocation::PackagesInstallHelp,
+                |tokens|::PackageCommandKind::Update -> |request|::Invocation::PackagesUpdateHelp
+            },
+        false -> {
+            let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
+                state.grants.has_program_bindings,
+                state.grants.allow_program_launch,
+                state.grants.has_peer,
+                state.grants.allow_network,
+                state.grants.has_max_datagram
+            );
+            let grants_ok: bool = match grant_verdict {
+                |policies|::GrantValidation::Valid -> true,
+                _ -> false
+            };
+            match !grants_ok {
+                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::InvalidGrantCombination),
+                false -> {
+                    let has_grants: bool = state.grants.allow_program_launch || state.grants.allow_network;
+                    let combo: |tokens|::PackageArgumentStatus = |tokens|::validate_package_command_combination(
+                        state.kind,
+                        state.resume,
+                        state.discard_review,
+                        state.accept_all,
+                        has_grants,
+                        state.positional_count,
+                        state.has_revision,
+                        state.has_alias,
+                        state.has_package,
+                        state.has_build_inputs,
+                        state.has_targets
+                    );
+                    match combo {
+                        |tokens|::PackageArgumentStatus::Valid ->
+                            |request|::Invocation::PackagesCommandRun {
+                                discard_review: state.discard_review,
+                                has_project: state.has_project,
+                                project_length: state.project_length
+                            },
+                        _ -> package_usage_for_kind(state.kind, map_package_argument_status(combo))
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_packages_command_loop(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    state: @mutable PackagesCommandParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
+    transition next {
+        |argv|::ArgumentRead::End -> finalize_packages_command(state),
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @scratch[0u64..length];
+                    transition {
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") ->
+                            match state.help {
+                                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                false -> {
+                                    state.help = true;
+                                    parse_packages_command_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--offline") ->
+                            match state.offline {
+                                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                false -> {
+                                    state.offline = true;
+                                    parse_packages_command_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--resume") ->
+                            match state.resume {
+                                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                false -> {
+                                    state.resume = true;
+                                    parse_packages_command_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--discard-review") ->
+                            match state.discard_review {
+                                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                false -> {
+                                    state.discard_review = true;
+                                    parse_packages_command_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--dangerously-accept-all") ->
+                            match state.accept_all {
+                                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                false -> {
+                                    state.accept_all = true;
+                                    parse_packages_command_loop(args, output, scratch, state)
+                                }
+                            },
+                        |tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") ->
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as input_len } -> {
+                                    transition input_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true ->
+                                            match |policies|::option_value_admissible(@scratch[0u64..input_len]) {
+                                                false -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
+                                                true -> {
+                                                    state.has_build_inputs = true;
+                                                    parse_packages_command_loop(args, output, scratch, state)
+                                                }
+                                            }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
+                                _ -> |request|::Invocation::ReadError
+                            },
+                        |tokens|::bytes_equal(token, "--project") ->
+                            match state.has_project {
+                                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                false ->
+                                    match |cursor|::take_option_value(args, output) {
+                                        |argv|::ArgumentRead::Ok { length as dir_len } -> {
+                                            state.has_project = true;
+                                            state.project_length = dir_len;
+                                            parse_packages_command_loop(args, output, scratch, state)
+                                        },
+                                        |argv|::ArgumentRead::End -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                            },
+                        |tokens|::bytes_equal(token, "--rev") || |tokens|::bytes_equal(token, "--to") -> {
+                            let option_kind: |tokens|::PackageOptionKind = match |tokens|::bytes_equal(token, "--rev") {
+                                true -> |tokens|::PackageOptionKind::Rev,
+                                false -> |tokens|::PackageOptionKind::To
+                            };
+                            let opt_status: |tokens|::PackageArgumentStatus = |tokens|::validate_package_option_for_kind(state.kind, option_kind);
+                            match opt_status {
+                                |tokens|::PackageArgumentStatus::Valid ->
+                                    match state.has_revision {
+                                        true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                        false ->
+                                            match |cursor|::take_option_value(args, scratch) {
+                                                |argv|::ArgumentRead::Ok { length as _ } -> {
+                                                    state.has_revision = true;
+                                                    parse_packages_command_loop(args, output, scratch, state)
+                                                },
+                                                |argv|::ArgumentRead::End -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
+                                                _ -> |request|::Invocation::ReadError
+                                            }
+                                    },
+                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(opt_status))
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--package") -> {
+                            let opt_status: |tokens|::PackageArgumentStatus = |tokens|::validate_package_option_for_kind(
+                                state.kind,
+                                |tokens|::PackageOptionKind::Package
+                            );
+                            match opt_status {
+                                |tokens|::PackageArgumentStatus::Valid ->
+                                    match state.has_package {
+                                        true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                        false ->
+                                            match |cursor|::take_option_value(args, scratch) {
+                                                |argv|::ArgumentRead::Ok { length as _ } -> {
+                                                    state.has_package = true;
+                                                    parse_packages_command_loop(args, output, scratch, state)
+                                                },
+                                                |argv|::ArgumentRead::End -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
+                                                _ -> |request|::Invocation::ReadError
+                                            }
+                                    },
+                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(opt_status))
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--as") -> {
+                            let opt_status: |tokens|::PackageArgumentStatus = |tokens|::validate_package_option_for_kind(
+                                state.kind,
+                                |tokens|::PackageOptionKind::As
+                            );
+                            match opt_status {
+                                |tokens|::PackageArgumentStatus::Valid ->
+                                    match state.has_alias {
+                                        true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
+                                        false ->
+                                            match |cursor|::take_option_value(args, scratch) {
+                                                |argv|::ArgumentRead::Ok { length as _ } -> {
+                                                    state.has_alias = true;
+                                                    parse_packages_command_loop(args, output, scratch, state)
+                                                },
+                                                |argv|::ArgumentRead::End -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
+                                                _ -> |request|::Invocation::ReadError
+                                            }
+                                    },
+                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(opt_status))
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--target") ->
+                            match |cursor|::take_option_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as _ } -> {
+                                    state.has_targets = true;
+                                    parse_packages_command_loop(args, output, scratch, state)
+                                },
+                                |argv|::ArgumentRead::End -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
+                                _ -> |request|::Invocation::ReadError
+                            },
+                        _ -> {
+                            let grant_outcome: GrantTakeOutcome = take_root_build_grant(token, args, @mutable state.grants);
+                            transition grant_outcome {
+                                GrantTakeOutcome::Consumed -> parse_packages_command_loop(args, output, scratch, state),
+                                GrantTakeOutcome::Usage { reason } -> package_usage_for_kind(state.kind, reason),
+                                GrantTakeOutcome::ReadError -> |request|::Invocation::ReadError,
+                                GrantTakeOutcome::NotGrant -> {
+                                    transition length > 0u64 && token[0u64] == 45u8 {
+                                        true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::UnknownFlag),
+                                        false -> {
+                                            let pos_status: |tokens|::PackageArgumentStatus = |tokens|::validate_package_positional(
+                                                state.kind,
+                                                state.positional_count,
+                                                length == 0u64,
+                                                false
+                                            );
+                                            match pos_status {
+                                                |tokens|::PackageArgumentStatus::Valid -> {
+                                                    match state.positional_count < 1000000u64 {
+                                                        true -> {
+                                                            state.positional_count = state.positional_count + 1u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    parse_packages_command_loop(args, output, scratch, state)
+                                                },
+                                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(pos_status))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+machine parse_packages_command(
+    kind: |tokens|::PackageCommandKind,
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable scratch: [u8; 4096];
+    mutable state: PackagesCommandParseState = PackagesCommandParseState {
+        kind: kind,
+        help: false,
+        offline: false,
+        resume: false,
+        discard_review: false,
+        accept_all: false,
+        has_project: false,
+        project_length: 0u64,
+        has_revision: false,
+        has_package: false,
+        has_alias: false,
+        has_targets: false,
+        has_build_inputs: false,
+        positional_count: 0u64,
+        grants: GrantParseState {
+            allow_network: false,
+            allow_program_launch: false,
+            has_peer: false,
+            has_max_datagram: false,
+            has_program_bindings: false,
+            has_program_timeout: false
+        }
+    };
+    parse_packages_command_loop(args, output, @mutable scratch[..], @mutable state)
+}
+
+machine parse_packages_help(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let topic_read: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
+    transition topic_read {
+        |argv|::ArgumentRead::End -> |request|::Invocation::PackagesGuide,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    mutable extra: [u8; 16];
+                    let extra_read: |argv|::ArgumentRead = |cursor|::next_argument(args, @mutable extra[..], false);
+                    let has_extra: bool = match extra_read {
+                        |argv|::ArgumentRead::End -> false,
+                        _ -> true
+                    };
+                    match |tokens|::classify_package_guide_topic(true, has_extra, @output[0u64..length]) {
+                        |tokens|::PackageGuideTopic::Overview -> |request|::Invocation::PackagesGuide,
+                        |tokens|::PackageGuideTopic::Add -> |request|::Invocation::PackagesHelpAdd,
+                        |tokens|::PackageGuideTopic::Update -> |request|::Invocation::PackagesHelpUpdate,
+                        |tokens|::PackageGuideTopic::Invalid -> |request|::Invocation::PackagesHelpUsage
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+public machine packages_command(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
+    transition action {
+        |argv|::ArgumentRead::End -> |request|::Invocation::PackagesGuide,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @output[0u64..length];
+                    transition {
+                        |tokens|::bytes_equal(token, "help") -> parse_packages_help(args, output),
+                        |tokens|::bytes_equal(token, "install") -> parse_packages_command(|tokens|::PackageCommandKind::Install, args, output),
+                        |tokens|::bytes_equal(token, "update") -> parse_packages_command(|tokens|::PackageCommandKind::Update, args, output),
+                        |tokens|::bytes_equal(token, "audit") -> parse_packages_audit(args, output),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::PackagesHelp,
+                        _ -> |request|::Invocation::UnknownPackages { length: length }
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}

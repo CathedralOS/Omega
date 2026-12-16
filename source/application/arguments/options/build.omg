@@ -1,0 +1,17 @@
+use subcommands_test.omg as subcommands_tests;
+use validation_test.omg as validation_tests;
+use {omega}/build/dependency.omg;
+use compile_test.omg as compile_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_options" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/diagnostics" }));
+    _ = builder.tests.group::<|compile_tests|::ProjectBuildAndCompileFlagsTests::run>();
+    _ = builder.tests.group::<|validation_tests|::CliArgumentPoliciesTests::run>();
+    _ = builder.tests.group::<|subcommands_tests|::CliSubcommandArgumentsTests::run>();
+}

@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/calls.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 
 // Canonical wire tags matching `AbstractCallTarget::visit_canonical_bytes`.
 public const CALL_TARGET_MACHINE: u8 = 0u8;

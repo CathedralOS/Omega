@@ -1,5 +1,5 @@
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use evidence.omg as ev;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;

@@ -2,13 +2,13 @@ use request_outcome.omg as outcome;
 use runtime_consent.omg as consent;
 use compiler.omg as facade;
 use {wire}/codec_bytes.omg;
-use {wire}/digest_encoder.omg;
+use {wire}/hashes/digest_encoder.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {build_inputs}/dependency_graph.omg as build_dep_graph;
-use {psi_artifact_codec}/canonical_publish.omg as psi_publish;
-use {psi_artifact_codec}/closed_module.omg as psi_closed;
-use {psi_artifact_wire}/scalar_machine_body.omg as psi_scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg as psi_prefix;
+use {psi_artifact_codec}/publication/canonical_publish.omg as psi_publish;
+use {psi_artifact_codec}/publication/closed_module.omg as psi_closed;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as psi_scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as psi_prefix;
 use {backend_target}/target_profile.omg as backend_target_profile;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 

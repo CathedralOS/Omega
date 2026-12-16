@@ -3,7 +3,7 @@
 use error.omg as err;
 use wire.omg as w;
 use tags.omg;
-use terms_table_and_fields.omg as ttf;
+use terms/terms_table_and_fields.omg as ttf;
 
 public trait PsiDeclarationEncodingTests {
     machine run()

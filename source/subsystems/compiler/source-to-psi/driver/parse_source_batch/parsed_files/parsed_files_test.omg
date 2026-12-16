@@ -1,4 +1,4 @@
-use {syntax_trees_text}/import_qualifiers.omg as imports;
+use {syntax_trees_text}/names/import_qualifiers.omg as imports;
 use parsed_files.omg as files_mod;
 
 public trait CompilerDriverParsedFilesTests {

@@ -14,7 +14,7 @@ package_wasm_and_dynamic_elf.omg:
 Zero `terminates?`: every loop carries a proved `terminates by` bound.
 */
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use publication_and_identities.omg as pi;
 
 // ---------------------------------------------------------------------------

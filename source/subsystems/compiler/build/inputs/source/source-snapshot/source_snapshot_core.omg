@@ -6,7 +6,7 @@
 // required-member verification, non-nested scoped request checks, and
 // wire-compatible BLAKE3 commitment under `OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1\0`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION: u32 = 1u32;
 public const CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT: u64 = 262145u64;

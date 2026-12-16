@@ -1,6 +1,6 @@
 // Functional tests for `pm_restricted_build_grants`.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use restricted_build_grants.omg as rbg;
 
 public data GrantTestBufs {

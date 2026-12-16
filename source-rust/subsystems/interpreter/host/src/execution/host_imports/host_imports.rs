@@ -52,14 +52,17 @@ pub(super) mod clock;
 mod embedding;
 #[path = "filesystem/filesystem.rs"]
 mod filesystem;
+#[path = "io/io.rs"]
 mod io;
 mod linux_arguments;
 mod macos_gui;
 #[path = "native_provider/native_provider.rs"]
 mod native_provider;
+#[path = "numerics/numerics.rs"]
 mod numerics;
 mod process;
 pub(super) mod program_launch;
+#[path = "storage/storage.rs"]
 mod storage;
 mod topology;
 mod wasm;

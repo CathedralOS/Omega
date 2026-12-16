@@ -1,6 +1,6 @@
 # Choosing when to share an intermediate value
 
-The [placement and matrix results](placement_measurements.md) cover the complete generated scalar family and 33 application builds per architecture. The [byte benchmark](byte_measurements.md) compares the extractor's proposal with the retained sequence. It counts unknown encodings and unresolved placements separately. Selection charges temporary copies for external outputs before it commits a rewrite.
+The [placement and matrix results](measurements/placement_measurements.md) cover the complete generated scalar family and 33 application builds per architecture. The [byte benchmark](measurements/byte_measurements.md) compares the extractor's proposal with the retained sequence. It counts unknown encodings and unresolved placements separately. Selection charges temporary copies for external outputs before it commits a rewrite.
 
 The independent placement replay tracks scalar and SIMD register banks separately. A write can destroy a raw input only within its own bank. When a placement needs scratch storage, the replay prices each saved value with its bank's copy instruction and checks the resulting order against the recorded lifetimes. An unknown required price, inconsistent bank or exhausted search leaves the placement unproved.
 
@@ -10,11 +10,11 @@ A required output already pays for its computation. For example, when both `valu
 
 For otherwise equal byte costs, the selector prefers to consume a proved constant as an immediate when doing so releases its register. This can avoid a preservation copy if another output reuses the input's home. The choice uses the graph's existing constant fact.
 
-Two consumers can also drop the same intermediate together. For example, `2 * index + 1` and `2 * index + 2` can share a shift. On x86-64 a scaled address can instead produce the first output and an increment can produce the second from it. For regions with shared computations and several outputs, the extractor prices one more proposal with only required outputs available. It charges every instruction in the resulting schedule. The regression in [the byte-cost tests](encoded_cost_tests.rs) checks all three scale factors and several offsets.
+Two consumers can also drop the same intermediate together. For example, `2 * index + 1` and `2 * index + 2` can share a shift. On x86-64 a scaled address can instead produce the first output and an increment can produce the second from it. For regions with shared computations and several outputs, the extractor prices one more proposal with only required outputs available. It charges every instruction in the resulting schedule. The regression in [the byte-cost tests](tests/encoded_cost_tests.rs) checks all three scale factors and several offsets.
 
 ## Encoded size and latency
 
-[Production F](production_f.md) follows specific decisions through spills, encoding and alignment on Dungeon and Squalr.
+[Production F](measurements/production_f.md) follows specific decisions through spills, encoding and alignment on Dungeon and Squalr.
 
 Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
 
@@ -22,7 +22,7 @@ Production selection now [compares target encodings](../../README.md#how-the-sel
 
 The [expanded study](noltis/README.md) checks exact matching and minimum cut on 16,960 graphs per target and literal family. It also measures which certificates apply to captured Omega and Squalr graphs.
 
-An add can absorb a shift or an immediate. Choosing the cheaper form for one result can leave another result paying for a shared operand. [The paired test](noltis.rs) exposes this choice to the production extractor, a reference implementation of [NOLTIS, section 4](https://llvm.org/pubs/2008-CGO-DagISel.pdf) and the [independent byte oracle](byte_oracle.rs). All three see the same graph and alternatives. The target encoder prices each instruction with the usual fixed low registers. The verifier walks all three plans from the roots and charges each selected producer once.
+An add can absorb a shift or an immediate. Choosing the cheaper form for one result can leave another result paying for a shared operand. [The paired test](noltis/noltis.rs) exposes this choice to the production extractor, a reference implementation of [NOLTIS, section 4](https://llvm.org/pubs/2008-CGO-DagISel.pdf) and the [independent byte oracle](bytes/byte_oracle.rs). All three see the same graph and alternatives. The target encoder prices each instruction with the usual fixed low registers. The verifier walks all three plans from the roots and charges each selected producer once.
 
 The experiment measures extraction before placement. It excludes saturation, copies, fallback to the input, register allocation and final code size. The generated cases deliberately concentrate competing fusions. Their frequencies cannot estimate a win rate on SPEC CPU2006 or identify the paper's unsolved or suboptimal cases.
 
@@ -68,7 +68,7 @@ right   = product + d
 result  = left ^ right
 ```
 
-At revision `a6f0cbca04e54`, [Rust extraction](dp_extract.rs) and the [Omega package](../../../../../../../../../source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract/dp_extract.omg) skip the reuse proposal for one output. For AArch64 with independent inputs, two multiply-adds and an XOR score 7. One multiply, two adds and the XOR score 6. The original code can already be shared. The final profitability check can keep it, so a missed proposal need not change the binary.
+At revision `a6f0cbca04e54`, [Rust extraction](dp_extract/dp_extract.rs) and the [Omega package](../../../../../../../../../source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/dp_extract.omg) skip the reuse proposal for one output. For AArch64 with independent inputs, two multiply-adds and an XOR score 7. One multiply, two adds and the XOR score 6. The original code can already be shared. The final profitability check can keep it, so a missed proposal need not change the binary.
 
 Now keep both adds as outputs and add two more.
 
@@ -95,7 +95,7 @@ The tree pass charges a child once per parent. The second pass speculates that p
 
 Keep the tree pass and a single speculative pass. Skip the second pass when every class has just one instruction choice. Otherwise inspect possible reuse even with one output. In the second pass discount the latency of a potentially ready child while retaining its reciprocal throughput cost as a tie-breaker. For the current Arm table this lets the multiply be shared and both shifts be folded. The final schedule charges every selected producer once. The heuristic can still miss choices on other cost tables and graphs.
 
-The [small-graph tests](dag_tests.rs) use the target rewrite rules. They vary the number of multiply and shift uses independently from zero to three and either export the results separately or join them with XOR. They exclude empty graphs and redundant joins. The exhaustive reference walks the graph backwards, choosing one instruction per required class. It minimizes summed latency only. Its guards of 32 classes and 4,096 combinations protect the tests and impose no production search threshold.
+The [small-graph tests](tests/dag_tests.rs) use the target rewrite rules. They vary the number of multiply and shift uses independently from zero to three and either export the results separately or join them with XOR. They exclude empty graphs and redundant joins. The exhaustive reference walks the graph backwards, choosing one instruction per required class. It minimizes summed latency only. Its guards of 32 classes and 4,096 combinations protect the tests and impose no production search threshold.
 
 | Input at `a6f0cbca04e54` | Regions | Regions with alternatives | Baseline misses | Revised misses |
 | --- | ---: | ---: | ---: | ---: |
@@ -121,11 +121,11 @@ Disassembly changed from two `madd` instructions to one `mul` and two `add` inst
 
 ### Isolating the second pass
 
-The historical baseline above already handled some multi-output sharing. A separate [paired test](dag_tests.rs) compares the tree-only pass with the production choice on the same saturated graphs. The exhaustive reference is independent of both. With the tables at `44d20d6b356e8`, tree DP missed the minimum summed work on 16 of 28 Arm graphs by a total of 32 latency units. The production choice matched all 28 minima. On x64 both matched all 28. The 16 misses and the historical 12 answer different questions.
+The historical baseline above already handled some multi-output sharing. A separate [paired test](tests/dag_tests.rs) compares the tree-only pass with the production choice on the same saturated graphs. The exhaustive reference is independent of both. With the tables at `44d20d6b356e8`, tree DP missed the minimum summed work on 16 of 28 Arm graphs by a total of 32 latency units. The production choice matched all 28 minima. On x64 both matched all 28. The 16 misses and the historical 12 answer different questions.
 
 For the Arm diamond, the tree plan has three instructions and a longest chain of four latency units. Sharing leads to four instructions and a chain of five. It reduces total work from seven to six. The mixed shift and multiply case also saves one work unit while adding an instruction and one unit of depth. The speed of either machine sequence depends on the target.
 
-The larger [application study](region_measurements.md) checked 1,177,853 graphs against the latency reference without a miss. Of the 264 outside its bounds, 159 had no alternatives, leaving 105 with untested choices. Visits are neither unique graphs nor execution counts. These figures do not certify optimality for spills, scheduling, target throughput or final code.
+The larger [application study](measurements/region_measurements.md) checked 1,177,853 graphs against the latency reference without a miss. Of the 264 outside its bounds, 159 had no alternatives, leaving 105 with untested choices. Visits are neither unique graphs nor execution counts. These figures do not certify optimality for spills, scheduling, target throughput or final code.
 
 ## Windows runtime check
 
@@ -143,7 +143,7 @@ These are three-run `runtime/v1` measurements with the compiler sources held at 
 
 ## Larger applications
 
-The [region boundary study](region_measurements.md) measures where consumers fall outside the graph in Squalr, Prism and the compiler. It includes a cost-only replay and paired benchmarks for the patterns observed there.
+The [region boundary study](measurements/region_measurements.md) measures where consumers fall outside the graph in Squalr, Prism and the compiler. It includes a cost-only replay and paired benchmarks for the patterns observed there.
 
 ## Comparing generated programs
 
@@ -189,7 +189,7 @@ These medians in milliseconds come from six rounds on a shared i9-12900K pinned 
 
 The two identical Squalr executables differed by 2.8% in median time, and the binary pointer scan alone differed by 6%. That variation cannot come from the instruction choices. The full graph pass reduced code size on the three large inputs. The compiler timings suggest a possible benefit from that pass as a whole. These runs do not establish a speed gain from sharing.
 
-Use the [application workloads](region_measurements.md#repeat-the-comparison) and repeat the 28 accepted projects ten times. All 18 compiler runs passed 280 checks with identical output. For the kernels pass seed 12345 with 10,000 iterations for aggregate memory, 25,000 for numerical and 40,000 each for SIMD and call heavy. For the lexer use 400 iterations over `build.omg`, `arena_slab.omg`, `flat_ir.omg` and `program.omg` in that order under `tools/bench/runtime/corpus/compiler_snapshot/`.
+Use the [application workloads](measurements/region_measurements.md#repeat-the-comparison) and repeat the 28 accepted projects ten times. All 18 compiler runs passed 280 checks with identical output. For the kernels pass seed 12345 with 10,000 iterations for aggregate memory, 25,000 for numerical and 40,000 each for SIMD and call heavy. For the lexer use 400 iterations over `build.omg`, `arena_slab.omg`, `flat_ir.omg` and `program.omg` in that order under `tools/bench/runtime/corpus/compiler_snapshot/`.
 
 ### How to repeat the comparison
 
@@ -197,13 +197,13 @@ For the Windows SIMD and lexer kernels I copied the original `main.omg` and mani
 
 The compiler input is the unmodified `source/` tree from `2033e8dcc054c`, including its bundled library. At `44d20d6b356e8` the source failed a termination proof in `view_window` before reaching native selection. To reproduce, extract `git archive 2033e8dcc054c source` into a scratch directory, point `OMEGA_LIBRARY_ROOT` at the extracted `source/library` and build the extracted `source/application/build.omg`. This measures code generated by the Rust driver. It does not establish which rewrites the resulting Omega-written compiler performs when it compiles another program.
 
-For the three-way comparison I used a single release driver with temporary controls. The off case returned `false` at the entry to `optimize_function_aegraph`. The tree case used `DpExtraction::solve` in place of `solve_roots`, retaining saturation, one emission per reachable class and all legality checks. The production case used the normal choice. I counted strict improvements over the tree in the `forest_score` comparison. The temporary switches are absent from production builds. To repeat with separate drivers make these two substitutions independently, build each with `mbx build --release -p omega`, and give each build a fresh output directory. Compare hashes and executable sections with `llvm-readobj --sections`. Use the [application inputs](region_measurements.md#repeat-the-comparison) and `tools/bench/runtime/{aggregate_memory,call_heavy,numerical,simd,omega_lexer}/build.omg`.
+For the three-way comparison I used a single release driver with temporary controls. The off case returned `false` at the entry to `optimize_function_aegraph`. The tree case used `DpExtraction::solve` in place of `solve_roots`, retaining saturation, one emission per reachable class and all legality checks. The production case used the normal choice. I counted strict improvements over the tree in the `forest_score` comparison. The temporary switches are absent from production builds. To repeat with separate drivers make these two substitutions independently, build each with `mbx build --release -p omega`, and give each build a fresh output directory. Compare hashes and executable sections with `llvm-readobj --sections`. Use the [application inputs](measurements/region_measurements.md#repeat-the-comparison) and `tools/bench/runtime/{aggregate_memory,call_heavy,numerical,simd,omega_lexer}/build.omg`.
 
 ## Limits of the search
 
 The earlier latency experiment compared summed latency plus a register penalty, then latency and reciprocal throughput. The current extractor ranks complete schedules by encoded bytes first when all legal choices have known prices. Emission separately checks legality and output copies. The [paired test](#comparing-omega-and-noltis-on-the-same-tiles) records the operations absorbed by each fusion explicitly. Extending it to arbitrary saturated graphs would require tracking that information through rewrites.
 
-Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../../../../../../../source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
+Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../../../../../../../source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/dp_extract.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
 
 ## Repeat the checks
 
@@ -211,7 +211,7 @@ From a checkout with `mbx` and the Omega toolchain, run
 
 ```text
 mbx test -p selected-instructions-to-selected-instructions --lib aegraph -- --nocapture
-omega build --compare-tests source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract/build.omg
+omega build --compare-tests source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/build.omg
 mbx build --release -p omega
 mbx xtask bench runtime --runs 3
 ```

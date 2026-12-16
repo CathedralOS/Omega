@@ -12,21 +12,21 @@
 //     ElementViewSubslice tag 114, ElementViewFixedArray tag 144, FixedArrayLength tag 147)
 //   - `interpreter_scalar_array_init_loans` (PackedFloatUnary tag 153 F16<->F32 & Hmin/Hmax)
 
-use {compiler_foundation}/language-core/cpu_features.omg as cpu;
-use {psi_artifact_codec}/module_inspection.omg as mi;
-use {psi_artifact_wire}/module_catalog.omg as catalog;
-use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
-use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/schedule.omg;
 use {terminal_work}/meter.omg;
 use {wire}/record_views.omg as views;
 use engine.omg as eng;
-use storage.omg as st;
-use values.omg as vals;
+use memory/storage.omg as st;
+use instructions/values.omg as vals;
 
 public data EngineTestBufs {
     semantic: [u8; 4096];

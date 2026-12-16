@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/model/receipts.rs` and
 // `receipts/dependencies.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use contracts.omg as c;
 
 public const MAX_PREPARATIONS: u64 = 32u64;

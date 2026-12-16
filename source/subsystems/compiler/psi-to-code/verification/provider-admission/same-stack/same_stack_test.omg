@@ -2,7 +2,7 @@
 // Ports every test from `src/tests.rs` with byte-exact golden FNV-1a and BLAKE3
 // commitment cross-checks, plus hosted foreign frame set ordering and commitment tests.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use admit_same_stack_contribution.omg as ss;
 
 public data SameStackTestBufs {

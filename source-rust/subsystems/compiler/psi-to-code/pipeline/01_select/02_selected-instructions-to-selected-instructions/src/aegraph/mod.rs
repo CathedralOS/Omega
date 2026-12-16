@@ -10,64 +10,87 @@
     calls, branches, traps, flag-defining/flag-reading ops, multi-def or
     fixed/tied operand instructions, and boundary settlements).
   - With `SelectedRegionLookback`, tries folding the preceding region's final pure producer into its consumers
-    across independent loads and address operations (`visibility.rs`). The
+    across independent loads and address operations (`analysis/visibility.rs`). The
     intervening instructions never enter the graph.
   - Builds a flat-arena acyclic e-graph (`egraph.rs`), seeds Stage-03
     `ProvedValueRanges` intervals for 64-bit single-def entry parameters and
     single-def constant definitions, runs target-aware algebraic and
     strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
     schedules using sharing-aware, register-pressure-aware extraction
-    (`dp_extract.rs`).
+    (`dp_extract/dp_extract.rs`).
   - Compares complete placements using target-encoded bytes, with summed
     latency, instruction count and peak register pressure as tie breakers,
     preserving provenance and all `SelectedInstructionPlan` invariants.
 */
 
 #[cfg(feature = "dag-bytes")]
+#[path = "bytes/byte_capture.rs"]
 mod byte_capture;
+#[path = "bytes/byte_cost/byte_cost.rs"]
 mod byte_cost;
 #[cfg(all(test, feature = "dag-bytes"))]
+#[path = "bytes/byte_matrix.rs"]
 mod byte_matrix;
 #[cfg(test)]
+#[path = "bytes/byte_oracle.rs"]
 mod byte_oracle;
 #[cfg(test)]
+#[path = "bytes/byte_placement.rs"]
 mod byte_placement;
 #[cfg(test)]
+#[path = "bytes/byte_replay/byte_replay.rs"]
 mod byte_replay;
 #[cfg(test)]
+#[path = "bytes/byte_report.rs"]
 mod byte_report;
 #[cfg(test)]
+#[path = "bytes/byte_site_replay/byte_site_replay.rs"]
 mod byte_site_replay;
 #[cfg(feature = "dag-bytes")]
+#[path = "bytes/byte_sites/byte_sites.rs"]
 pub(crate) mod byte_sites;
+#[path = "bytes/copy_validation.rs"]
 mod copy_validation;
 #[cfg(test)]
+#[path = "bytes/cost_calibrator.rs"]
 pub(crate) mod cost_calibrator;
 #[cfg(any(test, feature = "dag-profile"))]
+#[path = "tests/dag_oracle.rs"]
 mod dag_oracle;
 #[cfg(feature = "dag-profile")]
 mod dag_profile;
 #[cfg(test)]
+#[path = "tests/dag_tests.rs"]
 mod dag_tests;
+#[path = "dp_extract/dp_extract.rs"]
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
 #[cfg(test)]
+#[path = "tests/encoded_cost_tests.rs"]
 mod encoded_cost_tests;
+#[path = "analysis/entry_ranges.rs"]
 mod entry_ranges;
 #[cfg(feature = "dag-trial")]
+#[path = "trial/trial.rs"]
 pub(crate) mod trial;
 pub(crate) use entry_ranges::EntryRanges;
 #[cfg(test)]
+#[path = "tests/entry_tests.rs"]
 mod entry_tests;
+#[path = "analysis/known_bits.rs"]
 mod known_bits;
 #[cfg(test)]
+#[path = "noltis/noltis.rs"]
 mod noltis;
 mod placement;
 #[cfg(test)]
+#[path = "tests/region_benchmarks.rs"]
 mod region_benchmarks;
 pub(crate) mod rewrites;
 #[cfg(test)]
+#[path = "tests/truncation_tests.rs"]
 mod truncation_tests;
+#[path = "analysis/visibility.rs"]
 mod visibility;
 
 #[cfg(any(test, feature = "dag-bytes"))]

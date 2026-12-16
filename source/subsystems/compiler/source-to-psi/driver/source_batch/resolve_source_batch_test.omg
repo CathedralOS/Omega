@@ -1,4 +1,4 @@
-use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 use source_to_psi_envelope.omg as envelope;

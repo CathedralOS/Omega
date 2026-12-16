@@ -10,7 +10,7 @@ Restricted Build grants, transaction phase review keys, and decision document ro
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public const MAX_REQUEST_ROWS: u64 = 16;
 public const MAX_DEPLOYMENTS: u64 = 8;

@@ -4,9 +4,9 @@ use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {psi_tokens}/keywords.omg;
-use {syntax_trees_text}/float_spelling.omg as floats;
+use {syntax_trees_text}/types/float_spelling.omg as floats;
 use token_input.omg as input;
 
 public data IntegerResult [copy] {

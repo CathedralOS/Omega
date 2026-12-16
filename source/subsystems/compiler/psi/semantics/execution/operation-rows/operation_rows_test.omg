@@ -1,4 +1,4 @@
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use operations.omg as ops;
 use byte_sequence_predicates.omg as bsp;
 

@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/providers/plans/service_schemas.rs`
 // and `plans/digest_encoder.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use acceptance.omg as acc;
 
 public const MAX_METHODS: u64 = 32u64;

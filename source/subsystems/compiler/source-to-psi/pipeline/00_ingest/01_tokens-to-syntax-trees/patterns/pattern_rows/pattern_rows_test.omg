@@ -1,6 +1,6 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;

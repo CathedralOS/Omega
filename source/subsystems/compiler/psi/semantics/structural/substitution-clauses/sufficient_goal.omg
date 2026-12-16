@@ -1,4 +1,4 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/substitution/clauses/sufficient_goal.rs`.
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/substitution/clauses/sufficient_goal.rs`.
 
 public const APPROX_SUFFICIENT: u8 = 0u8;
 public const APPROX_NECESSARY: u8 = 1u8;

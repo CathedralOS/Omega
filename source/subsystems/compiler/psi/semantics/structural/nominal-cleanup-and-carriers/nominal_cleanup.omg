@@ -1,4 +1,4 @@
-// 1:1 port of source-rust/subsystems/compiler/psi/semantics/src/structural/nominal_cleanup/nominal_cleanup.rs
+// 1:1 port of source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/nominal_cleanup/nominal_cleanup.rs
 // Covers machine identity indexing (sorted fast-path + duplicate detection),
 // owned cleanup target and selection validation, decomposition authorization,
 // and normal-return completion checking with 3-color cycle detection.

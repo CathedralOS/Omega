@@ -1,4 +1,4 @@
-// 1:1 Omega port of `source-rust/subsystems/source/analysis/layout.rs`:
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/layout/layout.rs`:
 // native record geometry measurement for hosted targets, record/field size
 // lookup, padding threshold evaluation, and `layout.padding` finding emission.
 

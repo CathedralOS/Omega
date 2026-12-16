@@ -1,6 +1,6 @@
 // Functional tests for PSI effect-contract boolean/set dependency algebras and write-frame operations.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use effect_contracts.omg as ec;
 use write_frames.omg as wf;
 use commitment.omg as cm;

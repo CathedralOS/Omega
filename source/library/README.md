@@ -27,8 +27,8 @@ mbx xtask qualify --samples <consumer-path> --output <new-directory>
 
 Consumers stay at their paths. `samples/programs/scientific/w100`, for example,
 contains separate build roots and rejection controls; its directory is not one
-program. [Sample discovery](../../samples/README.md#project-roles-and-discovery)
-defines those roles. Focused programs read by Rust tests live in `tests/fixtures/`.
+program. See [running samples](../../samples/README.md#running-samples) to
+select one project. Focused programs read by Rust tests live in `tests/fixtures/`.
 
 Move a reusable sample helper into a library when real use establishes its
 contract. Move the implementation and migrate consumers together, preserving
@@ -47,6 +47,18 @@ The specification gives core one `Real` type. A regular rational sequence may
 store a state whose type belongs to `Type<0>`. A proof that samples data from
 a higher universe can store its function from natural numbers to rationals.
 [Cauchy sequences and the Real quotient](../../wiki/spec/proofs/quotients.md#cauchy-sequences-and-the-real-quotient)
+
+## Find a public operation
+
+The filenames in the public catalogs are import paths. Start with the
+common definitions, then follow the operation or target you need.
+
+| Request | Start here | Next decision |
+| --- | --- | --- |
+| Arithmetic | [Numeric helpers](core/math/math.omg) | [Naturals](core/math/nat.omg), [integers](core/math/int.omg), [rationals](core/math/rat.omg) or [reals](core/math/real.omg) |
+| Host service | [System package](system/build.omg) | [Shared bindings](system/bindings), [OS families](system/families) or [target providers](system/targets) |
+| Vector operation | [Lane and row types](system/simd/simd.omg) | Select a [lane type and width](system/simd), then follow [masks](system/simd/mask.omg) or [transposition](system/simd/transpose.omg) |
+| Windows filesystem | [Filesystem API](system/filesystem.omg) and [host interface](system/filesystem_host.omg) | [Windows adapter](system/families/windows/filesystem/adapter) and [raw calls](system/families/windows/filesystem/raw) |
 
 ## Core organization
 

@@ -1,7 +1,7 @@
 // Authoritative 69-rule optimization catalog, phases, bitmasks, and name pool.
 // Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const OPT_COUNT: u64 = 69u64;
 public const OPT_ALL_MASK: u128 = 1180591620717411303422u128;

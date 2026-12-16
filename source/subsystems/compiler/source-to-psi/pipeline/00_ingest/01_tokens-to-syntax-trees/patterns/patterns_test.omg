@@ -5,7 +5,7 @@ use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use positional.omg as pos;
 use properties.omg as prop;
 

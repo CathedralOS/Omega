@@ -2,8 +2,8 @@
 //   - declarations/generic_data/uses/constructors.rs
 //   - declarations/generic_data/uses/patterns.rs
 
-use {syntax_trees_text}/identifiers.omg;
-use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 
 // As in declarations/constructor_aliases.rs, resolve the authored path
 // against the published members of its syntax page.

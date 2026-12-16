@@ -3,11 +3,11 @@ use {omega_source}/source.omg as src;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/declarations.omg as decl;
-use {syntax_trees_text}/machine_declarations.omg as signatures;
-use {syntax_trees_text}/types.omg;
-use {syntax_trees_text}/owner.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as signatures;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/storage/owner.omg;
 use {stage01_machines_and_math_bindings}/machines.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/compact.omg as tokens;
@@ -18,7 +18,7 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_contracts}/effects_and_clauses.omg as clauses;
 use {stage01_parameters_and_properties}/type_and_binding_properties.omg as props;
-use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 
 public trait IngestTests {
     machine run()

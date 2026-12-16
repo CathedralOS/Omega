@@ -1,9 +1,9 @@
 // Tests for `terminal_authority_receipts` (`mechanisms.omg`, `receipt.omg`).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipt.rs` tests 1:1.
 
-use {wire}/digest_encoder.omg as dde;
-use {compiler_foundation}/semantic-records/authority.omg as auth;
-use {compiler_foundation}/semantic-records/identity.omg as id;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/source/authority.omg as auth;
+use {compiler_foundation}/semantic-records/source/identity.omg as id;
 use {backend_target}/target_profile.omg as tp;
 use {native_intrinsics}/intrinsics.omg as intr;
 use mechanisms.omg as mech;

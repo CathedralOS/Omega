@@ -1,5 +1,5 @@
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_sequence_predicates.rs`.
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 
 public const CARRIER_SHAPE_BYTE_SEQ: u8 = 0u8;
 public const CARRIER_SHAPE_FIXED_ARRAY: u8 = 1u8;

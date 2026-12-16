@@ -1,0 +1,179 @@
+// declarations/traits.rs::parse_refinement_clause. A refinement names
+// an inherited requirement and contributes only the written restrictions.
+use {stage01_declarations}/traits_and_conformances.omg as traits;
+use {stage01_machines_and_math_bindings}/clauses.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/machine_items.omg as items;
+
+public machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    base: |spans|::PageHandle,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32,
+    page: @mutable |syntax|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable |qualifiers|::Pending
+) -> |items|::Result
+    crashes? Trap
+{
+    let wildcard: bool = |input|::cursor_code(stream, start) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ASTERISK;
+    let target: Target = match wildcard {
+        true -> Target::Named {
+                name: |ids|::ident_missing(),
+                rest: |input|::cursor_advance(stream, start)
+            },
+        false -> requirement(source, stream, start, base, generation, @tables.type_references, true, |tokens|::COMPACT_MAX_TOKENS)
+    };
+    transition target {
+        Target::Refused { error } -> |items|::Result::Refused { error: error },
+        Target::Named { name, rest } -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            transition {
+                code == |input|::PUNCT_LEFT_PAREN || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS ->
+                    |items|::Result::Refused {
+                        error: |expected|::trait_error(stream, rest, |expected|::TraitError::RefinementSignature)
+                    },
+                !wildcard && ((used as u64) >= members.length || used == 4294967295u32) -> |items|::Result::Incomplete,
+                _ -> {
+                    let before: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
+                    mutable item: |syntax|::Machine = |syntax|::Machine { bodyless: true, .. };
+                    item.path.start.generation = generation;
+                    match !wildcard && used < 4294967295u32 {
+                        true -> {
+                            item.path = |spans|::page_handle_span(used, used + 1u32, generation);
+                        },
+                        false -> {}
+                    };
+                    transition |clauses|::parse_machine_clauses(source, stream, rest, item, |clauses|::Owner::Refinement, page, tables) {
+                        |clauses|::Result::Expected { site, code as required } -> |items|::Result::Refused { error: |expected|::token(stream, site, required) },
+                        |clauses|::Result::Type { error, site } -> |items|::Result::Refused { error: |expected|::type_error(stream, site, error) },
+                        |clauses|::Result::Expression { error, site } -> |items|::Result::Refused { error: |expected|::expression_error(stream, site, error) },
+                        |clauses|::Result::Identifier { refusal } -> |items|::Result::Refused { error: |expected|::identifier(refusal) },
+                        |clauses|::Result::Invalid { issue, site } -> |items|::Result::Refused { error: |expected|::machine_clause(issue, site) },
+                        |clauses|::Result::Incomplete -> |items|::Result::Incomplete,
+                        |clauses|::Result::Parsed { declaration, rest as end,.. } -> {
+                            let next: |input|::ParserCursor = |input|::cursor_advance(stream, end);
+                            let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, next);
+                            let owner: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
+                            let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
+                            let head: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: owner.start as u64, end: owner.end as u64 };
+                            transition |qualifiers|::close_declaration(
+                                    pending,
+                                    tables,
+                                    before,
+                                    extent,
+                                    head,
+                                    |spans|::SyntaxSpan { .. },
+                                    |ids|::ident_missing()
+                                ) {
+                                false -> |items|::Result::Incomplete,
+                                true -> {
+                                    mutable signature: |syntax|::Machine = declaration;
+                                    signature.span = |spans|::SyntaxSourceSpan { source_id: region.source_id as u64, span: extent };
+                                    mutable count: u32 = used;
+                                    match wildcard {
+                                        true -> {
+                                            signature.path = |spans|::PageHandleSpan { .. };
+                                        },
+                                        false -> {
+                                            members[used as u64] = name;
+                                            count = used + 1u32;
+                                        }
+                                    };
+                                    |items|::Result::Parsed { declaration: signature, rest: next, next_member: count }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Target [copy] {
+    case Named(name: |ids|::Identifier, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+}
+
+machine requirement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    base: |spans|::PageHandle,
+    generation: u32,
+    types: @|types|::TypeReferenceTable,
+    valid: bool,
+    remaining: u64
+) -> Target
+    terminates by remaining
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Target::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+            // Consume the entire path so an extra qualifier points at
+            // the same following token as the Rust parser.
+            transition {
+                |input|::at_path_member(stream, rest) && remaining > 0 ->
+                    requirement(
+                        source,
+                        stream,
+                        next,
+                        |spans|::PageHandle { .. },
+                        generation,
+                        types,
+                        valid && matches_base(source, member, base, types),
+                        remaining - 1
+                    ),
+                valid -> Target::Named { name: member, rest: rest },
+                _ -> Target::Refused {
+                        error: |expected|::trait_error(stream, rest, |expected|::TraitError::RefinementQualifier)
+                    }
+            }
+        }
+    }
+}
+
+machine matches_base(
+    source: @[u8],
+    qualifier: |ids|::Identifier,
+    base: |spans|::PageHandle,
+    table: @|types|::TypeReferenceTable
+) -> bool {
+    let slot: u64 = base.arena_index as u64;
+    transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
+        false -> false,
+        true -> {
+            let name: |types|::StaticName = match table.nodes[slot - 1] {
+                |types|::TypeReferenceNode::Named { name as simple } -> simple,
+                |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
+                _ -> |types|::StaticName { .. }
+            };
+            let first: u64 = name.path.start.arena_index as u64;
+            transition first > 0 && first <= table.used && first <= table.names.length && name.path.count == 1 && !|ids|::ident_is_source_backed(name.qualifier) {
+                false -> false,
+                true -> {
+                    let a: |spans|::SyntaxSpan = qualifier.source_span.span;
+                    let b: |spans|::SyntaxSpan = table.names[first - 1].source_span.span;
+                    a.start < a.end && a.end <= source.length && b.start < b.end && b.end <= source.length && |traits|::matches_refinement_qualifier(
+                        @source[a.start..a.end],
+                        @source[b.start..b.end]
+                    )
+                }
+            }
+        }
+    }
+}

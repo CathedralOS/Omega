@@ -2,7 +2,7 @@
 // and crash-cause membership, and exact service declaration lookup.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/exclusions.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/authority.omg as auth;
+use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 
 public const CRASH_BIT_TRAP: u8 = 1u8;
 public const CRASH_BIT_ABORT: u8 = 2u8;

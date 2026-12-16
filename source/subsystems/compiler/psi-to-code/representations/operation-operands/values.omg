@@ -1,7 +1,7 @@
 // Scalar parameter, result, and successor-binding identities shared by native program forms.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/values.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 
 public const FUNC_RESULT_UNIT: u8 = 0u8;
 public const FUNC_RESULT_SCALAR: u8 = 1u8;

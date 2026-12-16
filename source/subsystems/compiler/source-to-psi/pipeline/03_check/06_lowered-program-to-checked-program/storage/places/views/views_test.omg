@@ -1,7 +1,7 @@
 // Tests for Stage 06 storage view-cell resolution, byte-view predicate bounds,
 // structural alignment goals, view element arrival walks, and field shapes.
 
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use view_cells.omg as vc;
 use alignment_and_arrivals.omg as aa;
 

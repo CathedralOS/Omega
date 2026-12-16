@@ -4,7 +4,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs`.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use numerics/integer_carrier.omg as ic;
 
 public const FLOAT_SEMANTICS_CATALOG_VERSION: u16 = 2u16;

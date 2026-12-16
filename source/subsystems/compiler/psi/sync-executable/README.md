@@ -1,5 +1,9 @@
 # PSISYNC producers
 
+The Omega examples below document the archived Mark 3 implementation.
+For current code see [synchronization](../semantics/storage/synchronization/README.md)
+and the [interpreter](../../../interpreter/README.md).
+
 Both v1 producers preserve complete, closed workers for the dedicated
 [PSISYNC interpreter](https://github.com/CathedralOS/omega-proofs/blob/23ee0e759ba1742975a203a3ed31e45ff9a4be1d/soundness/synchronization/PSISYNC.md).
 A successful encode establishes representability only. The independent
@@ -35,7 +39,7 @@ before dispatch. Direct and saved launches each need a fresh installation.
 The serial profile rejects the atomic example above at invocation.
 Publication is still useful for inspection and translation validation.
 
-Self-host [report.omg](report.omg) distinguishes compiler and saved
+Self-host [report.omg (Mark 3)](../../../../../__recycling/mark3/source/subsystems/compiler/psi/sync-executable/report.omg) distinguishes compiler and saved
 operation numbers. Progress capture stores a per-body summary, including
 the local plain path. Psi assembly and decode rebuild the operation
 summary in memory. It is absent from the wire encoding.
@@ -199,11 +203,11 @@ could finish one before starting another.
 
 ## Ordinary self-host Psi
 
-The self-host [publisher](../../../interpreter/psi_wire_eval.omg) checks
+The self-host [publisher (Mark 3)](../../../../../__recycling/mark3/source/subsystems/interpreter/psi_wire_eval.omg) checks
 the entire live instruction span before appending a synchronization body.
-The original tags 170–173 in [psi.omg](../psi.omg) map to saved operation
+The original tags 170–173 in [psi.omg (Mark 3)](../../../../../__recycling/mark3/source/subsystems/compiler/psi/psi.omg) map to saved operation
 tags 188–191 in the same order. Saved tags 170 and 171 already represent
-record and subslice construction. [The codec](../../../interpreter/psi_wire_codec.omg)
+record and subslice construction. [The codec (Mark 3)](../../../../../__recycling/mark3/source/subsystems/interpreter/psi_wire_codec.omg)
 keeps format 321 and chooses vocabulary 144 for these modules. Unaffected
 modules retain vocabulary 143. Readers reject an operation and vocabulary
 mismatch, invalid resource IDs, erased effects and unsupported mixtures.
@@ -245,7 +249,7 @@ kernel, the runtime, file I/O and host environment.
 
 ## Compare ordinary decoding
 
-The optional Linux x86-64 [adapter](../../../../application/psi-sync-runner/main.omg)
+The optional Linux x86-64 [adapter (Mark 3)](../../../../../__recycling/mark3/source/application/psi-sync-runner/main.omg)
 accepts a zero selector byte followed by the original saved image. It
 submits a complete PSISYNC request without executing any guest step.
 Lean rejects a failed decoder or any discrepancy with its verified fetch
@@ -269,7 +273,7 @@ version. The saved PSITERM encoding above remains unchanged.
 * In Rust use `terminal_semantics::synchronization::sync_executable_v2`.
   Build a `Worker` tree for each worker and call `encode` with the trees
   and 15 ranks.
-* In Omega use [structured.omg](structured.omg) with the v1 `Image` type.
+* In Omega use [structured.omg (Mark 3)](../../../../../__recycling/mark3/source/subsystems/compiler/psi/sync-executable/structured.omg) with the v1 `Image` type.
   Use its `begin_image`, `append_worker` and `finish_image` functions.
   Supply one prefix-ordered slice of `Node` values per worker with zero
   flags. Stop on any failure.

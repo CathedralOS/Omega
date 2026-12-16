@@ -3,7 +3,7 @@
 // ABI tables, and storage entry binding validation.
 
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/entry_contract.omg as ec;
+use {backend_target}/image/entry_contract.omg as ec;
 use entry_signature.omg as es;
 use physical_contract.omg as pc;
 use hosted_receiver.omg as hr;

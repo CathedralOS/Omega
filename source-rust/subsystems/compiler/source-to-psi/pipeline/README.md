@@ -9,13 +9,13 @@ and typing loop for deferred bodies.
 
 | Operation | Input and output |
 | --- | --- |
-| [Lex and parse one file](../driver/parse_source_batch/parse_source_batch.rs) | The [lexer](00_source-files-to-tokens/src/lexer.rs) emits tokens; the [parser](01_tokens-to-syntax-trees/src/parser.rs) consumes them and returns a syntax page before the worker reuses scratch memory. |
-| [Resolve names](02_syntax-trees-to-symbol-resolved-trees/resolve.rs) | Syntax pages become source-owned [resolved trees](../representations/symbol-resolved-trees/symbol_resolved_trees.rs). |
-| [Type declarations and bodies](03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) | Resolved trees become [typed source](../representations/typed-trees/typed_trees.rs). |
-| [Prepare typed source](04_typed-trees-to-prepared-typed-trees/src/preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), ordered passes produce prepared trees for stage 05. |
-| [Lower to Terminal](05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) | Typed source becomes the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and proof records. |
-| [Check the program](06_lowered-program-to-checked-program/src/verdict/verdict.rs) | The checker verifies the lowered input and produces its verdict and proof records. The [accepted-source factory](07_checked-program-to-psi/src/production/accepted.rs) binds that verdict to its source. |
-| [Close logical provider demand](07_checked-program-to-psi/src/provider_supply/provider_supply.rs) | Records reached requirements and selected checked bodies for requested roots. [The source compiler](../source_to_psi.rs) binds those choices to the published artifact and deployment for [native admission](../../psi-to-code/driver/inputs/published_application.rs). |
+| [Lex and parse one file](../driver/parse_source_batch/parse_source_batch.rs) | The [lexer](00_ingest/00_source-files-to-tokens/src/lexer.rs) emits tokens; the [parser](00_ingest/01_tokens-to-syntax-trees/src/parser.rs) consumes them and returns a syntax page before the worker reuses scratch memory. |
+| [Resolve names](00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve.rs) | Syntax pages become source-owned [resolved trees](../representations/symbol-resolved-trees/symbol_resolved_trees.rs). |
+| [Type declarations and bodies](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) | Resolved trees become [typed source](../representations/typed-trees/typed_trees.rs). |
+| [Prepare typed source](01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), ordered passes produce prepared trees for stage 05. |
+| [Lower to Terminal](02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) | Typed source becomes the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and proof records. |
+| [Check the program](03_check/06_lowered-program-to-checked-program/src/verdict/verdict.rs) | The checker verifies the lowered input and produces its verdict and proof records. The [accepted-source factory](03_check/07_checked-program-to-psi/src/production/accepted.rs) binds that verdict to its source. |
+| [Close logical provider demand](03_check/07_checked-program-to-psi/src/provider_supply/provider_supply.rs) | Records reached requirements and selected checked bodies for requested roots. [The source compiler](../source_to_psi.rs) binds those choices to the published artifact and deployment for [native admission](../../psi-to-code/driver/inputs/published_application.rs). |
 
 The [Product driver](../driver/compile_product/compile_product.rs) drives the
 numbered stages. Its [constant evaluation](../compile_time_invocations/constants/constants.rs)
@@ -168,7 +168,7 @@ former corpus). A float result does not permit integer equality on a float
 subject, and domain-qualified float subjects still lack pattern syntax for
 their constraints.
 
-The [lexer](00_source-files-to-tokens/src/lexer.rs) reads loaded source records
+The [lexer](00_ingest/00_source-files-to-tokens/src/lexer.rs) reads loaded source records
 and preserves each token's source ID and byte span. Numeric metadata and decoded
 literal bytes record spelling only, not typed values or proof facts. The lexer
 accepts only explicit whitespace, ASCII identifiers and byte escapes without
@@ -177,16 +177,16 @@ fixed escapes without choosing a host Unicode encoding. The Rust lexer has its
 own behavior tests, and the product lexer needs no mirrored token serialization
 format.
 
-The [parser](01_tokens-to-syntax-trees/src/parser.rs) builds syntax roots and
+The [parser](00_ingest/01_tokens-to-syntax-trees/src/parser.rs) builds syntax roots and
 arena tables. Its main loop calls
-[declarations/items.rs](01_tokens-to-syntax-trees/src/declarations/items.rs) to
+[declarations/items.rs](00_ingest/01_tokens-to-syntax-trees/src/declarations/items.rs) to
 dispatch across grammar domains, preserving spelling, spans and literal
 structure for later stages to resolve symbols, types, effects and proofs.
 
-Follow [the parser map](01_tokens-to-syntax-trees/README.md) from there into
+Follow [the parser map](00_ingest/01_tokens-to-syntax-trees/README.md) from there into
 declarations, expressions, types, parameters, contracts, machine bodies,
 transitions and statements. Expression parsing runs an explicit frame loop,
-with [operators](01_tokens-to-syntax-trees/src/expressions/operators.rs) owning
+with [operators](00_ingest/01_tokens-to-syntax-trees/src/expressions/operators.rs) owning
 precedence and operator rules. Nested expressions, groups, arguments and
 aggregates use explicit frames, though type references and some grammar
 crossings still recurse, so parsing is not fully stackless.
@@ -484,7 +484,7 @@ using consuming dispatch does not satisfy it).
 Later source extensions reuse the selected declaration's detached resolved
 initializer, keeping constructor selection in the declaring source and
 deep-copying aggregate children at each use without re-reading base source (see
-the [generated-source continuation](03_symbol-resolved-trees-to-typed-trees/README.md)).
+the [generated-source continuation](01_analyze/03_symbol-resolved-trees-to-typed-trees/README.md)).
 
 Closed record and sum applications select their exact module-owned template and
 full argument tuple. Nominal arguments keep declaration identity across nested
@@ -660,10 +660,10 @@ The former corpus tested these rules under `pass/modules/`:
 `comparison_machine_indices`, `boolean_equality_indices` and
 `aggregate_machine_indices`.
 
-[Resolution](02_syntax-trees-to-symbol-resolved-trees/resolve.rs) owns
+[Resolution](00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve.rs) owns
 declaration identity and lexical lookup—not type checking, borrow rules, proofs
 or runtime support. Its private
-[generic-data normalization](02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/generic_data.rs)
+[generic-data normalization](00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/generic_data.rs)
 closes eligible data applications before stamping names without introducing new
 public representations. Known-builtin anonymous remainder formation checks
 before reduction and declines if an authored operator name could apply. Each
@@ -702,19 +702,19 @@ contract; bodylessness, reach or catalog membership never synthesizes one.
 
 ## Typing and source custody
 
-[Typing](03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) checks
+[Typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) checks
 type identity and compatibility and builds typed signatures and contracts so
 checking never reparses syntax. A typed reference is not an active loan, and a
 type's cleanup rule is not a drop schedule; proofs, flow invalidation and ABI
 layout run later.
 
 The typing coordinator orders declaration lowering and finalization.
-[Conformances](03_symbol-resolved-trees-to-typed-trees/src/declarations/items.rs)
+[Conformances](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/declarations/items.rs)
 own header selection, lifetime arguments, implementation parameter binding and
 publication; proposition definitions live with declarations while proposition
 applications remain expressions. Shared
-[type parameters](03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures.rs)
-and [callable signatures](03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures.rs)
+[type parameters](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures.rs)
+and [callable signatures](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures.rs)
 stay independent of data and state lowering. Contract facts, invocations and
 parameter-domain checks share owners, while type-reference normalization owns
 domain-alias expansion and domain constraints. Full typing and seeded
@@ -725,7 +725,7 @@ Missing measure-body field selectors bind through the measure parameter's
 declared nominal type, leaving existing nonzero selectors intact without
 replacing conflicting IDs by spelling.
 
-[Call-result typing](03_symbol-resolved-trees-to-typed-trees/src/expressions/call_and_product_selections.rs)
+[Call-result typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/expressions/call_and_product_selections.rs)
 picks computed-receiver methods from the producer's declared return type after
 lowering receiver children—never from its body or a returned-place proof—while
 keeping resolved pattern-bound call targets and root/member identity.
@@ -738,7 +738,7 @@ evidence applications keep every non-lifetime slot, using expected binders for
 compatibility checking rather than filling in omitted arguments. Erased
 arrival/bundle subjects never get runtime storage.
 
-[Stage 04](04_typed-trees-to-prepared-typed-trees/src/preparation.rs)
+[Stage 04](01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs)
 specializes static calls before domain preparation, preserving or remapping
 typing's record-pattern identities. Specialized bodies keep the template's
 lexical owner, conformance applications and requirements, and generated fields
@@ -749,8 +749,8 @@ Resolution and typing record what the source selected, and the lowered-form
 route settles late calls, operators and proof records before accepting a
 program. Public contracts stay visible while bodies and internal states remain
 private; lexical locals and source-free synthesis never receive synthetic
-package owners. See [typing](03_symbol-resolved-trees-to-typed-trees/README.md)
+package owners. See [typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/README.md)
 for the source frontier and
-[lowered-form checking](06_lowered-program-to-checked-program/README.md) for the
+[lowered-form checking](03_check/06_lowered-program-to-checked-program/README.md) for the
 proof, flow and ownership boundary; unhandled execution and late requirements
 fail explicitly.

@@ -5,7 +5,7 @@
 // 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
 // storage/places/views/{byte_views.rs, byte_predicates.rs}.
 
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 
 // StructuralAccess tags.
 public const ACCESS_OWNED: u64 = 0u64;

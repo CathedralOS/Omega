@@ -1,5 +1,5 @@
 use build_imports.omg as authored;
-use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use prelude_sources.omg as prelude;
 use {source_admission}/custody.omg;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
@@ -7,7 +7,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {symbol_table}/source_selection.omg as sources;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use execution_and_snapshot.omg as es;
 use restricted_requests.omg as rr;
 

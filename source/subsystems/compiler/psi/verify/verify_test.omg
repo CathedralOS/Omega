@@ -2,11 +2,11 @@
 // Verifier (`psi_verify`) across envelope, custody, CFG, direct calls, and all
 // composed canonical `compiler/psi` invariant verifiers.
 
-use {psi_artifact_codec}/canonical_publish.omg;
-use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_execution}/roots.omg as execution_roots;
 use {psi_execution}/callable_reach.omg;
 use {psi_interfaces_service_contracts}/services.omg as service_contracts;

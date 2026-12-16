@@ -9,9 +9,9 @@ use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
-use {syntax_trees_text}/machine_declarations.omg as machines;
-use {syntax_trees_text}/types.omg;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 

@@ -1,4 +1,4 @@
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {omega_source_text}/source_text.omg as st;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use {compiler_foundation}/declaration-identity/symbol.omg as sym;
@@ -35,8 +35,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -125,8 +124,7 @@ machine append_bytes(
                 buf[pos + i] = src[i];
                 copy_loop(buf, pos, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

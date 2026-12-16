@@ -56,10 +56,10 @@ particular blocks.
 | Where to look | What survives | What can end the proof's use |
 | --- | --- | --- |
 | [Plan publication](optimize_selected_instructions.rs) after SIMD, addressing or a structural rewrite | An unchanged function keeps its table even when another function disappears or the list is rebuilt. | A changed or removed body loses its selected table. Reintroducing the body cannot restore that table. |
-| [Packed promotion](src/selected_rewrites/vector_promotion/vector_promotion.rs) before its internal graph pass | [Entry matching](src/aegraph/entry_ranges.rs) checks the complete parameter declaration apart from the compacted register number. | A different source value, type or ABI view prevents a match. This remap excludes instruction results and block refinements. |
+| [Packed promotion](src/selected_rewrites/vector_promotion/vector_promotion.rs) before its internal graph pass | [Entry matching](src/aegraph/analysis/entry_ranges.rs) checks the complete parameter declaration apart from the compacted register number. | A different source value, type or ABI view prevents a match. This remap excludes instruction results and block refinements. |
 | [Graph extraction](src/aegraph/mod.rs) | Both baseline and explicit bounded search can use the selected ranges still valid at graph entry. A guard can narrow a single-definition word inside its own block. | Function-wide propagation runs before block refinements. Leaving the block restores the previous bound. |
 
-The [regressions](src/aegraph/dag_tests.rs) distinguish three ways a byte
+The [regressions](src/aegraph/tests/dag_tests.rs) distinguish three ways a byte
 extension can disappear incorrectly. A proof on the extension's output says
 nothing about its input. A dead byte's old register number can name a wider
 input after compaction. A guard on one successor cannot justify a rewrite on
@@ -203,7 +203,7 @@ saving in a graph trace may leave the emitted code unchanged.
 
 ## How the selector compares encoded sizes
 
-The extractor compares the bytes of competing legal covers before their latency and register-pressure scores. The target encoders use the [same assumed registers as the measurements](src/aegraph/byte_measurements.md). If an alternative has no price, the entire comparison keeps the latency model. No alternative is discarded for lack of a price. The offline solver still chooses its own cover independently.
+The extractor compares the bytes of competing legal covers before their latency and register-pressure scores. The target encoders use the [same assumed registers as the measurements](src/aegraph/measurements/byte_measurements.md). If an alternative has no price, the entire comparison keeps the latency model. No alternative is discarded for lack of a price. The offline solver still chooses its own cover independently.
 
 A sign-extended x86-64 factor can occupy the immediate field of a multiply. For example, multiplying by 48 costs four bytes in this form. A register multiply costs seven bytes with the assumed distinct low registers, plus five bytes if it alone needs the constant. A shifted add followed by a shift costs eleven bytes. When another output needs 48, the immediate product still costs four bytes, but its plan must also pay for that output. The graph keeps all legal alternatives. It preserves a checked product's obligation and accepted fact only when the result and both original operands match.
 
@@ -223,7 +223,7 @@ timeout 300 target/release/omega build --target linux_x86_64 --target linux_arm6
 OMEGA_DAG_TRACES="$PWD/target/sites.trace" timeout 600 mbx test -p selected-instructions-to-selected-instructions --lib --features dag-bytes aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
 ```
 
-The [recorder](src/aegraph/byte_sites.rs) takes a census of the input and output plans, including terminators. It scans each function again before graph optimization. The [reader](src/aegraph/byte_site_replay.rs) pairs the plans, checks their instruction counts and reconstructs the expected regions from each visit's admission and flag markers. Each `DAGBYTES4` record must match one visit, block ordinal, starting position and width. Replacing a missing record with another occurrence of a different region fails. Only `DAGBYTES4` traces with their matching census records are accepted.
+The [recorder](src/aegraph/bytes/byte_sites/byte_sites.rs) takes a census of the input and output plans, including terminators. It scans each function again before graph optimization. The [reader](src/aegraph/bytes/byte_site_replay/byte_site_replay.rs) pairs the plans, checks their instruction counts and reconstructs the expected regions from each visit's admission and flag markers. Each `DAGBYTES4` record must match one visit, block ordinal, starting position and width. Replacing a missing record with another occurrence of a different region fails. Only `DAGBYTES4` traces with their matching census records are accepted.
 
 Plan instruction counts and graph visit counts have different denominators. A function can bypass the pass, change before the pass or run through it twice. The operation counts use distinct operation IDs claimed by input instructions within a machine and stage invocation. They report how many appear on admitted instructions and how many still appear in the output. Rewriting or eliminating an instruction can remove its claim. These counts alone cannot establish fact loss, semantic equivalence or complete target coverage. The check relies on the production admission predicate and on a complete capture of the compiler process. It rejects overlapping invocations of this stage on the same architecture when machine IDs would be ambiguous.
 

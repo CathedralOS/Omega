@@ -1,7 +1,7 @@
 // Stage 01 destructure binding lookup, innermost capture remapping, and shadowing filter.
 // Mirrors `01_tokens-to-syntax-trees/src/patterns/bindings.rs`.
 
-use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as cm;
 

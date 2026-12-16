@@ -2,7 +2,7 @@
 // Ports all 12 unit tests from `psi/artifact/optimization-selections/src/lib.rs`
 // and `compiler/foundation/optimization-selections/tests.rs`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use optimization-selections/psi_selections.omg as psi;
 use optimization-selections/catalog.omg as cat;
 use optimization-selections/selections.omg as sel;

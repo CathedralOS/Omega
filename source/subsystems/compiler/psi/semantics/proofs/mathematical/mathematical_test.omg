@@ -1,10 +1,10 @@
-use levels.omg as lv;
-use terms_and_whnf.omg as tw;
-use inductive.omg as ind;
-use strict_and_conversion.omg as sc;
-use batch_and_abstraction.omg as ba;
-use typing_and_conversion.omg as tc;
-use signature_and_proof_evidence.omg as evidence;
+use term/levels.omg as lv;
+use term/terms_and_whnf.omg as tw;
+use typing/inductive.omg as ind;
+use typing/strict_and_conversion.omg as sc;
+use term/batch_and_abstraction.omg as ba;
+use typing/typing_and_conversion.omg as tc;
+use proof_evidence/signature_and_proof_evidence.omg as evidence;
 
 public trait PsiMathematicalKernelTests {
     machine run()

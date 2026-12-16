@@ -2,7 +2,7 @@
 // consumed by Psi. Only atom payloads escape syntax. A child coordinate
 // embedded in a compound keeps its framing.
 use {wire}/codec_bytes.omg as bytes;
-use {wire}/digest_encoder.omg as digest;
+use {wire}/hashes/digest_encoder.omg as digest;
 
 public data Writer [copy] {
     ok: bool;
@@ -25,8 +25,7 @@ public machine append(
             writer.ok = next.ok;
             writer.length = next.next_pos;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -41,8 +40,7 @@ machine put(
             writer.ok = next.ok;
             writer.length = next.next_pos;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -71,14 +69,12 @@ public machine atom(
                 let byte: u8 = value[offset];
                 match byte == 92 || byte == 40 || byte == 41 || byte == 44 {
                     true -> put(output, writer, 92),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 put(output, writer, byte);
                 escape(output, writer, value, offset + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

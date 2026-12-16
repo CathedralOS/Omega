@@ -7,7 +7,7 @@
 // `calls/normalized_foreign_call/normalized_foreign_call.rs`.
 
 use {wire}/codec_bytes.omg as cb;
-use immediate_offset.omg as io;
+use encoding/immediate_offset.omg as io;
 
 public const BRK_0: u32 = 3558866944u32; // 0xd420_0000
 public const DMB_ISH: u32 = 3573759935u32; // 0xd503_3fbf

@@ -7,7 +7,7 @@ use {backend_target}/target_profile.omg as tp;
 use {operation_evidence}/provenance.omg as prov;
 use {optimization_core}/budget.omg as bud;
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use constraints.omg as con;
 use literal_fold.omg as lf;
 use post_allocation_manifest.omg as man;

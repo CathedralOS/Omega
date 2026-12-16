@@ -1,7 +1,7 @@
 // Structured fail-closed refusal taxonomy and shared summary helpers for
 // `backend_target_abi_driver`.
 
-use {backend_target}/aarch64_features.omg;
+use {backend_target}/features/aarch64_features.omg;
 
 public const ABI_DRIVER_OK: u8 = 0u8;
 public const ABI_DRIVER_ERR_UNKNOWN_TARGET: u8 = 1u8;

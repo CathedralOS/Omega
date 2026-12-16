@@ -1,9 +1,9 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use identifiers.omg;
-use import_qualifiers.omg as imports;
-use types.omg;
-use float_spelling.omg;
-use relocation.omg as rel;
+use names/identifiers.omg;
+use names/import_qualifiers.omg as imports;
+use types/types.omg;
+use types/float_spelling.omg;
+use storage/relocation.omg as rel;
 
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 

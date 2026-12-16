@@ -7,7 +7,7 @@ parsed-file verification, and canonical file-order ranking from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-use {syntax_trees_text}/import_qualifiers.omg as imports;
+use {syntax_trees_text}/names/import_qualifiers.omg as imports;
 
 public const SCOPE_BUILD: u8 = 0u8;
 public const SCOPE_PRODUCT: u8 = 1u8;

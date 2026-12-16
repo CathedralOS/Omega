@@ -19,7 +19,7 @@ let arch: DependencyDescription = |dependency|::from_source(Source::Bundled { na
 
 AdvSIMD (`Feature::Neon`) is architectural baseline on all AArch64 targets (`linux_arm64`, `macos_arm64`, `windows_arm64`). Apple Silicon (`macos_arm64`) additionally guarantees `Feature::DotProd`, `Feature::Pmull`, and `Feature::Sha3` in its architectural baseline.
 
-Every optional extension wrapper declares its exact `requires |aarch64|::cpu_supports(|aarch64|::Feature::<Extension>)` precondition per [CPU-feature obligations](../../../wiki/spec/language/assembly.md#cpu-feature-obligations). Callers on `linux_arm64` and `windows_arm64` discharge that obligation via:
+Every optional extension wrapper declares its exact `requires |aarch64|::cpu_supports(|aarch64|::Feature::<Extension>)` precondition per [CPU-feature obligations](../../../../wiki/spec/language/assembly.md#cpu-feature-obligations). Callers on `linux_arm64` and `windows_arm64` discharge that obligation via:
 
 - A runtime `transition |aarch64|::cpu_supports(|aarch64|::Feature::<Extension>)` branch,
 - Forwarding `requires |aarch64|::cpu_supports(...)` in the caller's own contract, or

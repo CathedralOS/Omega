@@ -1,14 +1,18 @@
-# Package Manager
+# Package manager
 
-The hosted `omega packages` commands enter through `os_handle_packages` in
-[cli_live.omg](../../application/cli_live.omg). Project audit reads `build.omg`
-and checks `omega.lock` when present. Install and update pass the locator and
-requested action to `cli_packages_dispatch` in [cli_spec.omg](../../application/cli_spec.omg).
+The [packages command](../../application/commands/packages/packages.omg)
+reports results from [driver.omg](driver/driver.omg). Start there for
+`inspect_lockfile_v4`, `reconcile_and_validate_graph` or
+`check_source_audit_request`. For a build invocation, start at
+[staged entry](driver/staged_entry.omg).
 
-| Operation | Source |
-| --- | --- |
-| Compute package identities and validate dependency graphs | [package_key.omg](package_key.omg), [graph.omg](graph.omg) |
-| Read lockfiles, capture local snapshots and check for drift | [lockfile.omg](lockfile.omg), [local_snapshot.omg](local_snapshot.omg) |
-| Check locators and snapshot entries, prepare Git arguments and validate tree listings | [security.omg](security.omg), [fetch_git.omg](fetch_git.omg) |
-| Review restricted build actions and resume or discard transactions | [review.omg](review.omg), [txn_journal.omg](txn_journal.omg) |
-| Locate and edit dependency declarations in `build.omg` | [editable_build.omg](editable_build.omg) |
+| Task | First decision | Next step |
+| --- | --- | --- |
+| Prepare a project | [Workspace paths](dependencies/workspace-path-and-acceptance) | [Build resolution](dependencies/compiler-input-and-build-resolution) |
+| Change a dependency | [Read declarations](dependencies/declarations-projection) and [edit](dependencies/declarations-edit) | [Graph reconciliation](dependencies/graph-reconcile) |
+| Acquire sources | [Select an input](source-acquisition/selection.omg) | [Local capture](source-acquisition/local), [Git resolution](source-acquisition/git/resolution) or [storage](source-acquisition/storage) |
+| Read a lockfile | [Roster](lockfile/occurrence_roster.omg) | [Decisions](lockfile/decisions) and [acceptance](lockfile/target-and-acceptance) |
+| Review a proposed change | [Compare](review/compare) and [validate evidence](review/evidence/validation) | [Decision](review/decision) |
+| Publish a change | [Plan a transaction](transaction/planning_selection.omg) | [Validate the proposal](transaction/proposal_validation.omg) and [publish](lockfile/publication-transaction) |
+
+[Hosted CLI](../../application/README.md) · [Rust package manager](../../../source-rust/subsystems/package-manager/README.md)

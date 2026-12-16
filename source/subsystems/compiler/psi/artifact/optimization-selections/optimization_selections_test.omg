@@ -2,7 +2,7 @@
 // Ports every unit test from `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs`
 // plus cross-checks the 32-byte BLAKE3 identity digest and all 7 decode error paths.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use optimization_selections.omg as osel;
 
 public data PsiOptSelTestBufs {

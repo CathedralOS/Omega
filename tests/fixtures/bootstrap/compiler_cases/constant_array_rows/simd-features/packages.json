@@ -4,12 +4,12 @@
     "name": "backend_target",
     "root": "source/subsystems/compiler/psi-to-code/targets/target",
     "uses": ["wire"],
-    "files": ["simd_features.omg", "aarch64_features.omg", "x86_features.omg", "target_profile.omg"]
+    "files": ["features/simd_features.omg", "features/aarch64_features.omg", "features/x86_features.omg", "target_profile.omg"]
   },
   {
     "name": "wire",
     "root": "source/foundation/wire",
-    "files": ["digest_encoder.omg", "codec_bytes.omg"]
+    "files": ["hashes/digest_encoder.omg", "codec_bytes.omg"]
   },
   {
     "name": "omega_language_core",

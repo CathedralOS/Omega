@@ -22,12 +22,19 @@ subset is refused with `Unsupported` and its name. A field the subset does not
 serve is refused when it is set, never ignored.
 */
 
+#[path = "access_views/access_views.rs"]
 mod access_views;
+#[path = "bodies/bodies.rs"]
 mod bodies;
+#[path = "clauses/clauses.rs"]
 mod clauses;
+#[path = "invocations/invocations.rs"]
 mod invocations;
+#[path = "storage/storage.rs"]
 mod storage;
+#[path = "supply/supply.rs"]
 mod supply;
+#[path = "typing/typing.rs"]
 mod typing;
 
 pub(crate) use bodies::machine::WitnessRequirement;

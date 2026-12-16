@@ -1,7 +1,7 @@
 // Opaque representation application schema version and BLAKE3 selected-application commitments.
 // Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/opaque_representations.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const OPAQUE_REP_SCHEMA_VERSION: u16 = 1u16;
 

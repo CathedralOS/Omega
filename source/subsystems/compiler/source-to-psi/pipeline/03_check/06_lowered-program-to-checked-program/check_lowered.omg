@@ -16,11 +16,11 @@
 // - Sets `verdict.admitted = true` ONLY when every check passes with zero refusals
 //   and canonical `conclude_verdict` returns `VERDICT_ACCEPTED`.
 
-use branch_bounds.omg;
+use proofs/bounds/branch_bounds.omg;
 use result_fields.omg;
 use call_progress.omg;
-use collection_bounds.omg;
-use integer_bounds.omg;
+use proofs/bounds/collection_bounds.omg;
+use proofs/bounds/integer_bounds.omg;
 use field_restoration.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;

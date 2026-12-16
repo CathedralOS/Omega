@@ -1,4 +1,4 @@
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use registers.omg as regs;
 use tape.omg;
 

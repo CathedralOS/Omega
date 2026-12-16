@@ -1,7 +1,7 @@
 // Static operand expansion in declarations/declared_types/static_operands.rs.
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
-use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 
 // Only a name or its nested application can need an alias rewrite.
 // The ordinary expression visitor handles existing type references in place.

@@ -1,4 +1,4 @@
-use branch_bounds.omg as bounds;
+use proofs/bounds/branch_bounds.omg as bounds;
 use check_lowered.omg as checker;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;

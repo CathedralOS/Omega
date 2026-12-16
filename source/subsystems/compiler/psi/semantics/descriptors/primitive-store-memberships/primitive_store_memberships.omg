@@ -1,7 +1,7 @@
 // Intrinsic scalar-restriction memberships, primitive-store byte narrowing,
 // and prerequisite domain closure checks.
 // Mirrors source-rust/subsystems/compiler/psi/semantics/src/descriptors/primitive_store_memberships/.
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 
 public const STORE_RESTR_OK_UNCONSTRAINED: u64 = 0u64;
 public const STORE_RESTR_OK_EXISTING_SCALAR: u64 = 1u64;

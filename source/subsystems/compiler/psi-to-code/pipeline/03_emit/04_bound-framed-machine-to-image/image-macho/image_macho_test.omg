@@ -3,7 +3,7 @@
 
 use {omega}/language/core/cryptography/sha256.omg as sha;
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
 use isa.omg as misa;
 use code_signature.omg as cs;

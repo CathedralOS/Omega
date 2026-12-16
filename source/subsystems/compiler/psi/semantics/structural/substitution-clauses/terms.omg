@@ -1,4 +1,4 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/substitution/clauses/terms.rs`.
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/substitution/clauses/terms.rs`.
 
 public const PART_KEPT: u8 = 0u8;
 public const PART_TRUTH: u8 = 1u8;

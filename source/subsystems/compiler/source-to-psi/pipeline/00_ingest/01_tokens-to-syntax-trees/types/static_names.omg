@@ -2,8 +2,8 @@
 // Keep the path components, excluding trivia, instead of copying joined text.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
-use {syntax_trees_text}/relocation.omg as spans;
-use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/types/types.omg;
 
 public data NameResult [copy] {
     case Parsed(name: |types|::StaticName, rest: |input|::ParserCursor);

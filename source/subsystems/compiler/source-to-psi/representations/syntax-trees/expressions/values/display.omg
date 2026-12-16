@@ -2,8 +2,8 @@
 // keeps the displayed arguments and selected members. Borrow its expression
 // span until the first difference requires a normalized spelling.
 use expressions/values.omg;
-use identifiers.omg as ids;
-use relocation.omg as spans;
+use names/identifiers.omg as ids;
+use storage/relocation.omg as spans;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 
 // The root and the 128 parent lists admitted by static_calls.omg::Pending.

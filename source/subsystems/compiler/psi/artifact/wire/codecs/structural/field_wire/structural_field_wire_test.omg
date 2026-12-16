@@ -1,0 +1,340 @@
+use structural_field_wire.omg as sfw;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+
+public trait StructuralFieldWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declared_field_payloads()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    // Two Rust field declarations with inline carriers and distinct type families.
+    let bytes: @[u8] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\xba\0\0\0\x01\x01\x2d\0\0\0\0\0\0\0\x01\x02\x03\x40\0\x6f\0\0\0\0\0\0\0\xae\0\0\0\x7f\x01\0\0\x01\x01\x2a\0\0\0\0\0\0\0\x07\x01\x02\x01";
+    mutable row: |sfw|::FieldDeclaration;
+    assert_true(|sfw|::decode_field(bytes, 0, @mutable row) == |codec|::CODEC_OK);
+    assert_true(row.end == 31 && row.header.field_id == 1 && row.header.identity == 1 && row.header.declaration_identity == 186);
+    assert_true(row.header.has_inline_carrier && row.header.inline_carrier == 45);
+    match row.field_type {
+        |sfw|::FieldType::Scalar { value } -> assert_true(value.tag == 2 && value.sub_tag == 3 && value.width_bits == 64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let next: u64 = row.end;
+    assert_true(|sfw|::decode_field(bytes, next, @mutable row) == |codec|::CODEC_OK);
+    assert_true(row.end == bytes.length && row.header.field_id == 111 && row.header.inline_carrier == 42);
+    match row.field_type {
+        |sfw|::FieldType::PredicateByteSequence { value } ->
+            assert_true(value.carrier.tag == |sfw|::TAG_CARRIER_BORROWED_VIEW && value.carrier.access == |sfw|::TAG_ACCESS_SHARED_BORROW && value.predicate_bits == |sfw|::PRED_BIT_VALID_UTF8),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_field_type_variants()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "\x02\x15\0\0\0\0\0\0\0\x03\0\0\0\0\x04\x02\x05\x02\0\x01\0\0\0\0\0\0\x08\x01\x0b\x32\0\0\0\x02\x01\x18\0";
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable payload: |sfw|::FieldType;
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    match payload {
+        |sfw|::FieldType::Structural { type_id } -> assert_true(type_id == 21),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    match payload {
+        |sfw|::FieldType::Erased { identity } -> assert_true(identity == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    match payload {
+        |sfw|::FieldType::IeeeFloat { format } -> assert_true(format == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    match payload {
+        |sfw|::FieldType::ByteSequence { carrier } -> assert_true(carrier.tag == |sfw|::TAG_CARRIER_BOUNDED_OWNED && carrier.capacity == 256),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    match payload {
+        |sfw|::FieldType::Atomic { value } -> assert_true(value.tag == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    match payload {
+        |sfw|::FieldType::ErasedScalar { identity, value } -> assert_true(identity == 50 && value.sub_tag == 1 && value.width_bits == 24),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(reader.offset == bytes.length);
+}
+
+public machine test_bounded_field_boundary()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    // An unsigned 8-bit interval [0, 255] followed by a scalar boolean.
+    mutable bytes: [u8; 40];
+    bytes[0] = |sfw|::TAG_FIELD_BOUNDED_INTEGER;
+    bytes[1] = 2;
+    bytes[2] = 8;
+    bytes[4] = 2;
+    bytes[21] = 2;
+    bytes[22] = 255;
+    bytes[38] = |sfw|::TAG_FIELD_SCALAR;
+    bytes[39] = 1;
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable payload: |sfw|::FieldType;
+    assert_true(|sfw|::decode_field_type(@mutable reader, @bytes[..], @mutable payload) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 38);
+    match payload {
+        |sfw|::FieldType::BoundedInteger { bounds } -> {
+            assert_true(bounds.integer_type.width_bits == 8 && bounds.integer_type.sub_tag == 2);
+            assert_true(bounds.minimum.low == 0 && bounds.maximum.low == 255);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|sfw|::decode_field_type(@mutable reader, @bytes[..], @mutable payload) == |codec|::CODEC_OK);
+    assert_true(reader.offset == bytes.length);
+}
+
+public machine test_atomic_signed_bounds_across_words()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    // The inclusive i65 limits are -2^64 and 2^64 - 1.
+    let bytes: @[u8] = "\x0a\x01\x41\0\x01\0\0\0\0\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\x01\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\0\0\0\0";
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable payload: |sfw|::FieldType;
+    assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == |codec|::CODEC_OK);
+    assert_true(reader.offset == bytes.length);
+    match payload {
+        |sfw|::FieldType::AtomicBoundedInteger { bounds } -> {
+            assert_true(bounds.integer_type.width_bits == 65 && bounds.integer_type.sub_tag == 1);
+            assert_true(bounds.minimum.low == 0 && bounds.minimum.high == 18446744073709551615u64);
+            assert_true(bounds.maximum.low == 18446744073709551615u64 && bounds.maximum.high == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_invalid_bounded_fields()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 38];
+    bytes[0] = |sfw|::TAG_FIELD_ATOMIC_BOUNDED_INTEGER;
+    bytes[1] = 2;
+    bytes[2] = 8;
+    bytes[4] = 2;
+    bytes[21] = 2;
+    check(@bytes[..37], |codec|::CODEC_ERR_UNEXPECTED_END);
+    check(@bytes[..], |codec|::CODEC_OK);
+    bytes[5] = 1;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[23] = 1;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[23] = 0;
+    bytes[22] = 1;
+    bytes[21] = 1;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[21] = 0;
+    check(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[21] = 2;
+    bytes[1] = 3;
+    check(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    // An unbounded unsigned carrier omits the width word.
+    bytes[2] = |sfw|::TAG_FIELD_BOUNDED_INTEGER;
+    bytes[3] = 5;
+    check(@bytes[2..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+
+    machine check(
+        input: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable reader: |wire|::WireReader = |wire|::reader_new();
+        mutable payload: |sfw|::FieldType;
+        assert_true(|sfw|::decode_field_type(@mutable reader, input, @mutable payload) == expected);
+    }
+}
+
+public machine test_declared_field_refusals()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable row: |sfw|::FieldDeclaration;
+    let short: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\x01\x02\x03\x40";
+    assert_true(|sfw|::decode_field(short, 0, @mutable row) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    assert_true(|sfw|::decode_field("\0\0\0\0\0\0\0\0", 0, @mutable row) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    assert_true(|sfw|::decode_field("\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x02", 0, @mutable row) == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    reject("\x01\x02\x03\x81\0", |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject("\x02\0\0\0\0\0\0\0\0", |codec|::CODEC_ERR_ZERO_IDENTITY);
+    reject("\x04\x03", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x05\x01\x05", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x07\x01\x02\0", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x07\x01\x02", |codec|::CODEC_ERR_UNEXPECTED_END);
+    reject("\x0b\0\0\0\0", |codec|::CODEC_ERR_UNEXPECTED_END);
+    reject("\x06", |codec|::CODEC_ERR_UNEXPECTED_END);
+    reject("\x09", |codec|::CODEC_ERR_INVALID_TAG);
+    reject("\x0a", |codec|::CODEC_ERR_UNEXPECTED_END);
+    reject("\xff", |codec|::CODEC_ERR_INVALID_TAG);
+
+    machine reject(
+        bytes: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable reader: |wire|::WireReader = |wire|::reader_new();
+        mutable payload: |sfw|::FieldType;
+        assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == expected);
+    }
+}
+
+public machine test_carriers_and_predicate_byte_sequences()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // BoundedView carrier with SharedBorrow and capacity 256.
+    let carrier: |sfw|::ByteSequenceCarrierRecord = |sfw|::ByteSequenceCarrierRecord {
+        tag: |sfw|::TAG_CARRIER_BOUNDED_VIEW,
+        access: |sfw|::TAG_ACCESS_SHARED_BORROW,
+        capacity: 256u64
+    };
+    let rec: |sfw|::PredicateByteSeqRecord = |sfw|::PredicateByteSeqRecord {
+        carrier: carrier,
+        predicate_bits: |sfw|::PRED_BIT_VALID_UTF8 | |sfw|::PRED_BIT_NON_EMPTY
+    };
+    let w0: |sfw|::WireCursor = |sfw|::encode_predicate_byte_sequence_field(@mutable buf[..], 0u64, rec);
+    assert_true(w0.code == |sfw|::OK && w0.offset == 12u64);
+    let d0: |sfw|::DecodePredicateByteSeq = |sfw|::decode_predicate_byte_sequence_field(@buf[..], 0u64);
+    assert_true(d0.code == |sfw|::OK && d0.offset == 12u64 && d0.value.carrier.tag == |sfw|::TAG_CARRIER_BOUNDED_VIEW && d0.value.carrier.access == |sfw|::TAG_ACCESS_SHARED_BORROW
+        && d0.value.carrier.capacity == 256u64 && d0.value.predicate_bits == 9u8);
+
+    // Empty predicate bitmask (0) and high-bit bitmask (16) reject on both encode and decode.
+    let bad_empty: |sfw|::PredicateByteSeqRecord = |sfw|::PredicateByteSeqRecord { carrier: carrier, predicate_bits: 0u8 };
+    assert_true(|sfw|::encode_predicate_byte_sequence_field(@mutable buf[..], 16u64, bad_empty).code == |sfw|::ERR_INVALID_PREDICATE_BITS);
+    _ = |sfw|::write_u8(@mutable buf[..], 11u64, 0u8);
+    assert_true(|sfw|::decode_predicate_byte_sequence_field(@buf[..], 0u64).code == |sfw|::ERR_INVALID_PREDICATE_BITS);
+    _ = |sfw|::write_u8(@mutable buf[..], 11u64, 16u8);
+    assert_true(|sfw|::decode_predicate_byte_sequence_field(@buf[..], 0u64).code == |sfw|::ERR_INVALID_PREDICATE_BITS);
+}
+
+public machine test_field_headers_and_type_tag_range()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    assert_true(|sfw|::is_valid_field_type_tag(|sfw|::TAG_FIELD_SCALAR));
+    assert_true(|sfw|::is_valid_field_type_tag(|sfw|::TAG_FIELD_ERASED_SCALAR));
+    assert_true(!|sfw|::is_valid_field_type_tag(0u8));
+    assert_true(!|sfw|::is_valid_field_type_tag(12u8));
+
+    let hdr: |sfw|::StructuralFieldHeader = |sfw|::StructuralFieldHeader {
+        field_id: 2u64,
+        identity: 10u32,
+        declaration_identity: 11u32,
+        relevance: |sfw|::TAG_RELEVANCE_RELEVANT,
+        has_inline_carrier: true,
+        inline_carrier: 5u64
+    };
+    let w0: |sfw|::WireCursor = |sfw|::encode_structural_field_header(@mutable buf[..], 0u64, hdr);
+    assert_true(w0.code == |sfw|::OK && w0.offset == 26u64);
+    let d0: |sfw|::DecodeStructuralFieldHeader = |sfw|::decode_structural_field_header(@buf[..], 0u64);
+    assert_true(d0.code == |sfw|::OK && d0.offset == 26u64 && d0.value.field_id == 2u64 && d0.value.identity == 10u32 && d0.value.declaration_identity == 11u32
+        && d0.value.relevance == |sfw|::TAG_RELEVANCE_RELEVANT && d0.value.has_inline_carrier && d0.value.inline_carrier == 5u64);
+}
+
+public machine test_encode_field_and_field_type_round_trip()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 128];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    let scalar_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: 2u8,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    let field_scalar: |sfw|::FieldDeclaration = |sfw|::FieldDeclaration {
+        header: |sfw|::StructuralFieldHeader {
+            field_id: 1u64,
+            identity: 4u32,
+            declaration_identity: 5u32,
+            relevance: |sfw|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: false,
+            inline_carrier: 0u64
+        },
+        field_type: |sfw|::FieldType::Scalar { value: scalar_u32 },
+        end: 0u64
+    };
+    assert_true(|sfw|::encode_field(@mutable writer, @mutable buf[..], @field_scalar) == |codec|::CODEC_OK);
+    mutable dec: |sfw|::FieldDeclaration;
+    assert_true(|sfw|::decode_field(@buf[..], 0u64, @mutable dec) == |codec|::CODEC_OK);
+    assert_true(dec.end == writer.offset && dec.header.field_id == 1u64 && dec.header.identity == 4u32);
+
+    // Structural field + BoundedInteger round-trip.
+    writer.offset = 0u64;
+    let field_struct: |sfw|::FieldDeclaration = |sfw|::FieldDeclaration {
+        header: |sfw|::StructuralFieldHeader {
+            field_id: 2u64,
+            identity: 6u32,
+            declaration_identity: 7u32,
+            relevance: |sfw|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: false,
+            inline_carrier: 0u64
+        },
+        field_type: |sfw|::FieldType::Structural { type_id: 9u64 },
+        end: 0u64
+    };
+    assert_true(|sfw|::encode_field(@mutable writer, @mutable buf[..], @field_struct) == |codec|::CODEC_OK);
+    assert_true(|sfw|::decode_field(@buf[..], 0u64, @mutable dec) == |codec|::CODEC_OK && dec.end == writer.offset);
+
+    // Negative twin: zero erased identity refuses.
+    writer.offset = 0u64;
+    assert_true(|sfw|::encode_field_type(@mutable writer, @mutable buf[..], |sfw|::FieldType::Erased { identity: 0u32 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    assert_true(|sfw|::encode_field_type(@mutable writer, @mutable buf[..], |sfw|::FieldType::Structural { type_id: 0u64 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+}

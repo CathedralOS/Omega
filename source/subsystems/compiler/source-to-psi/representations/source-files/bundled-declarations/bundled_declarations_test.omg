@@ -1,11 +1,11 @@
 // Unit tests mirroring all 10 tests in
 // `source-rust/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/src/{core_vocabulary,sealed_intrinsics}.rs`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/language-core/bundled_files.omg as bf;
-use {compiler_foundation}/language-core/byte_predicates.omg as bp;
+use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as bp;
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {compiler_foundation}/language-core/sealed_intrinsics.omg as si;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as si;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use bundled_declarations.omg as bd;
 
@@ -36,8 +36,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -123,8 +122,7 @@ public machine test_core_services_require_exact_bundled_declaration(
                 verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_FILESYSTEM_SERVICE, i));
                 verify_fs_loop(i + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -140,8 +138,7 @@ public machine test_core_services_require_exact_bundled_declaration(
                 verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, i));
                 verify_net_loop(i + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/float_projection.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const FLOAT_PROJ_NONE: u8 = 0u8;
 public const FLOAT_PROJ_MEANING32: u8 = 1u8;

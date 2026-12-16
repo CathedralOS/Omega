@@ -1,5 +1,5 @@
 use main.omg as app;
-use host_target.omg as hosted;
+use project_build/host_target.omg as hosted;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg;
@@ -25,7 +25,9 @@ machine build(
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/typed-trees/type_system_indices" })
+        |dependency|::from_source(Source::Path {
+            location: "../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
+        })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/checked-program" }));
@@ -45,11 +47,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bounded-process/capture_and_syscalls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/filesystem" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/worker-host" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/cli_command_policies" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/compile_reporting_and_metrics" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inspection/inspection_and_diagnostics" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build/project_build_and_compile_flags" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "saved_program/run_and_saved_program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/policy" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inspection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arguments/options" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
     _ = Build::dependency(
@@ -66,7 +67,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi-to-code" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build/source_to_native" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/source_to_native" }));
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
     let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/project/bundled-build-store" }));
@@ -76,7 +77,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/source/anonymous-owner" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity" })
+        |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition/local/capture-policy-and-identity" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning" }));
@@ -91,17 +92,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_field_wire" })
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire" })
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_type_wire" })
-    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/analysis" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution/execution_policy" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arguments/cli_argument_policies" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arguments/cli_subcommand_arguments" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build/build_entry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/entry" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 13] = [
         Build::service::<|process_authority|::StandardInput>(builder),

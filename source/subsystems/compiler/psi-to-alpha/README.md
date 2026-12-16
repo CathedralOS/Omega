@@ -6,8 +6,8 @@ type checking, entry selection and publication happen upstream.
 
 | Start here | Follow |
 | --- | --- |
-| [Application dispatch](../../../application/source_to_native/application_image.omg) | Bind the target, entry and program fingerprint. Saved Psi must pass manifest and entry verification first. |
-| [Driver](driver.omg) | Read the [scalar graph](../psi/artifact/codec/scalar_inspection.omg), lay out blocks, then emit calls and branches. |
+| [Application dispatch](../../../application/project_build/source_to_native/application_image.omg) | Bind the target, entry and program fingerprint. Saved Psi must pass manifest and entry verification first. |
+| [Driver](driver.omg) | Read the [scalar graph](../psi/artifact/codec/inspection/scalar_inspection.omg), lay out blocks, then emit calls and branches. |
 | [Register assignment](registers.omg) | Map Psi value IDs, preserve caller values and stage simultaneous argument transfers. |
 | [Operations](operations.omg) | Lower constants, integer widening, wrapping arithmetic, Boolean operations and comparisons. |
 | [Tape encoding](tape.omg) | Encode little-endian operands and absolute offsets for the [Alpha VM](../../../../bootstrap/alpha/SEMANTICS.md). |

@@ -1,0 +1,120 @@
+// types/mod.rs. Like other syntax paths, static names retain their
+// source-backed components. A file qualifier is separate from the path.
+use names/identifiers.omg as ids;
+use storage/relocation.omg as spans;
+
+public data StaticName [copy] {
+    qualifier: |ids|::Identifier;
+    qualifier_offset: u64;
+    path: |spans|::PageHandleSpan;
+}
+
+public data FixedArrayLength [copy] {
+    case Literal(value: u64);
+    case ConstParameter(name: |ids|::Identifier);
+    case Expression(type_reference: |spans|::PageHandle);
+}
+
+// A constraint names a domain. Only resolution determines its meaning.
+public data DomainConstraint [copy] {
+    name: StaticName;
+    arguments: |spans|::PageHandleSpan;
+}
+
+public data TypeReferenceNode [copy] {
+    case Unit;
+    // A handle into the file's shared machine signature page.
+    case Callable(signature: |spans|::PageHandle);
+    case Constrained(base_type: |spans|::PageHandle, constraints: |spans|::PageHandleSpan);
+    case Named(name: StaticName);
+    // A StaticMachineArgument on the expression table's static argument page.
+    case StaticSelection(selection: |spans|::PageHandle);
+    // The constructor keeps its applied owners until generic substitution.
+    case ConstructorCarrier(selection: |spans|::PageHandle);
+    case SomeOpening(name: |ids|::Identifier);
+    case Generic(base_name: StaticName, lifetime_arguments: |spans|::PageHandleSpan, arguments: |spans|::PageHandleSpan);
+    case Reference(referee: |spans|::PageHandle, access: u8, lifetime: |ids|::Identifier);
+    case Slice(element_type: |spans|::PageHandle);
+    case ConstExpression(expression: |spans|::PageHandle);
+    case FixedArray(element_type: |spans|::PageHandle, length: FixedArrayLength);
+}
+
+// Node handles index syntax, resolution and typing. Path components have
+// their own offsets. A qualified name can consume more than one component.
+// The parallel lexer and the effect checker each use more than 2,300
+// type references across their machine signatures and bodies.
+public const TYPE_NODE_CAPACITY: u64 = 2880u64;
+public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
+
+public data TypeReferenceTable {
+    generated_names: |ids|::IdentifierTextArena;
+    nodes: [TypeReferenceNode; TYPE_NODE_CAPACITY];
+    count: u64;
+    names: [|ids|::Identifier; TYPE_PATH_MEMBER_CAPACITY];
+    used: u64;
+    // Completed chains occupy the prefix. The parser suspends open
+    // chains at the other end, outside every published handle span.
+    constraints: [DomainConstraint; 512];
+    constraint_count: u64;
+    pending_constraint_count: u64;
+    // Arguments point to child nodes already allocated on this page.
+    arguments: [|spans|::PageHandle; TYPE_NODE_CAPACITY];
+    argument_count: u64;
+    lifetimes: [|ids|::Identifier; 128];
+    lifetime_count: u64;
+}
+
+public machine insert(
+    table: @mutable TypeReferenceTable,
+    generation: u32,
+    node: TypeReferenceNode
+) -> |spans|::PageHandle {
+    let slot: u64 = table.count;
+    transition slot < table.nodes.length && slot < 4294967295 {
+        false -> |spans|::PageHandle { .. },
+        true -> {
+            table.nodes[slot] = node;
+            table.count = slot + 1;
+            |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+// Save the append positions, including type arguments and generated names.
+// Expressions inside array lengths are checkpointed by the same caller.
+public data TypeCheckpoint [copy] {
+    count: u64;
+    used: u64;
+    constraints: u64;
+    pending_constraints: u64;
+    arguments: u64;
+    lifetimes: u64;
+    owned_len: u64;
+}
+
+public machine checkpoint(
+    table: @TypeReferenceTable
+) -> TypeCheckpoint {
+    TypeCheckpoint {
+        count: table.count,
+        used: table.used,
+        constraints: table.constraint_count,
+        pending_constraints: table.pending_constraint_count,
+        arguments: table.argument_count,
+        lifetimes: table.lifetime_count,
+        owned_len: table.generated_names.owned_len
+    }
+}
+
+public machine rewind(
+    table: @mutable TypeReferenceTable,
+    saved: TypeCheckpoint
+) {
+    table.count = saved.count;
+    table.used = saved.used;
+    table.constraint_count = saved.constraints;
+    table.pending_constraint_count = saved.pending_constraints;
+    table.argument_count = saved.arguments;
+    table.lifetime_count = saved.lifetimes;
+    table.generated_names.owned_len = saved.owned_len;
+}

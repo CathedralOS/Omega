@@ -5,13 +5,13 @@
 // integer SIMD primitives, 51 scratch register views, and inline-assembly contracts.
 
 use language-core/bundled_files.omg;
-use language-core/cpu_features.omg;
-use language-core/inline_assembly.omg as inline_asm;
-use language-core/native_arch.omg;
-use language-core/packed_integer_intrinsics.omg as packed_intrinsics;
-use language-core/register_operations.omg as register_ops;
-use language-core/scratch_registers.omg as scratch_regs;
-use language-core/sealed_intrinsics.omg;
+use language-core/machine/cpu_features.omg;
+use language-core/machine/inline_assembly.omg as inline_asm;
+use language-core/machine/native_arch.omg;
+use language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
+use language-core/machine/register_operations.omg as register_ops;
+use language-core/machine/scratch_registers.omg as scratch_regs;
+use language-core/intrinsics/sealed_intrinsics.omg;
 
 public trait LanguageCoreCatalogsTests {
     machine run()

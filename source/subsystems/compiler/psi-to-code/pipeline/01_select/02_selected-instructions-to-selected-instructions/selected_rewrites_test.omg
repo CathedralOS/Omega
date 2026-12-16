@@ -1,9 +1,9 @@
-use window_hazards.omg as wh;
-use place_storage.omg as ps;
-use condition_state.omg as cs;
+use selected_rewrites/analysis/window_hazards.omg as wh;
+use selected_rewrites/analysis/place_storage.omg as ps;
+use selected_rewrites/analysis/condition_state.omg as cs;
 use progress_measure.omg as pm;
 use selected_rewrites.omg as sr;
-use aegraph_ranges.omg as ranges;
+use aegraph/aegraph_ranges.omg as ranges;
 use {operation_evidence}/value_ranges.omg as evidence;
 
 public trait SelectedRewritesTests {

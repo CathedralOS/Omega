@@ -1,0 +1,94 @@
+// declarations/measures.rs. A computed measure has one expression. A
+// lexicographic measure keeps its components in their authored order.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/primary/paths.omg;
+use {stage01_parameters_and_properties}/callable.omg;
+use {stage01_types_and_cast_entries}/expression_lists.omg as lists;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+
+public data Result [copy] {
+    case Parsed(declaration: |decl|::MeasureDefinition, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+public machine parse_measure_definition(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    parameters: @mutable |machines|::ParameterPage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, @mutable tables.expressions, |paths|::PathSpelling::LastMember) {
+        |paths|::PathResult::Full -> Result::Incomplete,
+        |paths|::PathResult::Expected { expected as code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
+        |paths|::PathResult::Parsed { members, rest,.. } -> {
+            mutable item: |decl|::MeasureDefinition = |decl|::MeasureDefinition { name: members, .. };
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+            transition |keywords|::lexeme_equals(word, "lexicographic") {
+                true -> {
+                    item.lexicographic = true;
+                    body(source, stream, cursor.pos, |input|::cursor_advance(stream, rest), generation, tables, item)
+                },
+                false -> {
+                    let empty: |machines|::Machine = |machines|::Machine { .. };
+                    transition |callable|::parse_signature(source, stream, rest, empty, generation, false, parameters, tables) {
+                        |callable|::Result::Incomplete -> Result::Incomplete,
+                        |callable|::Result::Refused { error, site } -> Result::Refused { error: |expected|::parameter_error(stream, site, error) },
+                        |callable|::Result::Parsed { declaration, after_signature } -> {
+                            // Resolution diagnoses invalid arity or a missing result.
+                            match declaration.parameters.count == 1 {
+                                true -> {
+                                    item.parameter = declaration.parameters.start;
+                                },
+                                false -> {}
+                            };
+                            item.return_type = declaration.return_type;
+                            body(source, stream, cursor.pos, after_signature, generation, tables, item)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine body(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: u64,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    header: |decl|::MeasureDefinition
+) -> Result {
+    let kind: |lists|::ListKind = match header.lexicographic {
+        true -> |lists|::ListKind::Lexicographic,
+        false -> |lists|::ListKind::Computed
+    };
+    transition |lists|::parse_expression_list(source, stream, cursor, generation, kind, tables) {
+        |lists|::Result::Parsed { span, rest } -> {
+            transition rest.pos >= start {
+                true -> {
+                    mutable item: |decl|::MeasureDefinition = header;
+                    item.body = span;
+                    item.token_count = rest.pos - start;
+                    Result::Parsed { declaration: item, rest: rest }
+                },
+                false -> Result::Incomplete
+            }
+        },
+        |lists|::Result::Expected { code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
+        |lists|::Result::Expression { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
+        |lists|::Result::Incomplete -> Result::Incomplete
+    }
+}

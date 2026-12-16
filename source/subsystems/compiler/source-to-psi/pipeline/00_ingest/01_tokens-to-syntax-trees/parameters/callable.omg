@@ -6,10 +6,10 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {stage01_types_and_cast_entries}/references.omg as refs;
-use {syntax_trees_text}/machine_declarations.omg as syntax;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/types/types.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
 public data Error [copy] {

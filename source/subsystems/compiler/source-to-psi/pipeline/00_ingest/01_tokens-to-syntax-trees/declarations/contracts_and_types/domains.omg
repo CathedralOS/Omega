@@ -1,0 +1,836 @@
+// declarations/domains.rs. A named target ends before the first ::.
+// Its own arguments and the domain indices belong to separate spans.
+use {stage01_machines_and_math_bindings}/facts.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
+use {omega_source}/source.omg as src;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_domain_propositions_and_namespaces}/domain_propositions_and_namespaces.omg as domains;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+
+public data Result [copy] {
+    case Parsed(declaration: |decl|::DomainDefinition, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+public machine parse_domain_definition(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    visible: bool,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |generics|::parse_generic_parameters(source, stream, cursor, generation, |generics|::Syntax::StaticBinders, tables) {
+        |generics|::Result::Incomplete -> Result::Incomplete,
+        |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
+        |generics|::Result::Parsed { binders, after_header } -> {
+            let code: u8 = |input|::cursor_code(stream, after_header);
+            transition {
+                binders.lifetime_parameters.count > 0u32 ->
+                    Result::Refused {
+                        error: |expected|::domain_error(stream, after_header, |expected|::DomainError::Lifetimes)
+                    },
+                _ -> {
+                    let slot: u64 = tables.type_references.used;
+                    let bracket: bool = code == |input|::PUNCT_LEFT_BRACKET;
+                    let position: |refs|::TypePosition = match bracket {
+                        true -> |refs|::TypePosition::Ordinary,
+                        false -> |refs|::TypePosition::DomainTarget
+                    };
+                    transition |refs|::parse_type_reference_handle(source, stream, after_header, generation, position, tables) {
+                        |refs|::TypeResult::Incomplete -> Result::Incomplete,
+                        |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                        |refs|::TypeResult::Parsed { handle, rest } -> {
+                            transition {
+                                |input|::cursor_code(stream, rest) != |input|::PUNCT_COLON_COLON ->
+                                    Result::Refused {
+                                        error: |expected|::token(stream, rest, |input|::PUNCT_COLON_COLON)
+                                    },
+                                !bracket && (slot >= tables.type_references.used || slot >= tables.type_references.names.length) -> Result::Incomplete,
+                                _ -> {
+                                    let target: |ids|::Identifier = match !bracket && slot < tables.type_references.names.length {
+                                        true -> tables.type_references.names[slot],
+                                        false -> |ids|::ident_missing()
+                                    };
+                                    let carrier: |ids|::Identifier = match bracket {
+                                        false -> {
+                                            let parameters: |spans|::PageHandleSpan = binders.type_parameters;
+                                            let generic: bool = type_parameter(source, target.source_span.span, @tables.generics, parameters, 0u32);
+                                            match |domains|::should_include_domain_target_label(parameters.count as u64, code == |input|::PUNCT_PIPE, generic) {
+                                                true -> target,
+                                                false -> |ids|::ident_missing()
+                                            }
+                                        },
+                                        true -> |ids|::ident_missing()
+                                    };
+                                    let declaration: |decl|::DomainDefinition = |decl|::DomainDefinition {
+                                        generics: binders,
+                                        carrier: carrier,
+                                        target_type: handle,
+                                        is_public: visible,
+                                        ..
+                                    };
+                                    segment(source, stream, |input|::cursor_advance(stream, rest), generation, declaration, target, clauses, tables)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine type_parameter(
+    source: @[u8],
+    target: |spans|::SyntaxSpan,
+    page: @|decl|::GenericParameterPage,
+    parameters: |spans|::PageHandleSpan,
+    offset: u32
+) -> bool
+    terminates by 4294967295u32 - offset
+    crashes? Trap
+{
+    let first: u64 = parameters.start.arena_index as u64;
+    transition offset < parameters.count && first > 0 && first - 1 + (offset as u64) < page.types.length {
+        false -> false,
+        true -> {
+            let parameter: |decl|::TypeParameter = page.types[first - 1 + (offset as u64)];
+            let name: |spans|::SyntaxSpan = parameter.name.source_span.span;
+            transition {
+                parameter.kind in |decl|::TypeParameterKind::Type && target.start <= target.end && target.end <= source.length && name.start <= name.end && name.end <= source.length && |keywords|::lexeme_equals(@source[target.start..target.end], @source[name.start..name.end]) ->
+                    true,
+                _ -> type_parameter(source, target, page, parameters, offset + 1u32)
+            }
+        }
+    }
+}
+
+machine segment(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    target: |ids|::Identifier,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            transition |refs|::parse_domain_argument_handles(source, stream, rest, generation, tables) {
+                |refs|::DomainArguments::Incomplete -> Result::Incomplete,
+                |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
+                    transition |input|::cursor_code(stream, tail) == |input|::PUNCT_COLON_COLON {
+                        true ->
+                            refinement(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, tail),
+                                generation,
+                                declaration,
+                                target,
+                                cursor.pos,
+                                arguments,
+                                clauses,
+                                tables
+                            ),
+                        false -> {
+                            mutable complete: |decl|::DomainDefinition = declaration;
+                            complete.index_arguments = arguments;
+                            complete.name = exposed_name(source, declaration, @tables.expressions.path_members[..0], member, @mutable tables.type_references);
+                            transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
+                                true -> Result::Incomplete,
+                                false -> classification(source, stream, tail, generation, complete, clauses, tables)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each parent contributes at least one byte and a :: to the exposed name.
+// Indices can contain expression paths of their own. Keep just the parent
+// token positions until all indices have finished writing to the path page.
+const MAX_PARENT_SEGMENTS: u64 = |ids|::IDENT_TEXT_CAP / 3u64;
+
+machine refinement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    target: |ids|::Identifier,
+    first_parent: u64,
+    parent_arguments: |spans|::PageHandleSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    mutable parents: [u32; MAX_PARENT_SEGMENTS];
+    transition first_parent < |tokens|::COMPACT_MAX_TOKENS {
+        false -> Result::Incomplete,
+        true -> {
+            parents[0] = first_parent as u32;
+            next_segment(source, stream, cursor, generation, declaration, target, @mutable parents[..], 1, parent_arguments, clauses, tables)
+        }
+    }
+}
+
+machine next_segment(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    target: |ids|::Identifier,
+    parents: @mutable [u32],
+    count: u64,
+    parent_arguments: |spans|::PageHandleSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    requires count <= parents.length
+    terminates by parents.length - count
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            transition |refs|::parse_domain_argument_handles(source, stream, rest, generation, tables) {
+                |refs|::DomainArguments::Incomplete -> Result::Incomplete,
+                |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
+                    transition {
+                        |input|::cursor_code(stream, tail) != |input|::PUNCT_COLON_COLON -> {
+                            mutable complete: |decl|::DomainDefinition = declaration;
+                            complete.index_arguments = arguments;
+                            let path: |spans|::PageHandleSpan = parent_path(stream, cursor, generation, target, @parents[..count], @mutable tables.expressions);
+                            finish_refinement(source, stream, tail, generation, complete, member, path, count, parent_arguments, clauses, tables)
+                        },
+                        count >= parents.length || cursor.pos >= |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
+                        _ -> {
+                            parents[count] = cursor.pos as u32;
+                            next_segment(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, tail),
+                                generation,
+                                declaration,
+                                target,
+                                parents,
+                                count + 1,
+                                arguments,
+                                clauses,
+                                tables
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_refinement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    member: |ids|::Identifier,
+    path: |spans|::PageHandleSpan,
+    ancestor_count: u64,
+    parent_arguments: |spans|::PageHandleSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let end: u64 = tables.expressions.path_count as u64;
+    transition {
+        path.start.arena_index == 0u32 || end == 0 || ancestor_count == 0 || ancestor_count > end || end > tables.expressions.path_members.length ->
+            Result::Incomplete,
+        _ -> {
+            // The membership includes a named carrier. The exposed name
+            // already handles the carrier separately from the ancestors.
+            mutable complete: |decl|::DomainDefinition = declaration;
+            complete.name = exposed_name(
+                source,
+                declaration,
+                @tables.expressions.path_members[end - ancestor_count..end],
+                member,
+                @mutable tables.type_references
+            );
+            transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
+                true -> Result::Incomplete,
+                false -> {
+                    let site: |spans|::SyntaxSourceSpan = tables.expressions.path_members[end - 1].source_span;
+                    complete.requires_facts = parent_membership(generation, path, parent_arguments, site, clauses, @mutable tables.expressions);
+                    transition complete.requires_facts.count == 0u32 {
+                        true -> Result::Incomplete,
+                        false -> classification(source, stream, cursor, generation, complete, clauses, tables)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parent_path(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    target: |ids|::Identifier,
+    parents: @[u32],
+    table: @mutable |values|::ExpressionTable
+) -> |spans|::PageHandleSpan {
+    let base: u32 = table.path_count;
+    let first: u64 = match target.kind == |ids|::IDENT_KIND_MISSING {
+        true -> base as u64,
+        false -> (base as u64) + 1
+    };
+    transition first <= table.path_members.length && parents.length < table.path_members.length - first {
+        false -> |spans|::PageHandleSpan { .. },
+        true -> {
+            let end: u64 = first + parents.length;
+            transition {
+                end >= table.path_members.length || first > end || end > 4294967295 -> |spans|::PageHandleSpan { .. },
+                _ -> {
+                    match (base as u64) < first && (base as u64) < table.path_members.length {
+                        true -> {
+                            table.path_members[base as u64] = target;
+                        },
+                        false -> {}
+                    };
+                    transition copy_parents(stream, cursor, generation, parents, @mutable table.path_members[first..end], 0) {
+                        false -> |spans|::PageHandleSpan { .. },
+                        true -> {
+                            table.path_count = end as u32;
+                            |facts|::row_span(base, table.path_count, generation)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_parents(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    parents: @[u32],
+    members: @mutable [|ids|::Identifier],
+    index: u64
+) -> bool
+    requires index <= parents.length
+    terminates by parents.length - index
+{
+    transition {
+        index == parents.length -> true,
+        index >= members.length -> false,
+        _ -> {
+            mutable position: |input|::ParserCursor = cursor;
+            position.pos = parents[index] as u64;
+            transition |input|::take_identifier(stream, position, generation) {
+                |input|::IdentifierResult::Refused { .. } -> false,
+                |input|::IdentifierResult::Taken { member,.. } -> {
+                    members[index] = member;
+                    copy_parents(stream, cursor, generation, parents, members, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine parent_membership(
+    generation: u32,
+    path: |spans|::PageHandleSpan,
+    arguments: |spans|::PageHandleSpan,
+    site: |spans|::SyntaxSourceSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    table: @mutable |values|::ExpressionTable
+) -> |spans|::PageHandleSpan {
+    let slot: u64 = clauses.fact_count as u64;
+    let subject: u32 = table.path_count;
+    transition {
+        slot >= clauses.facts.length || slot >= clauses.fact_spans.length || (subject as u64) >= table.path_members.length || subject == 4294967295u32 || slot >= 4294967295 ->
+            |spans|::PageHandleSpan { .. },
+        _ -> {
+            let generated: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan { .. };
+            let name: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.path_text, "self", generated);
+            transition name.kind == |ids|::IDENT_KIND_MISSING {
+                true -> |spans|::PageHandleSpan { .. },
+                false -> {
+                    let members: |spans|::PageHandleSpan = |facts|::row_span(subject, subject + 1u32, generation);
+                    let value: |spans|::PageHandle = |values|::insert(
+                        table,
+                        generation,
+                        generated,
+                        |values|::ExpressionNode::Name { name: name, members: members, .. }
+                    );
+                    transition value.arena_index == 0u32 {
+                        true -> |spans|::PageHandleSpan { .. },
+                        false -> {
+                            table.path_members[subject as u64] = name;
+                            table.path_count = subject + 1u32;
+                            let test: |values|::TableMembershipExpression = |values|::TableMembershipExpression {
+                                value: value,
+                                domain: path,
+                                domain_arguments: arguments
+                            };
+                            clauses.facts[slot] = |machine_decls|::ProofFact::Membership { test: test };
+                            clauses.fact_spans[slot] = site;
+                            clauses.fact_count = (slot + 1) as u32;
+                            |facts|::row_span(slot as u32, clauses.fact_count, generation)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exposed_name(
+    source: @[u8],
+    declaration: |decl|::DomainDefinition,
+    ancestors: @[|ids|::Identifier],
+    member: |ids|::Identifier,
+    table: @mutable |types|::TypeReferenceTable
+) -> |ids|::Identifier
+    crashes? Trap
+{
+    let carrier: |ids|::Identifier = declaration.carrier;
+    let base: u64 = table.generated_names.owned_len;
+    let generic: bool = carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32;
+    transition {
+        generic && ancestors.length == 0 -> member,
+        base >= table.generated_names.owned_bytes.length || table.count > table.nodes.length || table.used > table.names.length -> |ids|::ident_missing(),
+        _ -> {
+            let prefix: u64 = match {
+                generic -> 0u64,
+                carrier.kind == |ids|::IDENT_KIND_MISSING ->
+                    type_reference_target_label(
+                        source,
+                        @table.nodes[..table.count],
+                        @table.names[..table.used],
+                        declaration.target_type,
+                        0,
+                        @mutable table.generated_names.owned_bytes[base..]
+                    ),
+                _ -> append_name(source, carrier, @mutable table.generated_names.owned_bytes[base..], 0)
+            };
+            transition (generic || prefix > 0) && prefix <= table.generated_names.owned_bytes.length - base {
+                false -> |ids|::ident_missing(),
+                true -> {
+                    let preceding: |ids|::PathWrite = match ancestors.length == 0 {
+                        true -> |ids|::PathWrite::Written { written: base + prefix },
+                        false -> |ids|::write_path_fragment(source, @mutable table.generated_names, ancestors, "::", base + prefix)
+                    };
+                    transition preceding {
+                        |ids|::PathWrite::Invalid -> |ids|::ident_missing(),
+                        |ids|::PathWrite::Written { written as offset } -> {
+                            mutable path: [|ids|::Identifier; 1];
+                            path[0] = member;
+                            transition |ids|::write_path_fragment(source, @mutable table.generated_names, @path[..], "::", offset) {
+                                |ids|::PathWrite::Invalid -> |ids|::ident_missing(),
+                                |ids|::PathWrite::Written { written } ->
+                                    |ids|::finish_path(@mutable table.generated_names, member.source_span, @path[..], written)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_name(
+    source: @[u8],
+    name: |ids|::Identifier,
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64 {
+    let span: |spans|::SyntaxSpan = name.source_span.span;
+    transition offset <= bytes.length && span.start < span.end && span.end <= source.length && span.end - span.start <= bytes.length - offset {
+        true -> |src|::append_bytes(bytes, offset, @source[span.start..span.end]),
+        false -> 0u64
+    }
+}
+
+// Use each unpublished opening bracket to remember its closing text.
+// A semicolon marks a fixed array until close_brackets writes "; N]".
+const OPEN_BRACKET: u8 = 91u8;
+const ARRAY_SEMICOLON: u8 = 59u8;
+
+machine type_reference_target_label(
+    source: @[u8],
+    nodes: @[|types|::TypeReferenceNode],
+    names: @[|ids|::Identifier],
+    handle: |spans|::PageHandle,
+    depth: u64,
+    bytes: @mutable [u8]
+) -> u64
+    requires depth <= bytes.length
+    terminates by bytes.length - depth
+{
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        index == 0 || index > nodes.length || depth >= bytes.length -> 0u64,
+        _ -> {
+            let node: |types|::TypeReferenceNode = nodes[index - 1];
+            let child: |spans|::PageHandle = match node {
+                |types|::TypeReferenceNode::Slice { element_type } -> element_type,
+                |types|::TypeReferenceNode::FixedArray { element_type,.. } -> element_type,
+                _ -> |spans|::PageHandle { .. }
+            };
+            transition {
+                child.arena_index != 0u32 -> {
+                    bytes[depth] = match node in |types|::TypeReferenceNode::FixedArray {
+                        true -> ARRAY_SEMICOLON,
+                        false -> OPEN_BRACKET
+                    };
+                    type_reference_target_label(source, nodes, names, child, depth + 1, bytes)
+                },
+                _ -> {
+                    let end: u64 = match node {
+                        |types|::TypeReferenceNode::Named { name } -> named_label(source, names, name, bytes, depth),
+                        _ -> |src|::append_bytes(bytes, depth, "?")
+                    };
+                    close_brackets(depth, bytes, end)
+                }
+            }
+        }
+    }
+}
+
+machine close_brackets(
+    depth: u64,
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64
+    requires depth <= bytes.length
+    terminates by depth
+{
+    transition {
+        offset == 0 || offset > bytes.length -> 0u64,
+        depth == 0 -> offset,
+        _ -> {
+            let suffix: @[u8] = match bytes[depth - 1] == ARRAY_SEMICOLON {
+                true -> "; N]",
+                false -> "]"
+            };
+            transition suffix.length <= bytes.length - offset {
+                false -> 0u64,
+                true -> {
+                    bytes[depth - 1] = OPEN_BRACKET;
+                    let end: u64 = |src|::append_bytes(bytes, offset, suffix);
+                    close_brackets(depth - 1, bytes, end)
+                }
+            }
+        }
+    }
+}
+
+machine named_label(
+    source: @[u8],
+    names: @[|ids|::Identifier],
+    name: |types|::StaticName,
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64 {
+    let start: u64 = name.path.start.arena_index as u64;
+    transition {
+        start == 0 || start > names.length || name.path.count == 0u32 || offset >= bytes.length -> 0u64,
+        name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> members(source, names, start - 1, name.path.count, bytes, offset),
+        _ -> {
+            bytes[offset] = 124u8;
+            let end: u64 = append_name(source, name.qualifier, bytes, offset + 1);
+            transition end > 0 && end <= bytes.length && 3 <= bytes.length - end {
+                false -> 0u64,
+                true -> {
+                    let head: u64 = |src|::append_bytes(bytes, end, "|::");
+                    members(source, names, start - 1, name.path.count, bytes, head)
+                }
+            }
+        }
+    }
+
+    machine members(
+        source: @[u8],
+        names: @[|ids|::Identifier],
+        index: u64,
+        count: u32,
+        bytes: @mutable [u8],
+        offset: u64
+    ) -> u64
+        terminates by count
+    {
+        transition {
+            index >= names.length -> 0u64,
+            _ -> {
+                let end: u64 = append_name(source, names[index], bytes, offset);
+                transition {
+                    count <= 1u32 -> end,
+                    end == 0 || end > bytes.length || bytes.length - end < 2 -> 0u64,
+                    _ -> {
+                        let next: u64 = |src|::append_bytes(bytes, end, "::");
+                        members(source, names, index + 1, count - 1u32, bytes, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classification(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition {
+        code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
+            },
+        !|keywords|::lexeme_equals(word, "satisfies") -> cleanup(source, stream, cursor, generation, declaration, clauses, tables),
+        _ -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |input|::take_identifier(stream, start, generation) {
+                |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let name: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, start.pos));
+                    transition {
+                        |domains|::classify_domain_classification_word(name) != |domains|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE ->
+                            Result::Refused {
+                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::UnknownClassification { name: member.source_span.span })
+                            },
+                        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "satisfies") ->
+                            Result::Refused {
+                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::DuplicateClassification)
+                            },
+                        _ -> {
+                            mutable owner: |decl|::DomainDefinition = declaration;
+                            owner.classification = |decl|::DomainClassification::ProgressProfile;
+                            cleanup(source, stream, rest, generation, owner, clauses, tables)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cleanup(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition parse_cleanup_selection(source, stream, cursor, generation, tables) {
+        Selection::Incomplete -> Result::Incomplete,
+        Selection::Refused { error } -> Result::Refused { error: error },
+        Selection::Parsed { handle, rest } -> {
+            mutable owner: |decl|::DomainDefinition = declaration;
+            owner.cleanup_selection = handle;
+            transition owner.requires_facts.count > 0u32 && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
+                true -> Result::Refused {
+                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RefinementAlias)
+                    },
+                false -> predicate(source, stream, rest, generation, owner, clauses, tables)
+            }
+        }
+    }
+}
+
+public data Selection [copy] {
+    case Parsed(handle: |spans|::PageHandle, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+// Data and domain declarations both select a cleanup machine after
+// their header. An absent clause consumes no tokens or syntax rows.
+public machine parse_cleanup_selection(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Selection {
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition |keywords|::lexeme_equals(word, "dropped") {
+        false -> Selection::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor },
+        true -> {
+            let by_word: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, by_word.pos)), "by") {
+                false -> Selection::Refused {
+                        error: |expected|::domain_error(stream, by_word, |expected|::DomainError::ExpectedBy)
+                    },
+                true -> selection(source, stream, |input|::cursor_advance(stream, by_word), generation, tables, |expected|::DomainError::CleanupApplication)
+            }
+        }
+    }
+}
+
+machine selection(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    invalid: |expected|::DomainError
+) -> Selection {
+    transition |refs|::parse_static_selection(source, stream, cursor, generation, tables) {
+        |refs|::TypeResult::Incomplete -> Selection::Incomplete,
+        |refs|::TypeResult::Refused { error, site } -> {
+            transition error in |refs|::TypeError::Expression {
+                false -> Selection::Refused { error: |expected|::type_error(stream, site, error) },
+                true -> Selection::Refused { error: |expected|::domain_error(stream, site, invalid) }
+            }
+        },
+        |refs|::TypeResult::Parsed { handle, rest } -> Selection::Parsed { handle: handle, rest: rest }
+    }
+}
+
+machine access_policy(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    transition selection(source, stream, cursor, generation, tables, |expected|::DomainError::PolicyApplication) {
+        Selection::Incomplete -> Result::Incomplete,
+        Selection::Refused { error } -> Result::Refused { error: error },
+        Selection::Parsed { handle, rest } -> {
+            mutable owner: |decl|::DomainDefinition = declaration;
+            owner.access_policy = handle;
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+            transition {
+                |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON ->
+                    Result::Parsed {
+                        declaration: owner,
+                        rest: |input|::cursor_advance(stream, rest)
+                    },
+                |keywords|::lexeme_equals(word, "established") ->
+                    Result::Refused {
+                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredEstablished)
+                    },
+                _ -> Result::Refused {
+                        error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
+                    }
+            }
+        }
+    }
+}
+
+machine predicate(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |facts|::starts_requirement(source, stream, cursor) {
+        false -> finish(source, stream, cursor, generation, declaration, tables),
+        true -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let first: u32 = match declaration.requires_facts.count <= clauses.fact_count {
+                true -> clauses.fact_count - declaration.requires_facts.count,
+                false -> clauses.fact_count
+            };
+            let result: |facts|::Result = |facts|::parse_domain_facts(source, stream, start, generation, clauses, tables);
+            transition |expected|::fact_result(stream, start, result) {
+                |expected|::FactResult::Refused { error } -> Result::Refused { error: error },
+                |expected|::FactResult::Incomplete -> Result::Incomplete,
+                |expected|::FactResult::Parsed { rest } -> {
+                    mutable complete: |decl|::DomainDefinition = declaration;
+                    complete.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
+                    finish(source, stream, rest, generation, complete, tables)
+                }
+            }
+        }
+    }
+}
+
+machine finish(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition {
+        code == |input|::PUNCT_SEMICOLON -> Result::Parsed { declaration: declaration, rest: after },
+        |keywords|::lexeme_equals(word, "satisfies") ->
+            Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::LateClassification)
+            },
+        code == |input|::PUNCT_LEFT_BRACE && |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACE ->
+            Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::EmptyBody)
+            },
+        |keywords|::lexeme_equals(word, "established") ->
+            Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredEstablished)
+            },
+        |keywords|::lexeme_equals(word, "access") -> access_policy(source, stream, after, generation, declaration, tables),
+        |keywords|::lexeme_equals(word, "dropped") -> Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
+            },
+        // Never drop a body or alias.
+        code == |input|::PUNCT_LEFT_BRACE || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL || |keywords|::lexeme_equals(word, "requires") ->
+            Result::Incomplete,
+        // The fact parser can finish at EOF or the first token of a successor.
+        declaration.requires_facts.count > 0u32 -> Result::Parsed { declaration: declaration, rest: cursor },
+        _ -> Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
+            }
+    }
+}

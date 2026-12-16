@@ -2,14 +2,14 @@
 // to WebAssembly (`wasm32`) core binary module, Component Model binary, and
 // `.wit` interface compilation pipeline.
 
-use {psi_artifact_codec}/canonical_publish.omg;
-use {psi_artifact_codec}/closed_module.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
-use component_model.omg as comp_model;
-use component_validator.omg as comp_val;
-use module_codec.omg;
-use validator_binary.omg as validator;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use components/component_model.omg as comp_model;
+use components/component_validator.omg as comp_val;
+use binary/module_codec.omg;
+use binary/validator_binary.omg as validator;
 use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
 use saved_psi_to_wasm.omg as wasm_compiler;
 

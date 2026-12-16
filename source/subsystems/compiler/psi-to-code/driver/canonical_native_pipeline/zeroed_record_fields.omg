@@ -2,8 +2,8 @@
 // Wire admission proves the declaration, place owner, and stored scalar type.
 // All accesses stay in the acyclic entry block, so every load has either the
 // original zero or one exact reaching store. No address crosses a block edge.
-use {psi_artifact_wire}/scalar_machine_body.omg as body;
-use {psi_artifact_wire}/structural_operation_encode.omg as structural;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
 use {local_slot_forwarding}/local_slot_forwarding.omg as forwarding;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;

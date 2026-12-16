@@ -32,7 +32,7 @@ use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
 use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
 use {product_publication}/output.omg as pub_output;
-use {wire}/digest_encoder.omg as digest_enc;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 
 public const MAX_MANIFEST_TEXT_BYTES: u64 = 4096u64;

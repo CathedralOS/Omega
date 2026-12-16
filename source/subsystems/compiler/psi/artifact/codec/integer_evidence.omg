@@ -1,11 +1,11 @@
 // Fixed-integer evidence. Encode the selected proof against the
 // whole reconstructed goal, including alternatives the proof did not use.
-use {psi_artifact_wire}/structural_operation_encode.omg as wire;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {wire}/codec_bytes.omg as bytes;
-use {psi_artifact_wire}/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
-use {psi_declaration_encoding}/places.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_declaration_encoding}/declarations/places.omg;
 
 public data OperandFact [copy] {
     is_const: bool;

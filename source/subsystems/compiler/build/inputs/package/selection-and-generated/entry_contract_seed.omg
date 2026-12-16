@@ -1,13 +1,13 @@
 // The compiler supplies a virtual .target-entry-contracts root when no
 // resolved package supplies the exact closure. Package seeds stay separate.
 // Mirrors package_selection/{entry_contract_seed,source_targets}.rs.
-use {backend_target}/entry_contract.omg as installed;
+use {backend_target}/image/entry_contract.omg as installed;
 use {backend_target}/target_profile.omg as targets;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {wire}/codec_bytes.omg as codec;
-use {wire}/digest_encoder.omg as digest;
+use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
 use installed_contracts.omg as embedded;
 use package_selection_and_contracts.omg as selection;

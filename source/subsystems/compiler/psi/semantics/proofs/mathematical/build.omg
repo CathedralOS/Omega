@@ -1,9 +1,9 @@
 use term_remap_test.omg as remap_tests;
 use mathematical_test.omg as mtest;
-use signature_tables_test.omg as sttest;
-use structural_equality_test.omg as seqtest;
-use inferred_types_test.omg as ittest;
-use remap_memo_and_intern_test.omg as rmitest;
+use proof_evidence/signature_tables_test.omg as sttest;
+use term/structural_equality_test.omg as seqtest;
+use typing/inferred_types_test.omg as ittest;
+use term/remap_memo_and_intern_test.omg as rmitest;
 
 machine build(
     builder: @mutable BuildPlan

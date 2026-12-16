@@ -1,4 +1,4 @@
-// 1:1 Omega port of `source-rust/subsystems/source/analysis/allocation.rs`:
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/allocation/allocation.rs`:
 // activation-claim indexing across module machines, bundled allocator library
 // recognition, threshold eligibility, and `allocation.in_loop` finding emission.
 

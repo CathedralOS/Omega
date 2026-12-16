@@ -1,14 +1,15 @@
-use {cli_command_policies}/cli_command_policies.omg as cmd_policies;
-use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use {cli_command_policies}/policy.omg as cmd_policies;
+use {cli_options}/compile.omg;
 use arguments/build_inputs.omg as capture;
-use arguments/arguments.omg as args;
+use arguments/arguments.omg as parser;
+use arguments/invocation.omg as args;
 use arguments/usage.omg;
-use commands/analyze.omg as analyze_cmd;
-use commands/compile.omg as compile_cmd;
+use commands/analyze/analyze.omg as analyze_cmd;
+use commands/compile/compile.omg as compile_cmd;
 use commands/format.omg as format_cmd;
-use commands/inspect.omg as inspect_cmd;
-use commands/packages.omg as packages_cmd;
-use commands/run.omg as run_cmd;
+use commands/inspect/inspect.omg as inspect_cmd;
+use commands/packages/packages.omg as packages_cmd;
+use commands/run/run.omg as run_cmd;
 use commands/source.omg as source_command;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -139,7 +140,7 @@ public machine run()
     mutable argument: [u8; 4096];
     mutable names: |compile|::TargetNames = |compile|::TargetNames { .. };
     mutable inputs: |capture|::Inventory = |capture|::Inventory { .. };
-    let command: |args|::Invocation = blocks? |args|::parse(@mutable argument[..], @mutable names, @mutable inputs);
+    let command: |args|::Invocation = blocks? |parser|::parse(@mutable argument[..], @mutable names, @mutable inputs);
     match command {
         |args|::Invocation::Help -> {
             |usage|::help(false);

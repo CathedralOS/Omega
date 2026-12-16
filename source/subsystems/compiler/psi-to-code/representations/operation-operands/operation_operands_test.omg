@@ -1,4 +1,4 @@
-use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 use values.omg as val;
 use calls.omg;
 use integer_arithmetic.omg as ia;

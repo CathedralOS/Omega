@@ -1,7 +1,7 @@
 // Canonical root and dependency source-identity replacement detection.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/replacements.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use limits.omg as lim;
 use merge.omg as mrg;
 use fingerprints.omg as fp;

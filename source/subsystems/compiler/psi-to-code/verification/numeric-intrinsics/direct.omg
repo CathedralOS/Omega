@@ -2,7 +2,7 @@
 // deployment verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/direct.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 use catalog.omg as cat;
 
 // TargetProfile tags matching `target_profile.omg`.

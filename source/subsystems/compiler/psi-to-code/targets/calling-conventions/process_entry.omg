@@ -2,7 +2,7 @@
 // and Linux x86-64 / ARM64 supervisor-call entry plans.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/process_entry.rs` 1:1.
 
-use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use vocabulary.omg as voc;
 
 public const REPLAY_NONE: u8 = 0u8;

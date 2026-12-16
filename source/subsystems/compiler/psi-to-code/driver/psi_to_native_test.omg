@@ -4,7 +4,7 @@ use {native_driver_component_settlement}/component_settlement.omg as comp_settle
 use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
 use {backend_target}/target_profile.omg as target_profile_mod;
-use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 

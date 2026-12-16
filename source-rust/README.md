@@ -4,6 +4,8 @@ This tree contains Omega's Rust development and comparison compiler. Delta imple
 
 A release or bootstrap input set can omit the Rust compiler when its dependency closure contains no artifact, build step or path supplied by this checkout. That includes finding the [bundled library](../source/library) independently. Each compiler's outputs earn trust through checks of meaning, refinement, artifact bytes, manifest identities and proof sidecars.
 
+See the [paired source map](../source/README.md#follow-a-request-across-both-trees) to follow a request in both implementations.
+
 ## Follow a compilation
 
 | Start here | Responsibility |
