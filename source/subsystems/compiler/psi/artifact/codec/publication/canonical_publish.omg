@@ -112,12 +112,14 @@ public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 512u64;
 public const CANONICAL_MAX_STRUCT_IDS: u64 = 32768u64;
 public const CANONICAL_MAX_PATH_SEGS: u64 = 512u64;
 public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
-// Each preparation borrows the plan. The corresponding commit also
-// carries its locator or provider option. A single call still takes up to 16.
-public const CANONICAL_MAX_STRUCT_ARGS: u64 = 2048u64;
+// Native locators borrow the plan during preparation and commit.
+// Their fields share the argument table with those calls. The limit
+// of 16 structural arguments per call is independent of this pool.
+public const CANONICAL_MAX_STRUCT_ARGS: u64 = 8192u64;
 public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 4096u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = 2048u64;
+// Each fixed array and each enclosing constructor produces its own place.
+public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = CANONICAL_MAX_STRUCTURAL_PLACES;
 // Existing host and Build companion tables use this request budget.
 public const CANONICAL_MAX_STRUCT_OPS: u64 = 1024u64;
 // A single selection can emit both a preparation and a commit. Each

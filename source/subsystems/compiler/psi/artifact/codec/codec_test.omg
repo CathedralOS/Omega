@@ -1755,10 +1755,11 @@ public machine test_published_mixed_call_arguments(
         && tables.machines[1].body.structural_place_count == 16);
     // Leave the scalar table full throughout. The last borrow must be
     // present and well formed, and the live count must fit the table.
-    bufs.input.struct_args[2047].place_id = 0;
+    let last: u64 = bufs.input.struct_args.length - 1;
+    bufs.input.struct_args[last].place_id = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
-    bufs.input.struct_args[2047].place_id = 1;
-    bufs.input.struct_arg_count = 2047;
+    bufs.input.struct_args[last].place_id = 1;
+    bufs.input.struct_arg_count = last;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
     bufs.input.struct_arg_count = bufs.input.struct_args.length + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
@@ -1785,7 +1786,9 @@ machine repeated_calls(
     input.arg_count = 2048;
     match mixed {
         true -> {
-            input.struct_arg_count = 2048;
+            // Simulate preceding record fields. The scalar and structural
+            // spans are independent even when the calls have equal arity.
+            input.struct_arg_count = input.struct_args.length;
             input.struct_op_count = 128;
         },
         false -> {}
@@ -1824,7 +1827,11 @@ machine repeated_calls(
                 input.args[index] = 1;
                 match mixed {
                     true -> {
-                        input.struct_args[index] = |canon|::PublishedStructArg { place_id: 1, access: |decl_tags|::ACCESS_SHARED_BORROW, .. };
+                        input.struct_args[input.struct_args.length - 2048 + index] = |canon|::PublishedStructArg {
+                            place_id: 1,
+                            access: |decl_tags|::ACCESS_SHARED_BORROW,
+                            ..
+                        };
                     },
                     false -> {}
                 };
@@ -1849,7 +1856,7 @@ machine repeated_calls(
                                     op_tag: |sop_enc|::OP_CALL_UNIT,
                                     result_kind: |bwire|::TAG_OP_RESULT_UNIT,
                                     id_a: 2,
-                                    first_a: first as u32,
+                                    first_a: (input.struct_args.length - 2048 + first) as u32,
                                     count_a: 16,
                                     ..
                                 };
@@ -5136,8 +5143,8 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
     let results: u64 = |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS;
     let fields: u64 = |canon|::CANONICAL_MAX_RECORD_FIELD_INITS;
     // Each of 626 imports needs an inner and outer constructor, and
-    // the import strings have their own places. Include 142 syscalls.
-    require_ok(results >= 1394 && places >= 2670 && fields >= 2044);
+    // the 1,276 fixed arrays also produce results. Include 142 syscalls.
+    require_ok(results >= 2670 && places >= 2670 && fields >= 2044);
     bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
         id: 1,
         shape_tag: |stype|::TAG_RECORD_PACKED,
@@ -5145,11 +5152,27 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
         field_count: 1,
         ..
     };
-    bufs.input.structural_type_count = 1;
+    bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(
+        2,
+        0,
+        0,
+        |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 8 }
+    );
+    bufs.input.structural_types[2] = |canon|::PublishedStructuralTypeSpec {
+        id: 3,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        target_type: 2,
+        array_length: 1,
+        ..
+    };
+    bufs.input.structural_type_count = 3;
+    bufs.input.struct_ids[0] = 1;
+    bufs.input.struct_id_count = 1;
     bufs.input.record_field_inits[fields - 1] = |canon|::PublishedRecordFieldInit {
         field_id: 1,
-        value_tag: |sop_enc|::RECORD_FIELD_SCALAR,
-        scalar_value: 1,
+        value_tag: |sop_enc|::RECORD_FIELD_STRUCTURAL,
+        struct_arg_idx: 0,
         ..
     };
     bufs.input.record_field_init_count = fields + 1;
@@ -5164,12 +5187,20 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
     bufs.input.struct_op_result_count = results;
     require_ok(|canon|::push_constructor(@mutable bufs.input, 1, 1, 0, fields - 1, 1) == 0);
     require_ok(bufs.input.op_count == 0 && bufs.input.struct_op_count == 0 && bufs.input.structural_place_count == places - 1);
-    bufs.input.struct_op_result_count = results - 1;
-    require_ok(|canon|::push_constructor(@mutable bufs.input, 1, 1, 0, fields - 1, 1) == places);
+    bufs.input.structural_place_count = places - 2;
+    bufs.input.struct_op_result_count = results - 2;
+    let array: u64 = |canon|::push_fixed_array(@mutable bufs.input, 1, 3, 0, 1);
+    require_ok(array == places - 1 && bufs.input.struct_op_result_count == results - 1);
+    require_ok(|canon|::is_operation_result(bufs.input.structural_places[places - 2], 1, 3));
+    require_ok(bufs.input.struct_ops[0].result_idx as u64 == results - 2 && bufs.input.struct_op_results[results - 2].place_id == array);
+    bufs.input.struct_args[0] = |canon|::PublishedStructArg { place_id: array, access: |decl_tags|::ACCESS_OWNED, .. };
+    bufs.input.struct_arg_count = 1;
+    require_ok(|canon|::push_constructor(@mutable bufs.input, 2, 1, 0, fields - 1, 1) == places);
     require_ok(bufs.input.structural_place_count == places && bufs.input.struct_op_result_count == results);
-    require_ok(|canon|::is_operation_result(bufs.input.structural_places[places - 1], 1, 1));
+    require_ok(|canon|::is_operation_result(bufs.input.structural_places[places - 1], 2, 1));
     require_ok(bufs.input.struct_op_results[results - 1].place_id == places);
-    require_ok(bufs.input.struct_ops[0].result_idx as u64 == results - 1 && bufs.input.struct_ops[0].first_a as u64 == fields - 1);
+    require_ok(bufs.input.struct_ops[1].result_idx as u64 == results - 1 && bufs.input.struct_ops[1].first_a as u64 == fields - 1);
+    require_ok(|canon|::push_fixed_array(@mutable bufs.input, 3, 3, 0, 1) == 0 && bufs.input.op_count == 2 && bufs.input.struct_op_count == 2);
 }
 
 public machine test_canonical_publish_floor_structural_capacity(
