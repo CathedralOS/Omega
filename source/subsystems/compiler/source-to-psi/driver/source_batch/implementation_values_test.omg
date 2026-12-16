@@ -1,0 +1,164 @@
+use driver/source_batch/type_source_batch.omg as type_batch;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {wire}/codec_bytes.omg as wire;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public trait ImplementationValueTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check_value(
+    symbols: @|side|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    alias: u32,
+    data_owner: u32,
+    provider: u32,
+    bound: u32
+)
+    crashes? Trap
+{
+    let id: u64 = alias as u64;
+    let instance: u32 = match id > 0 && id <= typed.sym_types.length {
+        true -> typed.sym_types[id - 1],
+        false -> |types|::TYPE_NONE
+    };
+    check(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@typed.pool, instance) == data_owner && |types|::type_data_c(@typed.pool, instance) == 2);
+    // A local provider symbol has no portable artifact identity yet.
+    check(|types|::structured_argument(symbols, @typed.pool, instance) == |types|::TYPE_NONE);
+    let supplier: u64 = provider as u64;
+    check(supplier > 0 && supplier <= typed.sym_types.length && typed.sym_types[supplier - 1] == |types|::TYPE_NONE);
+    let start: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
+    match start < typed.pool.args.length && start + 1 < typed.pool.args.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let value: u32 = typed.pool.args[start + 1];
+            check(typed.pool.args[start] == |types|::TYPE_U8);
+            check(|types|::type_kind(@typed.pool, value) == |types|::TY_KIND_CONST_IMPLEMENTATION);
+            check(provider != 0 && bound != 0 && |types|::type_data_a(@typed.pool, value) == provider);
+            check(|types|::type_data_b(@typed.pool, value) == bound && |types|::type_data_c(@typed.pool, value) == |types|::TYPE_U8);
+        }
+    }
+}
+
+machine application(
+    entry: @[u8],
+    policy: @[u8],
+    imported: bool,
+    valid: bool
+)
+    crashes? Trap
+{
+    mutable storage: [u8; 512];
+    let limit: u64 = entry.length +| policy.length;
+    _ = |wire|::write_bytes(@mutable storage[..], 0, entry);
+    _ = |wire|::write_bytes(@mutable storage[..], entry.length, policy);
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, entry.length), file(1, entry.length, policy.length)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    transition limit <= storage.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let bytes: @[u8] = @storage[..limit];
+            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+            check(|resolve_batch|::resolve_imported_with_entry(
+                entry,
+                files[0],
+                @pages[0].parsed.roots,
+                bytes,
+                @pages[1..],
+                |sources|::SourceRoots { .. },
+                @imports[..],
+                @mutable first,
+                @mutable bindings[..],
+                @mutable symbols
+            ) in |resolve_batch|::ModuleResult::Complete);
+            mutable typed: |types|::TypedSyntaxSideTable;
+            mutable output: [|type_batch|::TypedPage; 2];
+            let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+                entry,
+                @pages[0].parsed.roots,
+                @first,
+                bytes,
+                @pages[1..],
+                @bindings[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable output[..]
+            );
+            match result {
+                |type_batch|::ModuleResult::Complete -> {
+                    check(valid);
+                    let alias: u32 = match imported {
+                        true -> first.root_syms[1],
+                        false -> first.root_syms[2]
+                    };
+                    let provider: u32 = match imported {
+                        true -> bindings[0].root_syms[2],
+                        false -> first.root_syms[1]
+                    };
+                    check_value(@symbols, @typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]);
+                },
+                |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                    check(!valid && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine test_data_implementation_values_match_the_applied_trait()
+    satisfies ImplementationValueTests::run
+    crashes? Trap
+{
+    let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>;";
+    let supplied: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>; public Local satisfies Layout<u8> {}";
+    application("use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;", policy, false, true);
+    application("use policy.omg as p; public Local satisfies |p|::Layout<i8> {} public data View = |p|::Storage<u8, Local>;", policy, false, false);
+    application("use policy.omg as p; public Local<T> satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;", policy, false, false);
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local>;", supplied, true, true);
+    application("use policy.omg as p; public data View = |p|::Storage<i8, |p|::Local>;", supplied, true, false);
+}

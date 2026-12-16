@@ -72,6 +72,9 @@ public const TY_KIND_POLICY_INTEGER: u8 = 19u8;
 // Value arguments share the ordered application span with type arguments.
 // Keep the entire integer distinct from both its carrier and a type ID.
 public const TY_KIND_CONST_INTEGER: u8 = 20u8;
+// A selected implementation is a static value. Its payload is the
+// supplying symbol, the required trait and the checked subject type.
+public const TY_KIND_CONST_IMPLEMENTATION: u8 = 21u8;
 
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = 0u32;
