@@ -206,6 +206,52 @@ public machine test_every_seal_binds_parts_and_all_digest_bytes()
     require_true(invalid(@data [..]));
 }
 
+public machine test_sealed_goal_must_equal_the_root_conclusion()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable seed: [u8; 232];
+    companion(@mutable seed[..]);
+    // The first leaf proves Truth. The final row introduces And([Truth]).
+    // The proof handle follows the conclusion and is not part of it.
+    mutable data: [u8; 172];
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..64]).ok);
+    data [44] = 1;
+    require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 78, @seed[69..108]).ok);
+    data [106] = 2;
+    require_true(|bytes|::write_bytes(@mutable data [..], 117, "\x05\x01\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 122, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_u32(@mutable data [..], 136, 0).ok);
+    reseal_first(@mutable data [..]);
+    require_true(intact(@data [..], 1));
+    // Keep the proof intact and change only the goal to And([Falsehood]).
+    data [68] = 2;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    // A different claim can also have a different encoded length.
+    require_true(|bytes|::write_bytes(@mutable data [..], 64, @seed[64..69]).ok);
+    mutable shorter: [u8; 163];
+    require_true(|bytes|::write_bytes(@mutable shorter[..], 0, @data [..69]).ok);
+    require_true(|bytes|::write_bytes(@mutable shorter[..], 69, @data [78..140]).ok);
+    reseal_first(@mutable shorter[..]);
+    require_true(invalid(@shorter[..]));
+}
+
+machine reseal_first(
+    data: @mutable [u8]
+)
+    requires data.length >= 80
+    crashes? Trap
+{
+    let end: u64 = data.length - 32;
+    mutable enc: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
+    |digest|::dde_bytes(@mutable enc, @data [48..end]);
+    let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
+    require_true(|bytes|::write_bytes(data, end, @fingerprint[..]).ok);
+}
+
 // Replace the first seal's assumption with a conjunction of Truth leaves.
 // Seal the modified bytes even for the negative case so the term table
 // itself has to reject a duplicate handle.
@@ -233,11 +279,7 @@ machine wide_assumption(
     };
     let end: u64 = data.length - 32;
     require_true(|bytes|::write_bytes(data, end - 30, @seed[78..108]).ok);
-    mutable enc: |digest|::DomainDigestEncoder;
-    |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-    |digest|::dde_bytes(@mutable enc, @data [48..end]);
-    let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
-    require_true(|bytes|::write_bytes(data, end, @fingerprint[..]).ok);
+    reseal_first(data);
 
     machine children(
         data: @mutable [u8],
