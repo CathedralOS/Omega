@@ -1,7 +1,7 @@
 //! Physical AlphaBootstrapV5 encoding. The loader consumes raw instructions,
 //! without a seed container or length prefix. See bootstrap/alpha/SEMANTICS.md.
 
-use super::{FIRST_ARGUMENT, FIRST_STAGING, Instruction, Label, Register, ValueId};
+use super::{Instruction, Label, Register};
 use std::collections::BTreeMap;
 
 const MAX_TAPE_BYTES: usize = 16_777_212;
@@ -13,34 +13,17 @@ pub(crate) struct Tape {
     fixups: Vec<(usize, Label)>,
 }
 
+fn physical(register: Register) -> Result<u8, String> {
+    match register {
+        Register::Fixed(number) => Ok(number),
+        Register::Value(value) => Err(format!(
+            "unbound Alpha register {value:?} reached the encoder"
+        )),
+    }
+}
+
 impl Tape {
-    pub(super) fn append(
-        &mut self,
-        instructions: &[Instruction],
-        homes: &[(ValueId, u8)],
-    ) -> Result<(), String> {
-        let mut allocated = [false; super::REGISTER_COUNT];
-        for &(_, number) in homes {
-            if !(FIRST_ARGUMENT..FIRST_STAGING).contains(&number) {
-                return Err(format!(
-                    "Alpha placement assigned reserved register R{number}"
-                ));
-            }
-            allocated[(number - FIRST_ARGUMENT) as usize] = true;
-        }
-        let saved = || {
-            allocated
-                .iter()
-                .enumerate()
-                .filter_map(|(index, used)| used.then_some(FIRST_ARGUMENT + index as u8))
-        };
-        let resolve = |register| match register {
-            Register::Fixed(number) => Ok(number),
-            Register::Value(value) => homes
-                .binary_search_by_key(&value, |(id, _)| *id)
-                .map(|index| homes[index].1)
-                .map_err(|_| format!("missing Alpha register assignment for {value:?}")),
-        };
+    pub(crate) fn append(&mut self, instructions: &[Instruction]) -> Result<(), String> {
         for &instruction in instructions {
             match instruction {
                 Instruction::Label(label) => {
@@ -49,63 +32,54 @@ impl Tape {
                     }
                 }
                 Instruction::Imm(number, bits) => {
-                    self.bytes.extend([0x01, resolve(number)?]);
+                    self.bytes.extend([0x01, physical(number)?]);
                     self.bytes.extend(bits.to_le_bytes());
                 }
                 Instruction::Mov(destination, source) => {
-                    let (destination, source) = (resolve(destination)?, resolve(source)?);
-                    if destination != source {
-                        self.bytes.extend([0x02, destination, source]);
-                    }
+                    self.bytes
+                        .extend([0x02, physical(destination)?, physical(source)?]);
                 }
                 Instruction::Add(left, right) => {
-                    self.bytes.extend([0x03, resolve(left)?, resolve(right)?])
+                    self.bytes.extend([0x03, physical(left)?, physical(right)?])
                 }
                 Instruction::Sub(left, right) => {
-                    self.bytes.extend([0x04, resolve(left)?, resolve(right)?])
+                    self.bytes.extend([0x04, physical(left)?, physical(right)?])
                 }
                 Instruction::Mul(left, right) => {
-                    self.bytes.extend([0x05, resolve(left)?, resolve(right)?])
+                    self.bytes.extend([0x05, physical(left)?, physical(right)?])
                 }
                 Instruction::Div(left, right) => {
-                    self.bytes.extend([0x06, resolve(left)?, resolve(right)?])
+                    self.bytes.extend([0x06, physical(left)?, physical(right)?])
                 }
                 Instruction::Mod(left, right) => {
-                    self.bytes.extend([0x07, resolve(left)?, resolve(right)?])
+                    self.bytes.extend([0x07, physical(left)?, physical(right)?])
                 }
                 Instruction::Load(left, right) => {
-                    self.bytes.extend([0x0a, resolve(left)?, resolve(right)?])
+                    self.bytes.extend([0x0a, physical(left)?, physical(right)?])
                 }
                 Instruction::Store(left, right) => {
-                    self.bytes.extend([0x0b, resolve(left)?, resolve(right)?])
+                    self.bytes.extend([0x0b, physical(left)?, physical(right)?])
                 }
                 Instruction::Jump(label) => self.branch(&[0x0c], label),
                 Instruction::JumpZero(condition, label) => {
-                    self.branch(&[0x0d, resolve(condition)?], label)
+                    self.branch(&[0x0d, physical(condition)?], label)
                 }
                 Instruction::JumpLess(left, right, label) => {
-                    self.branch(&[0x0f, resolve(left)?, resolve(right)?], label)
+                    self.branch(&[0x0f, physical(left)?, physical(right)?], label)
                 }
                 Instruction::JumpEqual(left, right, label) => {
-                    self.branch(&[0x10, resolve(left)?, resolve(right)?], label)
+                    self.branch(&[0x10, physical(left)?, physical(right)?], label)
                 }
                 Instruction::Call(label) => self.branch(&[0x13], label),
                 Instruction::Return => self.bytes.push(0x14),
-                Instruction::Halt(number) => self.bytes.extend([0x00, resolve(number)?]),
+                Instruction::Halt(number) => self.bytes.extend([0x00, physical(number)?]),
                 Instruction::Trap => self.bytes.push(0xff),
-                Instruction::SaveCaller => {
-                    for number in saved() {
-                        self.bytes.extend([0x0b, resolve(super::FRAME)?, number]);
-                        self.bytes
-                            .extend([0x03, resolve(super::FRAME)?, resolve(super::STRIDE)?]);
-                    }
-                }
-                Instruction::RestoreCaller => {
-                    for number in saved().rev() {
-                        self.bytes
-                            .extend([0x04, resolve(super::FRAME)?, resolve(super::STRIDE)?]);
-                        self.bytes.extend([0x0a, number, resolve(super::FRAME)?]);
-                    }
+                Instruction::EnterFrame
+                | Instruction::LeaveFrame
+                | Instruction::LocalAddress(_) => {
+                    return Err(format!(
+                        "unbound Alpha frame operation {instruction:?} reached the encoder"
+                    ));
                 }
             }
             if self.bytes.len() > MAX_TAPE_BYTES {

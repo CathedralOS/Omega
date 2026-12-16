@@ -3,17 +3,33 @@ use abstract_operations::{
     AbstractParameter, AbstractResult, IntegerArithmetic, IntegerArithmeticOperator,
     IntegerOverflowPolicy,
 };
+use allocation::{ScalarFrame, ScalarHome};
+use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::{
     EdgeId, IntegerSign, IntegerType, ObligationId, OperationId, ScalarType,
 };
 
 use super::{
-    BlockId, Fixed, Instruction, Label, MachineId, Register::Value, ValueId, encoding::Tape,
+    BlockId, Fixed, Instruction, Label, MachineId, Register::Value, ValueId, bind, encoding::Tape,
     selection,
 };
 
 fn machine() -> MachineId {
     MachineId::new(1).unwrap()
+}
+
+fn empty_frame() -> ScalarFrame {
+    ScalarFrame {
+        size_bytes: 0,
+        local_offsets: vec![],
+        spill_offsets: vec![],
+        saved_registers: vec![],
+    }
+}
+
+fn register_home(number: u8) -> ScalarHome {
+    let model = validated_alpha_physical_register_model().model();
+    ScalarHome::Register(model.views[usize::from(number)].id)
 }
 
 #[test]
@@ -22,7 +38,7 @@ fn tape_patches_forward_and_backward_offsets_after_move_elision() {
     let target = Label::Block(machine(), BlockId::new(1).unwrap());
     let mut tape = Tape::default();
     let value = ValueId::new(1).unwrap();
-    tape.append(
+    let bound = bind(
         &[
             Instruction::Label(entry),
             Instruction::Call(target),
@@ -32,10 +48,16 @@ fn tape_patches_forward_and_backward_offsets_after_move_elision() {
             Instruction::JumpZero(Value(value), entry),
             Instruction::Trap,
         ],
-        &[(value, 16)],
+        &[(value, register_home(16))],
+        &empty_frame(),
     )
     .unwrap();
-
+    assert!(
+        !bound
+            .iter()
+            .any(|instruction| matches!(instruction, Instruction::Mov(..)))
+    );
+    tape.append(&bound).unwrap();
     assert_eq!(
         tape.finish().unwrap(),
         [
@@ -45,42 +67,144 @@ fn tape_patches_forward_and_backward_offsets_after_move_elision() {
 }
 
 #[test]
-fn caller_saves_each_reused_register_once_and_restores_in_reverse_order() {
-    let mut tape = Tape::default();
-    tape.append(
-        &[Instruction::SaveCaller, Instruction::RestoreCaller],
+fn callee_restores_saved_registers_after_staging_the_tail_arguments() {
+    use Instruction::*;
+    let frame = ScalarFrame {
+        size_bytes: 32,
+        local_offsets: vec![0],
+        saved_registers: vec![(24, 8), (31, 16)],
+        ..empty_frame()
+    };
+    let outgoing = ValueId::new(1).unwrap();
+    let target = super::Label::Function(machine());
+    let bound = bind(
         &[
-            (ValueId::new(1).unwrap(), 22),
-            (ValueId::new(2).unwrap(), 17),
-            (ValueId::new(3).unwrap(), 22),
+            EnterFrame,
+            LocalAddress(0),
+            Load(Value(outgoing), Fixed(3)),
+            Mov(Fixed(16), Value(outgoing)),
+            LeaveFrame,
+            Jump(target),
         ],
+        &[(outgoing, register_home(24))],
+        &frame,
     )
     .unwrap();
+    let frame_top = Fixed(1);
+    let address = Fixed(8);
     assert_eq!(
-        tape.finish().unwrap(),
+        bound,
         [
-            0x0b, 1, 17, 0x03, 1, 2, 0x0b, 1, 22, 0x03, 1, 2, 0x04, 1, 2, 0x0a, 22, 1, 0x04, 1, 2,
-            0x0a, 17, 1,
+            Imm(address, 32),
+            Add(frame_top, address),
+            Imm(address, 8u64.wrapping_sub(32)),
+            Add(address, frame_top),
+            Store(address, Fixed(24)),
+            Imm(address, 16u64.wrapping_sub(32)),
+            Add(address, frame_top),
+            Store(address, Fixed(31)),
+            Imm(Fixed(3), 0u64.wrapping_sub(32)),
+            Add(Fixed(3), frame_top),
+            Load(Fixed(24), Fixed(3)),
+            Mov(Fixed(16), Fixed(24)),
+            Imm(address, 16u64.wrapping_sub(32)),
+            Add(address, frame_top),
+            Load(Fixed(31), address),
+            Imm(address, 8u64.wrapping_sub(32)),
+            Add(address, frame_top),
+            Load(Fixed(24), address),
+            Imm(address, 32),
+            Sub(frame_top, address),
+            Jump(target),
         ]
     );
 }
 
 #[test]
-fn tape_rejects_invalid_placement_and_missing_or_duplicate_labels() {
+fn two_spilled_operands_are_loaded_separately_and_the_updated_word_is_written_back() {
+    use Instruction::*;
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    let frame = ScalarFrame {
+        size_bytes: 16,
+        spill_offsets: vec![0, 8],
+        ..empty_frame()
+    };
+    let bound = bind(
+        &[
+            EnterFrame,
+            Imm(Value(left), 13),
+            Imm(Value(right), 4),
+            Sub(Value(left), Value(right)),
+            Mov(Fixed(0), Value(left)),
+            LeaveFrame,
+            Return,
+        ],
+        &[(left, ScalarHome::Spill(0)), (right, ScalarHome::Spill(1))],
+        &frame,
+    )
+    .unwrap();
+    let address = Fixed(8);
+    let first = Fixed(6);
+    let second = Fixed(7);
+    let frame_top = Fixed(1);
+    let operation = [
+        Imm(address, 0u64.wrapping_sub(16)),
+        Add(address, frame_top),
+        Load(first, address),
+        Imm(address, 8u64.wrapping_sub(16)),
+        Add(address, frame_top),
+        Load(second, address),
+        Sub(first, second),
+        Imm(address, 0u64.wrapping_sub(16)),
+        Add(address, frame_top),
+        Store(address, first),
+        Imm(address, 0u64.wrapping_sub(16)),
+        Add(address, frame_top),
+        Load(Fixed(0), address),
+    ];
+    assert!(
+        bound
+            .windows(operation.len())
+            .any(|sequence| sequence == operation)
+    );
+    let mut tape = Tape::default();
+    tape.append(&bound).unwrap();
+    assert!(tape.finish().is_ok());
+}
+
+#[test]
+fn binding_rejects_missing_slots_and_reserved_registers() {
     let value = ValueId::new(1).unwrap();
     let load = [Instruction::Imm(Value(value), 123)];
-    assert!(Tape::default().append(&load, &[]).is_err());
-    for reserved in [0, 1, 2, 15, 128, 239, 255] {
-        assert!(Tape::default().append(&load, &[(value, reserved)]).is_err());
+    let frame = empty_frame();
+    assert!(bind(&load, &[], &frame).is_err());
+    for reserved in [0, 1, 2, 6, 15, 32, 128, 239, 255] {
+        assert!(bind(&load, &[(value, register_home(reserved))], &frame).is_err());
+    }
+    assert!(bind(&load, &[(value, ScalarHome::Spill(0))], &frame).is_err());
+    assert!(bind(&[Instruction::LocalAddress(0)], &[], &frame).is_err());
+}
+
+#[test]
+fn tape_rejects_symbolic_operands_and_missing_or_duplicate_labels() {
+    let value = ValueId::new(1).unwrap();
+    for unbound in [
+        Instruction::Imm(Value(value), 123),
+        Instruction::EnterFrame,
+        Instruction::LeaveFrame,
+        Instruction::LocalAddress(0),
+    ] {
+        assert!(Tape::default().append(&[unbound]).is_err());
     }
     let mut tape = Tape::default();
     let label = Label::Function(machine());
     assert!(
         Tape::default()
-            .append(&[Instruction::Label(label); 2], &[])
+            .append(&[Instruction::Label(label); 2])
             .is_err()
     );
-    tape.append(&[Instruction::Jump(label)], &[]).unwrap();
+    tape.append(&[Instruction::Jump(label)]).unwrap();
     assert!(tape.finish().is_err());
 }
 
@@ -146,6 +270,7 @@ fn scalar_tail_call_stages_swapped_arguments_before_touching_parameter_registers
         Instruction::Mov(Fixed(129), Value(first)),
         Instruction::Mov(Fixed(16), Fixed(128)),
         Instruction::Mov(Fixed(17), Fixed(129)),
+        Instruction::LeaveFrame,
         Instruction::Jump(Label::Function(machine())),
     ];
     assert!(selected.code.ends_with(&tail));
@@ -155,7 +280,7 @@ fn scalar_tail_call_stages_swapped_arguments_before_touching_parameter_registers
     assert_eq!(accesses[0].reads, [second]);
     assert_eq!(accesses[1].reads, [first]);
     assert!(accesses.iter().all(|access| access.write.is_none()));
-    assert!(!selected.code.contains(&Instruction::SaveCaller));
+    assert!(selected.code.contains(&Instruction::EnterFrame));
 }
 
 #[test]
