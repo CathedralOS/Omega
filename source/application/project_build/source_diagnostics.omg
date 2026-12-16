@@ -163,7 +163,7 @@ machine declaration(
         _ -> {
             let kind: u8 = table.symbol_kind[slot];
             transition {
-                kind == |symbols|::KIND_TRAIT || kind == |symbols|::KIND_DATA || kind == |symbols|::KIND_MACHINE -> slot,
+                kind == |symbols|::KIND_TRAIT || kind == |symbols|::KIND_DATA || kind == |symbols|::KIND_MACHINE || kind == |symbols|::KIND_TYPE_ALIAS -> slot,
                 _ -> declaration(table, table.symbol_parent[slot], remaining - 1)
             }
         }
@@ -186,6 +186,8 @@ public machine report_resolution(
             let context: @[u8] = match table.symbol_kind[owner] {
                 |symbols|::KIND_TRAIT -> "trait",
                 |symbols|::KIND_DATA -> "data declaration",
+                // An alias expansion is diagnosed at the written name itself.
+                |symbols|::KIND_TYPE_ALIAS -> "",
                 _ -> "signature"
             };
             render(@table.names, refusal.missing_name, table.symbol_name[owner], context, path, @location.bytes[..location.length])
@@ -203,30 +205,37 @@ machine render(
 ) -> bool
     reaches |process|::StandardError
 {
-    let missing: u64 = (unknown as u64) -| 1;
-    let scope: u64 = (owner as u64) -| 1;
+    let missing: @[u8] = name_text(pool, unknown);
+    let label: @[u8] = name_text(pool, owner);
+    let prefix: @[u8] = "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `";
+    mutable message: [u8; 10240];
     transition {
-        unknown == 0 || unknown > pool.count || missing >= |symbols|::MAX_NAMES -> false,
-        owner == 0 || owner > pool.count || scope >= |symbols|::MAX_NAMES -> false,
+        missing.length == 0 || label.length == 0 -> false,
+        context.length == 0 -> {
+            let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
+            report_named(@mutable message[..], count, missing, "`", path, location)
+        },
         _ -> {
-            let first: u64 = pool.starts[missing] as u64;
-            let last: u64 = first + (pool.lengths[missing] as u64);
-            let start: u64 = pool.starts[scope] as u64;
-            let end: u64 = start + (pool.lengths[scope] as u64);
-            transition {
-                first >= last || last > pool.bytes.length || start >= end || end > pool.bytes.length -> false,
-                _ -> {
-                    mutable message: [u8; 10240];
-                    let count: u64 = join_message(
-                        @mutable message[..],
-                        "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `",
-                        @pool.bytes[first..last],
-                        "` while reading the ",
-                        context,
-                        " of `"
-                    );
-                    report_named(@mutable message[..], count, @pool.bytes[start..end], "`", path, location)
-                }
+            let count: u64 = join_message(@mutable message[..], prefix, missing, "` while reading the ", context, " of `");
+            report_named(@mutable message[..], count, label, "`", path, location)
+        }
+    }
+}
+
+machine name_text(
+    pool: @|symbols|::NamePool,
+    id: u32
+) -> @[u8] {
+    let name: u64 = id as u64;
+    let slot: u64 = name -| 1;
+    transition name > 0 && name <= pool.count as u64 && slot < pool.starts.length && slot < pool.lengths.length {
+        false -> "",
+        true -> {
+            let start: u64 = pool.starts[slot] as u64;
+            let end: u64 = start + (pool.lengths[slot] as u64);
+            match start < end && end <= pool.bytes.length {
+                true -> @pool.bytes[start..end],
+                false -> ""
             }
         }
     }
@@ -241,21 +250,7 @@ machine symbol_text(
     let id: u64 = symbol as u64;
     transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_name.length {
         false -> "",
-        true -> {
-            let name: u64 = table.symbol_name[id - 1] as u64;
-            let slot: u64 = name -| 1;
-            transition name > 0 && name <= table.names.count as u64 && slot < table.names.starts.length && slot < table.names.lengths.length {
-                false -> "",
-                true -> {
-                    let start: u64 = table.names.starts[slot] as u64;
-                    let end: u64 = start + (table.names.lengths[slot] as u64);
-                    match start < end && end <= table.names.bytes.length {
-                        true -> @table.names.bytes[start..end],
-                        false -> ""
-                    }
-                }
-            }
-        }
+        true -> name_text(@table.names, table.symbol_name[id - 1])
     }
 }
 
