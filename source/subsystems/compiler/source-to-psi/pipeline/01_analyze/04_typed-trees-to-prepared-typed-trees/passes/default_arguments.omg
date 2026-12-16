@@ -299,14 +299,14 @@ public machine find_enclosing_default(
     requires rows.length <= 1048576u64
 {
     mutable seen: [u32; 64];
-    walk(symbols, rows, owner, declaring, @mutable seen, 0u64)
+    walk(symbols, rows, owner, declaring, @mutable seen[..], 0u64)
     machine seen_sym(
-        seen: @[u32; 64],
+        seen: @[u32],
         seen_len: u64,
         target: u32,
         idx: u64
     ) -> bool
-        requires seen_len <= 64u64
+        requires seen_len <= seen.length
         requires idx <= seen_len
         terminates by seen_len - idx
     {
@@ -325,11 +325,12 @@ public machine find_enclosing_default(
         rows: @[ConformanceRowEntry],
         cur: u32,
         declaring: u32,
-        seen: @mutable [u32; 64],
+        seen: @mutable [u32],
         seen_len: u64
     ) -> EnclosingLookup
         requires symbols.length <= 1048576u64
         requires rows.length <= 1048576u64
+        requires 64u64 <= seen.length
         requires seen_len <= 64u64
         terminates by 64u64 - seen_len
     {

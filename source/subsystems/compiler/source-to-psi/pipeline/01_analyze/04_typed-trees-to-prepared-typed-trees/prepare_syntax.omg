@@ -158,7 +158,7 @@ machine application_hash(
         true -> type_arguments.length,
         false -> MAX_SPEC_TYPE_ARGS
     };
-    fill_type_operands(type_arguments, structures, argument_limit, 0u64, @mutable operands);
+    fill_type_operands(type_arguments, structures, argument_limit, 0u64, @mutable operands[..]);
     let empty_trait_slots: [u32; 0] = [];
     let empty_payload_bytes: [u8; 0] = [];
     let key_descriptor: |spec_idx|::ApplicationKeyDescriptor = |spec_idx|::ApplicationKeyDescriptor {
@@ -177,9 +177,9 @@ machine application_hash(
         structures: @[u32],
         argument_limit: u64,
         argument_index: u64,
-        operands: @mutable [|spec_idx|::StaticOperandIdentity; MAX_SPEC_TYPE_ARGS]
+        operands: @mutable [|spec_idx|::StaticOperandIdentity]
     )
-        requires argument_index <= argument_limit && argument_limit <= type_arguments.length && argument_limit <= MAX_SPEC_TYPE_ARGS
+        requires argument_index <= argument_limit && argument_limit <= type_arguments.length && argument_limit <= operands.length
         terminates by argument_limit - argument_index
     {
         transition argument_index < argument_limit {
@@ -256,9 +256,10 @@ machine validate_generic_parameter_binders(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner_symbol: u32,
     generics: |decl|::GenericParameters,
-    binder_keys_out: @mutable [|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS],
+    binder_keys_out: @mutable [|copy_val|::SymbolKey],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
+    requires MAX_TEMPLATE_BINDERS <= binder_keys_out.length
     ensures result <= MAX_TEMPLATE_BINDERS
 {
     let type_span: |rel|::PageHandleSpan = generics.type_parameters;
@@ -280,7 +281,7 @@ machine validate_generic_parameter_binders(
                         },
                         true -> {
                             let collected_count: u64 = collect_binders(tables, resolved, owner_symbol, base_slot, 0u64, param_count, binder_keys_out, 0u64);
-                            let binders_unique: bool = |copy_val|::normalize_and_validate_unique_binders(@mutable binder_keys_out[..], collected_count);
+                            let binders_unique: bool = |copy_val|::normalize_and_validate_unique_binders(binder_keys_out, collected_count);
                             match binders_unique {
                                 false -> {
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, 0u64, 0u64, owner_symbol);
@@ -302,11 +303,12 @@ machine validate_generic_parameter_binders(
         base_slot: u64,
         offset: u64,
         param_count: u64,
-        binder_keys_out: @mutable [|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS],
+        binder_keys_out: @mutable [|copy_val|::SymbolKey],
         written_count: u64
     ) -> u64
         requires offset <= param_count
             && param_count <= MAX_TEMPLATE_BINDERS
+            && MAX_TEMPLATE_BINDERS <= binder_keys_out.length
             && written_count <= offset
             && base_slot <= tables.generics.types.length
             && param_count <= tables.generics.types.length - base_slot
@@ -410,7 +412,7 @@ public machine prepare_data_layout(
             |pside|::set_sym_generic_param_count(prepared, data_sym, definition.generics.type_parameters.count);
             |pside|::set_sym_lifetime_param_count(prepared, data_sym, definition.generics.lifetime_parameters.count);
             mutable binder_keys: [|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS];
-            _ = validate_generic_parameter_binders(tables, resolved, data_sym, definition.generics, @mutable binder_keys, prepared);
+            _ = validate_generic_parameter_binders(tables, resolved, data_sym, definition.generics, @mutable binder_keys[..], prepared);
             match |pside|::is_ok(prepared) {
                 false -> {},
                 true -> {
@@ -597,13 +599,13 @@ machine enqueue_nested_specs(
 machine validate_nested_child_binders(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    enclosing_binders: @[|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS],
+    enclosing_binders: @[|copy_val|::SymbolKey],
     enclosing_count: u64,
     nested_decl: |machines|::Machine,
     nested_symbol: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires enclosing_count <= MAX_TEMPLATE_BINDERS
+    requires enclosing_count <= enclosing_binders.length
 {
     let child_span: |rel|::PageHandleSpan = nested_decl.generics.type_parameters;
     transition child_span.count == 0u32 || enclosing_count == 0u64 {
@@ -618,12 +620,8 @@ machine validate_nested_child_binders(
                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, nested_symbol),
                         true -> {
                             mutable child_entries: [|copy_val|::BinderEntry; MAX_TEMPLATE_BINDERS];
-                            fill_child_entries(tables, resolved, nested_symbol, base_slot, 0u64, child_count, @mutable child_entries);
-                            let allowed: bool = |copy_val|::nested_child_binders_allowed(
-                                @enclosing_binders[..],
-                                enclosing_count,
-                                @child_entries[0u64..child_count]
-                            );
+                            fill_child_entries(tables, resolved, nested_symbol, base_slot, 0u64, child_count, @mutable child_entries[..]);
+                            let allowed: bool = |copy_val|::nested_child_binders_allowed(enclosing_binders, enclosing_count, @child_entries[0u64..child_count]);
                             match allowed {
                                 false ->
                                     |pside|::record_refusal(
@@ -649,10 +647,10 @@ machine validate_nested_child_binders(
         base_slot: u64,
         offset: u64,
         child_count: u64,
-        child_entries: @mutable [|copy_val|::BinderEntry; MAX_TEMPLATE_BINDERS]
+        child_entries: @mutable [|copy_val|::BinderEntry]
     )
         requires offset <= child_count
-            && child_count <= MAX_TEMPLATE_BINDERS
+            && child_count <= child_entries.length
             && base_slot <= tables.generics.types.length
             && child_count <= tables.generics.types.length - base_slot
         terminates by child_count - offset
@@ -741,7 +739,7 @@ public machine prepare_machine_spec(
                         resolved,
                         machine_sym,
                         declaration.generics,
-                        @mutable root_binders,
+                        @mutable root_binders[..],
                         prepared
                     );
                     match {
@@ -781,7 +779,7 @@ public machine prepare_machine_spec(
                                 @mutable stack,
                                 prepared
                             );
-                            drain_nested(tables, resolved, typed, @root_binders, root_binder_count, @mutable stack, prepared, 512u64);
+                            drain_nested(tables, resolved, typed, @root_binders[..], root_binder_count, @mutable stack, prepared, 512u64);
                         }
                     };
                 }
@@ -793,13 +791,13 @@ public machine prepare_machine_spec(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
-        enclosing_binders: @[|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS],
+        enclosing_binders: @[|copy_val|::SymbolKey],
         enclosing_count: u64,
         stack: @mutable MachinePrepStack,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         fuel: u64
     )
-        requires enclosing_count <= MAX_TEMPLATE_BINDERS
+        requires enclosing_count <= enclosing_binders.length
         terminates by fuel
     {
         transition fuel == 0u64 || stack.length == 0u64 || !|pside|::is_ok(prepared) {
@@ -832,7 +830,7 @@ public machine prepare_machine_spec(
                                     resolved,
                                     item.machine_sym,
                                     nested_decl.generics,
-                                    @mutable nested_binders,
+                                    @mutable nested_binders[..],
                                     prepared
                                 );
                                 match |pside|::is_ok(prepared) {
@@ -1608,10 +1606,11 @@ machine extract_call_static_type_args(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     static_span: |rel|::PageHandleSpan,
-    type_args_out: @mutable [u32; MAX_SPEC_TYPE_ARGS],
-    structures: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+    type_args_out: @mutable [u32],
+    structures: @mutable [u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
+    requires MAX_SPEC_TYPE_ARGS <= type_args_out.length && MAX_SPEC_TYPE_ARGS <= structures.length
     ensures result <= MAX_SPEC_TYPE_ARGS
 {
     transition static_span.count == 0u32 {
@@ -1645,12 +1644,14 @@ machine extract_call_static_type_args(
         base_slot: u64,
         offset: u64,
         argument_count: u64,
-        type_args_out: @mutable [u32; MAX_SPEC_TYPE_ARGS],
-        structures: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+        type_args_out: @mutable [u32],
+        structures: @mutable [u32],
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u64
         requires offset <= argument_count
             && argument_count <= MAX_SPEC_TYPE_ARGS
+            && argument_count <= type_args_out.length
+            && argument_count <= structures.length
             && base_slot <= tables.expressions.static_arguments.length
             && argument_count <= tables.expressions.static_arguments.length - base_slot
         ensures result <= MAX_SPEC_TYPE_ARGS
@@ -1912,11 +1913,19 @@ machine prepare_call_expression(
                                                 resolved,
                                                 typed,
                                                 call_value.machine_arguments,
-                                                @mutable static_type_args,
-                                                @mutable structures,
+                                                @mutable static_type_args[..],
+                                                @mutable structures[..],
                                                 prepared
                                             ),
-                                        false -> extract_inferred_arguments(resolved, typed, inferred, @mutable static_type_args, @mutable structures, prepared)
+                                        false ->
+                                            extract_inferred_arguments(
+                                                resolved,
+                                                typed,
+                                                inferred,
+                                                @mutable static_type_args[..],
+                                                @mutable structures[..],
+                                                prepared
+                                            )
                                     };
                                     match |pside|::is_ok(prepared) && extracted_count == (expected_generic_count as u64) && target_sym > 0u32 {
                                         false -> {},
@@ -3228,7 +3237,7 @@ public machine prepare_conformance_declaration(
             |pside|::set_sym_generic_param_count(prepared, conformance_sym, conformance.generics.type_parameters.count);
             |pside|::set_sym_lifetime_param_count(prepared, conformance_sym, conformance.generics.lifetime_parameters.count);
             mutable binder_keys: [|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS];
-            _ = validate_generic_parameter_binders(tables, resolved, conformance_sym, conformance.generics, @mutable binder_keys, prepared);
+            _ = validate_generic_parameter_binders(tables, resolved, conformance_sym, conformance.generics, @mutable binder_keys[..], prepared);
             match |pside|::is_ok(prepared) {
                 true -> {
                     prepared.metrics.conformance_checks_count = increment_u32_saturating(prepared.metrics.conformance_checks_count);
@@ -3757,7 +3766,7 @@ machine defer_open_call(
         first == 0 || count == 0 || count > MAX_SPEC_TYPE_ARGS -> false,
         _ -> {
             mutable symbols: [u32; MAX_SPEC_TYPE_ARGS];
-            let open: bool = collect(tables, resolved, caller, first - 1, 0, count, false, @mutable symbols);
+            let open: bool = collect(tables, resolved, caller, first - 1, 0, count, false, @mutable symbols[..]);
             let row: u64 = prepared.open_count as u64;
             let base: u64 = prepared.open_argument_count as u64;
             transition {
@@ -3789,9 +3798,9 @@ machine defer_open_call(
         offset: u64,
         count: u64,
         open: bool,
-        symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS]
+        symbols: @mutable [u32]
     ) -> bool
-        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && base < MAX_U32_U64
+        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && count <= symbols.length && base < MAX_U32_U64
         terminates by count - offset
     {
         let index: u64 = base + offset;
@@ -4134,10 +4143,11 @@ machine extract_inferred_arguments(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     instance: u32,
-    result_symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS],
-    structures: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+    result_symbols: @mutable [u32],
+    structures: @mutable [u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
+    requires MAX_SPEC_TYPE_ARGS <= result_symbols.length && MAX_SPEC_TYPE_ARGS <= structures.length
     ensures result <= MAX_SPEC_TYPE_ARGS
 {
     let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
@@ -4155,10 +4165,10 @@ machine extract_inferred_arguments(
         base: u32,
         offset: u64,
         count: u64,
-        result_symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS],
-        structures: @mutable [u32; MAX_SPEC_TYPE_ARGS]
+        result_symbols: @mutable [u32],
+        structures: @mutable [u32]
     ) -> bool
-        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS
+        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length
         terminates by count - offset
     {
         let index: u64 = (base as u64) + offset;

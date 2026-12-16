@@ -89,9 +89,10 @@ public machine test_entered_machine_and_applied_site_classification()
 }
 
 machine fill_constrained_chain(
-    nodes: @mutable [|sites|::TypeReferenceEntry; 41],
+    nodes: @mutable [|sites|::TypeReferenceEntry],
     position: u64
 )
+    requires 40u64 <= nodes.length
     requires position <= 40u64
     terminates by 40u64 - position
 {
@@ -113,7 +114,7 @@ public machine test_deep_finite_family_carrier()
     crashes? Trap
 {
     mutable nodes: [|sites|::TypeReferenceEntry; 41];
-    fill_constrained_chain(@mutable nodes, 0u64);
+    fill_constrained_chain(@mutable nodes[..], 0u64);
     nodes[40] = |sites|::TypeReferenceEntry {
         kind: |sites|::TYPE_NODE_CALLABLE,
         is_finite_callable_family: true,
