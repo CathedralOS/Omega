@@ -514,10 +514,6 @@ machine make_valid_project_build_request(
         checked_succeeded: true,
         query_operation_tag: 0u8,
         query_description_role: 0u8,
-        test_target_code: 2u64,
-        test_target_known: true,
-        test_engine_code: 1u64,
-        test_policy_code: 1u64,
         test_group_index: 0u64,
         test_target_profile: |test_plan|::TARGET_PROFILE_LINUX_X64,
         host_profile: |test_plan|::TARGET_PROFILE_LINUX_X64,
@@ -606,6 +602,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
     crashes? Trap
 {
     let roster_rows: TestRoster = test_roster();
+    let settings: [|drv|::EngineSetting; 0] = [];
     let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
     let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
     let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
@@ -632,6 +629,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "fixtures/data.bin",
         @project_req,
@@ -820,6 +818,7 @@ public machine test_negative_project_build_and_publication_twins()
     crashes? Trap
 {
     let roster_rows: TestRoster = test_roster();
+    let settings: [|drv|::EngineSetting; 0] = [];
     // Negative twin 1: source-join completion digest mismatch fails closed.
     mutable bad_join_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
     bad_join_req.completion_source_digest = 0xDEADBEEFu64;
@@ -827,6 +826,7 @@ public machine test_negative_project_build_and_publication_twins()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "fixtures/data.bin",
         @bad_join_req
@@ -840,6 +840,7 @@ public machine test_negative_project_build_and_publication_twins()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @unknown[..],
         "fixtures/data.bin",
         @bad_selector_req
@@ -854,6 +855,7 @@ public machine test_negative_project_build_and_publication_twins()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "../outside",
         @skipped_req
@@ -866,6 +868,7 @@ public machine test_negative_project_build_and_publication_twins()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "../secret.txt",
         @valid_proj_req
@@ -941,6 +944,7 @@ public machine test_negative_project_build_and_publication_twins()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "fixtures/data.bin",
         @valid_proj_req,
@@ -963,6 +967,7 @@ public machine test_multistage_successor_and_additional_refusal_twins()
     crashes? Trap
 {
     let roster_rows: TestRoster = test_roster();
+    let settings: [|drv|::EngineSetting; 0] = [];
     // Positive twin: 2-stage recursive project-build chain (stage 0 InterpretedBuild -> successor -> stage 1 Application).
     let issuer_capture: |project_build|::CapturedLocalSourceSummary = |project_build|::CapturedLocalSourceSummary {
         canonical_live_root_hash: 111u64,
@@ -986,6 +991,7 @@ public machine test_multistage_successor_and_additional_refusal_twins()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "fixtures/data.bin",
         @two_stage_req
@@ -1000,6 +1006,7 @@ public machine test_multistage_successor_and_additional_refusal_twins()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "fixtures/data.bin",
         @bad_issuer_req
@@ -1062,16 +1069,16 @@ public machine test_project_build_honors_engine_policy_before_staging()
     crashes? Trap
 {
     let roster_rows: TestRoster = test_roster();
+    mutable settings: [|drv|::EngineSetting; 1] = [|drv|::EngineSetting { group_index: 0, target_profile: |test_plan|::TARGET_PROFILE_LINUX_X64, engine_code: 1, policy_code: 2 }];
     mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
     request.test_execution_mode = |test_plan|::EXECUTION_MODE_AVAILABLE;
     // Host ABI inputs for Native and Disabled. Keeping a native executable
     // around must not allow staging it after the group disables that engine.
-    request.test_engine_code = 1;
-    request.test_policy_code = 2;
     let psi_only: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests(
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
@@ -1083,6 +1090,7 @@ public machine test_project_build_honors_engine_policy_before_staging()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
@@ -1094,15 +1102,17 @@ public machine test_project_build_honors_engine_policy_before_staging()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
     ).status != |drv|::DRIVER_OK);
-    request.test_engine_code = 0;
+    settings[0].engine_code = 0;
     require_true(|drv|::plan_project_build_and_tests(
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
@@ -1112,6 +1122,7 @@ public machine test_project_build_honors_engine_policy_before_staging()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
@@ -1124,25 +1135,28 @@ public machine test_project_build_honors_engine_policy_before_staging()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
     ).status != |drv|::DRIVER_OK);
-    request.test_engine_code = 1;
-    request.test_policy_code = 1;
+    settings[0].engine_code = 1;
+    settings[0].policy_code = 1;
     require_true(|drv|::plan_project_build_and_tests(
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
     ).status != |drv|::DRIVER_OK);
-    request.test_policy_code = 0;
+    settings[0].policy_code = 0;
     let interpreted: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests(
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
@@ -1155,25 +1169,151 @@ public machine test_project_build_honors_engine_policy_before_staging()
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
     );
     require_true(cross.status == |drv|::DRIVER_OK && cross.psi_tests_scheduled && !cross.native_tests_scheduled);
-    request.test_policy_code = 1;
+    settings[0].policy_code = 1;
     require_true(|drv|::plan_project_build_and_tests(
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request
     ).status != |drv|::DRIVER_OK);
-    request.test_policy_code = 3;
+    settings[0].policy_code = 3;
     require_true(|drv|::plan_project_build_and_tests(
         "unit_suiteothersfast",
         @roster_rows.groups[..],
         @roster_rows.tags[..],
+        @settings[..],
+        @roster_rows.selectors[..],
+        "",
+        @request
+    ).status == |drv|::DRIVER_ERR_TEST_ENGINE_CONFIG);
+}
+
+public machine test_project_build_preserves_engine_pairs_and_validates_all_groups()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    let roster_rows: TestRoster = test_roster();
+    mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_AVAILABLE;
+    let linux: u8 = |test_plan|::TARGET_PROFILE_LINUX_X64;
+    mutable settings: [|drv|::EngineSetting; 6] = [
+        |drv|::EngineSetting {
+            group_index: 0,
+            target_profile: linux,
+            engine_code: 0,
+            policy_code: 2
+        },
+        |drv|::EngineSetting {
+            group_index: 1,
+            target_profile: linux,
+            engine_code: 0,
+            policy_code: 1
+        },
+        |drv|::EngineSetting {
+            group_index: 0,
+            target_profile: |test_plan|::TARGET_PROFILE_MACOS_ARM64,
+            engine_code: 0,
+            policy_code: 1
+        },
+        |drv|::EngineSetting {
+            group_index: 0,
+            target_profile: linux,
+            engine_code: 1,
+            policy_code: 2
+        },
+        |drv|::EngineSetting {
+            group_index: 0,
+            target_profile: linux,
+            engine_code: 0,
+            policy_code: 1
+        },
+        |drv|::EngineSetting {
+            group_index: 0,
+            target_profile: linux,
+            engine_code: 1,
+            policy_code: 1
+        }
+    ];
+    let first: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..3],
+        @roster_rows.selectors[..],
+        "",
+        @request
+    );
+    require_true(first.status == |drv|::DRIVER_OK && !first.psi_tests_scheduled && first.native_tests_scheduled);
+    require_true(|drv|::plan_project_build_and_tests(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..4],
+        @roster_rows.selectors[..],
+        "",
+        @request
+    ).status != |drv|::DRIVER_OK);
+    let restored: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..5],
+        @roster_rows.selectors[..],
+        "",
+        @request
+    );
+    require_true(restored.status == |drv|::DRIVER_OK && restored.psi_tests_scheduled && !restored.native_tests_scheduled);
+    require_true(restored.test_engine_row_count == 1);
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_COMPARE;
+    let both: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..],
+        @roster_rows.selectors[..],
+        "",
+        @request
+    );
+    require_true(both.status == |drv|::DRIVER_OK && both.psi_tests_scheduled && both.native_tests_scheduled);
+
+    request.test_group_index = 1;
+    settings[5].group_index = 2;
+    require_true(|drv|::plan_project_build_and_tests(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..],
+        @roster_rows.selectors[..],
+        "",
+        @request
+    ).status == |drv|::DRIVER_ERR_TEST_ENGINE_CONFIG);
+    settings[5].group_index = 0;
+    settings[5].target_profile = 255;
+    require_true(|drv|::plan_project_build_and_tests(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..],
+        @roster_rows.selectors[..],
+        "",
+        @request
+    ).status == |drv|::DRIVER_ERR_TEST_ENGINE_CONFIG);
+    settings[5].target_profile = linux;
+    settings[5].engine_code = 3;
+    require_true(|drv|::plan_project_build_and_tests(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..],
         @roster_rows.selectors[..],
         "",
         @request

@@ -21,6 +21,8 @@ public const ENGINE_CONFIG_UNKNOWN_TARGET: u8 = 1u8;
 public const ENGINE_CONFIG_UNKNOWN_POLICY: u8 = 2u8;
 public const ENGINE_CONFIG_UNKNOWN_ENGINE: u8 = 3u8;
 
+public const ENGINE_CONFIG_UNKNOWN_GROUP: u8 = 4u8;
+
 public data DecodedEngineConfig [copy] {
     status: u8;
     target_code: u64;
@@ -164,7 +166,7 @@ machine shift_engine_rows_right(
     }
 }
 
-machine apply_engine_policy(
+public machine apply_engine_policy(
     row: TestTargetEngineRow,
     is_native: bool,
     policy: u8
