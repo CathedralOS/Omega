@@ -505,9 +505,10 @@ machine direct_field(
                             resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE ->
                                 ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT,
                             _ ->
-                                (context in FieldUse::Default || (context in FieldUse::Record && resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL))
-                                    && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA
-                                    && |types|::type_data_a(@typed.pool, ty) as u64 == symbol
+                                // Explicit records and case payloads share the
+                                // same root declaration and type identity checks.
+                                (context in FieldUse::Default || resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL) && resolved.symbol_kind[slot] == |symbols|::KIND_DATA
+                                    && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) as u64 == symbol
                         }
                     }
                 }

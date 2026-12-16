@@ -1869,6 +1869,23 @@ public machine test_replace_a_constructed_record_twice()
     require_ok(!(|envelope|::parse_through_check_text(immutable, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_direct_application_binds_a_record_case_payload()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { value: u64; tag: u8; } data Item [copy] { case Empty; case Found(row: Row); } machine make(n: u64) -> Item { Item::Found { row: Row { value: n, tag: 9u8 } } } machine main() crashes? Trap { let r: Item = make(42); let value: u64 = match r { Item::Found { row } -> row.value, _ -> 0 }; transition value == 42 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.publication.input.structural_case_count == 2 && publication.publication.input.structural_field_count == 3);
+
+    let wrong: @[u8] = "data Row [copy] { value: u64; tag: u8; } data Alt [copy] { value: u64; tag: u8; } data Item [copy] { case Empty; case Found(row: Row); } machine make(n: u64) -> Item { Item::Found { row: Alt { value: n, tag: 9u8 } } } machine main() crashes? Trap { let r: Item = make(42); let value: u64 = match r { Item::Found { row } -> row.value, _ -> 0 }; transition value == 42 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_direct_application_reads_explicit_nested_records()
     satisfies ResolvePipelineTests::run
     crashes? Trap
