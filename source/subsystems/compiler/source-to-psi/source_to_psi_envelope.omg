@@ -1053,13 +1053,26 @@ machine supported_expressions(
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
-                // A terminal arm can dispatch again on a bound field. The
-                // statement walk checks the nested dispatch and all its arms.
-                |values|::ExpressionNode::Block { value } ->
-                    value.statements.count == 1 && (|flow|::ends_in_crash(@roots.tables.statements, value) || |flow|::ends_in_dispatch(
-                        @roots.tables.statements,
-                        value
-                    )),
+                // The statement walk checks the entire block, including each
+                // local initializer. Use its checked exit type just as for a
+                // match arm. A terminal dispatch or crash has no value to store.
+                |values|::ExpressionNode::Block { value } -> {
+                    let tail: u64 = value.tail.arena_index as u64;
+                    transition {
+                        index >= typed.expr_types.length -> false,
+                        tail == 0 ->
+                            typed.expr_types[index] == |tside|::TYPE_UNIT || |flow|::ends_in_crash(@roots.tables.statements, value) || |flow|::ends_in_dispatch(
+                                @roots.tables.statements,
+                                value
+                            ),
+                        tail > roots.tables.expressions.count || tail > typed.expr_types.length -> false,
+                        _ ->
+                            typed.expr_types[tail - 1] == typed.expr_types[index] && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(
+                                typed,
+                                typed.expr_types[index]
+                            ))
+                    }
+                },
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
