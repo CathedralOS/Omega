@@ -2510,3 +2510,40 @@ fn x86_conditional_self_move_keeps_live_flags_and_updates_offsets() {
             .bytes
     );
 }
+
+#[test]
+fn x86_dead_vector_load_elision_respects_vmovss_and_vmovsd_vvvv_read() {
+    // `vmovups (%rsp), %xmm0` (stack load into xmm0)
+    let load_xmm0: &[u8] = &[0xc5, 0xf8, 0x10, 0x04, 0x24];
+    // `vpxor %xmm0, %xmm0, %xmm0` (kills xmm0)
+    let kill_xmm0: &[u8] = &[0xc5, 0xf9, 0xef, 0xc0];
+    // Positive control: `vmovups %xmm2, %xmm5` (`pp=0`, 2-op move, does NOT read xmm0).
+    let full_move: &[u8] = &[0xc5, 0xf8, 0x10, 0xea];
+    // Negative twin 1: `vmovsd %xmm2, %xmm0, %xmm5` (`0x10`, `pp=3`, `vvvv=0` reads xmm0).
+    let merge_vmovsd_0x10: &[u8] = &[0xc5, 0xfb, 0x10, 0xea];
+    // Negative twin 2: `vmovss %xmm5, %xmm0, %xmm2` (`0x11`, `pp=2`, `vvvv=0` reads xmm0).
+    let merge_vmovss_0x11: &[u8] = &[0xc5, 0xfa, 0x11, 0xea];
+
+    // Positive control: `load_xmm0` is dead before `kill_xmm0` and is elided.
+    let mut pos = make_x86_single_block_fragment(&[load_xmm0, full_move, kill_xmm0]);
+    assert!(super::x86_peephole::optimize_x86_64_region(
+        &mut pos.blocks[0].instructions,
+        true,
+        0,
+    ));
+    assert!(
+        pos.blocks[0].instructions[0].bytes.is_empty(),
+        "dead stack vector load before unrelated 2-op vmovups should be elided"
+    );
+
+    // Negative twins: `vmovsd` (`0x10`, `pp=3`) and `vmovss` (`0x11`, `pp=2`) read `vvvv = xmm0`,
+    // so `load_xmm0` is live and must be preserved.
+    for merge_insn in [merge_vmovsd_0x10, merge_vmovss_0x11] {
+        let mut neg = make_x86_single_block_fragment(&[load_xmm0, merge_insn, kill_xmm0]);
+        super::x86_peephole::optimize_x86_64_region(&mut neg.blocks[0].instructions, true, 0);
+        assert_eq!(
+            neg.blocks[0].instructions[0].bytes, load_xmm0,
+            "stack load into xmm0 must not be elided when read as vvvv by scalar merge move"
+        );
+    }
+}
