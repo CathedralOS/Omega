@@ -1,3 +1,4 @@
+use {target_vocabulary}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use rewrite_pipeline.omg as stage02;
 
@@ -6475,12 +6476,72 @@ public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64 && bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_TEST_RR_PLAIN);
 }
 
+machine check_unused_trapping_result(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    architecture: u8,
+    operation: u8,
+    right_carrier: u8,
+    right_value: u64
+)
+    crashes? Trap
+{
+    seed_selected_for_rewrite(program, architecture);
+    program.vreg_count = 5u64;
+    // Drop the unrelated first definition. The other two literals are used
+    // only by a potentially trapping operation whose result is never read.
+    program.instructions[0u64].destination_vreg = 4u64;
+    program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        immediate_value: 3u64,
+        ..
+    };
+    program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: right_value,
+        ..
+    };
+    program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 2u64,
+        writes_flags: true,
+        trapping: |selected_ir|::TrappingInteger {
+            psi_operation: 17u64,
+            form: |arithmetic|::TrappingForm { operation: operation, carrier: |arithmetic|::SAT_I16 },
+            right_carrier: right_carrier
+        },
+        ..
+    };
+    program.terminators[0u64].condition_vreg = 0u64;
+    let status: u32 = |stage02|::rewrite_selected_instructions(program);
+    require_ok(status == |selected_ir|::REWRITE_OK && program.admitted && program.blocks[0u64].instructions_len == 3u64);
+    let left: |selected_ir|::SelectedInstructionEntry = program.instructions[0u64];
+    let right: |selected_ir|::SelectedInstructionEntry = program.instructions[1u64];
+    let trap: |selected_ir|::SelectedInstructionEntry = program.instructions[2u64];
+    require_ok(left.opcode == |selected_ir|::SEL_OP_MOV_IMM64 && left.destination_vreg == 1u64 && left.immediate_value == 3u64);
+    require_ok(right.opcode == |selected_ir|::SEL_OP_MOV_IMM64 && right.destination_vreg == 2u64 && right.immediate_value == right_value);
+    require_ok(trap.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && trap.writes_flags && trap.trapping.psi_operation == 17u64);
+    require_ok(trap.source_left_vreg == left.destination_vreg && trap.source_right_vreg == right.destination_vreg && trap.destination_vreg == 3u64);
+    require_ok(trap.trapping.form.operation == operation && trap.trapping.form.carrier == |arithmetic|::SAT_I16 && trap.trapping.right_carrier == right_carrier);
+    require_ok(program.terminators[0u64].condition_vreg == 0u64);
+}
+
 public machine test_preserves_flag_writing_ops_across_fold_and_strength_reduction(
     bufs: @mutable RewriteTestBufs
 )
     satisfies RewritePipelineTests::run
     crashes? Trap
 {
+    check_unused_trapping_result(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64, |arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_I16, 0u64);
+    check_unused_trapping_result(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, |arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_I16, 0u64);
+    check_unused_trapping_result(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64, |arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_U8, 16u64);
+    check_unused_trapping_result(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, |arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_U8, 16u64);
     // 1. Flag-writing ADD_RR(3, 5), AND_RI(v0, 0), MUL_RR(v0, 8), SHL_RR(v0, 3) must NOT be
     //    folded or strength-reduced into non-flag-writing opcodes.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
