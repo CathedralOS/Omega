@@ -712,3 +712,50 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 0);
     require_ok(bufs.bound.instructions[0].source_right_preg == 2 && bufs.bound.instructions[1].source_right_preg == 1);
 }
+
+public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carriers(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    check_shift(bufs, |selected_ir|::SEL_ARCH_X86_64, |frame_proto|::ABI_SYSV_AMD64, 7, 6);
+    check_shift(bufs, |selected_ir|::SEL_ARCH_X86_64, |frame_proto|::ABI_MICROSOFT_X64, 1, 2);
+    check_shift(bufs, |selected_ir|::SEL_ARCH_AARCH64, |frame_proto|::ABI_AAPCS64, 0, 1);
+    check_shift(bufs, |selected_ir|::SEL_ARCH_AARCH64, |frame_proto|::ABI_DARWIN_AAPCS64, 0, 1);
+
+    machine check_shift(
+        bufs: @mutable AllocateTestBuffers,
+        architecture: u8,
+        abi: u8,
+        value_register: u8,
+        count_register: u8
+    )
+        crashes? Trap
+    {
+        build_two_param_add_and_call(architecture, @mutable bufs.selected);
+        bufs.selected.instruction_count = 1;
+        bufs.selected.blocks[0].instructions_len = 1;
+        bufs.selected.terminators[0].condition_vreg = 3;
+        bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_TRAPPING_INTEGER;
+        bufs.selected.instructions[0].writes_flags = true;
+        bufs.selected.instructions[0].trapping = |selected_ir|::TrappingInteger {
+            psi_operation: 17,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_SHIFT_LEFT,
+                carrier: |arithmetic|::SAT_I16
+            },
+            right_carrier: |arithmetic|::SAT_U8
+        };
+        let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, abi, @mutable bufs.bound);
+        require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+        let shift: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
+        require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && shift.trapping.psi_operation == 17);
+        require_ok(shift.trapping.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT);
+        require_ok(shift.trapping.form.carrier == |arithmetic|::SAT_I16 && shift.trapping.right_carrier == |arithmetic|::SAT_U8);
+        require_ok(bufs.bound.functions[0].parameter_move_mask == 0);
+        require_ok(shift.source_left_preg == value_register && shift.source_right_preg == count_register);
+        require_ok(shift.source_left_spill_slot == |bound_ir|::SPILL_SLOT_NONE && shift.source_right_spill_slot == |bound_ir|::SPILL_SLOT_NONE);
+        require_ok(shift.destination_preg != |bound_ir|::PHYS_REG_NONE && shift.destination_preg == bufs.bound.terminators[0].condition_preg);
+    }
+}

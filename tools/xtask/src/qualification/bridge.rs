@@ -23,9 +23,37 @@ const SUITES: &[&Suite] = &[
     &SELECTED_INSTRUCTIONS,
     &SELECTOR,
     &REWRITE_PIPELINE,
+    &ALLOCATION,
     &SHIFT_IMAGES,
     &PUBLISHED_OBJECTS,
 ];
+
+const ALLOCATION: Suite = Suite {
+    label: "optimizer-allocation",
+    build: "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/build.omg",
+    group: "AllocatePipelineTests::run",
+    required: &[
+        "test_allocate_aarch64_darwin_registers_calls_and_custody",
+        "test_allocate_branch_with_crash_terminator",
+        "test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg",
+        "test_allocate_x86_64_sysv_and_win64_registers_and_frames",
+        "test_alpha_parameters_and_value_live_across_call",
+        "test_backedge_call_preserves_the_loop_input",
+        "test_copy_chain_exceeds_exact_search_capacity",
+        "test_copy_coalescing_respects_live_input",
+        "test_disjoint_call_crossings_share_one_saved_register",
+        "test_fixed_pair_preserves_only_live_incoming_divisor",
+        "test_out_of_order_dominating_definition_and_bypassed_definition",
+        "test_parameter_pressure_spills_distinct_incoming_values",
+        "test_parameter_survives_a_call",
+        "test_preserve_live_value_across_call",
+        "test_reverse_layout_keeps_add_operands_distinct",
+        "test_second_liveness_word_and_call_result",
+        "test_trapping_shift_preserves_psi_site_and_distinct_operand_carriers",
+        "test_unpinned_volatile_result_uses_return_register",
+    ],
+    filter_group: false,
+};
 
 const REWRITE_PIPELINE: Suite = Suite {
     label: "optimizer-rewrite-pipeline",
@@ -355,6 +383,8 @@ mod tests {
             );
         }
         for name in [
+            "test_trapping_shift_preserves_psi_site_and_distinct_operand_carriers",
+            "test_fixed_pair_preserves_only_live_incoming_divisor",
             "test_local_value_numbering_cse_commutative_and_invalidation",
             "test_preserves_flag_writing_ops_across_fold_and_strength_reduction",
             "test_copy_propagation_chains_and_source_overwrite_invalidation",
