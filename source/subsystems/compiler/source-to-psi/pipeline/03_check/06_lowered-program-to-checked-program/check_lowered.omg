@@ -3378,6 +3378,11 @@ machine check_instruction(
                                     // proves a guarded unsigned difference is nonnegative.
                                     match op == |lpir|::OP_SUB && !is_signed && !relation.less && inst.arg_a != inst.arg_b {
                                         true -> {
+                                            // Unconstrained parameters may have no stored interval.
+                                            // Retain the carrier bounds used above for the evidence
+                                            // writer. The order itself belongs only to this subtraction.
+                                            |cverdict|::set_value_range(verdict, inst.arg_a, a);
+                                            |cverdict|::set_value_range(verdict, inst.arg_b, b);
                                             verdict.operand_order[inst_slot] = |cverdict|::ValueOrder { lower: inst.arg_b, upper: inst.arg_a };
                                         },
                                         false -> {}
