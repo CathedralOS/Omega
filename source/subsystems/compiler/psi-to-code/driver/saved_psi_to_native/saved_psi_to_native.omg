@@ -320,18 +320,18 @@ machine x86_abi_arg_register(
 }
 
 machine clear_live_slots(
-    value_live: @mutable [bool; 16]
+    value_live: @mutable [bool]
 ) {
     clear_loop(value_live, 0u64)
 
     machine clear_loop(
-        live: @mutable [bool; 16],
+        live: @mutable [bool],
         slot_index: u64
     )
-        requires slot_index <= MAX_LIVE_VALUES
-        terminates by MAX_LIVE_VALUES - slot_index
+        requires slot_index <= live.length
+        terminates by live.length - slot_index
     {
-        transition slot_index >= MAX_LIVE_VALUES {
+        transition slot_index >= live.length {
             true -> {},
             false -> {
                 live[slot_index] = false;
@@ -342,23 +342,23 @@ machine clear_live_slots(
 }
 
 machine release_expired_slots(
-    value_live: @mutable [bool; 16],
-    value_last_use: @[u64; 16],
+    value_live: @mutable [bool],
+    value_last_use: @[u64],
     slot_limit: u64,
     current_offset: u64
 )
-    requires slot_limit <= MAX_LIVE_VALUES
+    requires slot_limit <= value_live.length && slot_limit <= value_last_use.length
 {
     release_loop(value_live, value_last_use, slot_limit, current_offset, 0u64)
 
     machine release_loop(
-        live: @mutable [bool; 16],
-        last_use: @[u64; 16],
+        live: @mutable [bool],
+        last_use: @[u64],
         limit: u64,
         offset: u64,
         slot_index: u64
     )
-        requires limit <= MAX_LIVE_VALUES && slot_index <= limit
+        requires limit <= live.length && limit <= last_use.length && slot_index <= limit
         terminates by limit - slot_index
     {
         transition slot_index >= limit {
@@ -377,20 +377,20 @@ machine release_expired_slots(
 }
 
 machine allocate_free_slot(
-    value_live: @[bool; 16],
+    value_live: @[bool],
     slot_limit: u64
 ) -> SlotAllocation
-    requires slot_limit <= MAX_LIVE_VALUES
+    requires slot_limit <= value_live.length
     ensures !result.found || result.slot_index < slot_limit
 {
     scan_free(value_live, slot_limit, 0u64)
 
     machine scan_free(
-        live: @[bool; 16],
+        live: @[bool],
         limit: u64,
         slot_index: u64
     ) -> SlotAllocation
-        requires limit <= MAX_LIVE_VALUES && slot_index <= limit
+        requires limit <= live.length && slot_index <= limit
         ensures !result.found || result.slot_index < limit
         terminates by limit - slot_index
     {
@@ -406,24 +406,24 @@ machine allocate_free_slot(
 }
 
 machine arguments_range_contains(
-    arguments: @[u64; 256],
+    arguments: @[u64],
     arg_start: u64,
     arg_count: u64,
     wanted_id: u64
 ) -> bool {
-    transition arg_start <= 256u64 && arg_count <= 256u64 - arg_start {
+    transition arg_start <= arguments.length && arg_count <= arguments.length - arg_start {
         false -> false,
         true -> scan_args(arguments, arg_start, arg_count, 0u64, wanted_id)
     }
 
     machine scan_args(
-        args: @[u64; 256],
+        args: @[u64],
         start: u64,
         count: u64,
         idx: u64,
         target: u64
     ) -> bool
-        requires start <= 256u64 && count <= 256u64 - start && idx <= count
+        requires start <= args.length && count <= args.length - start && idx <= count
         terminates by count - idx
     {
         transition idx >= count {
@@ -439,7 +439,7 @@ machine arguments_range_contains(
 
 machine operation_reads_value(
     operation: |scalar_body|::ScalarOperation,
-    arguments: @[u64; 256],
+    arguments: @[u64],
     wanted_id: u64
 ) -> bool {
     transition operation.kind == |scalar_body|::SCALAR_CALL || operation.kind == |scalar_body|::UNIT_CALL {
@@ -456,7 +456,7 @@ machine operation_reads_value(
 }
 
 machine successor_reads_value(
-    arguments: @[u64; 256],
+    arguments: @[u64],
     succ: |scalar_body|::ScalarSuccessor,
     wanted_id: u64
 ) -> bool {
@@ -464,7 +464,7 @@ machine successor_reads_value(
 }
 
 machine exit_reads_value(
-    arguments: @[u64; 256],
+    arguments: @[u64],
     exit_kind: |scalar_body|::ScalarExit,
     wanted_id: u64
 ) -> bool {
@@ -478,25 +478,25 @@ machine exit_reads_value(
 }
 
 machine block_ops_read_value(
-    operations: @[|scalar_body|::ScalarOperation; 256],
-    arguments: @[u64; 256],
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64],
     first_op: u64,
     op_count: u64,
     wanted_id: u64
 ) -> bool
-    requires first_op <= MAX_OPERATIONS && op_count <= MAX_OPERATIONS - first_op
+    requires first_op <= operations.length && op_count <= operations.length - first_op
 {
     scan_ops(operations, arguments, first_op, op_count, 0u64, wanted_id)
 
     machine scan_ops(
-        ops: @[|scalar_body|::ScalarOperation; 256],
-        args: @[u64; 256],
+        ops: @[|scalar_body|::ScalarOperation],
+        args: @[u64],
         base: u64,
         count: u64,
         idx: u64,
         target: u64
     ) -> bool
-        requires base <= MAX_OPERATIONS && count <= MAX_OPERATIONS - base && idx <= count
+        requires base <= ops.length && count <= ops.length - base && idx <= count
         terminates by count - idx
     {
         transition idx >= count {
@@ -516,14 +516,14 @@ machine value_used_in_other_block(
     block_count: u64,
     current_block_offset: u64,
     machine_first_op: u64,
-    operations: @[|scalar_body|::ScalarOperation; 256],
-    arguments: @[u64; 256],
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64],
     wanted_id: u64
 ) -> bool
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && block_count <= MAX_BLOCKS_PER_MACHINE
-        && machine_first_op <= MAX_OPERATIONS
+        && machine_first_op <= operations.length
 {
     scan_blocks(blocks, first_block, block_count, current_block_offset, machine_first_op, operations, arguments, wanted_id, 0u64)
 
@@ -533,12 +533,12 @@ machine value_used_in_other_block(
         count: u64,
         skip_offset: u64,
         op_base: u64,
-        ops: @[|scalar_body|::ScalarOperation; 256],
-        args: @[u64; 256],
+        ops: @[|scalar_body|::ScalarOperation],
+        args: @[u64],
         target: u64,
         idx: u64
     ) -> bool
-        requires base <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - base && op_base <= MAX_OPERATIONS && idx <= count
+        requires base <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - base && op_base <= ops.length && idx <= count
         terminates by count - idx
     {
         transition idx >= count {
@@ -551,11 +551,11 @@ machine value_used_in_other_block(
                         let used_in_exit: bool = exit_reads_value(args, row.exit, target);
                         let local_first: u64 = row.first_op;
                         let op_count: u64 = row.op_count;
-                        let used_in_ops: bool = match local_first <= MAX_OPERATIONS - op_base {
+                        let used_in_ops: bool = match local_first <= ops.length - op_base {
                             false -> false,
                             true -> {
                                 let global_first: u64 = op_base + local_first;
-                                match op_count <= MAX_OPERATIONS - global_first {
+                                match op_count <= ops.length - global_first {
                                     true -> block_ops_read_value(ops, args, global_first, op_count, target),
                                     false -> false
                                 }
@@ -578,8 +578,8 @@ machine compute_value_last_use(
     block_count: u64,
     current_block_offset: u64,
     machine_first_op: u64,
-    operations: @[|scalar_body|::ScalarOperation; 256],
-    arguments: @[u64; 256],
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64],
     first_operation: u64,
     operation_count: u64,
     defined_offset: u64,
@@ -589,9 +589,9 @@ machine compute_value_last_use(
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && block_count <= MAX_BLOCKS_PER_MACHINE
-        && machine_first_op <= MAX_OPERATIONS
-        && first_operation <= MAX_OPERATIONS
-        && operation_count <= MAX_OPERATIONS - first_operation
+        && machine_first_op <= operations.length
+        && first_operation <= operations.length
+        && operation_count <= operations.length - first_operation
         && defined_offset < operation_count
 {
     transition block_count > 1u64 && value_used_in_other_block(
@@ -615,15 +615,15 @@ machine compute_value_last_use(
     }
 
     machine scan_uses(
-        ops: @[|scalar_body|::ScalarOperation; 256],
-        args: @[u64; 256],
+        ops: @[|scalar_body|::ScalarOperation],
+        args: @[u64],
         first_op: u64,
         op_count: u64,
         scan_offset: u64,
         target_id: u64,
         best_use: u64
     ) -> u64
-        requires first_op <= MAX_OPERATIONS && op_count <= MAX_OPERATIONS - first_op && scan_offset <= op_count
+        requires first_op <= ops.length && op_count <= ops.length - first_op && scan_offset <= op_count
         terminates by op_count - scan_offset
     {
         transition scan_offset >= op_count {
@@ -640,27 +640,28 @@ machine compute_value_last_use(
 }
 
 machine lookup_value_register(
-    value_ids: @[u64; 16],
-    value_registers: @[u8; 16],
-    value_types: @[|scalar_body|::ScalarType; 16],
-    value_live: @[bool; 16],
+    value_ids: @[u64],
+    value_registers: @[u8],
+    value_types: @[|scalar_body|::ScalarType],
+    value_live: @[bool],
     slot_limit: u64,
     target_value_id: u64
 ) -> RegisterLookup
-    requires slot_limit <= MAX_LIVE_VALUES
+    requires slot_limit <= value_ids.length && slot_limit <= value_registers.length && slot_limit <= value_types.length && slot_limit <= value_live.length
 {
     scan_bindings(value_ids, value_registers, value_types, value_live, slot_limit, target_value_id, 0u64)
 
     machine scan_bindings(
-        ids: @[u64; 16],
-        registers: @[u8; 16],
-        types: @[|scalar_body|::ScalarType; 16],
-        live: @[bool; 16],
+        ids: @[u64],
+        registers: @[u8],
+        types: @[|scalar_body|::ScalarType],
+        live: @[bool],
         limit: u64,
         wanted_id: u64,
         entry_index: u64
     ) -> RegisterLookup
-        requires limit <= MAX_LIVE_VALUES && entry_index <= limit
+        requires limit <= ids.length && limit <=
+        registers.length && limit <= types.length && limit <= live.length && entry_index <= limit
         terminates by limit - entry_index
     {
         transition entry_index >= limit {
@@ -855,11 +856,18 @@ machine pin_machine_block_params(
             true -> COMPILE_OK,
             false -> {
                 let param: |scalar_body|::ScalarValue = blks.params[first_param + offset];
-                let existing: RegisterLookup = lookup_value_register(@ws.value_ids, @ws.value_registers, @ws.value_types, @ws.value_live, limit, param.id);
+                let existing: RegisterLookup = lookup_value_register(
+                    @ws.value_ids[..],
+                    @ws.value_registers[..],
+                    @ws.value_types[..],
+                    @ws.value_live[..],
+                    limit,
+                    param.id
+                );
                 transition param.id == 0u64 || existing.found {
                     true -> COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
                     false -> {
-                        let alloc: SlotAllocation = allocate_free_slot(@ws.value_live, limit);
+                        let alloc: SlotAllocation = allocate_free_slot(@ws.value_live[..], limit);
                         transition !alloc.found {
                             true -> COMPILE_ERR_REGISTER_EXHAUSTED,
                             false -> {
@@ -970,8 +978,22 @@ machine resolve_successor_moves(
             false -> {
                 let arg_id: u64 = ws.arguments[arg_base + idx];
                 let param_id: u64 = blks.params[param_base + idx].id;
-                let arg_lookup: RegisterLookup = lookup_value_register(@ws.value_ids, @ws.value_registers, @ws.value_types, @ws.value_live, limit, arg_id);
-                let param_lookup: RegisterLookup = lookup_value_register(@ws.value_ids, @ws.value_registers, @ws.value_types, @ws.value_live, limit, param_id);
+                let arg_lookup: RegisterLookup = lookup_value_register(
+                    @ws.value_ids[..],
+                    @ws.value_registers[..],
+                    @ws.value_types[..],
+                    @ws.value_live[..],
+                    limit,
+                    arg_id
+                );
+                let param_lookup: RegisterLookup = lookup_value_register(
+                    @ws.value_ids[..],
+                    @ws.value_registers[..],
+                    @ws.value_types[..],
+                    @ws.value_live[..],
+                    limit,
+                    param_id
+                );
                 transition !arg_lookup.found || !param_lookup.found || arg_lookup.register_code > max_reg || param_lookup.register_code > max_reg {
                     true -> COMPILE_ERR_UNRESOLVED_VALUE,
                     false -> {
@@ -991,11 +1013,11 @@ machine resolve_successor_moves(
 }
 
 machine write_u32_le_at(
-    text_bytes: @mutable [u8; 4096],
+    text_bytes: @mutable [u8],
     pos: u64,
     word: u32
 )
-    requires pos <= MAX_TEXT_BYTES - 4u64
+    requires text_bytes.length >= 4u64 && pos <= text_bytes.length - 4u64
 {
     text_bytes[pos] = (word & 255u32) as u8;
     text_bytes[pos + 1u64] = ((word >> 8u32) & 255u32) as u8;
@@ -1004,14 +1026,14 @@ machine write_u32_le_at(
 }
 
 machine emit_u32_le_to_text(
-    text_bytes: @mutable [u8; 4096],
+    text_bytes: @mutable [u8],
     text_length: u64,
     word: u32
 ) -> u64
-    requires text_length <= MAX_TEXT_BYTES
+    requires text_length <= text_bytes.length && text_bytes.length <= MAX_TEXT_BYTES
     ensures result <= MAX_TEXT_BYTES + 1u64
 {
-    transition text_length <= MAX_TEXT_BYTES - 4u64 {
+    transition text_bytes.length >= 4u64 && text_length <= text_bytes.length - 4u64 {
         false -> MAX_TEXT_BYTES + 1u64,
         true -> {
             write_u32_le_at(text_bytes, text_length, word);
@@ -1086,7 +1108,7 @@ machine patch_all_branches(
                                                     true -> (target_off - next_ip) as u32,
                                                     false -> 0u32 -% ((next_ip - target_off) as u32)
                                                 };
-                                                write_u32_le_at(@mutable ws.text_bytes, pos + 1u64, disp_u32);
+                                                write_u32_le_at(@mutable ws.text_bytes[..], pos + 1u64, disp_u32);
                                                 true
                                             }
                                         },
@@ -1099,7 +1121,7 @@ machine patch_all_branches(
                                                     true -> (target_off - next_ip) as u32,
                                                     false -> 0u32 -% ((next_ip - target_off) as u32)
                                                 };
-                                                write_u32_le_at(@mutable ws.text_bytes, pos + 2u64, disp_u32);
+                                                write_u32_le_at(@mutable ws.text_bytes[..], pos + 2u64, disp_u32);
                                                 true
                                             }
                                         },
@@ -1111,7 +1133,7 @@ machine patch_all_branches(
                                                     true -> ((target_off - pos) >> 2u64) as u32,
                                                     false -> 0u32 -% (((pos - target_off) >> 2u64) as u32)
                                                 };
-                                                write_u32_le_at(@mutable ws.text_bytes, pos, ARM64_OPC_B | (diff_words & 67108863u32));
+                                                write_u32_le_at(@mutable ws.text_bytes[..], pos, ARM64_OPC_B | (diff_words & 67108863u32));
                                                 true
                                             }
                                         },
@@ -1124,7 +1146,7 @@ machine patch_all_branches(
                                                     false -> 0u32 -% (((pos - target_off) >> 2u64) as u32)
                                                 };
                                                 let word: u32 = ARM64_OPC_CBNZ_X | ((diff_words & 524287u32) << 5u32) | (reg as u32);
-                                                write_u32_le_at(@mutable ws.text_bytes, pos, word);
+                                                write_u32_le_at(@mutable ws.text_bytes[..], pos, word);
                                                 true
                                             }
                                         },
@@ -1144,21 +1166,21 @@ machine patch_all_branches(
 }
 
 machine all_moves_identity(
-    src_regs: @[u8; 16],
-    dst_regs: @[u8; 16],
+    src_regs: @[u8],
+    dst_regs: @[u8],
     count: u64
 ) -> bool
-    requires count <= MAX_LIVE_VALUES
+    requires count <= src_regs.length && count <= dst_regs.length
 {
     check_loop(src_regs, dst_regs, count, 0u64)
 
     machine check_loop(
-        src: @[u8; 16],
-        dst: @[u8; 16],
+        src: @[u8],
+        dst: @[u8],
         total: u64,
         idx: u64
     ) -> bool
-        requires total <= MAX_LIVE_VALUES && idx <= total
+        requires total <= src.length && total <= dst.length && idx <= total
         terminates by total - idx
     {
         transition idx >= total {
@@ -1206,11 +1228,18 @@ machine pin_machine_entry_params(
             true -> COMPILE_OK,
             false -> {
                 let param: |scalar_body|::ScalarValue = ws.parameters[first_param + idx];
-                let existing: RegisterLookup = lookup_value_register(@ws.value_ids, @ws.value_registers, @ws.value_types, @ws.value_live, limit, param.id);
+                let existing: RegisterLookup = lookup_value_register(
+                    @ws.value_ids[..],
+                    @ws.value_registers[..],
+                    @ws.value_types[..],
+                    @ws.value_live[..],
+                    limit,
+                    param.id
+                );
                 transition param.id == 0u64 || existing.found {
                     true -> COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
                     false -> {
-                        let alloc: SlotAllocation = allocate_free_slot(@ws.value_live, limit);
+                        let alloc: SlotAllocation = allocate_free_slot(@ws.value_live[..], limit);
                         transition !alloc.found {
                             true -> COMPILE_ERR_REGISTER_EXHAUSTED,
                             false -> {
@@ -1329,10 +1358,10 @@ machine resolve_call_arguments(
                         let arg_id: u64 = ws.arguments[a_base + idx];
                         let expected_type: |scalar_body|::ScalarType = ws.parameters[param_base + idx].scalar_type;
                         let arg_lookup: RegisterLookup = lookup_value_register(
-                            @ws.value_ids,
-                            @ws.value_registers,
-                            @ws.value_types,
-                            @ws.value_live,
+                            @ws.value_ids[..],
+                            @ws.value_registers[..],
+                            @ws.value_types[..],
+                            @ws.value_live[..],
                             limit,
                             arg_id
                         );
@@ -1423,7 +1452,7 @@ machine patch_all_calls(
                                                     true -> (target_off - next_ip) as u32,
                                                     false -> 0u32 -% ((next_ip - target_off) as u32)
                                                 };
-                                                write_u32_le_at(@mutable ws.text_bytes, pos + 1u64, disp_u32);
+                                                write_u32_le_at(@mutable ws.text_bytes[..], pos + 1u64, disp_u32);
                                                 true
                                             }
                                         },
@@ -1435,7 +1464,7 @@ machine patch_all_calls(
                                                     true -> ((target_off - pos) >> 2u64) as u32,
                                                     false -> 0u32 -% (((pos - target_off) >> 2u64) as u32)
                                                 };
-                                                write_u32_le_at(@mutable ws.text_bytes, pos, ARM64_OPC_BL | (diff_words & 67108863u32));
+                                                write_u32_le_at(@mutable ws.text_bytes[..], pos, ARM64_OPC_BL | (diff_words & 67108863u32));
                                                 true
                                             }
                                         },
@@ -1485,14 +1514,14 @@ machine find_entry_machine(
 }
 
 machine append_bytes_to_text(
-    text_bytes: @mutable [u8; 4096],
+    text_bytes: @mutable [u8],
     text_length: u64,
     source_bytes: @[u8]
 ) -> u64
-    requires text_length <= MAX_TEXT_BYTES
+    requires text_length <= text_bytes.length && text_bytes.length <= MAX_TEXT_BYTES
     ensures result <= MAX_TEXT_BYTES + 1u64
 {
-    transition source_bytes.length <= MAX_TEXT_BYTES - text_length {
+    transition source_bytes.length <= text_bytes.length - text_length {
         false -> MAX_TEXT_BYTES + 1u64,
         true -> {
             copy_bytes(text_bytes, text_length, source_bytes, 0u64);
@@ -1501,12 +1530,12 @@ machine append_bytes_to_text(
     }
 
     machine copy_bytes(
-        destination: @mutable [u8; 4096],
+        destination: @mutable [u8],
         destination_start: u64,
         source: @[u8],
         byte_index: u64
     )
-        requires destination_start <= MAX_TEXT_BYTES && source.length <= MAX_TEXT_BYTES - destination_start && byte_index <= source.length
+        requires destination_start <= destination.length && source.length <= destination.length - destination_start && byte_index <= source.length
         terminates by source.length - byte_index
     {
         transition byte_index < source.length {
@@ -1546,11 +1575,11 @@ machine select_x86_multiply_variant(
 }
 
 machine append_x86_push(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     pos: u64,
     reg: u8
 ) -> u64
-    requires pos <= 48u64 && reg < 16u8
+    requires scratch.length >= 64u64 && pos <= 48u64 && reg < 16u8
     ensures result <= pos + 2u64
 {
     match reg >= 8u8 {
@@ -1567,11 +1596,11 @@ machine append_x86_push(
 }
 
 machine append_x86_pop(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     pos: u64,
     reg: u8
 ) -> u64
-    requires pos <= 48u64 && reg < 16u8
+    requires scratch.length >= 64u64 && pos <= 48u64 && reg < 16u8
     ensures result <= pos + 2u64
 {
     match reg >= 8u8 {
@@ -1639,13 +1668,13 @@ machine arm64_shift_mask_imms(
 
 // Restores canonical zero-extension (unsigned) or sign-extension (signed) in-place on x86-64.
 machine append_x86_normalize_int(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     base_len: u64,
     reg: u8,
     width: u16,
     signed: bool
 ) -> |x86_selected|::AppendResult
-    requires base_len <= 48u64 && reg < 16u8 && width >= 1u16 && width <= 64u16
+    requires scratch.length >= 64u64 && base_len <= 48u64 && reg < 16u8 && width >= 1u16 && width <= 64u16
     ensures result.next_len <= 64u64
 {
     transition width == 64u16 {
@@ -1662,13 +1691,13 @@ machine append_x86_normalize_int(
 
 // Restores canonical zero-extension (unsigned) or sign-extension (signed) in-place on AArch64.
 machine append_arm64_normalize_int(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     base_len: u64,
     reg: u8,
     width: u16,
     signed: bool
 ) -> |arm64_offset|::AppendBytesResult
-    requires base_len <= 60u64 && reg <= 30u8 && width >= 1u16 && width <= 64u16
+    requires scratch.length >= 64u64 && base_len <= 60u64 && reg <= 30u8 && width >= 1u16 && width <= 64u16
     ensures result.next_len <= 64u64
 {
     transition width == 64u16 {
@@ -1710,9 +1739,10 @@ machine encode_x86_shift_var(
     shift_extension: u8,
     width: u16,
     signed: bool,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> |x86_selected|::AppendResult
-    requires left_register < 16u8
+    requires scratch.length >= 64u64
+        && left_register < 16u8
         && right_register < 16u8
         && destination_register < 16u8
         && (shift_extension == 4u8 || shift_extension == 5u8 || shift_extension == 7u8)
@@ -1860,13 +1890,13 @@ machine x86_modrm_reg(
 }
 
 machine append_x86_rr64_at(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     pos: u64,
     opcode: u8,
     reg: u8,
     rm: u8
 ) -> u64
-    requires pos <= 61u64 && reg < 16u8 && rm < 16u8
+    requires scratch.length >= 64u64 && pos <= 61u64 && reg < 16u8 && rm < 16u8
     ensures result == pos + 3u64
 {
     scratch[pos] = x86_rex64(reg, rm);
@@ -1876,13 +1906,13 @@ machine append_x86_rr64_at(
 }
 
 machine append_x86_0f_rr64_at(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     pos: u64,
     op2: u8,
     reg: u8,
     rm: u8
 ) -> u64
-    requires pos <= 60u64 && reg < 16u8 && rm < 16u8
+    requires scratch.length >= 64u64 && pos <= 60u64 && reg < 16u8 && rm < 16u8
     ensures result == pos + 4u64
 {
     scratch[pos] = x86_rex64(reg, rm);
@@ -1893,11 +1923,11 @@ machine append_x86_0f_rr64_at(
 }
 
 machine append_x86_not64_at(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     pos: u64,
     reg: u8
 ) -> u64
-    requires pos <= 61u64 && reg < 16u8
+    requires scratch.length >= 64u64 && pos <= 61u64 && reg < 16u8
     ensures result == pos + 3u64
 {
     scratch[pos] = x86_rex64(0u8, reg);
@@ -1907,13 +1937,13 @@ machine append_x86_not64_at(
 }
 
 machine append_x86_r15_clamp_at(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     pos: u64,
     val: u8,
     bound: u64,
     cmov_op2: u8
 ) -> u64
-    requires pos <= 47u64 && val < 16u8
+    requires scratch.length >= 64u64 && pos <= 47u64 && val < 16u8
     ensures result == pos + 17u64
 {
     scratch[pos] = 73u8; // REX.W|B (0x49)
@@ -1932,10 +1962,10 @@ machine append_x86_r15_clamp_at(
 
 // Replaces r15 with `i64::MAX` when bit 63 is 0 or `i64::MIN` when bit 63 is 1.
 machine append_x86_sign_bound_r15(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     pos: u64
 ) -> u64
-    requires pos <= 52u64
+    requires scratch.length >= 64u64 && pos <= 52u64
     ensures result == pos + 12u64
 {
     // not r15 (49 F7 D7)
@@ -1964,9 +1994,10 @@ machine encode_x86_saturating_op(
     left: u8,
     right: u8,
     dst: u8,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> |x86_selected|::AppendResult
-    requires left < 16u8
+    requires scratch.length >= 64u64
+        && left < 16u8
         && right < 16u8
         && dst < 16u8
         && left != 15u8
@@ -2114,10 +2145,11 @@ machine word_comparison(
 // Save the sign before the destination can reuse either operand. The
 // allocator excludes r15. Preserve its incoming value across the sequence.
 machine x86_comparison_sign(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     start: u64,
     plan: WordComparison
 ) -> |x86_selected|::AppendResult
+    requires scratch.length >= 64u64
     ensures result.next_len <= 64u64
 {
     let source: u8 = plan.signed_register;
@@ -2131,17 +2163,19 @@ machine x86_comparison_sign(
                 true -> |x86_selected|::CC_I64_LT,
                 false -> |x86_selected|::CC_I64_GE
             };
-            |x86_selected|::append_boolean(@mutable scratch[..], tested, 15u8, condition)
+            |x86_selected|::append_boolean(@mutable scratch[0u64..64u64], tested, 15u8, condition)
         }
     }
 }
 
 machine finish_x86_comparison(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     encoded: |x86_selected|::AppendResult,
     destination: u8,
     plan: WordComparison
-) -> CodegenResult {
+) -> CodegenResult
+    requires scratch.length >= 64u64
+{
     let length: u64 = encoded.next_len;
     transition {
         !encoded.ok || length > 64 -> CodegenResult { status: COMPILE_ERR_CODE_ENCODING_FAILED, .. },
@@ -2170,10 +2204,11 @@ machine finish_x86_comparison(
 // x17 is outside the allocated x0..x15 set. Extract bit 63 of the
 // normalized signed operand before writing the comparison destination.
 machine arm64_comparison_sign(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     start: u64,
     plan: WordComparison
 ) -> |arm64_offset|::AppendBytesResult
+    requires scratch.length >= 64u64
     ensures result.next_len <= 36u64
 {
     transition {
@@ -2199,11 +2234,13 @@ machine arm64_comparison_sign(
 }
 
 machine finish_arm64_comparison(
-    scratch: @mutable [u8; 64],
+    scratch: @mutable [u8],
     length: u64,
     destination: u8,
     plan: WordComparison
-) -> CodegenResult {
+) -> CodegenResult
+    requires scratch.length >= 64u64
+{
     transition {
         length > 60 -> CodegenResult { status: COMPILE_ERR_CODE_ENCODING_FAILED, .. },
         !plan.mixed -> CodegenResult {
@@ -2283,9 +2320,9 @@ machine lower_x86_64_bitwise_not_op(
     src_ty: |scalar_body|::ScalarType,
     result_ty: |scalar_body|::ScalarType,
     destination_register: u8,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> CodegenResult
-    requires source_reg < 16u8 && destination_register < 16u8
+    requires scratch.length >= 64u64 && source_reg < 16u8 && destination_register < 16u8
 {
     transition same_fixed_integer_types(src_ty, result_ty) {
         false -> CodegenResult {
@@ -2335,9 +2372,9 @@ machine lower_x86_64_binary_int_op(
     right_ty: |scalar_body|::ScalarType,
     result_ty: |scalar_body|::ScalarType,
     destination_register: u8,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> CodegenResult
-    requires left_register < 16u8 && right_register < 16u8 && destination_register < 16u8
+    requires scratch.length >= 64u64 && left_register < 16u8 && right_register < 16u8 && destination_register < 16u8
 {
     transition same_fixed_integer_types(left_ty, right_ty) && same_fixed_integer_types(left_ty, result_ty) {
         false -> CodegenResult {
@@ -2403,14 +2440,19 @@ machine lower_x86_64_binary_int_op(
 machine lower_x86_64_operation(
     operation: |scalar_body|::ScalarOperation,
     destination_register: u8,
-    value_ids: @[u64; 16],
-    value_registers: @[u8; 16],
-    value_types: @[|scalar_body|::ScalarType; 16],
-    value_live: @[bool; 16],
+    value_ids: @[u64],
+    value_registers: @[u8],
+    value_types: @[|scalar_body|::ScalarType],
+    value_live: @[bool],
     slot_limit: u64,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> CodegenResult
-    requires destination_register < 16u8 && slot_limit <= MAX_LIVE_VALUES
+    requires scratch.length >= 64u64
+        && destination_register < 16u8
+        && slot_limit <= value_ids.length
+        && slot_limit <= value_registers.length
+        && slot_limit <= value_types.length
+        && slot_limit <= value_live.length
 {
     let kind: u8 = operation.kind;
     transition {
@@ -2777,7 +2819,7 @@ machine emit_x86_64_parallel_moves(
     requires move_count <= MAX_LIVE_VALUES && text_length <= MAX_TEXT_BYTES
 {
     transition {
-        move_count == 0u64 || all_moves_identity(@workspace.copy_src_regs, @workspace.copy_dst_regs, move_count) ->
+        move_count == 0u64 || all_moves_identity(@workspace.copy_src_regs[..], @workspace.copy_dst_regs[..], move_count) ->
             CodegenResult {
                 status: COMPILE_OK,
                 text_length: text_length,
@@ -2802,7 +2844,7 @@ machine emit_x86_64_parallel_moves(
                             },
                         false -> {
                             let next_len: u64 = append_bytes_to_text(
-                                @mutable workspace.text_bytes,
+                                @mutable workspace.text_bytes[..],
                                 text_length,
                                 @workspace.instruction_scratch[0u64..enc.next_len]
                             );
@@ -2856,8 +2898,8 @@ machine emit_x86_64_parallel_moves(
                             lowered_operation_count: 0u64
                         },
                     false -> {
-                        let byte_len: u64 = append_x86_push(@mutable ws.instruction_scratch, 0u64, reg);
-                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes, cur_len, @ws.instruction_scratch[0u64..byte_len]);
+                        let byte_len: u64 = append_x86_push(@mutable ws.instruction_scratch[..], 0u64, reg);
+                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes[..], cur_len, @ws.instruction_scratch[0u64..byte_len]);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -2896,8 +2938,8 @@ machine emit_x86_64_parallel_moves(
                             lowered_operation_count: 0u64
                         },
                     false -> {
-                        let byte_len: u64 = append_x86_pop(@mutable ws.instruction_scratch, 0u64, reg);
-                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes, cur_len, @ws.instruction_scratch[0u64..byte_len]);
+                        let byte_len: u64 = append_x86_pop(@mutable ws.instruction_scratch[..], 0u64, reg);
+                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes[..], cur_len, @ws.instruction_scratch[0u64..byte_len]);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -2975,7 +3017,7 @@ machine emit_x86_64_direct_call(
                                         false -> {
                                             let call_pos: u64 = marshaled.text_length;
                                             let call_placeholder: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8]; // call rel32 (0xE8)
-                                            let after_call: u64 = append_bytes_to_text(@mutable workspace.text_bytes, call_pos, @call_placeholder[..]);
+                                            let after_call: u64 = append_bytes_to_text(@mutable workspace.text_bytes[..], call_pos, @call_placeholder[..]);
                                             transition after_call > MAX_TEXT_BYTES {
                                                 true ->
                                                     CodegenResult {
@@ -3014,7 +3056,7 @@ machine emit_x86_64_direct_call(
                                                                             },
                                                                         true -> {
                                                                             let moved_len: u64 = append_bytes_to_text(
-                                                                                @mutable workspace.text_bytes,
+                                                                                @mutable workspace.text_bytes[..],
                                                                                 after_call,
                                                                                 @workspace.instruction_scratch[0u64..copy_enc.next_len]
                                                                             );
@@ -3079,8 +3121,8 @@ machine emit_x86_64_direct_call(
                             lowered_operation_count: 0u64
                         },
                     false -> {
-                        let byte_len: u64 = append_x86_push(@mutable ws.instruction_scratch, 0u64, reg);
-                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes, cur_len, @ws.instruction_scratch[0u64..byte_len]);
+                        let byte_len: u64 = append_x86_push(@mutable ws.instruction_scratch[..], 0u64, reg);
+                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes[..], cur_len, @ws.instruction_scratch[0u64..byte_len]);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -3119,8 +3161,8 @@ machine emit_x86_64_direct_call(
                             lowered_operation_count: 0u64
                         },
                     false -> {
-                        let byte_len: u64 = append_x86_pop(@mutable ws.instruction_scratch, 0u64, reg);
-                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes, cur_len, @ws.instruction_scratch[0u64..byte_len]);
+                        let byte_len: u64 = append_x86_pop(@mutable ws.instruction_scratch[..], 0u64, reg);
+                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes[..], cur_len, @ws.instruction_scratch[0u64..byte_len]);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -3169,7 +3211,7 @@ machine lower_x86_64_operations_loop(
                 lowered_operation_count: operation_count
             },
         false -> {
-            release_expired_slots(@mutable workspace.value_live, @workspace.value_last_use, slot_limit, operation_offset);
+            release_expired_slots(@mutable workspace.value_live[..], @workspace.value_last_use[..], slot_limit, operation_offset);
             let operation: |scalar_body|::ScalarOperation = workspace.operations[first_operation + operation_offset];
             transition operation.kind == |scalar_body|::UNIT_CALL {
                 true -> {
@@ -3205,7 +3247,7 @@ machine lower_x86_64_operations_loop(
                     }
                 },
                 false -> {
-                    let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live, slot_limit);
+                    let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live[..], slot_limit);
                     transition !alloc.found {
                         true -> CodegenResult {
                                 status: COMPILE_ERR_REGISTER_EXHAUSTED,
@@ -3231,18 +3273,18 @@ machine lower_x86_64_operations_loop(
                                     let lowered: CodegenResult = lower_x86_64_operation(
                                         operation,
                                         destination_register,
-                                        @workspace.value_ids,
-                                        @workspace.value_registers,
-                                        @workspace.value_types,
-                                        @workspace.value_live,
+                                        @workspace.value_ids[..],
+                                        @workspace.value_registers[..],
+                                        @workspace.value_types[..],
+                                        @workspace.value_live[..],
                                         slot_limit,
-                                        @mutable workspace.instruction_scratch
+                                        @mutable workspace.instruction_scratch[..]
                                     );
                                     match lowered.status != COMPILE_OK || lowered.text_length > 64u64 {
                                         true -> lowered,
                                         false -> {
                                             let next_len: u64 = append_bytes_to_text(
-                                                @mutable workspace.text_bytes,
+                                                @mutable workspace.text_bytes[..],
                                                 text_length,
                                                 @workspace.instruction_scratch[0u64..lowered.text_length]
                                             );
@@ -3272,8 +3314,8 @@ machine lower_x86_64_operations_loop(
                                         block_count,
                                         block_offset,
                                         machine_first_op,
-                                        @workspace.operations,
-                                        @workspace.arguments,
+                                        @workspace.operations[..],
+                                        @workspace.arguments[..],
                                         first_operation,
                                         operation_count,
                                         operation_offset,
@@ -3342,7 +3384,7 @@ machine lower_x86_64_machine(
             },
         false -> {
             let slot_limit: u64 = x86_allocatable_count(selected_profile);
-            clear_live_slots(@mutable workspace.value_live);
+            clear_live_slots(@mutable workspace.value_live[..]);
             workspace.patch_count = 0u64;
             let entry_pin: u8 = pin_machine_entry_params(selected_profile, machine_spec.first_parameter, param_count, slot_limit, true, workspace);
             transition entry_pin != COMPILE_OK {
@@ -3488,7 +3530,7 @@ machine lower_x86_64_machine(
                                             false -> {
                                                 // Expire intra-block values before lowering the next block;
                                                 // cross-block values, formal params, and block params stay pinned with MACHINE_LIVE_FOREVER.
-                                                release_expired_slots(@mutable state.value_live, @state.value_last_use, limit, op_count + 1u64);
+                                                release_expired_slots(@mutable state.value_live[..], @state.value_last_use[..], limit, op_count + 1u64);
                                                 lower_blocks_loop(
                                                     profile,
                                                     target,
@@ -3575,7 +3617,7 @@ machine lower_x86_64_machine(
                                             false -> {
                                                 let jmp_pos: u64 = moved.text_length;
                                                 let jmp_placeholder: [u8; 5] = [233u8, 0u8, 0u8, 0u8, 0u8]; // jmp rel32
-                                                let next_len: u64 = append_bytes_to_text(@mutable state.text_bytes, jmp_pos, @jmp_placeholder[..]);
+                                                let next_len: u64 = append_bytes_to_text(@mutable state.text_bytes[..], jmp_pos, @jmp_placeholder[..]);
                                                 transition next_len > MAX_TEXT_BYTES {
                                                     true ->
                                                         CodegenResult {
@@ -3636,10 +3678,10 @@ machine lower_x86_64_machine(
         match exit_kind {
             |scalar_body|::ScalarExit::Return { edge as _, value } -> {
                 let value_lookup: RegisterLookup = lookup_value_register(
-                    @state.value_ids,
-                    @state.value_registers,
-                    @state.value_types,
-                    @state.value_live,
+                    @state.value_ids[..],
+                    @state.value_registers[..],
+                    @state.value_types[..],
+                    @state.value_live[..],
                     slot_limit,
                     value
                 );
@@ -3661,7 +3703,11 @@ machine lower_x86_64_machine(
                             lowered_operation_count: lowered_count
                         },
                     false -> {
-                        let next_length: u64 = append_bytes_to_text(@mutable state.text_bytes, text_length, @state.instruction_scratch[0u64..zero_enc.next_len]);
+                        let next_length: u64 = append_bytes_to_text(
+                            @mutable state.text_bytes[..],
+                            text_length,
+                            @state.instruction_scratch[0u64..zero_enc.next_len]
+                        );
                         transition next_length > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -3675,7 +3721,7 @@ machine lower_x86_64_machine(
             },
             |scalar_body|::ScalarExit::Crash { edge as _, cause as _ } -> {
                 let ud2_bytes: [u8; 2] = [15u8, 11u8]; // 0x0F 0x0B (`ud2`)
-                let next_length: u64 = append_bytes_to_text(@mutable state.text_bytes, text_length, @ud2_bytes[..]);
+                let next_length: u64 = append_bytes_to_text(@mutable state.text_bytes[..], text_length, @ud2_bytes[..]);
                 transition next_length > MAX_TEXT_BYTES {
                     true -> CodegenResult {
                             status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -3693,10 +3739,10 @@ machine lower_x86_64_machine(
                 emit_x86_64_edge_transfer(blks, base, count, blk_offset, true, successor, slot_limit, lowered_count, text_length, state),
             |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
                 let cond_lookup: RegisterLookup = lookup_value_register(
-                    @state.value_ids,
-                    @state.value_registers,
-                    @state.value_types,
-                    @state.value_live,
+                    @state.value_ids[..],
+                    @state.value_registers[..],
+                    @state.value_types[..],
+                    @state.value_live[..],
                     slot_limit,
                     condition
                 );
@@ -3731,7 +3777,7 @@ machine lower_x86_64_machine(
                                         },
                                     false -> {
                                         let after_test: u64 = append_bytes_to_text(
-                                            @mutable state.text_bytes,
+                                            @mutable state.text_bytes[..],
                                             text_length,
                                             @state.instruction_scratch[0u64..test_enc.next_len]
                                         );
@@ -3755,7 +3801,11 @@ machine lower_x86_64_machine(
                                                                 },
                                                             false -> {
                                                                 let jnz_bytes: [u8; 6] = [15u8, 133u8, 0u8, 0u8, 0u8, 0u8]; // jnz rel32
-                                                                let after_jnz: u64 = append_bytes_to_text(@mutable state.text_bytes, after_test, @jnz_bytes[..]);
+                                                                let after_jnz: u64 = append_bytes_to_text(
+                                                                    @mutable state.text_bytes[..],
+                                                                    after_test,
+                                                                    @jnz_bytes[..]
+                                                                );
                                                                 transition after_jnz > MAX_TEXT_BYTES {
                                                                     true ->
                                                                         CodegenResult {
@@ -3799,7 +3849,7 @@ machine lower_x86_64_machine(
                                                     false -> {
                                                         // `jz +skip` over the true-edge argument transfer + jmp, then emit false edge.
                                                         let jz_bytes: [u8; 6] = [15u8, 132u8, 0u8, 0u8, 0u8, 0u8]; // jz rel32
-                                                        let after_jz: u64 = append_bytes_to_text(@mutable state.text_bytes, after_test, @jz_bytes[..]);
+                                                        let after_jz: u64 = append_bytes_to_text(@mutable state.text_bytes[..], after_test, @jz_bytes[..]);
                                                         transition after_jz > MAX_TEXT_BYTES || after_test > MAX_TEXT_BYTES - 6u64 {
                                                             true ->
                                                                 CodegenResult {
@@ -3825,7 +3875,7 @@ machine lower_x86_64_machine(
                                                                     true -> true_res,
                                                                     false -> {
                                                                         let skip_disp: u32 = (true_res.text_length - after_jz) as u32;
-                                                                        write_u32_le_at(@mutable state.text_bytes, after_test + 2u64, skip_disp);
+                                                                        write_u32_le_at(@mutable state.text_bytes[..], after_test + 2u64, skip_disp);
                                                                         emit_x86_64_edge_transfer(
                                                                             blks,
                                                                             base,
@@ -3877,7 +3927,7 @@ machine lower_x86_64_machine(
                             lowered_operation_count: lowered_count
                         },
                     false -> {
-                        let final_length: u64 = append_bytes_to_text(@mutable state.text_bytes, text_length, @hosted_exit.bytes[..]);
+                        let final_length: u64 = append_bytes_to_text(@mutable state.text_bytes[..], text_length, @hosted_exit.bytes[..]);
                         transition final_length > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -3903,7 +3953,11 @@ machine lower_x86_64_machine(
                             lowered_operation_count: lowered_count
                         },
                     false -> {
-                        let after_copy: u64 = append_bytes_to_text(@mutable state.text_bytes, text_length, @state.instruction_scratch[0u64..copy_enc.next_len]);
+                        let after_copy: u64 = append_bytes_to_text(
+                            @mutable state.text_bytes[..],
+                            text_length,
+                            @state.instruction_scratch[0u64..copy_enc.next_len]
+                        );
                         transition after_copy > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -3912,7 +3966,7 @@ machine lower_x86_64_machine(
                                 },
                             false -> {
                                 let return_opcode: [u8; 1] = [195u8]; // 0xC3 (`ret`)
-                                let final_length: u64 = append_bytes_to_text(@mutable state.text_bytes, after_copy, @return_opcode[..]);
+                                let final_length: u64 = append_bytes_to_text(@mutable state.text_bytes[..], after_copy, @return_opcode[..]);
                                 transition final_length > MAX_TEXT_BYTES {
                                     true ->
                                         CodegenResult {
@@ -3940,9 +3994,9 @@ machine lower_aarch64_bitwise_not_op(
     src_ty: |scalar_body|::ScalarType,
     result_ty: |scalar_body|::ScalarType,
     destination_register: u8,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> CodegenResult
-    requires source_reg <= 30u8 && destination_register <= 30u8
+    requires scratch.length >= 64u64 && source_reg <= 30u8 && destination_register <= 30u8
 {
     transition same_fixed_integer_types(src_ty, result_ty) {
         false -> CodegenResult {
@@ -4003,9 +4057,9 @@ machine lower_aarch64_shift_op(
     right_ty: |scalar_body|::ScalarType,
     result_ty: |scalar_body|::ScalarType,
     destination_register: u8,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> CodegenResult
-    requires left_reg <= 30u8 && right_reg <= 30u8 && destination_register <= 30u8
+    requires scratch.length >= 64u64 && left_reg <= 30u8 && right_reg <= 30u8 && destination_register <= 30u8
 {
     let width: u16 = left_ty.width;
     let shift_width_ok: bool = width == 8u16 || width == 16u16 || width == 32u16 || width == 64u16;
@@ -4127,9 +4181,9 @@ machine lower_aarch64_binary_int_op(
     right_ty: |scalar_body|::ScalarType,
     result_ty: |scalar_body|::ScalarType,
     destination_register: u8,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> CodegenResult
-    requires left_reg <= 30u8 && right_reg <= 30u8 && destination_register <= 30u8
+    requires scratch.length >= 64u64 && left_reg <= 30u8 && right_reg <= 30u8 && destination_register <= 30u8
 {
     transition same_fixed_integer_types(left_ty, right_ty) && same_fixed_integer_types(left_ty, result_ty) {
         false -> CodegenResult {
@@ -4191,14 +4245,19 @@ machine lower_aarch64_binary_int_op(
 machine lower_aarch64_operation(
     operation: |scalar_body|::ScalarOperation,
     destination_register: u8,
-    value_ids: @[u64; 16],
-    value_registers: @[u8; 16],
-    value_types: @[|scalar_body|::ScalarType; 16],
-    value_live: @[bool; 16],
+    value_ids: @[u64],
+    value_registers: @[u8],
+    value_types: @[|scalar_body|::ScalarType],
+    value_live: @[bool],
     slot_limit: u64,
-    scratch: @mutable [u8; 64]
+    scratch: @mutable [u8]
 ) -> CodegenResult
-    requires destination_register <= 30u8 && slot_limit <= MAX_LIVE_VALUES
+    requires scratch.length >= 64u64
+        && destination_register <= 30u8
+        && slot_limit <= value_ids.length
+        && slot_limit <= value_registers.length
+        && slot_limit <= value_types.length
+        && slot_limit <= value_live.length
 {
     let kind: u8 = operation.kind;
     transition {
@@ -4599,7 +4658,7 @@ machine emit_aarch64_parallel_moves(
     requires move_count <= MAX_LIVE_VALUES && text_length <= MAX_TEXT_BYTES
 {
     transition {
-        move_count == 0u64 || all_moves_identity(@workspace.copy_src_regs, @workspace.copy_dst_regs, move_count) ->
+        move_count == 0u64 || all_moves_identity(@workspace.copy_src_regs[..], @workspace.copy_dst_regs[..], move_count) ->
             CodegenResult {
                 status: COMPILE_OK,
                 text_length: text_length,
@@ -4635,7 +4694,7 @@ machine emit_aarch64_parallel_moves(
                             },
                         false -> {
                             let next_len: u64 = append_bytes_to_text(
-                                @mutable workspace.text_bytes,
+                                @mutable workspace.text_bytes[..],
                                 text_length,
                                 @workspace.instruction_scratch[0u64..enc.next_len]
                             );
@@ -4658,7 +4717,7 @@ machine emit_aarch64_parallel_moves(
         },
         _ -> {
             let aligned_bytes: u32 = (((move_count + 1u64) >> 1u64) as u32) << 4u32;
-            let after_sub: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes, text_length, ARM64_OPC_SUB_SP_IMM | (aligned_bytes << 10u32));
+            let after_sub: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes[..], text_length, ARM64_OPC_SUB_SP_IMM | (aligned_bytes << 10u32));
             transition after_sub > MAX_TEXT_BYTES {
                 true -> CodegenResult {
                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -4675,7 +4734,7 @@ machine emit_aarch64_parallel_moves(
                                 true -> loaded,
                                 false -> {
                                     let after_add: u64 = emit_u32_le_to_text(
-                                        @mutable workspace.text_bytes,
+                                        @mutable workspace.text_bytes[..],
                                         loaded.text_length,
                                         ARM64_OPC_ADD_SP_IMM | (aligned_bytes << 10u32)
                                     );
@@ -4725,7 +4784,7 @@ machine emit_aarch64_parallel_moves(
                         },
                     false -> {
                         let word: u32 = ARM64_OPC_STR_SP_X | ((idx as u32) << 10u32) | (reg as u32);
-                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes, cur_len, word);
+                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes[..], cur_len, word);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -4765,7 +4824,7 @@ machine emit_aarch64_parallel_moves(
                         },
                     false -> {
                         let word: u32 = ARM64_OPC_LDR_SP_X | ((idx as u32) << 10u32) | (reg as u32);
-                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes, cur_len, word);
+                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes[..], cur_len, word);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -4837,7 +4896,7 @@ machine emit_aarch64_direct_call(
                             let total_saves: u64 = saved_count + 1u64;
                             let aligned_bytes: u32 = (((total_saves + 1u64) >> 1u64) as u32) << 4u32;
                             let after_sub: u64 = emit_u32_le_to_text(
-                                @mutable workspace.text_bytes,
+                                @mutable workspace.text_bytes[..],
                                 text_length,
                                 ARM64_OPC_SUB_SP_IMM | (aligned_bytes << 10u32)
                             );
@@ -4848,7 +4907,7 @@ machine emit_aarch64_direct_call(
                                         lowered_operation_count: 0u64
                                     },
                                 false -> {
-                                    let after_lr_str: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes, after_sub, ARM64_OPC_STR_SP_X | 30u32);
+                                    let after_lr_str: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes[..], after_sub, ARM64_OPC_STR_SP_X | 30u32);
                                     transition after_lr_str > MAX_TEXT_BYTES {
                                         true -> CodegenResult {
                                                 status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -4865,7 +4924,7 @@ machine emit_aarch64_direct_call(
                                                         true -> marshaled,
                                                         false -> {
                                                             let bl_pos: u64 = marshaled.text_length;
-                                                            let after_bl: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes, bl_pos, ARM64_OPC_BL);
+                                                            let after_bl: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes[..], bl_pos, ARM64_OPC_BL);
                                                             transition after_bl > MAX_TEXT_BYTES {
                                                                 true ->
                                                                     CodegenResult {
@@ -4916,7 +4975,7 @@ machine emit_aarch64_direct_call(
                                                                                             },
                                                                                         true -> {
                                                                                             let moved_len: u64 = append_bytes_to_text(
-                                                                                                @mutable workspace.text_bytes,
+                                                                                                @mutable workspace.text_bytes[..],
                                                                                                 after_bl,
                                                                                                 @workspace.instruction_scratch[0u64..copy_enc.next_len]
                                                                                             );
@@ -4951,7 +5010,7 @@ machine emit_aarch64_direct_call(
                                                                                         true -> restored,
                                                                                         false -> {
                                                                                             let after_lr_ldr: u64 = emit_u32_le_to_text(
-                                                                                                @mutable workspace.text_bytes,
+                                                                                                @mutable workspace.text_bytes[..],
                                                                                                 restored.text_length,
                                                                                                 ARM64_OPC_LDR_SP_X | 30u32
                                                                                             );
@@ -4964,7 +5023,7 @@ machine emit_aarch64_direct_call(
                                                                                                     },
                                                                                                 false -> {
                                                                                                     let after_add: u64 = emit_u32_le_to_text(
-                                                                                                        @mutable workspace.text_bytes,
+                                                                                                        @mutable workspace.text_bytes[..],
                                                                                                         after_lr_ldr,
                                                                                                         ARM64_OPC_ADD_SP_IMM | (aligned_bytes << 10u32)
                                                                                                     );
@@ -5032,7 +5091,7 @@ machine emit_aarch64_direct_call(
                         },
                     false -> {
                         let word: u32 = ARM64_OPC_STR_SP_X | (((idx + 1u64) as u32) << 10u32) | (reg as u32);
-                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes, cur_len, word);
+                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes[..], cur_len, word);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -5072,7 +5131,7 @@ machine emit_aarch64_direct_call(
                         },
                     false -> {
                         let word: u32 = ARM64_OPC_LDR_SP_X | (((idx + 1u64) as u32) << 10u32) | (reg as u32);
-                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes, cur_len, word);
+                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes[..], cur_len, word);
                         transition next_len > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -5119,7 +5178,7 @@ machine lower_aarch64_operations_loop(
                 lowered_operation_count: operation_count
             },
         false -> {
-            release_expired_slots(@mutable workspace.value_live, @workspace.value_last_use, ARM64_ALLOCATABLE_COUNT, operation_offset);
+            release_expired_slots(@mutable workspace.value_live[..], @workspace.value_last_use[..], ARM64_ALLOCATABLE_COUNT, operation_offset);
             let operation: |scalar_body|::ScalarOperation = workspace.operations[first_operation + operation_offset];
             transition operation.kind == |scalar_body|::UNIT_CALL {
                 true -> {
@@ -5153,7 +5212,7 @@ machine lower_aarch64_operations_loop(
                     }
                 },
                 false -> {
-                    let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live, ARM64_ALLOCATABLE_COUNT);
+                    let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live[..], ARM64_ALLOCATABLE_COUNT);
                     transition !alloc.found {
                         true -> CodegenResult {
                                 status: COMPILE_ERR_REGISTER_EXHAUSTED,
@@ -5178,18 +5237,18 @@ machine lower_aarch64_operations_loop(
                                     let lowered: CodegenResult = lower_aarch64_operation(
                                         operation,
                                         destination_register,
-                                        @workspace.value_ids,
-                                        @workspace.value_registers,
-                                        @workspace.value_types,
-                                        @workspace.value_live,
+                                        @workspace.value_ids[..],
+                                        @workspace.value_registers[..],
+                                        @workspace.value_types[..],
+                                        @workspace.value_live[..],
                                         ARM64_ALLOCATABLE_COUNT,
-                                        @mutable workspace.instruction_scratch
+                                        @mutable workspace.instruction_scratch[..]
                                     );
                                     match lowered.status != COMPILE_OK || lowered.text_length > 64u64 {
                                         true -> lowered,
                                         false -> {
                                             let next_len: u64 = append_bytes_to_text(
-                                                @mutable workspace.text_bytes,
+                                                @mutable workspace.text_bytes[..],
                                                 text_length,
                                                 @workspace.instruction_scratch[0u64..lowered.text_length]
                                             );
@@ -5219,8 +5278,8 @@ machine lower_aarch64_operations_loop(
                                         block_count,
                                         block_offset,
                                         machine_first_op,
-                                        @workspace.operations,
-                                        @workspace.arguments,
+                                        @workspace.operations[..],
+                                        @workspace.arguments[..],
                                         first_operation,
                                         operation_count,
                                         operation_offset,
@@ -5286,7 +5345,7 @@ machine lower_aarch64_machine(
                 lowered_operation_count: 0u64
             },
         false -> {
-            clear_live_slots(@mutable workspace.value_live);
+            clear_live_slots(@mutable workspace.value_live[..]);
             workspace.patch_count = 0u64;
             let entry_pin: u8 = pin_machine_entry_params(selected_profile, machine_spec.first_parameter, param_count, ARM64_ALLOCATABLE_COUNT, false, workspace);
             transition entry_pin != COMPILE_OK {
@@ -5423,8 +5482,8 @@ machine lower_aarch64_machine(
                                             true -> exit_result,
                                             false -> {
                                                 release_expired_slots(
-                                                    @mutable state.value_live,
-                                                    @state.value_last_use,
+                                                    @mutable state.value_live[..],
+                                                    @state.value_last_use[..],
                                                     ARM64_ALLOCATABLE_COUNT,
                                                     op_count + 1u64
                                                 );
@@ -5509,7 +5568,7 @@ machine lower_aarch64_machine(
                                                 },
                                             false -> {
                                                 let b_pos: u64 = moved.text_length;
-                                                let next_len: u64 = emit_u32_le_to_text(@mutable state.text_bytes, b_pos, ARM64_OPC_B);
+                                                let next_len: u64 = emit_u32_le_to_text(@mutable state.text_bytes[..], b_pos, ARM64_OPC_B);
                                                 transition next_len > MAX_TEXT_BYTES {
                                                     true ->
                                                         CodegenResult {
@@ -5567,10 +5626,10 @@ machine lower_aarch64_machine(
         match exit_kind {
             |scalar_body|::ScalarExit::Return { edge as _, value } -> {
                 let value_lookup: RegisterLookup = lookup_value_register(
-                    @state.value_ids,
-                    @state.value_registers,
-                    @state.value_types,
-                    @state.value_live,
+                    @state.value_ids[..],
+                    @state.value_registers[..],
+                    @state.value_types[..],
+                    @state.value_live[..],
                     ARM64_ALLOCATABLE_COUNT,
                     value
                 );
@@ -5597,7 +5656,11 @@ machine lower_aarch64_machine(
                             lowered_operation_count: lowered_count
                         },
                     false -> {
-                        let next_length: u64 = append_bytes_to_text(@mutable state.text_bytes, text_length, @state.instruction_scratch[0u64..zero_enc.next_len]);
+                        let next_length: u64 = append_bytes_to_text(
+                            @mutable state.text_bytes[..],
+                            text_length,
+                            @state.instruction_scratch[0u64..zero_enc.next_len]
+                        );
                         transition next_length > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -5610,7 +5673,7 @@ machine lower_aarch64_machine(
                 }
             },
             |scalar_body|::ScalarExit::Crash { edge as _, cause as _ } -> {
-                let next_length: u64 = emit_u32_le_to_text(@mutable state.text_bytes, text_length, ARM64_OPC_BRK_0);
+                let next_length: u64 = emit_u32_le_to_text(@mutable state.text_bytes[..], text_length, ARM64_OPC_BRK_0);
                 transition next_length > MAX_TEXT_BYTES {
                     true -> CodegenResult {
                             status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -5628,10 +5691,10 @@ machine lower_aarch64_machine(
                 emit_aarch64_edge_transfer(blks, base, count, blk_offset, true, successor, lowered_count, text_length, state),
             |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
                 let cond_lookup: RegisterLookup = lookup_value_register(
-                    @state.value_ids,
-                    @state.value_registers,
-                    @state.value_types,
-                    @state.value_live,
+                    @state.value_ids[..],
+                    @state.value_registers[..],
+                    @state.value_types[..],
+                    @state.value_live[..],
                     ARM64_ALLOCATABLE_COUNT,
                     condition
                 );
@@ -5661,7 +5724,7 @@ machine lower_aarch64_machine(
                                                 },
                                             false -> {
                                                 let cbnz_word: u32 = ARM64_OPC_CBNZ_X | (cond_lookup.register_code as u32);
-                                                let after_cbnz: u64 = emit_u32_le_to_text(@mutable state.text_bytes, text_length, cbnz_word);
+                                                let after_cbnz: u64 = emit_u32_le_to_text(@mutable state.text_bytes[..], text_length, cbnz_word);
                                                 transition after_cbnz > MAX_TEXT_BYTES {
                                                     true ->
                                                         CodegenResult {
@@ -5704,7 +5767,7 @@ machine lower_aarch64_machine(
                                     false -> {
                                         // `cbz Xt, +skip` over the true-edge argument transfer + `b`, then emit false edge.
                                         let cbz_placeholder: u32 = ARM64_OPC_CBZ_X | (cond_lookup.register_code as u32);
-                                        let after_cbz: u64 = emit_u32_le_to_text(@mutable state.text_bytes, text_length, cbz_placeholder);
+                                        let after_cbz: u64 = emit_u32_le_to_text(@mutable state.text_bytes[..], text_length, cbz_placeholder);
                                         transition after_cbz > MAX_TEXT_BYTES || text_length > MAX_TEXT_BYTES - 4u64 {
                                             true ->
                                                 CodegenResult {
@@ -5730,7 +5793,7 @@ machine lower_aarch64_machine(
                                                     false -> {
                                                         let skip_words: u32 = ((true_res.text_length - text_length) >> 2u64) as u32;
                                                         let cbz_word: u32 = ARM64_OPC_CBZ_X | ((skip_words & 524287u32) << 5u32) | (cond_lookup.register_code as u32);
-                                                        write_u32_le_at(@mutable state.text_bytes, text_length, cbz_word);
+                                                        write_u32_le_at(@mutable state.text_bytes[..], text_length, cbz_word);
                                                         emit_aarch64_edge_transfer(
                                                             blks,
                                                             base,
@@ -5781,7 +5844,7 @@ machine lower_aarch64_machine(
                         },
                     false -> {
                         let final_length: u64 = append_bytes_to_text(
-                            @mutable state.text_bytes,
+                            @mutable state.text_bytes[..],
                             text_length,
                             @state.instruction_scratch[0u64..hosted_exit.next_len]
                         );
@@ -5821,7 +5884,11 @@ machine lower_aarch64_machine(
                             lowered_operation_count: lowered_count
                         },
                     false -> {
-                        let after_move: u64 = append_bytes_to_text(@mutable state.text_bytes, text_length, @state.instruction_scratch[0u64..move_enc.next_len]);
+                        let after_move: u64 = append_bytes_to_text(
+                            @mutable state.text_bytes[..],
+                            text_length,
+                            @state.instruction_scratch[0u64..move_enc.next_len]
+                        );
                         transition after_move > MAX_TEXT_BYTES {
                             true -> CodegenResult {
                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -5850,7 +5917,7 @@ machine lower_aarch64_machine(
                                         },
                                     false -> {
                                         let final_length: u64 = append_bytes_to_text(
-                                            @mutable state.text_bytes,
+                                            @mutable state.text_bytes[..],
                                             after_move,
                                             @state.instruction_scratch[0u64..return_enc.next_len]
                                         );
@@ -6138,7 +6205,7 @@ public machine compile_saved_psi_to_native_executable(
         output: @mutable [u8]
     ) -> CompiledNativeImage {
         let profile: u8 = |target_profile_mod|::PROFILE_WASM32_FREESTANDING;
-        let length: u64 = encode_wasm(block, @workspace.operations, @mutable workspace.text_bytes[..]);
+        let length: u64 = encode_wasm(block, @workspace.operations[..], @mutable workspace.text_bytes[..]);
         transition {
             length == 0u64 || length > workspace.text_bytes.length -> failed_image(COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, profile),
             length > output.length -> failed_image(COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, profile),
@@ -6182,15 +6249,15 @@ public machine compile_saved_psi_to_native_executable(
     // on success can become part of the published module.
     machine encode_wasm(
         block: |scalar_body|::ScalarBlock,
-        operations: @[|scalar_body|::ScalarOperation; 256],
+        operations: @[|scalar_body|::ScalarOperation],
         bytes: @mutable [u8]
     ) -> u64 {
         transition {
-            block.first_op != 0u64 || block.op_count > 256u64 -> 0u64,
+            block.first_op != 0u64 || block.op_count > 256u64 || block.op_count > operations.length -> 0u64,
             _ -> {
                 mutable stack: [u64; 256];
                 mutable ops: [|wasm|::WasmOp; 261];
-                let count: u64 = |stack_lowering|::lower(block, operations, @mutable stack, @mutable ops, 0u64, 0u64);
+                let count: u64 = |stack_lowering|::lower(block, operations, @mutable stack[..], @mutable ops[..], 0u64, 0u64);
                 transition count > 0u64 && count <= 261u64 {
                     true -> sections(bytes, @ops[..count]),
                     false -> 0u64

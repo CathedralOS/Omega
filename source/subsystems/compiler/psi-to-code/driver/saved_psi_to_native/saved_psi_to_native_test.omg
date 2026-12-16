@@ -2568,8 +2568,8 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         @mutable bufs.image_output[..]
     );
     require_true(u64_x64.status == |compiler|::COMPILE_OK && u64_x64.text_byte_length <= 4096u64);
-    require_true(text_contains_pair(@bufs.compile_workspace.text_bytes, u64_x64.text_byte_length, 15u8, 66u8, 0u64));
-    require_true(text_contains_triple(@bufs.compile_workspace.text_bytes, u64_x64.text_byte_length, 73u8, 247u8, 231u8, 0u64));
+    require_true(text_contains_pair(@bufs.compile_workspace.text_bytes[..], u64_x64.text_byte_length, 15u8, 66u8, 0u64));
+    require_true(text_contains_triple(@bufs.compile_workspace.text_bytes[..], u64_x64.text_byte_length, 73u8, 247u8, 231u8, 0u64));
 
     // Check emitted AArch64 `umulh` (0x9BC0_7C00) and `mul` (0x9B00_7C00).
     let u64_arm64: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
@@ -2580,8 +2580,8 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         @mutable bufs.image_output[..]
     );
     require_true(u64_arm64.status == |compiler|::COMPILE_OK && u64_arm64.text_byte_length <= 4096u64);
-    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes, u64_arm64.text_byte_length, 4292934656u32, 2613083136u32, 0u64));
-    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes, u64_arm64.text_byte_length, 4292934656u32, 2600500224u32, 0u64));
+    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes[..], u64_arm64.text_byte_length, 4292934656u32, 2613083136u32, 0u64));
+    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes[..], u64_arm64.text_byte_length, 4292934656u32, 2600500224u32, 0u64));
 
     // 2. Signed i64 saturating add, sub, and mul across x86-64 and AArch64.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -2703,7 +2703,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         @mutable bufs.image_output[..]
     );
     require_true(i64_x64.status == |compiler|::COMPILE_OK && i64_x64.lowered_operation_count == 8u64 && i64_x64.text_byte_length <= 4096u64);
-    require_true(text_contains_pair(@bufs.compile_workspace.text_bytes, i64_x64.text_byte_length, 15u8, 64u8, 0u64)); // cmovo (0F 40)
+    require_true(text_contains_pair(@bufs.compile_workspace.text_bytes[..], i64_x64.text_byte_length, 15u8, 64u8, 0u64)); // cmovo (0F 40)
     let i64_arm64: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
         @bufs.artifact_bytes[0u64..i64_pub.written],
         limits,
@@ -2712,7 +2712,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         @mutable bufs.image_output[..]
     );
     require_true(i64_arm64.status == |compiler|::COMPILE_OK && i64_arm64.lowered_operation_count == 8u64 && i64_arm64.text_byte_length <= 4096u64);
-    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes, i64_arm64.text_byte_length, 4292934656u32, 2604694528u32, 0u64)); // smulh
+    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes[..], i64_arm64.text_byte_length, 4292934656u32, 2604694528u32, 0u64)); // smulh
 
     // 3. Narrow u8 and i8 saturating add, sub, and mul widened to 64-bit return.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -2953,7 +2953,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     );
     require_true(i8_arm64.status == |compiler|::COMPILE_OK && i8_arm64.lowered_operation_count == 7u64 && i8_arm64.text_byte_length <= 4096u64);
     // Verify exact `mov x17, #-128` (`0xb279_e3e0 | 17 = 2994332657u32`) is emitted on AArch64.
-    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes, i8_arm64.text_byte_length, 4294967264u32, 2994332640u32, 0u64));
+    require_true(text_contains_arm64_word(@bufs.compile_workspace.text_bytes[..], i8_arm64.text_byte_length, 4294967264u32, 2994332640u32, 0u64));
 
     // 4. Negative twin: non-standard integer carrier (u24) fails closed on both architectures.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -3078,16 +3078,16 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     }
 
     machine text_contains_pair(
-        text: @[u8; 4096],
+        text: @[u8],
         len: u64,
         b0: u8,
         b1: u8,
         idx: u64
     ) -> bool
-        requires len <= 4096u64 && idx <= len
+        requires len <= text.length && idx <= len
         terminates by len - idx
     {
-        transition idx + 1u64 >= len {
+        transition len < 2u64 || idx > len - 2u64 {
             true -> false,
             false ->
                 match text[idx] == b0 && text[idx + 1u64] == b1 {
@@ -3098,17 +3098,17 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     }
 
     machine text_contains_triple(
-        text: @[u8; 4096],
+        text: @[u8],
         len: u64,
         b0: u8,
         b1: u8,
         b2: u8,
         idx: u64
     ) -> bool
-        requires len <= 4096u64 && idx <= len
+        requires len <= text.length && idx <= len
         terminates by len - idx
     {
-        transition idx + 2u64 >= len {
+        transition len < 3u64 || idx > len - 3u64 {
             true -> false,
             false ->
                 match text[idx] == b0 && text[idx + 1u64] == b1 && text[idx + 2u64] == b2 {
@@ -3119,13 +3119,13 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     }
 
     machine text_contains_arm64_word(
-        text: @[u8; 4096],
+        text: @[u8],
         len: u64,
         mask: u32,
         expected: u32,
         idx: u64
     ) -> bool
-        requires len <= 4096u64 && idx <= len
+        requires len <= text.length && idx <= len
         terminates by len - idx
     {
         transition len < 4u64 || idx > len - 4u64 {
@@ -3283,7 +3283,7 @@ machine verify_narrow_integer_semantics(
         @mutable bufs.image_output[..]
     );
     require_true(u8_x64.status == |compiler|::COMPILE_OK && u8_x64.text_byte_length <= 4096u64);
-    require_true(narrow_text_has_triple(@bufs.compile_workspace.text_bytes, u8_x64.text_byte_length, 128u8, 225u8, 7u8, 0u64));
+    require_true(narrow_text_has_triple(@bufs.compile_workspace.text_bytes[..], u8_x64.text_byte_length, 128u8, 225u8, 7u8, 0u64));
 
     // Verify AArch64 emits `and x17, Xn, #7` (`0x9240_0811`) and `ubfm Xd, Xn, #0, #7` (`0xD340_1C00`).
     let u8_arm64: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
@@ -3294,8 +3294,8 @@ machine verify_narrow_integer_semantics(
         @mutable bufs.image_output[..]
     );
     require_true(u8_arm64.status == |compiler|::COMPILE_OK && u8_arm64.text_byte_length <= 4096u64);
-    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes, u8_arm64.text_byte_length, 4294966303u32, 2453669905u32, 0u64));
-    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes, u8_arm64.text_byte_length, 4294966272u32, 3544194048u32, 0u64));
+    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes[..], u8_arm64.text_byte_length, 4294966303u32, 2453669905u32, 0u64));
+    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes[..], u8_arm64.text_byte_length, 4294966272u32, 3544194048u32, 0u64));
 
     // 2. Signed i16 wrapping add, arithmetic right shift (masked mod 16), and signed comparison.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -3399,7 +3399,7 @@ machine verify_narrow_integer_semantics(
         @mutable bufs.image_output[..]
     );
     require_true(i16_x64.status == |compiler|::COMPILE_OK && i16_x64.lowered_operation_count == 6u64 && i16_x64.text_byte_length <= 4096u64);
-    require_true(narrow_text_has_triple(@bufs.compile_workspace.text_bytes, i16_x64.text_byte_length, 128u8, 225u8, 15u8, 0u64));
+    require_true(narrow_text_has_triple(@bufs.compile_workspace.text_bytes[..], i16_x64.text_byte_length, 128u8, 225u8, 15u8, 0u64));
     let i16_arm64: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
         @bufs.artifact_bytes[0u64..i16_pub.written],
         limits,
@@ -3408,8 +3408,8 @@ machine verify_narrow_integer_semantics(
         @mutable bufs.image_output[..]
     );
     require_true(i16_arm64.status == |compiler|::COMPILE_OK && i16_arm64.lowered_operation_count == 6u64 && i16_arm64.text_byte_length <= 4096u64);
-    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes, i16_arm64.text_byte_length, 4294966303u32, 2453670929u32, 0u64));
-    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes, i16_arm64.text_byte_length, 4294966272u32, 2470460416u32, 0u64));
+    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes[..], i16_arm64.text_byte_length, 4294966303u32, 2453670929u32, 0u64));
+    require_true(narrow_text_has_arm64_word(@bufs.compile_workspace.text_bytes[..], i16_arm64.text_byte_length, 4294966272u32, 2470460416u32, 0u64));
 
     // 3. Negative twin: non-power-of-two width (`u24`) wrapping right shift fails closed on both architectures.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -3524,17 +3524,17 @@ machine verify_narrow_integer_semantics(
     }
 
     machine narrow_text_has_triple(
-        text: @[u8; 4096],
+        text: @[u8],
         len: u64,
         b0: u8,
         b1: u8,
         b2: u8,
         idx: u64
     ) -> bool
-        requires len <= 4096u64 && idx <= len
+        requires len <= text.length && idx <= len
         terminates by len - idx
     {
-        transition idx + 2u64 >= len {
+        transition len < 3u64 || idx > len - 3u64 {
             true -> false,
             false ->
                 match text[idx] == b0 && text[idx + 1u64] == b1 && text[idx + 2u64] == b2 {
@@ -3545,13 +3545,13 @@ machine verify_narrow_integer_semantics(
     }
 
     machine narrow_text_has_arm64_word(
-        text: @[u8; 4096],
+        text: @[u8],
         len: u64,
         mask: u32,
         expected: u32,
         idx: u64
     ) -> bool
-        requires len <= 4096u64 && idx <= len
+        requires len <= text.length && idx <= len
         terminates by len - idx
     {
         transition len < 4u64 || idx > len - 4u64 {
