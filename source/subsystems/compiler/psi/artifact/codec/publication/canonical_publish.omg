@@ -8105,10 +8105,11 @@ machine validate_machine_effects_and_ranks(
                                     sop,
                                     |sop_enc|::OP_BYTE_SEQUENCE_LENGTH
                                 ),
-                            sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED ->
+                            sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0 && sop.id_b != 0 && sop.id_a != sop.id_b && sop.id_c != 0
                                     && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
-                                    && cb > 0 && materialize_operand_path(input, fb, cb, false, @mutable op_path) && measured_source(
+                                    && ((sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ && cb == 0) || (sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
+                                    && cb > 0)) && materialize_operand_path(input, fb, cb, false, @mutable op_path) && measured_source(
                                     input,
                                     first_op,
                                     preceding,
@@ -11769,7 +11770,7 @@ machine encode_semantic_module(
                     true -> |sop_enc|::encode_byte_sequence_read(w, out, @sarg, sop.id_a, sop.id_b, sop.id_c),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
-            sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED ->
+            sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ ->
                 match materialize_struct_arg(input, fa, @mutable sarg) && materialize_operand_path(input, fb, cb, false, @mutable op_path) {
                     true -> {
                         let read: |view_reads|::ElementViewRead = |view_reads|::ElementViewRead {

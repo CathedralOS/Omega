@@ -985,6 +985,21 @@ public machine test_scalar_array_and_slice_share_the_primitive_row(
     require_ok(bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR);
     require_ok(bufs.workspace.input.struct_ops[3].op_tag == |structural|::OP_RELEASE_REFERENCE);
     require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    // Loading a scalar uses the measured read with an empty field path.
+    let selector: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 1);
+    let read: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_INDEX_READ, element, items, selector, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, read, 0, 0, 0);
+    require_ok(selector == 8 && read == 9);
+    verdict.ranges[7] = |checked_verdict|::unsigned_interval(1, 1);
+    verdict.index_minimum_length[8] = 2;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let count: u64 = bufs.workspace.input.struct_op_count;
+    require_ok(count >= 2 && count <= bufs.workspace.input.struct_ops.length);
+    require_ok(bufs.workspace.input.struct_ops[count - 2].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    require_ok(bufs.workspace.input.struct_ops[count - 1].op_tag == |stores|::OP_ELEMENT_VIEW_READ && bufs.workspace.input.struct_ops[count - 1].count_b == 0);
+    verdict.index_minimum_length[8] = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.index_minimum_length[8] = 2;
     // Equal widths do not make a signed slice a view of unsigned data.
     let signed: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_I64, 0, 0);
     program.insts[3].type_id = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, signed, |typed_table|::REF_ACCESS_SHARED, 0);
