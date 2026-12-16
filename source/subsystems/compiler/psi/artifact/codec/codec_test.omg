@@ -8824,3 +8824,141 @@ public machine test_multiblock_shared_borrowed_return_origins(
     let forged: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!forged.ok && forged.written == 0u64);
 }
+
+public machine test_bounded_nonconstant_shift_left_seals(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let u32_ty: |scalar|::ScalarType = |scalar|::unsigned_type(32);
+    let i8_ty: |scalar|::ScalarType = |scalar|::signed_type(8);
+    let u8_ty: |scalar|::ScalarType = |scalar|::unsigned_type(8);
+    let left_id: u64 = 1u64;
+    let right_id: u64 = 2u64;
+
+    // Positive: non-constant bounded unsigned u64 << u32 ([25, 25] << [2, 2] and [0, 15] << [0, 2]).
+    let u64_singleton: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 25u64, hi_mag: 25u64, .. };
+    let shift_two: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 2u64, hi_mag: 2u64, .. };
+    let u64_interval: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 15u64, .. };
+    let shift_zero_two: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 2u64, .. };
+    mutable payload: |evidence|::Payload;
+    require_ok(|evidence|::encode_shift(
+        @mutable payload,
+        1u64,
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        u64_ty,
+        u32_ty,
+        left_id,
+        right_id,
+        u64_singleton,
+        shift_two
+    ));
+    verify_payload(@payload);
+
+    require_ok(|evidence|::encode_shift(
+        @mutable payload,
+        2u64,
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        u64_ty,
+        u32_ty,
+        left_id,
+        right_id,
+        u64_interval,
+        shift_zero_two
+    ));
+    verify_payload(@payload);
+
+    // Positive: non-constant bounded signed i8 << u8 ([-32, 31] << [0, 2] fits [-128, 124]).
+    let i8_fit: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: 32u64,
+        hi_mag: 31u64,
+        ..
+    };
+    require_ok(|evidence|::encode_shift(@mutable payload, 3u64, |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT, i8_ty, u8_ty, left_id, right_id, i8_fit, shift_zero_two));
+    verify_payload(@payload);
+
+    // Positive: signed i8 << i8 with non-negative bounded count ([25, 25] << [2, 2]).
+    require_ok(|evidence|::encode_shift(
+        @mutable payload,
+        4u64,
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        i8_ty,
+        i8_ty,
+        left_id,
+        right_id,
+        u64_singleton,
+        shift_two
+    ));
+    verify_payload(@payload);
+
+    // Negative twins: overflowing signed upper (32 << 2 = 128 > 127), underflowing signed lower (-33 << 2 = -132 < -128),
+    // out-of-range shift count ([0, 64]), negative signed shift count ([-1, 2]), and aliasing left == right.
+    let i8_over: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 32u64, .. };
+    let i8_under: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: 33u64,
+        hi_mag: 0u64,
+        ..
+    };
+    let shift_too_wide: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 64u64, .. };
+    let shift_negative: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_neg: 1u8, lo_mag: 1u64, hi_mag: 2u64, .. };
+    require_ok(!|evidence|::encode_shift(@mutable payload, 5u64, |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT, i8_ty, u8_ty, left_id, right_id, i8_over, shift_two));
+    require_ok(!|evidence|::encode_shift(@mutable payload, 6u64, |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT, i8_ty, u8_ty, left_id, right_id, i8_under, shift_two));
+    require_ok(!|evidence|::encode_shift(
+        @mutable payload,
+        7u64,
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        u64_ty,
+        u32_ty,
+        left_id,
+        right_id,
+        u64_interval,
+        shift_too_wide
+    ));
+    require_ok(!|evidence|::encode_shift(
+        @mutable payload,
+        8u64,
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        i8_ty,
+        i8_ty,
+        left_id,
+        right_id,
+        u64_singleton,
+        shift_negative
+    ));
+    require_ok(!|evidence|::encode_shift(@mutable payload, 9u64, |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT, u64_ty, u64_ty, left_id, left_id, shift_two, shift_two));
+
+    |canon|::reset_publish_input(@mutable bufs.input);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1u64,
+        1u64,
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        left_id,
+        right_id,
+        u64_ty,
+        u32_ty,
+        u64_singleton,
+        shift_two
+    ));
+    require_ok(bufs.input.evidence_seal_count == 1u64);
+
+    machine verify_payload(
+        payload: @|evidence|::Payload
+    )
+        crashes? Trap
+    {
+        let end: u64 = payload.cursor.next_pos;
+        transition end <= payload.bytes.length {
+            true -> require_ok(|oevd|::check_publication_payload(@payload.bytes[..end])),
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+}
