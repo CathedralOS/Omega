@@ -10,7 +10,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 public data ProofPolicyOverride [copy] {
     case Absent;
     case Invalid;
-    case Scalar(argument_index: u32, parent_identity: u32, field_id: u64, value: u64);
+    case Scalar(argument_index: u32, parent_identity: u32, field_id: u64, leaf_identity: u32, value: u64);
 }
 
 // Pass the live declaration and identity slices of the admitted program.
@@ -37,6 +37,7 @@ public machine default_proof_policy_override(
                                         argument_index: 0,
                                         parent_identity: proof.header.identity,
                                         field_id: terms.header.field_id,
+                                        leaf_identity: terms.header.identity,
                                         value: |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
                                     },
                                 false -> ProofPolicyOverride::Invalid

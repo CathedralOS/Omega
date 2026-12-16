@@ -1,0 +1,81 @@
+// Reuse the interpreter workspace only after consuming the returned plan.
+use {build_entry}/receiver_inputs.omg as receiver;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {wire}/record_views.omg as views;
+
+// build/evaluation/activation/preparation.rs::INVOCATION_WORK.
+// The guest work allowance is independent of the Build that selects it.
+const INVOCATION_WORK: u64 = 100000;
+
+public data InterpreterWorkspace {
+    identities: [|prefix|::IdentitySlot; 16384];
+    metadata: |inspection|::EntryMetadataBuffer;
+    tables: |catalog|::ModuleCatalogTables;
+    dec_scratch: [u8; 1048576];
+    vm: |storage|::InterpreterState;
+}
+
+public machine start(
+    artifact: @[u8],
+    written: u64,
+    fingerprint: [u8; 32],
+    machine_id: u32,
+    workspace: @mutable InterpreterWorkspace
+) -> |receiver|::Invocation
+    terminates?
+{
+    transition {
+        written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication,
+        _ -> {
+            // The hosted parser currently accepts commands without Build arguments.
+            let tokens: [@[u8]; 1] = [""];
+            mutable spans: [|views|::FieldSpan; 1];
+            mutable bytes: [u8; 1];
+            workspace.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+            |receiver|::invoke_compiled_build(
+                @artifact[..written],
+                fingerprint,
+                machine_id as u64,
+                @tokens[..0],
+                @mutable spans[..0],
+                @mutable bytes[..0],
+                INVOCATION_WORK,
+                @mutable workspace.identities[..],
+                @mutable workspace.dec_scratch[..],
+                @mutable workspace.metadata,
+                @mutable workspace.tables,
+                @mutable workspace.vm
+            )
+        }
+    }
+}
+
+public machine diagnostic(
+    result: |receiver|::Invocation
+) -> @[u8] {
+    match result {
+        |receiver|::Invocation::InvalidPublication -> "invalid checked Build publication",
+        |receiver|::Invocation::InvalidReceiver -> "invalid Build receiver or proof policy",
+        |receiver|::Invocation::MissingArguments -> "Build receiver has no arguments field",
+        |receiver|::Invocation::InvalidArgument { .. } -> "Build arguments must be NUL-free UTF-8",
+        |receiver|::Invocation::Capacity -> "Build arguments exceed hosted storage",
+        |receiver|::Invocation::ZeroProofLimit -> "Build.proof.index_expansion_terms must be a positive integer (got 0)",
+        |receiver|::Invocation::Stopped { event } ->
+            match event {
+                |engine|::RunEvent::InvalidArtifact -> "invalid checked Build artifact",
+                |engine|::RunEvent::ManifestMismatch -> "Build fingerprint differs from the checked publication",
+                |engine|::RunEvent::NoTargetEntry -> "Build requires a closed entry without host boundaries",
+                |engine|::RunEvent::SynchronizationRefused -> "Build requires unsupported synchronization",
+                |engine|::RunEvent::Crashed { .. } -> "Build machine crashed",
+                |engine|::RunEvent::WorkExhausted { .. } -> "Build exceeded its invocation work allowance",
+                |engine|::RunEvent::Malformed { .. } -> "could not execute the checked Build receiver or operation",
+                |engine|::RunEvent::Unavailable -> "Build operation is unavailable in the hosted interpreter",
+                _ -> "Build did not return normally"
+            },
+        |receiver|::Invocation::Completed { .. } -> "Build returned a plan that the hosted compiler cannot yet apply"
+    }
+}

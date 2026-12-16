@@ -12,6 +12,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
 
@@ -21,7 +22,51 @@ public data Invocation [copy] {
     case MissingArguments;
     case InvalidArgument(index: u64);
     case Capacity;
-    case Dispatch(receiver_type: u64, result: |engine|::RecordInvocation);
+    case Stopped(event: |engine|::RunEvent);
+    case ZeroProofLimit;
+    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit);
+}
+
+public data ProofLimit [copy] {
+    case Absent;
+    case Terms(value: u64);
+}
+
+data InitialRecord [copy] {
+    fields: |engine|::RecordInputs;
+    proof_path: |storage|::PathKey;
+}
+
+// A field ID selects a declaration during initialization. Only the full
+// identity path can locate the final value after the machine returns.
+machine finish(
+    vm: @|storage|::InterpreterState,
+    receiver: u64,
+    result: |engine|::RecordInvocation,
+    proof_path: |storage|::PathKey
+) -> Invocation {
+    transition {
+        !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
+        result.root_id == 0 -> Invocation::InvalidReceiver,
+        proof_path.len == 0 -> Invocation::Completed {
+                receiver_type: receiver,
+                root_id: result.root_id,
+                proof: ProofLimit::Absent
+            },
+        _ -> {
+            let terms: |storage|::ScalarLookupResult = |storage|::cell_get(vm, result.root_id, proof_path);
+            transition {
+                !terms.found || terms.val.tag != |values|::VAL_INT || terms.val.sign != |places|::INT_WIRE_UNSIGNED || terms.val.width_bits != 64 || terms.val.hi != 0 ->
+                    Invocation::InvalidReceiver,
+                terms.val.lo == 0 -> Invocation::ZeroProofLimit,
+                _ -> Invocation::Completed {
+                        receiver_type: receiver,
+                        root_id: result.root_id,
+                        proof: ProofLimit::Terms { value: terms.val.lo }
+                    }
+            }
+        }
+    }
 }
 
 // Read the type from the selected contract. Source symbols and Psi type IDs
@@ -61,16 +106,18 @@ machine initial_contents(
     tokens: @[@[u8]],
     spans: @mutable [|views|::FieldSpan],
     bytes: @mutable [u8],
-    fields: @mutable |engine|::RecordInputs
+    initial: @mutable InitialRecord
 ) -> |arguments|::InitialValues {
     transition |policy|::default_proof_policy_override(semantic, identities, types, receiver) {
         |policy|::ProofPolicyOverride::Invalid -> |arguments|::InitialValues::InvalidReceiver,
         |policy|::ProofPolicyOverride::Absent -> sequence(semantic, identities, types, receiver, tokens, spans, bytes),
-        |policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, value } -> {
-            fields.has_scalar = true;
-            fields.scalar = |storage|::ScalarFieldOverride {
+        |policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, leaf_identity, value } -> {
+            let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, parent_identity as u64);
+            initial.proof_path = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, leaf_identity as u64);
+            initial.fields.has_scalar = true;
+            initial.fields.scalar = |storage|::ScalarFieldOverride {
                 argument_index: argument_index,
-                parent: |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, parent_identity as u64),
+                parent: parent,
                 field_id: field_id,
                 value: |values|::u64_val(value)
             };
@@ -140,7 +187,7 @@ public machine invoke_compiled_build(
                 _ -> {
                     let semantic: @[u8] = @artifact[start..start + size];
                     let receiver: u64 = receiver_type(semantic, @tables.machines[..count], selected);
-                    mutable fields: |engine|::RecordInputs = |engine|::RecordInputs { .. };
+                    mutable initial: InitialRecord = InitialRecord { .. };
                     let supplied: |arguments|::InitialValues = initial_contents(
                         semantic,
                         @identities[..names],
@@ -149,14 +196,14 @@ public machine invoke_compiled_build(
                         tokens,
                         spans,
                         bytes,
-                        @mutable fields
+                        @mutable initial
                     );
                     transition supplied {
                         |arguments|::InitialValues::MissingField -> Invocation::MissingArguments,
                         |arguments|::InitialValues::InvalidArgument { index } -> Invocation::InvalidArgument { index: index },
                         |arguments|::InitialValues::Capacity -> Invocation::Capacity,
                         |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
-                            fields.sequence_field_id = field_id;
+                            initial.fields.sequence_field_id = field_id;
                             transition {
                                 receiver == 0 || argument_index != 0 || length != tokens.length -> Invocation::InvalidReceiver,
                                 length > spans.length || byte_count > bytes.length -> Invocation::Capacity,
@@ -166,7 +213,7 @@ public machine invoke_compiled_build(
                                         fingerprint,
                                         selected,
                                         receiver,
-                                        fields,
+                                        initial.fields,
                                         @spans[..length],
                                         @bytes[..byte_count],
                                         work_budget,
@@ -176,7 +223,7 @@ public machine invoke_compiled_build(
                                         tables,
                                         vm
                                     );
-                                    Invocation::Dispatch { receiver_type: receiver, result: result }
+                                    finish(vm, receiver, result, initial.proof_path)
                                 }
                             }
                         },
