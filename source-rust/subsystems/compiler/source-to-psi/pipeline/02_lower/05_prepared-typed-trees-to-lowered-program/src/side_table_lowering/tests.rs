@@ -3736,3 +3736,169 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
         "f64 contract comparison must emit Proposition::ScalarIeeeFloatComparison"
     );
 }
+
+#[test]
+fn flattens_nested_disjunction_contract_clauses() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_param_ty = make_named_type(&mut syntax, "u64");
+    let u64_ret_ty = make_named_type(&mut syntax, "u64");
+
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("value", 1),
+            type_reference: u64_param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    // requires value == 1 || value == 2 || value == 3
+    let v1 = make_name_expr(&mut syntax, &["value"]);
+    let lit1 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let eq1 = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Equal,
+            left: v1,
+            right: lit1,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let v2 = make_name_expr(&mut syntax, &["value"]);
+    let lit2 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+    let eq2 = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Equal,
+            left: v2,
+            right: lit2,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let v3 = make_name_expr(&mut syntax, &["value"]);
+    let lit3 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+    let eq3 = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Equal,
+            left: v3,
+            right: lit3,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let or12 = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Or,
+            left: eq1,
+            right: eq2,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let or123 = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Or,
+            left: or12,
+            right: eq3,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let req_fact = syntax
+        .items
+        .append_proof_fact(syntax_trees::item::ProofFact::Expression(or123));
+    let req_contract =
+        syntax
+            .items
+            .append_capability_contract(syntax_trees::item::CapabilityContract {
+                kind: syntax_trees::item::CapabilityContractKind::Requires,
+                keyword_source_span: None,
+                binding: None,
+                facts: HandleSpan::from_parts(req_fact, 1),
+            });
+    let contracts = HandleSpan::from_parts(req_contract, 1);
+
+    let body_value = make_name_expr(&mut syntax, &["value"]);
+    let target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(body_value));
+    let stmt = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(30, 40),
+            ..Default::default()
+        }));
+    let stmts = push_statements(&mut syntax, &[stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("check_three", 1),
+        parameters: params,
+        return_type: u64_ret_ty,
+        contracts,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("check_three", 1),
+        is_public: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, sym);
+    for ty_ref in [u64_param_ty, u64_ret_ty] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [v1, lit1, v2, lit2, v3, lit3, body_value] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+    for expr in [eq1, eq2, eq3, or12, or123] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+    }
+    prepared.register_monomorphic_specialization(
+        sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("3-way disjunction requires clause should lower cleanly");
+
+    let req = &elaboration.module.machines[0].contract.requires;
+    assert_eq!(req.len(), 1);
+    let semantic_vocabulary::Proposition::Disjunction(parts) = &req[0] else {
+        panic!("expected flat Proposition::Disjunction, got {:?}", req[0]);
+    };
+    assert_eq!(parts.len(), 3, "3-way || must flatten to 3 arms");
+    assert!(
+        parts
+            .iter()
+            .all(|part| !matches!(part, semantic_vocabulary::Proposition::Disjunction(_))),
+        "nested Disjunction must not appear inside canonical Disjunction"
+    );
+}

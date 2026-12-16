@@ -190,6 +190,12 @@ impl SlotScope {
         }
     }
 
+    fn mark_borrowed(&mut self, slot: usize, access: language_core::ReferenceAccess) {
+        if let Some(entry) = self.borrowed_slots.get_mut(slot) {
+            *entry = Some(access);
+        }
+    }
+
     fn is_borrowed(&self, slot: usize) -> bool {
         self.borrowed_slots.get(slot).copied().flatten().is_some()
     }
@@ -488,6 +494,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .iter()
                     .any(|name| name == &local_name);
                 let slot = self.scope.push_local(value_type, local_symbol, local_name);
+                if is_ref {
+                    let access = if local.type_reference.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
+                            self.context
+                                .syntax
+                                .type_references
+                                .type_reference(local.type_reference)
+                    {
+                        *access
+                    } else {
+                        self.context
+                            .reference_access(concrete_type_id)
+                            .unwrap_or(language_core::ReferenceAccess::Shared)
+                    };
+                    self.scope.mark_borrowed(slot, access);
+                }
 
                 if local.initial_value.is_valid() {
                     let init_expr = self.lower_expression(local.initial_value)?;
@@ -499,10 +521,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else if is_ref && let ExpressionKind::Slot(original) = init_expr.kind {
                         out.push(Statement::CaptureReference { slot, original });
                     } else if is_ref
-                        && let ExpressionKind::Borrow { place, .. } = &init_expr.kind
-                        && let ExpressionKind::Slot(original) = place.kind
+                        && let ExpressionKind::Borrow { place, home, .. } = init_expr.kind
                     {
-                        out.push(Statement::CaptureReference { slot, original });
+                        if let ExpressionKind::Slot(original) = place.kind {
+                            out.push(Statement::CaptureReference { slot, original });
+                        } else {
+                            out.push(Statement::Observe {
+                                slot,
+                                value: *place,
+                                home,
+                            });
+                        }
+                    } else if is_ref {
+                        out.push(Statement::Observe {
+                            slot,
+                            value: init_expr,
+                            home: None,
+                        });
                     } else if local.is_mutable
                         && needs_home
                         && let ValueType::Scalar(scalar, _) = value_type
@@ -1190,10 +1225,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             ExpressionNode::Float(spelling) => {
                 let raw_text = spelling.as_str(self.context.syntax);
-                let format = match result_type.and_then(ValueType::scalar) {
-                    Some(ScalarType::IeeeFloat(fmt)) => fmt,
-                    _ if raw_text.ends_with("f32") => IeeeFloatFormat::Binary32,
-                    _ => IeeeFloatFormat::Binary64,
+                let format = if raw_text.ends_with("f32") {
+                    IeeeFloatFormat::Binary32
+                } else if raw_text.ends_with("f64") {
+                    IeeeFloatFormat::Binary64
+                } else if let Some(ScalarType::IeeeFloat(fmt)) =
+                    result_type.and_then(ValueType::scalar)
+                {
+                    fmt
+                } else {
+                    IeeeFloatFormat::Binary64
                 };
                 let cleaned = raw_text
                     .trim_end_matches("f32")
@@ -1752,6 +1793,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     left.kind = ExpressionKind::Integer(coerced);
                     left.result = Some(peer_ty);
+                } else if let (
+                    ExpressionNode::Float(spelling),
+                    Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+                ) = (
+                    self.context.syntax.expressions.expression(binary.right),
+                    left.result,
+                ) && right.result != Some(peer_ty)
+                    && let Ok(parsed) = spelling
+                        .as_str(self.context.syntax)
+                        .trim_end_matches("f32")
+                        .trim_end_matches("f64")
+                        .replace('_', "")
+                        .parse::<f64>()
+                {
+                    let ieee = match peer_fmt {
+                        IeeeFloatFormat::Binary32 => {
+                            IeeeFloatValue::Binary32((parsed as f32).to_bits())
+                        }
+                        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
+                    };
+                    right.kind = ExpressionKind::Float(ieee);
+                    right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+                } else if let (
+                    ExpressionNode::Float(spelling),
+                    Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+                ) = (
+                    self.context.syntax.expressions.expression(binary.left),
+                    right.result,
+                ) && left.result != Some(peer_ty)
+                    && let Ok(parsed) = spelling
+                        .as_str(self.context.syntax)
+                        .trim_end_matches("f32")
+                        .trim_end_matches("f64")
+                        .replace('_', "")
+                        .parse::<f64>()
+                {
+                    let ieee = match peer_fmt {
+                        IeeeFloatFormat::Binary32 => {
+                            IeeeFloatValue::Binary32((parsed as f32).to_bits())
+                        }
+                        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
+                    };
+                    left.kind = ExpressionKind::Float(ieee);
+                    left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
                 }
                 match binary.operator {
                     BinaryOperator::And => Ok(Expression {
@@ -1776,11 +1861,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }),
                     other => {
                         let strict_op = lower_binary_operator(other);
-                        let policy = Policy::of_domain(binary.policy);
+                        let operand_policy = if strict_op.is_comparison() {
+                            None
+                        } else {
+                            left.result
+                                .and_then(|ty| match ty {
+                                    ValueType::Scalar(_, qual) => qual.policy,
+                                    _ => None,
+                                })
+                                .or_else(|| {
+                                    right.result.and_then(|ty| match ty {
+                                        ValueType::Scalar(_, qual) => qual.policy,
+                                        _ => None,
+                                    })
+                                })
+                        };
+                        let policy = Policy::of_domain(binary.policy).or(operand_policy);
                         let effective_result = if strict_op.is_comparison() {
                             Some(ValueType::plain(ScalarType::Boolean))
                         } else {
-                            result_type.or(left.result)
+                            let base = result_type.or(left.result);
+                            if let (Some(base_ty), Some(pol)) = (base, operand_policy) {
+                                base_ty.qualified(crate::body::Qualification::of_policy(pol))
+                            } else {
+                                base
+                            }
                         };
                         Ok(Expression {
                             call_context: None,
@@ -1930,6 +2035,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     source,
                                 });
                             }
+                        }
+                    }
+                    // Policy domain entry/exit (`as +Wrapping`, `as -Wrapping`, etc.) requalifies
+                    // the integer carrier with the matching arithmetic policy.
+                    if !cast.semantic_domain.is_empty() {
+                        let domain_name = self
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(cast.semantic_domain)
+                            .last()
+                            .map(|ident| ident.as_str(self.context.syntax))
+                            .unwrap_or("");
+                        let semantic_policy = match domain_name {
+                            "Wrapping" => Some(Policy::Wrapping),
+                            "Saturating" => Some(Policy::Saturating),
+                            "Trapping" => Some(Policy::Trapping),
+                            _ => None,
+                        };
+                        if let Some(pol) = semantic_policy {
+                            let new_qual = match cast.form {
+                                language_core::cast_form::CastForm::Entry(entry)
+                                    if entry.kind
+                                        == language_core::cast_form::CastEntryKind::Add =>
+                                {
+                                    crate::body::Qualification::of_policy(pol)
+                                }
+                                _ => crate::body::Qualification::NONE,
+                            };
+                            let qualified = target_type
+                                .or(operand.result)
+                                .and_then(|ty| ty.qualified(new_qual));
+                            return Ok(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Requalify(Box::new(operand)),
+                                result: qualified,
+                                source,
+                            });
                         }
                     }
                     // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
