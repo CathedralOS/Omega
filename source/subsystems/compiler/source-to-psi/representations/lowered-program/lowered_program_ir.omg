@@ -108,6 +108,30 @@ public const OP_MACHINE_VALUE: u8 = 46u8;
 // IEEE 754 binary32 (arg_a == 0, zero-extended bits in imm_u64) or
 // binary64 (arg_a == 1, full bits in imm_u64) floating-point constant.
 public const OP_CONST_FLOAT: u8 = 47u8;
+// Checked inline assembly graph. arg_a is the 1-based AuthoredAssembly graph
+// handle, arg_b and imm_u64 select lowered register-binding input SSA values.
+public const OP_AUTHORED_ASSEMBLY: u8 = 48u8;
+// Indirect call through a machine-typed SSA value in arg_a. arg_b and imm_u64
+// select the ordinary call argument range in program.args.
+public const OP_INDIRECT_CALL: u8 = 49u8;
+// Target-scoped type layout queries (`size_of::<T>()` / `align_of::<T>()`).
+// arg_a holds the queried concrete type ID in the shared type pool.
+public const OP_SIZE_OF: u8 = 50u8;
+public const OP_ALIGN_OF: u8 = 51u8;
+// Atomic scalar cell operation. arg_a holds ATOMIC_OP_*, arg_b and imm_u64
+// select `[receiver, arguments...]` in program.args.
+public const OP_ATOMIC_OP: u8 = 52u8;
+
+public const ATOMIC_OP_LOAD: u32 = 1u32;
+public const ATOMIC_OP_STORE: u32 = 2u32;
+public const ATOMIC_OP_SWAP: u32 = 3u32;
+public const ATOMIC_OP_COMPARE_EXCHANGE: u32 = 4u32;
+public const ATOMIC_OP_COMPARE_EXCHANGE_ONCE: u32 = 5u32;
+public const ATOMIC_OP_FETCH_ADD: u32 = 6u32;
+public const ATOMIC_OP_FETCH_SUB: u32 = 7u32;
+public const ATOMIC_OP_FETCH_AND: u32 = 8u32;
+public const ATOMIC_OP_FETCH_OR: u32 = 9u32;
+public const ATOMIC_OP_FETCH_XOR: u32 = 10u32;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
