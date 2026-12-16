@@ -241,7 +241,7 @@ data UniqueField [copy] {
 }
 
 machine find_unique_local_field(
-    fields: @[CompFieldDecl; 16],
+    fields: @[CompFieldDecl],
     start: u64,
     len: u64,
     local_identity: u64,
@@ -249,13 +249,13 @@ machine find_unique_local_field(
     found_count: u64,
     found_idx: u64
 ) -> UniqueField
-    requires step <= 16u64
-    terminates by 16u64 - step
+    requires step <= fields.length
+    terminates by fields.length - step
 {
-    transition (start > 16u64 || len > 16u64 - start) {
+    transition (start > fields.length || len > fields.length - start) {
         true -> UniqueField { count: 0u64, found_idx: NO_ID },
         false -> {
-            transition (step < 16u64 && step < len && found_count <= 2u64 && step < 16u64 - start) {
+            transition (step < fields.length && step < len && found_count <= 2u64 && step < fields.length - start) {
                 false -> {
                     UniqueField { count: found_count, found_idx: found_idx }
                 },
@@ -277,7 +277,7 @@ machine find_unique_local_field(
 }
 
 machine find_unique_decl_field(
-    fields: @[CompFieldDecl; 16],
+    fields: @[CompFieldDecl],
     start: u64,
     len: u64,
     identity_tag: u64,
@@ -286,13 +286,13 @@ machine find_unique_decl_field(
     found_count: u64,
     found_idx: u64
 ) -> UniqueField
-    requires step <= 16u64
-    terminates by 16u64 - step
+    requires step <= fields.length
+    terminates by fields.length - step
 {
-    transition (start > 16u64 || len > 16u64 - start) {
+    transition (start > fields.length || len > fields.length - start) {
         true -> UniqueField { count: 0u64, found_idx: NO_ID },
         false -> {
-            transition (step < 16u64 && step < len && found_count <= 2u64 && step < 16u64 - start) {
+            transition (step < fields.length && step < len && found_count <= 2u64 && step < fields.length - start) {
                 false -> {
                     UniqueField { count: found_count, found_idx: found_idx }
                 },
@@ -323,11 +323,11 @@ machine array_segment_valid(
 }
 
 machine translate_path_loop(
-    prod_types: @[CompTypeRow; 16],
-    prod_fields: @[CompFieldDecl; 16],
-    recv_types: @[CompTypeRow; 16],
-    recv_fields: @[CompFieldDecl; 16],
-    path: @[CompPathSeg; 4],
+    prod_types: @[CompTypeRow],
+    prod_fields: @[CompFieldDecl],
+    recv_types: @[CompTypeRow],
+    recv_fields: @[CompFieldDecl],
+    path: @[CompPathSeg],
     path_len: u64,
     pos: u64,
     source: u64,
@@ -342,7 +342,7 @@ machine translate_path_loop(
             acc
         },
         true -> {
-            transition (pos < 4u64 && source < 16u64 && target < 16u64) {
+            transition (pos < 4u64 && pos < path.length && source < prod_types.length && target < recv_types.length) {
                 false -> {
                     empty_translate_fail()
                 },
@@ -373,7 +373,7 @@ machine translate_path_loop(
                                                 0u64,
                                                 NO_ID
                                             );
-                                            transition (u_src.count == 1u64 && u_src.found_idx < 16u64) {
+                                            transition (u_src.count == 1u64 && u_src.found_idx < prod_fields.length) {
                                                 false -> {
                                                     empty_translate_fail()
                                                 },
@@ -389,7 +389,7 @@ machine translate_path_loop(
                                                         0u64,
                                                         NO_ID
                                                     );
-                                                    transition (u_dst.count == 1u64 && u_dst.found_idx < 16u64) {
+                                                    transition (u_dst.count == 1u64 && u_dst.found_idx < recv_fields.length) {
                                                         false -> {
                                                             empty_translate_fail()
                                                         },
@@ -489,16 +489,16 @@ machine translate_path_loop(
 }
 
 public machine translate_path(
-    prod_types: @[CompTypeRow; 16],
-    prod_fields: @[CompFieldDecl; 16],
-    recv_types: @[CompTypeRow; 16],
-    recv_fields: @[CompFieldDecl; 16],
+    prod_types: @[CompTypeRow],
+    prod_fields: @[CompFieldDecl],
+    recv_types: @[CompTypeRow],
+    recv_fields: @[CompFieldDecl],
     source_root: u64,
     target_root: u64,
-    path: @[CompPathSeg; 4],
+    path: @[CompPathSeg],
     path_len: u64
 ) -> TranslateOutcome {
-    transition (path_len > 4u64 || source_root >= 16u64 || target_root >= 16u64) {
+    transition (path_len > 4u64 || path_len > path.length || source_root >= prod_types.length || target_root >= recv_types.length) {
         true -> empty_translate_fail(),
         false -> {
             transition (!prod_types[source_root].present || !recv_types[target_root].present) {
@@ -555,17 +555,17 @@ data CellLeaf [copy] {
 }
 
 machine resolve_cell_from_array(
-    types: @[CompTypeRow; 16],
-    fields: @[CompFieldDecl; 16],
+    types: @[CompTypeRow],
+    fields: @[CompFieldDecl],
     cur_type: u64,
-    path: @[CompPathSeg; 4],
+    path: @[CompPathSeg],
     path_len: u64,
     pos: u64
 ) -> CellLeaf
-    requires pos <= 4u64
-    terminates by 4u64 - pos
+    requires pos <= path.length
+    terminates by path.length - pos
 {
-    transition (cur_type < 16u64) {
+    transition (cur_type < types.length) {
         false -> {
             CellLeaf { found: false, cell_tag: 0u64 }
         },
@@ -588,7 +588,7 @@ machine resolve_cell_from_array(
                             }
                         },
                         true -> {
-                            transition (pos < 4u64) {
+                            transition (pos < path.length) {
                                 false -> {
                                     CellLeaf { found: false, cell_tag: 0u64 }
                                 },
@@ -608,7 +608,7 @@ machine resolve_cell_from_array(
                                                         0u64,
                                                         NO_ID
                                                     );
-                                                    transition (u.count == 1u64 && u.found_idx < 16u64) {
+                                                    transition (u.count == 1u64 && u.found_idx < fields.length) {
                                                         false -> {
                                                             CellLeaf { found: false, cell_tag: 0u64 }
                                                         },
@@ -668,8 +668,8 @@ machine resolve_cell_from_array(
 }
 
 machine resolve_cell_from_outcome(
-    types: @[CompTypeRow; 16],
-    fields: @[CompFieldDecl; 16],
+    types: @[CompTypeRow],
+    fields: @[CompFieldDecl],
     cur_type: u64,
     out: TranslateOutcome,
     pos: u64
@@ -677,7 +677,7 @@ machine resolve_cell_from_outcome(
     requires pos <= 4u64
     terminates by 4u64 - pos
 {
-    transition (cur_type < 16u64) {
+    transition (cur_type < types.length) {
         false -> {
             CellLeaf { found: false, cell_tag: 0u64 }
         },
@@ -720,7 +720,7 @@ machine resolve_cell_from_outcome(
                                                         0u64,
                                                         NO_ID
                                                     );
-                                                    transition (u.count == 1u64 && u.found_idx < 16u64) {
+                                                    transition (u.count == 1u64 && u.found_idx < fields.length) {
                                                         false -> {
                                                             CellLeaf { found: false, cell_tag: 0u64 }
                                                         },
@@ -773,13 +773,13 @@ machine resolve_cell_from_outcome(
 }
 
 public machine translate_cell(
-    prod_types: @[CompTypeRow; 16],
-    prod_fields: @[CompFieldDecl; 16],
-    recv_types: @[CompTypeRow; 16],
-    recv_fields: @[CompFieldDecl; 16],
+    prod_types: @[CompTypeRow],
+    prod_fields: @[CompFieldDecl],
+    recv_types: @[CompTypeRow],
+    recv_fields: @[CompFieldDecl],
     source_root: u64,
     target_root: u64,
-    path: @[CompPathSeg; 4],
+    path: @[CompPathSeg],
     path_len: u64
 ) -> TranslateOutcome {
     let translated: TranslateOutcome = translate_path(prod_types, prod_fields, recv_types, recv_fields, source_root, target_root, path, path_len);
@@ -801,17 +801,17 @@ public machine translate_cell(
 }
 
 public machine translate_subject(
-    prod_params: @[ParamSig; 8],
-    recv_params: @[ParamSig; 8],
+    prod_params: @[ParamSig],
+    recv_params: @[ParamSig],
     param_idx: u64,
-    prod_types: @[CompTypeRow; 16],
-    prod_fields: @[CompFieldDecl; 16],
-    recv_types: @[CompTypeRow; 16],
-    recv_fields: @[CompFieldDecl; 16],
-    path: @[CompPathSeg; 4],
+    prod_types: @[CompTypeRow],
+    prod_fields: @[CompFieldDecl],
+    recv_types: @[CompTypeRow],
+    recv_fields: @[CompFieldDecl],
+    path: @[CompPathSeg],
     path_len: u64
 ) -> TranslateOutcome {
-    transition (param_idx < 8u64) {
+    transition (param_idx < prod_params.length && param_idx < recv_params.length) {
         false -> {
             empty_translate_fail()
         },
@@ -831,23 +831,23 @@ public machine translate_subject(
 }
 
 machine walk_type_tip(
-    types: @[CompTypeRow; 16],
-    fields: @[CompFieldDecl; 16],
+    types: @[CompTypeRow],
+    fields: @[CompFieldDecl],
     cur_type: u64,
-    path: @[CompPathSeg; 4],
+    path: @[CompPathSeg],
     path_len: u64,
     pos: u64
 ) -> u64
-    requires pos <= 4u64
-    terminates by 4u64 - pos
+    requires pos <= path.length
+    terminates by path.length - pos
 {
-    transition (path_len > 4u64) {
+    transition (path_len > path.length) {
         true -> NO_ID,
         false -> {
             transition (pos < path_len) {
                 false -> cur_type,
                 true -> {
-                    transition (pos < 4u64 && cur_type < 16u64) {
+                    transition (pos < path.length && cur_type < types.length) {
                         false -> NO_ID,
                         true -> {
                             let row: CompTypeRow = types[cur_type];
@@ -869,7 +869,7 @@ machine walk_type_tip(
                                                         0u64,
                                                         NO_ID
                                                     );
-                                                    transition (u.count == 1u64 && u.found_idx < 16u64) {
+                                                    transition (u.count == 1u64 && u.found_idx < fields.length) {
                                                         false -> NO_ID,
                                                         true -> {
                                                             let f: CompFieldDecl = fields[u.found_idx];
@@ -904,17 +904,17 @@ machine walk_type_tip(
 }
 
 public machine reference_matches(
-    types: @[CompTypeRow; 16],
-    fields: @[CompFieldDecl; 16],
+    types: @[CompTypeRow],
+    fields: @[CompFieldDecl],
     result_type: u64,
-    field_path: @[CompPathSeg; 4],
+    field_path: @[CompPathSeg],
     field_len: u64,
     param_type: u64,
-    param_path: @[CompPathSeg; 4],
+    param_path: @[CompPathSeg],
     param_len: u64
 ) -> bool {
     let desc_id: u64 = walk_type_tip(types, fields, result_type, field_path, field_len, 0u64);
-    transition (desc_id < 16u64) {
+    transition (desc_id < types.length) {
         false -> false,
         true -> {
             let desc: CompTypeRow = types[desc_id];

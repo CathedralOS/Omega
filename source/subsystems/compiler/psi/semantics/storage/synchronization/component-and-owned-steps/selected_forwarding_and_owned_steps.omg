@@ -115,17 +115,17 @@ machine bit_of(
 }
 
 machine resolve_chain_loop(
-    nodes: @[ForwardNode; 16],
+    nodes: @[ForwardNode],
     current: u64,
     visiting_mask: u64,
     accum_ok: bool,
     accum_delta: u64,
     hops: u64
 ) -> WaitResolveResult
-    requires hops <= 17u64
-    terminates by 17u64 - hops
+    requires hops <= 65u64
+    terminates by 65u64 - hops
 {
-    transition (current < 16u64 && hops <= 16u64) {
+    transition (current < nodes.length && current < 64u64 && hops <= 64u64) {
         false -> {
             WaitResolveResult {
                 found: false,
@@ -227,7 +227,7 @@ machine resolve_chain_loop(
 }
 
 public machine resolve_forwarded_wait(
-    nodes: @[ForwardNode; 16],
+    nodes: @[ForwardNode],
     entry: u64
 ) -> WaitResolveResult {
     resolve_chain_loop(nodes, entry, 0u64, true, 0u64, 0u64)
