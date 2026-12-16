@@ -406,7 +406,7 @@ impl<'t> Program<'t> {
                 self.measured_collection(
                     id,
                     value,
-                    crate::source_state::expression::CollectionMeasure::Length,
+                    crate::declaration_selection::CollectionMeasure::Length,
                     source,
                 )
             }
@@ -627,7 +627,7 @@ impl<'t> Program<'t> {
                 self.measured_collection(
                     id,
                     field_expr,
-                    crate::source_state::expression::CollectionMeasure::Length,
+                    crate::declaration_selection::CollectionMeasure::Length,
                     source,
                 )?
             } else {

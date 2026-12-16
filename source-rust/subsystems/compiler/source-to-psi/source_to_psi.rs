@@ -100,6 +100,41 @@ pub fn release_in_process_frontend_caches() {
     driver::resolve_and_type::clear_in_process_cores();
 }
 
+/// Share the portable route between direct source requests and the compiler facade.
+/// Keep observations private until provider and dependency admission succeeds.
+fn try_portable_product(
+    source: &StageSource<'_>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Option<compile_product::SideTableCompiledProduct> {
+    if !SideTablePipelineRequest::is_product_stage_source_eligible(source) {
+        return None;
+    }
+    let mut observed = declaration_usage
+        .as_ref()
+        .map(|_| DeclarationUsageAdvisories::default());
+    let mut attempt = if timings.is_enabled() {
+        CompileTimings::enabled()
+    } else {
+        CompileTimings::default()
+    };
+    let compiled = SideTablePipelineRequest::compile_stage_product(
+        source,
+        None,
+        observed.as_mut(),
+        &mut attempt,
+    )
+    .ok()?;
+    if !compiled.ready_for_portable_source(source) {
+        return None;
+    }
+    timings.extend(&attempt);
+    if let (Some(usage), Some(observed)) = (declaration_usage, observed) {
+        usage.extend(&observed);
+    }
+    Some(compiled)
+}
+
 /// Return the source judgment's advisories as soon as the Product is checked.
 pub fn check(
     source: StageSource<'_>,
@@ -122,6 +157,13 @@ pub fn check_with_retained_typing_and_declaration_usage(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    let mut declaration_usage = declaration_usage;
+    if retained.is_none()
+        && let Some(compiled) =
+            try_portable_product(&source, declaration_usage.as_deref_mut(), timings)
+    {
+        return Ok(compiled.advisories);
+    }
     let (product, resolved) = match retained {
         Some(RetainedProductTyping(checkpoint)) => (source.product, checkpoint),
         None => source.resolve(timings)?,
@@ -167,6 +209,14 @@ pub fn compile_with_timings(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
+    let mut declaration_usage = declaration_usage;
+    if let Some(compiled) = try_portable_product(&source, declaration_usage.as_deref_mut(), timings)
+    {
+        if let Some(advisories) = advisories {
+            advisories.extend(compiled.advisories);
+        }
+        return Ok(compiled.psi);
+    }
     let publication = publish_product_source(source, advisories, declaration_usage, timings)?;
     admit_portable(&publication.checked, publication.unavailable)?;
     Ok(publication.artifact)

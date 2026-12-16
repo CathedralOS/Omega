@@ -10,6 +10,12 @@ rows and source-record correspondence to that code owner.
 Its structural reading refuses unserved selection, query, native-formation and
 filesystem constructs before publication loses their meaning.
 
+When the driver releases its source trees, [AcceptedTerminalSummary](src/production/accepted.rs)
+reads the checked module directly. It authenticates retained Core unsafe services
+against their installed declarations, parent and revision, even when the producer
+supplies no service mappings. The [Product driver](../../../driver/compile_product/compile_product.rs)
+checks the resulting atoms against the subject's Build permissions.
+
 For a call to a const-generic trait member, the entered body can be a
 specialization of the selected implementation. Publication checks the exact body
 named by the call and follows its recorded specialization back to the

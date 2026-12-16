@@ -95,7 +95,7 @@ impl std::hash::Hash for Region {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum OwnedStorageRoot {
     Binding(SymbolHandle),
-    Temporary(crate::source_state::expression::ExpressionHandle),
+    Temporary(crate::body::TemporaryOccurrence),
 }
 
 /// One region variable. Undecided, it is some region no rule has pinned

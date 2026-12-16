@@ -272,6 +272,17 @@ pub struct SideTableCompiledProduct {
 }
 
 impl SideTableCompiledProduct {
+    /// External providers and cross-package unsafe calls need deployment admission.
+    pub fn ready_for_portable_source(&self, source: &crate::StageSource<'_>) -> bool {
+        self.psi
+            .semantic_module()
+            .interfaces
+            .external_providers
+            .is_empty()
+            && (source.product.reach_policy.edges.is_empty()
+                || self.unsafe_services.iter().all(|(_, atom)| atom.is_none()))
+    }
+
     /// Returns `true` when any lowered machine in `self.psi` contains an
     /// `Unsafe` native-borrow operation that requires `SourceBuild` custody
     /// during native emission.
@@ -396,6 +407,28 @@ fn settle_compiled_product_provider_work(
             (target.to_owned(), work)
         })
         .collect()
+}
+
+pub(super) fn admit_side_table_services(
+    summary: &checked_program_to_psi::AcceptedTerminalSummary,
+    product: &ProductSourceInputs<'_>,
+) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
+    let unsafe_services = summary.unsafe_services()?;
+    let enabled = product.reach_policy.enabled_unsafe_for(product.subject);
+    for (_, atom) in unsafe_services.iter() {
+        if let Some(required) = atom
+            && !enabled.contains(*required)
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "side-table Product uses unsafe atom `{}` without Build admission",
+                    required.name()
+                ))
+                .with_refusal_kind(DriverRefusalKind::CompilerOrchestrationFailed),
+            ]);
+        }
+    }
+    Ok(unsafe_services)
 }
 
 /// Compile a settled [`crate::StageSource`] end-to-end through
@@ -1142,25 +1175,7 @@ pub fn compile_product_via_side_tables(
     )
     .with_source_map(Arc::clone(&source.parsed.files));
 
-    let unsafe_services = summary.unsafe_services()?;
-    let enabled_unsafe = source
-        .product
-        .reach_policy
-        .enabled_unsafe_for(source.product.subject);
-    for (_, atom) in unsafe_services.iter() {
-        if let Some(required_atom) = atom
-            && !enabled_unsafe.contains(*required_atom)
-        {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "side-table Product uses unsafe atom `{}` without Build admission",
-                    required_atom.name()
-                ))
-                .with_refusal_kind(DriverRefusalKind::CompilerOrchestrationFailed),
-            ]);
-        }
-    }
-
+    let unsafe_services = admit_side_table_services(&summary, &source.product)?;
     stats.record_baseline(started.elapsed());
     let publication =
         judge_lowered_source::SourcePublication::from_side_table(accepted_advisories, stats);
@@ -1181,7 +1196,7 @@ pub fn compile_product_via_side_tables(
 
 pub(crate) struct CompletedProductSource {
     reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
-    pub program: Arc<crate::source_state::FrozenTypedTrees>,
+    requires_dependency_check: bool,
     pub grants: Vec<symbols::root_grants::AuthoredRootGrant>,
     pub declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
     pub exclusions: Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
@@ -1204,9 +1219,8 @@ impl CompletedProductSource {
             reach_policy: Arc::new(
                 semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
             ),
-            program: Arc::new(crate::source_state::FrozenTypedTrees::from(
-                typed_trees::TypedTrees::default(),
-            )),
+            // Standalone publication has no dependency edges and checks Core services before sealing.
+            requires_dependency_check: false,
             grants: Vec::new(),
             declarations:
                 crate::compile_product::declarations::AdmittedProductDeclarations::default(),
@@ -1278,7 +1292,7 @@ impl CompletedProductSource {
 
     /// Validates dependency reach policies across every selected deployment.
     pub(crate) fn admit_dependency_uses(&self) -> Result<(), Vec<Diagnostic>> {
-        if self.reach_policy.edges.is_empty() && !has_unsafe_atom_service_reach(&self.program) {
+        if !self.requires_dependency_check {
             return Ok(());
         }
         if self.deployments.is_empty() {
@@ -1851,9 +1865,7 @@ fn prepare_lower_and_check_with_mode(
                 pass.timings,
             )?,
         );
-        let program = Arc::clone(publication.accepted()?.prepared().trees());
         let judged = JudgedSource {
-            program,
             publication,
             provider_defaults,
             cohort_entries,
@@ -1911,13 +1923,15 @@ fn prepare_lower_and_check_with_mode(
             }
         }
     };
+    let accepted = judged.publication.accepted()?;
+    let program = accepted.source();
     if !pass.native_export_machines.is_empty()
         || !pass.callback_bindings.is_empty()
         || !judged.publication.roster()?.exported_data.is_empty()
     {
         bindings::native_export_data::validate_foreign_callable_contracts(
-            &judged.program,
-            judged.publication.accepted()?,
+            program,
+            accepted,
             &pass.native_export_machines,
             &pass.callback_bindings,
             &judged.publication.roster()?.exported_data,
@@ -1960,7 +1974,7 @@ fn prepare_lower_and_check_with_mode(
     ) {
         let roster = judged.publication.roster()?;
         observe_product_declaration_usage(
-            &judged.program,
+            program,
             pass.inputs.subject,
             pass.activation,
             &pass.declarations.test_groups,
@@ -1980,11 +1994,9 @@ fn prepare_lower_and_check_with_mode(
     // Compute each service commitment once against the final trees, then
     // share it across the service's methods and targets in this Product.
     {
-        let mut commitments = native_binding_declarations::service_commitments(&judged.program);
+        let mut commitments = native_binding_declarations::service_commitments(program);
         for supply in &mut pass.native_supplies {
-            if let Some((owner, _)) = judged
-                .program
-                .trait_machine_signature(supply.selection.requirement)
+            if let Some((owner, _)) = program.trait_machine_signature(supply.selection.requirement)
             {
                 supply.selection.service_declaration =
                     commitments(owner).map_err(|error| vec![error])?;
@@ -1996,9 +2008,10 @@ fn prepare_lower_and_check_with_mode(
         &pass.declarations.deferred_services,
     )?;
     Ok(CheckProductOutcome::Full(CompletedProductSource {
+        requires_dependency_check: !reach_policy.edges.is_empty()
+            || has_unsafe_atom_service_reach(program),
         reach_policy,
         review_package: matches!(pass.entry, ProductEntry::PackageReview),
-        program: judged.program,
         terminal_publication: judged.publication,
         deployments: pass
             .inputs
@@ -2347,7 +2360,6 @@ fn lower_product_closure_demanded<'source>(
 }
 
 struct JudgedSource {
-    program: Arc<crate::source_state::FrozenTypedTrees>,
     publication: Arc<judge_lowered_source::SourcePublication>,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
     cohort_entries: Vec<symbols::SymbolHandle>,

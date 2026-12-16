@@ -558,7 +558,11 @@ impl Program<'_> {
                     foreign(machine, "reference formation without an exact storage root")
                 })?;
                 OwnedStorageRoot::Temporary(
-                    self.typed.expression_table.value_capture(capture).subject,
+                    self.typed
+                        .expression_table
+                        .value_capture(capture)
+                        .subject
+                        .into(),
                 )
             }
         };

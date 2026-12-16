@@ -1524,6 +1524,28 @@ machine main() -> u64 {
 }
 
 #[test]
+fn simultaneous_temporary_borrows_retain_distinct_values_and_refuse_mutation() {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalScalarValue,
+    };
+
+    let source = "
+machine ordered(first: @u64, second: @u64) -> bool { $first < $second }
+machine main() -> bool { ordered(@41u64, @42u64) }
+";
+    let artifact = publish_additive_portable_for_entry(source, "main", false)
+        .expect("two shared temporary arguments");
+    assert_eq!(
+        execute_sealed_psi_artifact(&artifact),
+        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
+        ))
+    );
+    let mutable = source.replace("@41u64", "@mutable 41u64");
+    assert!(publish_additive_portable_for_entry(&mutable, "main", false).is_err());
+}
+
+#[test]
 fn returned_references_slice_views_and_shared_rvalue_borrows_foreign_identity_fixes() {
     let root = repo_root();
     let library_root = root.join("source/library");
@@ -2967,8 +2989,7 @@ fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() 
             .as_ref()
             .is_some_and(|sources| sources.files().any(|file| file
                 .path
-                .to_string_lossy()
-                .contains("support/checked_dependency_reuse"))),
+                .ends_with("support/checked_dependency_reuse/main.omg"))),
         "checked_dependency_reuse must load support/checked_dependency_reuse/main.omg via build.omg with_alias"
     );
     if let Err(diags) = publish_sample_entry_with_imports(
@@ -3198,6 +3219,32 @@ machine main() {
     assert!(
         publish_additive_portable(non_tail_recursive_unit_negative, false).is_err(),
         "expected non-tail recursive unit call followed by another statement to fail closed"
+    );
+}
+
+#[test]
+fn public_forwarding_infers_invocations_without_adding_service_reach() {
+    let source = "
+boundary trait Notice { machine send() reaches Notice; }
+public machine signal() reaches none invokes Notice {}
+public machine forward() reaches none { signal(); }
+machine main() reaches none { forward(); }
+";
+    let artifact = publish_additive_portable_for_entry(source, "main", false)
+        .expect("the invocation ceiling propagates independently of reach");
+    let module = artifact.semantic_module();
+    assert_eq!(module.machines.len(), 3);
+    for machine in &module.machines {
+        assert!(machine.published_service_ceiling.is_empty());
+        assert_eq!(machine.published_synchronous_entries.len(), 1);
+    }
+    let invalid = source.replace("invokes Notice {}", "invokes Notice { Notice::send(); }");
+    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+        .err()
+        .expect("invokes must never grant service reach");
+    assert!(
+        errors.iter().any(|error| error.message.contains("reaches")),
+        "{errors:?}"
     );
 }
 

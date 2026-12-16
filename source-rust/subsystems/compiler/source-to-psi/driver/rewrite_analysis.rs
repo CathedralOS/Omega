@@ -340,18 +340,6 @@ pub fn recheck_staged_source_rewrites(
         native_exports: &remapped_native_exports,
         exclusions: &remapped_exclusions,
     };
-    if crate::driver::side_table_pipeline::is_standalone_side_table_eligible(&staged.product)
-        && crate::driver::side_table_pipeline::publish_standalone_stage_via_side_tables(
-            &staged.parsed,
-            &staged.product,
-            None,
-            None,
-            timings,
-        )
-        .is_ok()
-    {
-        return Ok(());
-    }
     crate::check_with_declaration_usage(staged, None, timings)?;
     Ok(())
 }

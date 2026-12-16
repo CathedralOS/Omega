@@ -636,7 +636,7 @@ impl Program<'_> {
         machine: MachineId,
         slots: &[crate::read::Slot],
         receiver: crate::source_state::expression::ExpressionHandle,
-        measure: crate::source_state::expression::CollectionMeasure,
+        measure: crate::declaration_selection::CollectionMeasure,
         source: SourceOrigin,
     ) -> Checked<Expression> {
         let base = self.expression(machine, slots, receiver, None)?;
@@ -649,10 +649,10 @@ impl Program<'_> {
         &mut self,
         machine: MachineId,
         base: Expression,
-        measure: crate::source_state::expression::CollectionMeasure,
+        measure: crate::declaration_selection::CollectionMeasure,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        use crate::source_state::expression::CollectionMeasure;
+        use crate::declaration_selection::CollectionMeasure;
         let Some(record) = self
             .opened(machine, base.result, crate::read::authority::Access::Read)?
             .map(crate::read::authority::Opened::record)

@@ -1629,6 +1629,43 @@ pub fn unsafe_services_from_identities(
     })
 }
 
+// A side-table producer can discard the source before publication. Authenticate
+// installed Core markers in the checked module even when it supplied no mappings.
+fn summary_unsafe_services(
+    module: &terminal_psi::TerminalModule,
+    identities: &[(String, language_core::core_vocabulary::UnsafeAtom)],
+) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
+    use diagnostics::PublicationRefusalKind;
+    use language_core::core_vocabulary::UnsafeAtom;
+
+    let refused = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(PublicationRefusalKind::AcceptedPublicationFailed),
+        ]
+    };
+    let mut services = std::borrow::Cow::Borrowed(identities);
+    if !module.interfaces.services.is_empty() {
+        for atom in UnsafeAtom::ALL {
+            let Some(service) = module.retained_core_unsafe_service(atom).map_err(refused)? else {
+                continue;
+            };
+            let identity = module
+                .identities
+                .text(service.identity)
+                .ok_or_else(|| refused("missing retained Core service identity".into()))?;
+            if identities
+                .iter()
+                .any(|(name, mapped)| name == identity && *mapped != atom)
+            {
+                return Err(refused("conflicting retained Core service identity".into()));
+            }
+            services.to_mut().push((identity.to_owned(), atom));
+        }
+    }
+    unsafe_services_from_identities(module, &services)
+}
+
 /// Source-free accepted program summary over Stage 06's [`CheckedProgram`] and
 /// flat metadata tables, retaining zero `FrozenTypedTrees` or `PreparedTypedTrees`.
 #[derive(Debug)]
@@ -1778,7 +1815,7 @@ impl AcceptedTerminalSummary {
     pub fn unsafe_services(
         &self,
     ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
-        unsafe_services_from_identities(self.module(), &self.unsafe_service_identities)
+        summary_unsafe_services(self.module(), &self.unsafe_service_identities)
     }
 
     pub fn boundary_requirements_declared(
@@ -2486,6 +2523,35 @@ mod tests {
             Some(UnsafeAtom::RawMemoryRead)
         );
         assert_eq!(resolved.get(service_2).copied().flatten(), None);
+    }
+
+    #[test]
+    fn summary_distinguishes_an_ordinary_service_from_an_unauthenticated_core_marker() {
+        use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog, UnsafeAtom};
+        use semantic_vocabulary::ServiceId;
+        use terminal_psi::{ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule};
+
+        let core = CoreVocabularyCatalog::declaration(CoreVocabulary::UnsafeAtom(
+            UnsafeAtom::RawMemoryRead,
+        ))
+        .expect("Core marker");
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let ordinary = identities.intern("pkg::RawMemoryRead");
+        let marker = identities.intern(&terminal_psi::core_marker_service_application(
+            core.declaration,
+        ));
+        let mut module = TerminalModule {
+            identities: identities.build(),
+            ..TerminalModule::declarations()
+        };
+        module.interfaces.services.push(ServiceDeclaration {
+            id: ServiceId::new(1).unwrap(),
+            identity: ordinary,
+            parents: Vec::new(),
+        });
+        assert!(summary_unsafe_services(&module, &[]).unwrap().is_empty());
+        module.interfaces.services[0].identity = marker;
+        assert!(summary_unsafe_services(&module, &[]).is_err());
     }
 
     #[test]

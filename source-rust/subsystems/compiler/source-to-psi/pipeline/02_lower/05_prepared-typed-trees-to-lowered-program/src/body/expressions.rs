@@ -7,6 +7,23 @@ use semantic_vocabulary::{
     IntegerValue, MachineId, Proposition, StructuralFieldId, StructuralTypeId, ValueId,
 };
 
+/// A temporary belongs to one machine and one producing expression. Keep
+/// the complete arena coordinate after the frontend drops its expression nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TemporaryOccurrence {
+    pub(crate) arena_index: u32,
+    pub(crate) generation: u32,
+}
+
+impl<Node> From<arena::Handle<Node>> for TemporaryOccurrence {
+    fn from(expression: arena::Handle<Node>) -> Self {
+        Self {
+            arena_index: expression.arena_index(),
+            generation: expression.generation(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expression {
     /// Call acknowledgements kept across primitive folding until position checks.
@@ -352,7 +369,7 @@ pub enum ExpressionKind {
     /// when the length is statically known; neither moves nor borrows backing.
     CollectionMeasure {
         base: Box<Expression>,
-        measure: crate::source_state::expression::CollectionMeasure,
+        measure: crate::declaration_selection::CollectionMeasure,
     },
     PackedInteger {
         obligations: Vec<(
@@ -433,7 +450,7 @@ pub enum ExpressionKind {
     Slot(usize),
     /// Temporary storage owned by this invocation, creating a fresh root per evaluation.
     OwnedTemporary {
-        occurrence: crate::source_state::expression::ExpressionHandle,
+        occurrence: TemporaryOccurrence,
         value: Box<Expression>,
         scalar_home: Option<StructuralTypeId>,
     },

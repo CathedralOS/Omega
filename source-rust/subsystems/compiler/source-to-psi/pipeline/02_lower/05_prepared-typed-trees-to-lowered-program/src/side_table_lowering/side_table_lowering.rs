@@ -1361,6 +1361,11 @@ fn lower_from_side_tables_internal(
                     ));
                 }
             }
+            // A checked body forwards synchronous entry demands even across a public API.
+            // A bodyless requirement with no clause promises no re-entry.
+            if machine_decl.invokes.is_empty() && !machine_decl.bodyless {
+                derived_invokes_machines.push(machine_id);
+            }
             if !machine_decl.invokes.is_empty()
                 && let Some(&state_handle) = context
                     .syntax
@@ -1440,7 +1445,6 @@ fn lower_from_side_tables_internal(
                 && !machine_decl.is_public
                 && matches!(plan.source, self::context::MachineSource::Item(_))
             {
-                derived_invokes_machines.push(machine_id);
                 // Private non-conformance machines without an explicit `invokes` clause
                 // infer callable-parameter invocations from their callable parameters
                 // (`Ceiling::Inferred` in Stage 06).
@@ -1537,12 +1541,6 @@ fn lower_from_side_tables_internal(
                 service_id,
             ));
         }
-        let has_authored_invokes = context
-            .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == machine_id)
-            .and_then(|plan| context.machine_decl(plan.source))
-            .is_some_and(|decl| !decl.invokes.is_empty());
         let mut service_reach = elaboration
             .module
             .machines
@@ -1553,13 +1551,8 @@ fn lower_from_side_tables_internal(
                     if let terminal_psi::TerminalCallableInvocation::Service(service_id) =
                         invocation
                     {
+                        // Synchronous re-entry grants no authority to use the service.
                         machine.published_synchronous_entries.push(*service_id);
-                        machine.published_service_ceiling.push(*service_id);
-                        if has_authored_invokes
-                            && let Some(declared_reach) = machine.declared_service_reach.as_mut()
-                        {
-                            declared_reach.push(*service_id);
-                        }
                     }
                 }
                 if let Some(ref declared) = machine.declared_service_reach {

@@ -653,11 +653,7 @@ pub fn finish_assembled_in_project(
                 Some(source_compiler::DeclarationUsageAdvisories::default())
             };
             if let Some(provisional_usage) = provisional_usage
-                && let Some(entry_item) = interval
-                    .machine_selection_entries()
-                    .into_iter()
-                    .find(|(span, selected, _)| *selected && *span == build_source.entry())
-                    .map(|(_, _, item_handle)| item_handle)
+                && let Ok(entry_item) = interval.selected_machine_at(build_source.entry())
                 && let Ok(judgment) = interval.judge_and_publish_with_timings(
                     entry_item,
                     terminal_codec::TerminalPublication::Invocation,
@@ -1392,11 +1388,11 @@ machine build() -> u64 { PORT }
             !interval.requires_provisional_subject_check(&build_sources, Some(entry_span)),
             "single-entry Build needs no provisional subject check"
         );
-        let (_, _, entry_item) = interval
-            .machine_selection_entries()
-            .into_iter()
-            .find(|(span, selected, _)| *selected && *span == entry_span)
+        let entry_item = interval
+            .selected_machine_at(entry_span)
             .expect("locate build entry item");
+        let wrong_span = SourceSpan::new(entry_span.source_id, Span::new(0, 1));
+        assert!(interval.selected_machine_at(wrong_span).is_err());
         let retained = interval
             .retain_machine_declaration(entry_item)
             .expect("retain build entry declaration");
