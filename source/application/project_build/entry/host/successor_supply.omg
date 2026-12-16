@@ -48,12 +48,27 @@ machine compare(
 {
     transition {
         index == rows.length -> true,
+        !matches_registration(rows[index], pool, host, work, library, bytes, inventory, index) -> false,
+        _ -> compare(rows, pool, host, work, library, bytes, inventory, index + 1)
+    }
+}
+
+machine matches_registration(
+    row: |planner|::ResolvedDependencyPlan,
+    pool: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    library: [u8; 32],
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    index: u64
+) -> bool {
+    transition {
         index >= work.markers.length || index >= work.prepared.length || index >= work.bindings.length || index >= host.dependencies.length -> false,
         work.used > work.names.length || host.used > host.text.length -> false,
         _ -> {
             let issued: |requests|::Dependency = host.dependencies[index];
             let joined: |staged|::SuccessorBinding = work.bindings[index];
-            let row: |planner|::ResolvedDependencyPlan = rows[index];
             let name: |planner|::ManifestTextSpan = row.normalized_locator;
             let alias: |planner|::ManifestTextSpan = row.alias;
             let registered: |registrations|::Lookup = |registrations|::lookup(
@@ -100,7 +115,7 @@ machine compare(
                                         bytes,
                                         |project|::PRODUCT_VARIANT_PACKAGE,
                                         locator
-                                    ) && compare(rows, pool, host, work, library, bytes, inventory, index + 1)
+                                    )
                             }
                         }
                     }
