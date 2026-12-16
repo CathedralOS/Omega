@@ -40,16 +40,28 @@ public machine window(
     };
     let start: |bounds|::Operand = endpoint(program, typed, verdict, instruction.arg_b as u64, |bounds|::zero());
     let stop: |bounds|::Operand = endpoint(program, typed, verdict, instruction.imm_u64, length);
+    // Parameter comparisons distinguish a scalar from a collection's length.
+    // Both an omitted stop and an explicit items.length observe a length.
+    let start_length: bool = measures_length(program, instruction.arg_b as u64);
+    let stop_length: bool = instruction.imm_u64 == 0 || measures_length(program, instruction.imm_u64);
     transition {
         !start.range.known || !stop.range.known || !effective_extent.known -> |checks|::Interval { .. },
         start.range.minimum < 0 || start.range.maximum > 18446744073709551615i128 || start.range.minimum > start.range.maximum || stop.range.minimum < 0 || stop.range.maximum > 18446744073709551615i128 || stop.range.minimum > stop.range.maximum ->
             |checks|::Interval { .. },
-        !ordered(program, machine_idx, start, false, stop, false, branches, positive, negative) -> |checks|::Interval { .. },
-        instruction.imm_u64 != 0 && !ordered(program, machine_idx, stop, false, length, true, branches, positive, negative) -> |checks|::Interval { .. },
+        instruction.imm_u64 != 0 && !ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative)) ->
+            |checks|::Interval { .. },
         _ -> {
-            let minimum: u64 = (stop.range.minimum as u64) -| (start.range.maximum as u64);
+            let relation: |bounds|::Order = order(program, machine_idx, start, start_length, stop, stop_length, branches, positive, negative);
+            let difference: u64 = (stop.range.minimum as u64) -| (start.range.maximum as u64);
+            let minimum: u64 = match difference == 0 && relation.less && !relation.equal {
+                true -> 1,
+                false -> difference
+            };
             let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
-            |checks|::unsigned_interval(minimum, maximum)
+            match !ordered(relation) || minimum > maximum {
+                true -> |checks|::Interval { .. },
+                false -> |checks|::unsigned_interval(minimum, maximum)
+            }
         }
     }
 }
@@ -68,7 +80,20 @@ machine endpoint(
     }
 }
 
+machine measures_length(
+    program: @|ir|::LoweredProgram,
+    id: u64
+) -> bool {
+    id > 0 && id <= program.insts.length && id <= program.inst_count as u64 && program.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH
+}
+
 machine ordered(
+    relation: |bounds|::Order
+) -> bool {
+    !relation.greater && (relation.less || relation.equal)
+}
+
+machine order(
     program: @|ir|::LoweredProgram,
     machine_idx: u32,
     left: |bounds|::Operand,
@@ -78,27 +103,32 @@ machine ordered(
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
-) -> bool {
-    left.range.maximum <= right.range.minimum || !|bounds|::relative(branches, positive, negative, left, right).greater || param_order_le(
-        program,
-        machine_idx,
-        left.local,
-        left_length,
-        right.local,
-        right_length
-    )
+) -> |bounds|::Order {
+    transition {
+        left.range.maximum < right.range.minimum -> |bounds|::Order { less: true, .. },
+        left.range.minimum > right.range.maximum -> |bounds|::Order { greater: true, .. },
+        _ -> {
+            let edge: |bounds|::Order = |bounds|::relative(branches, positive, negative, left, right);
+            let entry: |bounds|::Order = parameter_order(program, machine_idx, left.local, left_length, right.local, right_length);
+            |bounds|::Order {
+                less: left.range.minimum < right.range.maximum && edge.less && entry.less,
+                equal: edge.equal && entry.equal,
+                greater: left.range.maximum > right.range.minimum && edge.greater && entry.greater
+            }
+        }
+    }
 }
 
-machine param_order_le(
+machine parameter_order(
     program: @|ir|::LoweredProgram,
     machine_idx: u32,
     left_local: u32,
     left_length: bool,
     right_local: u32,
     right_length: bool
-) -> bool {
+) -> |bounds|::Order {
     transition machine_idx == 0u32 || left_local == |ir|::LOCAL_NONE || right_local == |ir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
-        true -> false,
+        true -> |bounds|::Order { less: true, equal: true, greater: true },
         false -> scan(program, (machine_idx - 1u32) as u64, left_local, left_length, right_local, right_length, program.comparison_count)
     }
 
@@ -110,12 +140,12 @@ machine param_order_le(
         right_local: u32,
         right_length: bool,
         remaining: u64
-    ) -> bool
+    ) -> |bounds|::Order
         requires remaining <= program.comparisons.length
         terminates by remaining
     {
         transition remaining == 0u64 {
-            true -> false,
+            true -> |bounds|::Order { less: true, equal: true, greater: true },
             false -> {
                 let pair: |ir|::ParameterComparison = program.comparisons[remaining - 1u64];
                 let direct: bool = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.left == left_local && pair.right == right_local
@@ -123,7 +153,12 @@ machine param_order_le(
                 let symmetric_eq: bool = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.relation in |ir|::ParameterRelation::Equal
                     && pair.left == right_local && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
                 transition direct || symmetric_eq {
-                    true -> true,
+                    true ->
+                        |bounds|::Order {
+                            less: !(pair.relation in |ir|::ParameterRelation::Equal),
+                            equal: !(pair.relation in |ir|::ParameterRelation::Less),
+                            greater: false
+                        },
                     false -> scan(program, owner, left_local, left_length, right_local, right_length, remaining - 1u64)
                 }
             }
