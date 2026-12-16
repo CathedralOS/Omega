@@ -284,15 +284,15 @@ public machine native_binding(
 }
 
 machine sym_present_loop(
-    list: @[|pkg|::SymbolKey; 8],
+    list: @[|pkg|::SymbolKey],
     count: u64,
     idx: u64,
     target: |pkg|::SymbolKey
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= list.length
+    terminates by list.length - idx
 {
-    match idx < count && idx < 8u64 {
+    match idx < count && idx < list.length {
         true ->
             match |pkg|::sym_key_eq(list[idx], target) {
                 true -> true,
@@ -304,7 +304,7 @@ machine sym_present_loop(
 
 public machine select_native_provider(
     machine_info: @NativeProviderMachine,
-    selected: @mutable [|pkg|::SymbolKey; 8],
+    selected: @mutable [|pkg|::SymbolKey],
     selected_count: @mutable u64
 ) -> u64 {
     match !has_native_provider_owner(machine_info) || machine_info.conformance_count == 0u64 {
@@ -314,10 +314,10 @@ public machine select_native_provider(
                 false -> err_stale_selection(),
                 true -> {
                     let cur: u64 = $selected_count;
-                    match sym_present_loop(@$selected, cur, 0u64, machine_info.symbol) {
+                    match sym_present_loop(@selected[..], cur, 0u64, machine_info.symbol) {
                         true -> prov_ok(),
                         false -> {
-                            match cur < 8u64 {
+                            match cur < selected.length {
                                 true -> {
                                     selected[cur] = machine_info.symbol;
                                     $selected_count = cur + 1u64;
@@ -333,16 +333,16 @@ public machine select_native_provider(
 }
 
 machine insert_u64_unique_loop(
-    arr: @mutable [u64; 4],
+    arr: @mutable [u64],
     count: @mutable u64,
     val: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
     let cur: u64 = $count;
-    match idx < cur && idx < 4u64 {
+    match idx < cur && idx < arr.length {
         true ->
             match arr[idx] == val {
                 true -> true,
@@ -351,7 +351,7 @@ machine insert_u64_unique_loop(
                         true -> {
                             _ = shift_u64_right(arr, cur, idx);
                             arr[idx] = val;
-                            match cur < 4u64 {
+                            match cur < arr.length {
                                 true -> {
                                     $count = cur + 1u64;
                                 },
@@ -363,7 +363,7 @@ machine insert_u64_unique_loop(
                     }
             },
         false -> {
-            match cur < 4u64 {
+            match cur < arr.length {
                 true -> {
                     arr[cur] = val;
                     $count = cur + 1u64;
@@ -376,13 +376,13 @@ machine insert_u64_unique_loop(
 }
 
 machine shift_u64_right(
-    arr: @mutable [u64; 4],
+    arr: @mutable [u64],
     idx: u64,
     slot: u64
 ) -> bool
     terminates by idx
 {
-    match idx > slot && idx < 4u64 {
+    match idx > slot && idx < arr.length {
         true -> {
             let prev: u64 = idx - 1u64;
             arr[idx] = arr[prev];
@@ -395,7 +395,7 @@ machine shift_u64_right(
 machine collect_conformance_services_loop(
     machine_info: @NativeProviderMachine,
     idx: u64,
-    reach: @mutable [u64; 4],
+    reach: @mutable [u64],
     reach_count: @mutable u64
 ) -> u64
     requires idx <= 4u64
@@ -427,15 +427,15 @@ machine collect_conformance_services_loop(
 }
 
 machine find_machine_boundary_loop(
-    boundaries: @[BoundaryEntry; 8],
+    boundaries: @[BoundaryEntry],
     boundary_count: u64,
     idx: u64,
     source: |pkg|::SymbolKey
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
 {
-    match idx < boundary_count && idx < 8u64 {
+    match idx < boundary_count && idx < boundaries.length {
         true -> {
             let b: BoundaryEntry = boundaries[idx];
             match b.is_machine_kind && |pkg|::sym_key_eq(b.source, source) {
@@ -452,16 +452,16 @@ machine find_machine_boundary_loop(
 }
 
 machine row_exists_loop(
-    rows: @[ExternalProviderRow; 8],
+    rows: @[ExternalProviderRow],
     row_count: u64,
     idx: u64,
     source: |pkg|::SymbolKey,
     satisfaction: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
-    match idx < row_count && idx < 8u64 {
+    match idx < row_count && idx < rows.length {
         true ->
             match |pkg|::sym_key_eq(rows[idx].source, source) && rows[idx].satisfaction == satisfaction {
                 true -> true,
@@ -472,15 +472,15 @@ machine row_exists_loop(
 }
 
 machine row_for_source_exists_loop(
-    rows: @[ExternalProviderRow; 8],
+    rows: @[ExternalProviderRow],
     row_count: u64,
     idx: u64,
     source: |pkg|::SymbolKey
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
-    match idx < row_count && idx < 8u64 {
+    match idx < row_count && idx < rows.length {
         true ->
             match |pkg|::sym_key_eq(rows[idx].source, source) {
                 true -> true,
@@ -523,7 +523,7 @@ public machine build_provider_source(
                                                             let svc_st: u64 = collect_conformance_services_loop(
                                                                 machine_info,
                                                                 0u64,
-                                                                @mutable reach,
+                                                                @mutable reach[..],
                                                                 @mutable reach_count
                                                             );
                                                             match svc_st != prov_ok() {
@@ -564,15 +564,15 @@ public machine build_provider_source(
 }
 
 machine boundary_demands_req_loop(
-    boundaries: @[BoundaryEntry; 8],
+    boundaries: @[BoundaryEntry],
     boundary_count: u64,
     idx: u64,
     req: |pkg|::SymbolKey
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
 {
-    match idx < boundary_count && idx < 8u64 {
+    match idx < boundary_count && idx < boundaries.length {
         true ->
             match |pkg|::sym_key_eq(boundaries[idx].source, req) {
                 true -> true,
@@ -586,9 +586,9 @@ machine prepare_machine_conformances_loop(
     m: @NativeProviderMachine,
     chosen: bool,
     conf_idx: u64,
-    boundaries: @[BoundaryEntry; 8],
+    boundaries: @[BoundaryEntry],
     boundary_count: u64,
-    rows: @mutable [ExternalProviderRow; 8],
+    rows: @mutable [ExternalProviderRow],
     row_count: @mutable u64
 ) -> u64
     requires conf_idx <= 4u64
@@ -600,7 +600,7 @@ machine prepare_machine_conformances_loop(
             let sat: u64 = m.conformance_ids[conf_idx];
             let needed: bool = chosen || boundary_demands_req_loop(boundaries, boundary_count, 0u64, req);
             let cur_rows: u64 = $row_count;
-            let already: bool = row_exists_loop(@$rows, cur_rows, 0u64, m.symbol, sat);
+            let already: bool = row_exists_loop(@rows[..], cur_rows, 0u64, m.symbol, sat);
             match needed && !already {
                 false -> prepare_machine_conformances_loop(m, chosen, conf_idx + 1u64, boundaries, boundary_count, rows, row_count),
                 true -> {
@@ -617,7 +617,7 @@ machine prepare_machine_conformances_loop(
                                 },
                                 false -> {}
                             };
-                            match cur_rows < 8u64 {
+                            match cur_rows < rows.length {
                                 true -> {
                                     rows[cur_rows] = row;
                                     $row_count = cur_rows + 1u64;
@@ -635,20 +635,20 @@ machine prepare_machine_conformances_loop(
 }
 
 machine prepare_machines_loop(
-    machines: @[NativeProviderMachine; 4],
+    machines: @[NativeProviderMachine],
     machine_count: u64,
     idx: u64,
-    selected: @[|pkg|::SymbolKey; 8],
+    selected: @[|pkg|::SymbolKey],
     selected_count: u64,
-    boundaries: @[BoundaryEntry; 8],
+    boundaries: @[BoundaryEntry],
     boundary_count: u64,
-    rows: @mutable [ExternalProviderRow; 8],
+    rows: @mutable [ExternalProviderRow],
     row_count: @mutable u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= machines.length
+    terminates by machines.length - idx
 {
-    match idx < machine_count && idx < 4u64 {
+    match idx < machine_count && idx < machines.length {
         true -> {
             let m: NativeProviderMachine = machines[idx];
             // Check has_native_provider_owner before searching `selected`.
@@ -670,16 +670,16 @@ machine prepare_machines_loop(
 }
 
 machine verify_selected_loop(
-    selected: @[|pkg|::SymbolKey; 8],
+    selected: @[|pkg|::SymbolKey],
     selected_count: u64,
     idx: u64,
-    rows: @[ExternalProviderRow; 8],
+    rows: @[ExternalProviderRow],
     row_count: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= selected.length
+    terminates by selected.length - idx
 {
-    match idx < selected_count && idx < 8u64 {
+    match idx < selected_count && idx < selected.length {
         true ->
             match row_for_source_exists_loop(rows, row_count, 0u64, selected[idx]) {
                 true -> verify_selected_loop(selected, selected_count, idx + 1u64, rows, row_count),
@@ -691,11 +691,11 @@ machine verify_selected_loop(
 
 public machine prepare_external_providers(
     already_prepared: @mutable bool,
-    machines: @[NativeProviderMachine; 4],
+    machines: @[NativeProviderMachine],
     machine_count: u64,
-    selected: @[|pkg|::SymbolKey; 8],
+    selected: @[|pkg|::SymbolKey],
     selected_count: u64,
-    boundaries: @[BoundaryEntry; 8],
+    boundaries: @[BoundaryEntry],
     boundary_count: u64
 ) -> PrepareProvidersResult {
     let er: ExternalProviderRow = empty_provider_row();
@@ -717,7 +717,7 @@ public machine prepare_external_providers(
                 selected_count,
                 boundaries,
                 boundary_count,
-                @mutable rows,
+                @mutable rows[..],
                 @mutable row_count
             );
             match st != prov_ok() {
@@ -727,7 +727,7 @@ public machine prepare_external_providers(
                         rows: [er, er, er, er, er, er, er, er]
                     },
                 false -> {
-                    let vst: u64 = verify_selected_loop(selected, selected_count, 0u64, @rows, row_count);
+                    let vst: u64 = verify_selected_loop(selected, selected_count, 0u64, @rows[..], row_count);
                     PrepareProvidersResult { status: vst, row_count: row_count, rows: rows }
                 }
             }

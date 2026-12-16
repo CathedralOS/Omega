@@ -263,10 +263,11 @@ machine fail_construction(
 }
 
 machine insert_field_sorted_loop(
-    rows: @mutable [PackageFieldEntry; 8],
+    rows: @mutable [PackageFieldEntry],
     pos: u64,
     item: PackageFieldEntry
 ) -> bool
+    requires rows.length > 0u64
     terminates by pos
 {
     match pos == 0u64 {
@@ -276,7 +277,7 @@ machine insert_field_sorted_loop(
         },
         false -> {
             let prev: u64 = pos - 1u64;
-            match prev < 8u64 && pos < 8u64 {
+            match prev < rows.length && pos < rows.length {
                 true ->
                     match sym_key_lt(item.symbol, rows[prev].symbol) {
                         true -> {
@@ -295,15 +296,16 @@ machine insert_field_sorted_loop(
 }
 
 machine sort_fields_loop(
-    src: @[PackageFieldEntry; 8],
-    dst: @mutable [PackageFieldEntry; 8],
+    src: @[PackageFieldEntry],
+    dst: @mutable [PackageFieldEntry],
     idx: u64,
     count: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires dst.length > 0u64
+    requires idx <= src.length
+    terminates by src.length - idx
 {
-    match idx < count && idx < 8u64 {
+    match idx < count && idx < src.length {
         true -> {
             _ = insert_field_sorted_loop(dst, idx, src[idx]);
             sort_fields_loop(src, dst, idx + 1u64, count)
@@ -313,37 +315,33 @@ machine sort_fields_loop(
 }
 
 machine has_duplicate_fields_loop(
-    rows: @[PackageFieldEntry; 8],
+    rows: @[PackageFieldEntry],
     idx: u64,
     count: u64
 ) -> bool
-    requires idx <= 7u64
-    terminates by 7u64 - idx
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
-    match idx < 7u64 {
+    match rows.length > 1u64 && idx < rows.length - 1u64 && count > 1u64 && idx < count - 1u64 {
         true ->
-            match idx + 1u64 < count {
-                true ->
-                    match sym_key_eq(rows[idx].symbol, rows[idx + 1u64].symbol) {
-                        true -> true,
-                        false -> has_duplicate_fields_loop(rows, idx + 1u64, count)
-                    },
-                false -> false
+            match sym_key_eq(rows[idx].symbol, rows[idx + 1u64].symbol) {
+                true -> true,
+                false -> has_duplicate_fields_loop(rows, idx + 1u64, count)
             },
         false -> false
     }
 }
 
 public machine package_fields_get(
-    rows: @[PackageFieldEntry; 8],
+    rows: @[PackageFieldEntry],
     count: u64,
     symbol: SymbolKey
 ) -> u64 {
-    package_fields_bsearch(rows, 0u64, count, symbol, 8u64)
+    package_fields_bsearch(rows, 0u64, count, symbol, rows.length)
 }
 
 machine package_fields_bsearch(
-    rows: @[PackageFieldEntry; 8],
+    rows: @[PackageFieldEntry],
     lo: u64,
     hi: u64,
     symbol: SymbolKey,
@@ -354,7 +352,7 @@ machine package_fields_bsearch(
     match lo < hi && remaining_steps > 0u64 {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < 8u64 {
+            match mid < rows.length {
                 true -> {
                     let entry: PackageFieldEntry = rows[mid];
                     match sym_key_eq(entry.symbol, symbol) {
@@ -378,18 +376,18 @@ machine package_fields_bsearch(
 }
 
 machine check_type_refs_valid_loop(
-    refs: @[u64; 4],
+    refs: @[u64],
     count: u64,
     idx: u64,
-    table: @[TypeRefInfo; 16]
+    table: @[TypeRefInfo]
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= refs.length
+    terminates by refs.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < refs.length {
         true -> {
             let tr: u64 = refs[idx];
-            let ok: bool = match tr < 16u64 {
+            let ok: bool = match tr < table.length {
                 true -> table[tr].valid && table[tr].normalized_identity != 0u64,
                 false -> false
             };
@@ -403,18 +401,18 @@ machine check_type_refs_valid_loop(
 }
 
 machine any_unsized_witness_loop(
-    refs: @[u64; 4],
+    refs: @[u64],
     count: u64,
     idx: u64,
-    table: @[TypeRefInfo; 16]
+    table: @[TypeRefInfo]
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= refs.length
+    terminates by refs.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < refs.length {
         true -> {
             let tr: u64 = refs[idx];
-            let unsized: bool = match tr < 16u64 {
+            let unsized: bool = match tr < table.length {
                 true -> table[tr].is_unsized_witness,
                 false -> false
             };
@@ -428,17 +426,17 @@ machine any_unsized_witness_loop(
 }
 
 machine check_members_loop(
-    members: @[DataMemberEntry; 8],
+    members: @[DataMemberEntry],
     member_count: u64,
     idx: u64,
-    sorted: @[PackageFieldEntry; 8],
+    sorted: @[PackageFieldEntry],
     sorted_count: u64,
-    table: @[TypeRefInfo; 16]
+    table: @[TypeRefInfo]
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= members.length
+    terminates by members.length - idx
 {
-    match idx < member_count && idx < 8u64 {
+    match idx < member_count && idx < members.length {
         true -> {
             let m: DataMemberEntry = members[idx];
             match m.is_field {
@@ -449,21 +447,18 @@ machine check_members_loop(
                         true -> err_foreign_field(),
                         false -> {
                             let concrete_ref: u64 = found_plus1 - 1u64;
-                            let field_valid: bool = match m.type_ref < 16u64 {
+                            let field_valid: bool = match m.type_ref < table.length {
                                 true -> table[m.type_ref].valid,
                                 false -> false
                             };
-                            let concrete_valid: bool = match concrete_ref < 16u64 {
+                            let concrete_valid: bool = match concrete_ref < table.length {
                                 true -> table[concrete_ref].valid,
                                 false -> false
                             };
                             match field_valid && concrete_valid {
                                 false -> err_stale_field_type(),
                                 true -> {
-                                    let concrete_id: u64 = match concrete_ref < 16u64 {
-                                        true -> table[concrete_ref].normalized_identity,
-                                        false -> 0u64
-                                    };
+                                    let concrete_id: u64 = table[concrete_ref].normalized_identity;
                                     match m.expected_identity != 0u64 && m.expected_identity == concrete_id {
                                         true -> check_members_loop(members, member_count, idx + 1u64, sorted, sorted_count, table),
                                         false -> err_substitution_mismatch()
@@ -481,7 +476,7 @@ machine check_members_loop(
 
 public machine check_construction(
     input: @CheckConstructionInput,
-    type_table: @[TypeRefInfo; 16]
+    type_table: @[TypeRefInfo]
 ) -> CheckConstructionResult {
     let ef: PackageFieldEntry = empty_field();
     match input.package_param_count == 0u64 {
@@ -513,7 +508,7 @@ public machine check_construction(
 
 machine check_construction_visible(
     input: @CheckConstructionInput,
-    type_table: @[TypeRefInfo; 16]
+    type_table: @[TypeRefInfo]
 ) -> CheckConstructionResult {
     let visible_err: u64 = match input.visible_param_count == 0u64 {
         true -> status_ok(),
@@ -540,13 +535,13 @@ machine check_construction_visible(
         false -> {
             let visible_refs_ok: bool = match input.visible_param_count == 0u64 {
                 true -> true,
-                false -> check_type_refs_valid_loop(@input.visible_args, input.visible_arg_count, 0u64, type_table)
+                false -> check_type_refs_valid_loop(@input.visible_args[..], input.visible_arg_count, 0u64, type_table)
             };
-            let hidden_refs_ok: bool = check_type_refs_valid_loop(@input.witnesses, input.witness_count, 0u64, type_table);
+            let hidden_refs_ok: bool = check_type_refs_valid_loop(@input.witnesses[..], input.witness_count, 0u64, type_table);
             match input.binder_symbols_valid && visible_refs_ok && hidden_refs_ok {
                 false -> fail_construction(err_unresolved_type_arg()),
                 true ->
-                    match any_unsized_witness_loop(@input.witnesses, input.witness_count, 0u64, type_table) {
+                    match any_unsized_witness_loop(@input.witnesses[..], input.witness_count, 0u64, type_table) {
                         true -> fail_construction(err_unsized_witness()),
                         false -> check_construction_fields(input, type_table)
                     }
@@ -557,7 +552,7 @@ machine check_construction_visible(
 
 machine check_construction_fields(
     input: @CheckConstructionInput,
-    type_table: @[TypeRefInfo; 16]
+    type_table: @[TypeRefInfo]
 ) -> CheckConstructionResult {
     let ef: PackageFieldEntry = empty_field();
     match input.members_valid {
@@ -577,17 +572,17 @@ machine check_construction_fields(
                             }
                         },
                         false -> {
-                            _ = sort_fields_loop(@input.package_fields, @mutable sorted, 0u64, input.package_field_count);
+                            _ = sort_fields_loop(@input.package_fields[..], @mutable sorted[..], 0u64, input.package_field_count);
                         }
                     };
-                    match input.package_field_count > 1u64 && has_duplicate_fields_loop(@sorted, 0u64, input.package_field_count) {
+                    match input.package_field_count > 1u64 && has_duplicate_fields_loop(@sorted[..], 0u64, input.package_field_count) {
                         true -> fail_construction(err_field_roster_mismatch()),
                         false -> {
                             let member_status: u64 = check_members_loop(
-                                @input.members,
+                                @input.members[..],
                                 input.member_count,
                                 0u64,
-                                @sorted,
+                                @sorted[..],
                                 input.package_field_count,
                                 type_table
                             );
@@ -609,15 +604,15 @@ machine check_construction_fields(
 }
 
 public machine witness_index(
-    rows: @[WitnessRow; 8],
+    rows: @[WitnessRow],
     count: u64,
     symbol: SymbolKey
 ) -> u64 {
-    witness_bsearch(rows, 0u64, count, symbol, 8u64)
+    witness_bsearch(rows, 0u64, count, symbol, rows.length)
 }
 
 machine witness_bsearch(
-    rows: @[WitnessRow; 8],
+    rows: @[WitnessRow],
     lo: u64,
     hi: u64,
     symbol: SymbolKey,
@@ -628,7 +623,7 @@ machine witness_bsearch(
     match lo < hi && remaining_steps > 0u64 {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < 8u64 {
+            match mid < rows.length {
                 true -> {
                     let entry: WitnessRow = rows[mid];
                     match sym_key_eq(entry.binder, symbol) {
@@ -648,7 +643,7 @@ machine witness_bsearch(
 }
 
 machine witness_insert_slot(
-    rows: @[WitnessRow; 8],
+    rows: @[WitnessRow],
     lo: u64,
     hi: u64,
     symbol: SymbolKey,
@@ -659,7 +654,7 @@ machine witness_insert_slot(
     match lo < hi && remaining_steps > 0u64 {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < 8u64 {
+            match mid < rows.length {
                 true ->
                     match sym_key_lt(rows[mid].binder, symbol) {
                         true -> witness_insert_slot(rows, mid + 1u64, hi, symbol, remaining_steps - 1u64),
@@ -673,13 +668,13 @@ machine witness_insert_slot(
 }
 
 machine shift_witness_right_loop(
-    rows: @mutable [WitnessRow; 8],
+    rows: @mutable [WitnessRow],
     idx: u64,
     slot: u64
 ) -> bool
     terminates by idx
 {
-    match idx > slot && idx < 8u64 {
+    match idx > slot && idx < rows.length {
         true -> {
             let prev: u64 = idx - 1u64;
             rows[idx] = rows[prev];
@@ -690,20 +685,20 @@ machine shift_witness_right_loop(
 }
 
 machine match_witness_binder_loop(
-    binders: @[SymbolKey; 4],
-    witness_rows: @[u64; 4],
+    binders: @[SymbolKey],
+    witness_rows: @[u64],
     binder_count: u64,
     witness_count: u64,
     idx: u64,
     actual_referent: u64,
     public_referent: u64,
-    interned: @[WitnessRow; 8],
+    interned: @[WitnessRow],
     interned_count: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= binders.length
+    terminates by binders.length - idx
 {
-    match idx < binder_count && idx < witness_count && idx < 4u64 {
+    match idx < binder_count && idx < witness_count && idx < binders.length && idx < witness_rows.length {
         true -> {
             let chosen: u64 = witness_rows[idx];
             let matched: bool = match chosen == actual_referent {
@@ -713,7 +708,7 @@ machine match_witness_binder_loop(
                         true -> false,
                         false -> {
                             let pos: u64 = pos_plus1 - 1u64;
-                            match pos < 8u64 {
+                            match pos < interned.length {
                                 true -> interned[pos].record_row == public_referent,
                                 false -> false
                             }
@@ -745,9 +740,9 @@ machine match_witness_binder_loop(
 machine array_or_ref_agrees_loop(
     actual_row: u64,
     public_row: u64,
-    records: @[RecordRefInfo; 16],
+    records: @[RecordRefInfo],
     input: @StorageAgreementInput,
-    interned: @[WitnessRow; 8],
+    interned: @[WitnessRow],
     interned_count: u64,
     visited_mask: u64,
     rem_unvisited: u64
@@ -755,7 +750,7 @@ machine array_or_ref_agrees_loop(
     requires rem_unvisited <= 16u64
     terminates by rem_unvisited
 {
-    match rem_unvisited == 0u64 || actual_row >= 16u64 || public_row >= 16u64 {
+    match rem_unvisited == 0u64 || actual_row >= 16u64 || actual_row >= records.length || public_row >= records.length {
         true -> false,
         false -> {
             let bit: u64 = 1u64 << actual_row;
@@ -784,8 +779,8 @@ machine array_or_ref_agrees_loop(
                             match a.is_reference && p.is_reference && a.access == p.access {
                                 true ->
                                     match_witness_binder_loop(
-                                        @input.binders,
-                                        @input.witness_rows,
+                                        @input.binders[..],
+                                        @input.witness_rows[..],
                                         input.binder_count,
                                         input.witness_count,
                                         0u64,
@@ -805,8 +800,8 @@ machine array_or_ref_agrees_loop(
 
 public machine package_field_storage_agrees(
     input: @StorageAgreementInput,
-    records: @[RecordRefInfo; 16],
-    interned: @[WitnessRow; 8],
+    records: @[RecordRefInfo],
+    interned: @[WitnessRow],
     interned_count: u64
 ) -> bool {
     match input.storage_is_callable && input.concrete_is_callable {
@@ -842,15 +837,15 @@ public machine package_field_storage_agrees(
 }
 
 machine sym_in_list_loop(
-    list: @[SymbolKey; 8],
+    list: @[SymbolKey],
     count: u64,
     idx: u64,
     target: SymbolKey
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= list.length
+    terminates by list.length - idx
 {
-    match idx < count && idx < 8u64 {
+    match idx < count && idx < list.length {
         true ->
             match sym_key_eq(list[idx], target) {
                 true -> true,
@@ -862,9 +857,9 @@ machine sym_in_list_loop(
 
 public machine is_package_witness_symbol(
     info: @WitnessSymbolInfo,
-    owner_package_params: @[SymbolKey; 8],
+    owner_package_params: @[SymbolKey],
     owner_param_count: u64,
-    opened_witnesses: @[SymbolKey; 8],
+    opened_witnesses: @[SymbolKey],
     opened_count: u64
 ) -> bool {
     match info.valid && info.is_type_parameter {
@@ -881,19 +876,19 @@ public machine is_package_witness_symbol(
 
 public machine intern_package_witness(
     info: @WitnessSymbolInfo,
-    owner_package_params: @[SymbolKey; 8],
+    owner_package_params: @[SymbolKey],
     owner_param_count: u64,
-    opened_witnesses: @[SymbolKey; 8],
+    opened_witnesses: @[SymbolKey],
     opened_count: u64,
-    interned: @mutable [WitnessRow; 8],
+    interned: @mutable [WitnessRow],
     interned_count: @mutable u64,
     next_record_row: @mutable u64
 ) -> WitnessInternResult {
-    let existing_plus1: u64 = witness_index(@$interned, $interned_count, info.symbol);
+    let existing_plus1: u64 = witness_index(@interned[..], $interned_count, info.symbol);
     match existing_plus1 != 0u64 {
         true -> {
             let idx: u64 = existing_plus1 - 1u64;
-            let row: u64 = match idx < 8u64 {
+            let row: u64 = match idx < interned.length {
                 true -> interned[idx].record_row,
                 false -> 0u64
             };
@@ -911,7 +906,7 @@ public machine intern_package_witness(
                             },
                         true -> {
                             let cur_count: u64 = $interned_count;
-                            match cur_count < 8u64 {
+                            match cur_count < interned.length {
                                 true -> {
                                     let row: u64 = $next_record_row;
                                     match row < 1000000u64 {
@@ -920,9 +915,9 @@ public machine intern_package_witness(
                                         },
                                         false -> {}
                                     };
-                                    let slot: u64 = witness_insert_slot(@$interned, 0u64, cur_count, info.symbol, 8u64);
+                                    let slot: u64 = witness_insert_slot(@interned[..], 0u64, cur_count, info.symbol, interned.length);
                                     _ = shift_witness_right_loop(interned, cur_count, slot);
-                                    match slot < 8u64 {
+                                    match slot < interned.length {
                                         true -> {
                                             interned[slot] = WitnessRow { binder: info.symbol, record_row: row };
                                         },
@@ -945,22 +940,22 @@ public machine intern_package_witness(
 
 machine retain_schema_loop(
     data_symbol: SymbolKey,
-    params: @[WitnessSymbolInfo; 4],
+    params: @[WitnessSymbolInfo],
     param_count: u64,
     idx: u64,
-    owner_package_params: @[SymbolKey; 8],
+    owner_package_params: @[SymbolKey],
     owner_param_count: u64,
-    opened_witnesses: @[SymbolKey; 8],
+    opened_witnesses: @[SymbolKey],
     opened_count: u64,
-    interned: @mutable [WitnessRow; 8],
+    interned: @mutable [WitnessRow],
     interned_count: @mutable u64,
     next_record_row: @mutable u64,
-    out_witnesses: @mutable [u64; 4]
+    out_witnesses: @mutable [u64]
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= params.length
+    terminates by params.length - idx
 {
-    match idx < param_count && idx < 4u64 {
+    match idx < param_count && idx < params.length && idx < out_witnesses.length {
         true -> {
             let p: WitnessSymbolInfo = params[idx];
             // Check symbol validity and parent BEFORE named-type-reference lookup.
@@ -1012,12 +1007,12 @@ public machine retain_package_schema(
     data_symbol: SymbolKey,
     package_param_count: u64,
     binders_valid: bool,
-    params: @[WitnessSymbolInfo; 4],
-    owner_package_params: @[SymbolKey; 8],
+    params: @[WitnessSymbolInfo],
+    owner_package_params: @[SymbolKey],
     owner_param_count: u64,
-    opened_witnesses: @[SymbolKey; 8],
+    opened_witnesses: @[SymbolKey],
     opened_count: u64,
-    interned: @mutable [WitnessRow; 8],
+    interned: @mutable [WitnessRow],
     interned_count: @mutable u64,
     next_record_row: @mutable u64
 ) -> SchemaRetainResult {
@@ -1051,7 +1046,7 @@ public machine retain_package_schema(
                         interned,
                         interned_count,
                         next_record_row,
-                        @mutable witnesses
+                        @mutable witnesses[..]
                     );
                     match st != status_ok() {
                         true -> SchemaRetainResult {

@@ -110,31 +110,31 @@ public machine test_package_construction_and_witness_storage()
     let table: [|pkg|::TypeRefInfo; 16] = base_type_table();
     let base: |pkg|::CheckConstructionInput = base_construction_input();
 
-    let ok_res: |pkg|::CheckConstructionResult = |pkg|::check_construction(@base, @table);
+    let ok_res: |pkg|::CheckConstructionResult = |pkg|::check_construction(@base, @table[..]);
     assert_true(ok_res.status == |pkg|::status_ok());
     assert_true(ok_res.has_fields);
     assert_true(ok_res.sorted_count == 2u64);
-    assert_true(|pkg|::package_fields_get(@ok_res.sorted_fields, ok_res.sorted_count, |pkg|::sym_key(3u32, 1u32)) == 3u64);
+    assert_true(|pkg|::package_fields_get(@ok_res.sorted_fields[..], ok_res.sorted_count, |pkg|::sym_key(3u32, 1u32)) == 3u64);
 
     // Duplicate field symbol rejected.
     mutable dup: |pkg|::CheckConstructionInput = base;
     dup.package_fields[1u64].symbol = |pkg|::sym_key(4u32, 1u32);
-    assert_true(|pkg|::check_construction(@dup, @table).status == |pkg|::err_field_roster_mismatch());
+    assert_true(|pkg|::check_construction(@dup, @table[..]).status == |pkg|::err_field_roster_mismatch());
 
     // Foreign field generation rejected.
     mutable foreign: |pkg|::CheckConstructionInput = base;
     foreign.package_fields[1u64].symbol = |pkg|::sym_key(3u32, 2u32);
-    assert_true(|pkg|::check_construction(@foreign, @table).status == |pkg|::err_foreign_field());
+    assert_true(|pkg|::check_construction(@foreign, @table[..]).status == |pkg|::err_foreign_field());
 
     // Mismatched witness substitution rejected.
     mutable mismatch: |pkg|::CheckConstructionInput = base;
     mismatch.package_fields[1u64].type_ref = 4u64;
-    assert_true(|pkg|::check_construction(@mismatch, @table).status == |pkg|::err_substitution_mismatch());
+    assert_true(|pkg|::check_construction(@mismatch, @table[..]).status == |pkg|::err_substitution_mismatch());
 
     // Unsized witness rejected.
     mutable unsized: |pkg|::CheckConstructionInput = base;
     unsized.witnesses[0u64] = 5u64;
-    assert_true(|pkg|::check_construction(@unsized, @table).status == |pkg|::err_unsized_witness());
+    assert_true(|pkg|::check_construction(@unsized, @table[..]).status == |pkg|::err_unsized_witness());
 
     // Witness interning, schema retention, and array-of-reference storage agreement.
     let data_sym: |pkg|::SymbolKey = |pkg|::sym_key(1u32, 1u32);
@@ -162,12 +162,12 @@ public machine test_package_construction_and_witness_storage()
         data_sym,
         1u64,
         true,
-        @schema_params,
-        @owner_params,
+        @schema_params[..],
+        @owner_params[..],
         1u64,
-        @opened,
+        @opened[..],
         0u64,
-        @mutable interned,
+        @mutable interned[..],
         @mutable interned_count,
         @mutable next_row
     );
@@ -229,10 +229,10 @@ public machine test_package_construction_and_witness_storage()
         witness_count: 1u64,
         witness_rows: [77u64, 0u64, 0u64, 0u64]
     };
-    assert_true(|pkg|::package_field_storage_agrees(@agree_in, @recs, @interned, interned_count));
+    assert_true(|pkg|::package_field_storage_agrees(@agree_in, @recs[..], @interned[..], interned_count));
     mutable bad_outer: |pkg|::StorageAgreementInput = agree_in;
     bad_outer.concrete_outer_region = 8u64;
-    assert_true(!|pkg|::package_field_storage_agrees(@bad_outer, @recs, @interned, interned_count));
+    assert_true(!|pkg|::package_field_storage_agrees(@bad_outer, @recs[..], @interned[..], interned_count));
 }
 
 machine base_native_machine(
@@ -325,7 +325,7 @@ public machine test_native_providers_and_bindings()
     let zs: |pkg|::SymbolKey = |pkg|::sym_key(0u32, 0u32);
     mutable selected: [|pkg|::SymbolKey; 8] = [zs, zs, zs, zs, zs, zs, zs, zs];
     mutable selected_count: u64 = 0u64;
-    assert_true(|prov|::select_native_provider(@ext_m, @mutable selected, @mutable selected_count) == |prov|::prov_ok());
+    assert_true(|prov|::select_native_provider(@ext_m, @mutable selected[..], @mutable selected_count) == |prov|::prov_ok());
     assert_true(selected_count == 1u64);
 
     mutable machines: [|prov|::NativeProviderMachine; 4] = [ext_m, sealed_m, body_m, ext_m];
@@ -336,11 +336,11 @@ public machine test_native_providers_and_bindings()
     mutable prepared: bool = false;
     let res: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
         @mutable prepared,
-        @machines,
+        @machines[..],
         3u64,
-        @selected,
+        @selected[..],
         selected_count,
-        @boundaries,
+        @boundaries[..],
         2u64
     );
     assert_true(res.status == |prov|::prov_ok());
@@ -353,11 +353,11 @@ public machine test_native_providers_and_bindings()
     // Double prepare fails closed.
     let res2: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
         @mutable prepared,
-        @machines,
+        @machines[..],
         3u64,
-        @selected,
+        @selected[..],
         selected_count,
-        @boundaries,
+        @boundaries[..],
         2u64
     );
     assert_true(res2.status == |prov|::err_already_prepared());
@@ -410,7 +410,7 @@ public machine test_provider_method_bodies_and_selection()
     receipts[1u64] = r2;
 
     // Generic conformance method bodies sorted by closed header symbol.
-    let res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @receipts, 2u64);
+    let res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @receipts[..], 2u64);
     assert_true(res.status == |pm|::pm_ok());
     assert_true(res.recorded_generic_template);
     assert_true(res.count == 2u64);
@@ -422,20 +422,20 @@ public machine test_provider_method_bodies_and_selection()
     // Duplicate closed header rejected.
     mutable dup_receipts: [|pm|::SpecializationReceipt; 8] = receipts;
     dup_receipts[1u64].closed_req_symbol = closed_a;
-    let dup_res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @dup_receipts, 2u64);
+    let dup_res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @dup_receipts[..], 2u64);
     assert_true(dup_res.status == |pm|::err_duplicate_method_body());
 
     // selected_member_instance picks exact closed instance or falls back to member.
-    let sel_ok: |pm|::SelectedMemberResult = |pm|::selected_member_instance(true, true, sup_sym, req_sym, closed_b, @receipts, 2u64);
+    let sel_ok: |pm|::SelectedMemberResult = |pm|::selected_member_instance(true, true, sup_sym, req_sym, closed_b, @receipts[..], 2u64);
     assert_true(sel_ok.status == |pm|::pm_ok());
     assert_true(|pkg|::sym_key_eq(sel_ok.selected, inst_b));
 
-    let sel_non_closed: |pm|::SelectedMemberResult = |pm|::selected_member_instance(false, true, sup_sym, req_sym, closed_b, @receipts, 2u64);
+    let sel_non_closed: |pm|::SelectedMemberResult = |pm|::selected_member_instance(false, true, sup_sym, req_sym, closed_b, @receipts[..], 2u64);
     assert_true(sel_non_closed.status == |pm|::pm_ok());
     assert_true(|pkg|::sym_key_eq(sel_non_closed.selected, sup_sym));
 
     // Duplicate instances for same closed target rejected.
-    let sel_dup: |pm|::SelectedMemberResult = |pm|::selected_member_instance(true, true, sup_sym, req_sym, closed_a, @dup_receipts, 2u64);
+    let sel_dup: |pm|::SelectedMemberResult = |pm|::selected_member_instance(true, true, sup_sym, req_sym, closed_a, @dup_receipts[..], 2u64);
     assert_true(sel_dup.status == |pm|::err_duplicate_method_body());
 }
 
@@ -484,7 +484,7 @@ public machine test_method_parameter_contracts_and_callbacks()
     pub_p[2u64] = base_param(|pkg|::sym_key(6u32, 1u32), |pm|::param_impl());
     priv_p[2u64] = base_param(|pkg|::sym_key(7u32, 1u32), |pm|::param_impl());
 
-    let ok: |pm|::MethodParamsResult = |pm|::check_method_parameters(@pub_p, 3u64, @priv_p, 3u64, @tmpl_p, true, 1u64, 1u64);
+    let ok: |pm|::MethodParamsResult = |pm|::check_method_parameters(@pub_p[..], 3u64, @priv_p[..], 3u64, @tmpl_p[..], true, 1u64, 1u64);
     assert_true(ok.status == |pm|::pm_ok());
     assert_true(ok.type_bindings_added == 2u64);
     assert_true(ok.source_bindings_added == 2u64);
@@ -493,20 +493,20 @@ public machine test_method_parameter_contracts_and_callbacks()
     // Stronger private type contract rejected.
     mutable stronger: [|pm|::StaticParam; 4] = priv_p;
     stronger[0u64].strength_rank = 2u64;
-    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @stronger, 3u64, @tmpl_p, true, 1u64, 1u64).status == |pm|::err_stronger_type_contract());
+    assert_true(|pm|::check_method_parameters(@pub_p[..], 3u64, @stronger[..], 3u64, @tmpl_p[..], true, 1u64, 1u64).status == |pm|::err_stronger_type_contract());
 
     // Callback installation-bound disagreement rejected.
     mutable bad_cb: [|pm|::StaticParam; 4] = priv_p;
     bad_cb[1u64].callback_install_bound = true;
-    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @bad_cb, 3u64, @tmpl_p, true, 1u64, 1u64).status == |pm|::err_callback_signature_mismatch());
+    assert_true(|pm|::check_method_parameters(@pub_p[..], 3u64, @bad_cb[..], 3u64, @tmpl_p[..], true, 1u64, 1u64).status == |pm|::err_callback_signature_mismatch());
 
     // Implementation evidence bound disagreement rejected.
     mutable bad_impl: [|pm|::StaticParam; 4] = priv_p;
     bad_impl[2u64].bound_arg_type = 99u64;
-    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @bad_impl, 3u64, @tmpl_p, true, 1u64, 1u64).status == |pm|::err_impl_bound_mismatch());
+    assert_true(|pm|::check_method_parameters(@pub_p[..], 3u64, @bad_impl[..], 3u64, @tmpl_p[..], true, 1u64, 1u64).status == |pm|::err_impl_bound_mismatch());
 
     // Conformance bound count disagreement rejected.
-    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @priv_p, 3u64, @tmpl_p, true, 1u64, 2u64).status == |pm|::err_total_conformance_bounds());
+    assert_true(|pm|::check_method_parameters(@pub_p[..], 3u64, @priv_p[..], 3u64, @tmpl_p[..], true, 1u64, 2u64).status == |pm|::err_total_conformance_bounds());
 }
 
 machine insert_req_entries_loop(
