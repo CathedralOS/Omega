@@ -13,6 +13,7 @@
 //   invalid handles, or table capacity overflow.
 
 use declaration_lookup.omg as declarations;
+use implementation_arguments.omg as implementations;
 use spelled_integers.omg;
 use root_bindings.omg;
 use stored_view.omg;
@@ -501,6 +502,10 @@ machine index_generic_parameters(
                             param.name.source_span.span.start,
                             param.name.source_span.span.end
                         );
+                        match param.kind {
+                            |decl|::TypeParameterKind::Const { type_reference } -> |implementations|::index(source, tables, binder, type_reference, resolved),
+                            _ -> {}
+                        };
                         match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
                             true -> {
                                 resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
@@ -1283,7 +1288,10 @@ public machine index_conformance(
                 alias.source_span.span.end
             );
             match owner != SYMBOL_NONE {
-                true -> index_generic_parameters(source, tables, declaration.generics, owner, resolved),
+                true -> {
+                    |implementations|::index(source, tables, owner, declaration.trait_reference, resolved);
+                    index_generic_parameters(source, tables, declaration.generics, owner, resolved)
+                },
                 false -> {}
             };
             owner
@@ -2696,6 +2704,59 @@ machine resolve_name_expression(
     }
 }
 
+// Type applications and a boundary's parents can select a named
+// implementation from another file. Route only the corresponding
+// const slot to that namespace, deferring ordinary arguments as usual.
+machine enqueue_application(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    target: u32,
+    arguments: |rel|::PageHandleSpan,
+    scope: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let id: u64 = target as u64;
+    transition {
+        !resolved.has_file_selection || id == 0 || id > MAX_SYMBOLS || resolved.generic_binders[id - 1].plain_types || arguments.count != resolved.type_parameters[id - 1].count ->
+            enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved),
+        _ -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count)
+    }
+
+    machine push_arguments(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        target: u32,
+        arguments: |rel|::PageHandleSpan,
+        scope: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        remaining: u32
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 && is_ok(resolved) {
+            false -> {},
+            true -> {
+                let offset: u32 = remaining - 1;
+                let slot: u64 = ((arguments.start.arena_index as u64) -| 1) + (offset as u64);
+                transition {
+                    arguments.start.generation != tables.text.sources[0].generation || arguments.start.arena_index == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length ->
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
+                    _ -> {
+                        let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
+                        match |implementations|::argument(source, tables, target, offset, handle, scope, resolved) {
+                            false -> push_work(stack, WORK_TYPE, handle, scope, resolved),
+                            true -> {}
+                        };
+                        push_arguments(source, tables, target, arguments, scope, stack, resolved, offset)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine enqueue_handle_slice(
     handles: @[|rel|::PageHandle],
     span: |rel|::PageHandleSpan,
@@ -3575,7 +3636,7 @@ machine drain_worklist(
                                             true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, 0, 0, symbol, 0),
                                             false -> {
                                                 resolved.type_syms[slot] = symbol;
-                                                enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope_symbol, stack, resolved);
+                                                enqueue_application(source, tables, symbol, arguments, scope_symbol, stack, resolved);
                                             }
                                         };
                                     }
@@ -4352,14 +4413,15 @@ machine bind_trait_reference(
                     resolved.type_syms[at - 1] = target;
                 }
             };
-            // Parameter handles are local to the declaring page.
-            match is_ok(resolved) && index > 0 && index <= MAX_SYMBOLS && resolved.symbol_parent[index - 1] == module_scope && owner > 0 && (owner as u64) <= MAX_SYMBOLS
-                    && resolved.type_parameters[index - 1].start.generation == tables.text.sources[0].generation && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_CONFORMANCE {
-                true -> {
+            // Only local declarations can index formals on the current page.
+            match {
+                is_ok(resolved) && index > 0 && index <= MAX_SYMBOLS && resolved.symbol_parent[index - 1] == module_scope && owner > 0 && (owner as u64) <= MAX_SYMBOLS && resolved.type_parameters[index - 1].start.generation == tables.text.sources[0].generation && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_CONFORMANCE -> {
                     let formals: |rel|::PageHandleSpan = resolved.type_parameters[index - 1];
                     enqueue_trait_arguments(source, tables, formals, args, owner, args.count, stack, resolved)
                 },
-                false -> enqueue_handle_slice(@tables.type_references.arguments[..], args, WORK_TYPE, owner, stack, resolved)
+                owner > 0 && (owner as u64) <= MAX_SYMBOLS && resolved.symbol_is_boundary_trait[(owner - 1) as u64] ->
+                    enqueue_application(source, tables, target, args, owner, stack, resolved),
+                _ -> enqueue_handle_slice(@tables.type_references.arguments[..], args, WORK_TYPE, owner, stack, resolved)
             };
             resolved.type_syms[at - 1]
         }
