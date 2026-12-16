@@ -18,8 +18,20 @@ mod providers;
 
 pub use bindings::native_binding_declarations;
 pub use bindings::native_bindings::{NativeBindingInputs, PackageNativeBindings};
+pub use entries::entry_contracts::{
+    SideTableEntryContractSchema, select_program_entry_contract_from_side_tables,
+};
+pub use entries::entry_roots::SideTableRootBinding;
+pub use entries::entry_shapes::{
+    SideTableBoundCallableShape, SideTableParameterOccurrence,
+    bound_program_entry_shapes_from_side_tables,
+};
 pub use entries::source_targets;
-pub use policy::declaration_lookup::ProductDeclarations;
+pub use policy::declaration_lookup::{ProductDeclarations, collect_root_bindings_from_side_tables};
+pub use policy::layout_scopes::{
+    SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope,
+    layout_target_scopes_from_side_tables,
+};
 pub use providers::provider_choices;
 pub use providers::provider_declarations;
 
