@@ -13,6 +13,7 @@ use driver/source_batch/type_source_batch_test.omg;
 use driver/source_batch/prepare_source_batch_test.omg;
 use driver/source_batch/entry/build_receiver_test.omg;
 use driver/source_batch/lower_source_batch_test.omg;
+use driver/source_batch/stream_source_batch_test.omg;
 use driver/source_batch/imports/foundation_import_test.omg;
 use driver/source_batch/imports/imported_types_test.omg;
 use driver/source_batch/imports/imported_calls_test.omg;
@@ -212,6 +213,7 @@ machine build(
     _ = builder.tests.group::<|build_receiver_test|::BuildReceiverTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();
+    _ = builder.tests.group::<|stream_source_batch_test|::StreamSourceBatchTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
     _ = builder.tests.group::<|imported_types_test|::InstalledIdentityTests::run>();

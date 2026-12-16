@@ -1,0 +1,395 @@
+// Per-machine body streaming driver for the Omega source-to-psi pipeline
+// (compiler_pipeline_architecture.md §5.7): keep whole-program declarations,
+// signatures, and per-machine body spans in ProgramArena (StreamingManifest),
+// and stream each machine body through one reset-and-reused ScratchArena
+// (`resolve -> type -> prepare -> lower`), retaining body side-table entries
+// only when generic specialization or cross-body comptime demands it.
+
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
+use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/type_source_batch.omg as type_batch;
+use driver/source_batch/prepare_source_batch.omg as prepare_batch;
+use driver/source_batch/lower_source_batch.omg as lower_batch;
+
+public const STREAM_MACHINE_CAPACITY: u64 = |parser|::ROOT_ITEM_CAPACITY;
+
+// Whole-program ProgramArena entry for one machine: retains only its root
+// coordinate, symbol ID, body statement span, and whether generic/comptime
+// specialization requires retaining its body AST/side-table entries.
+public data StreamMachineEntry [copy] {
+    root_index: u32;
+    symbol: u32;
+    statements: |rel|::PageHandleSpan;
+    retain_body_ast: bool;
+}
+
+public data StreamingManifest {
+    entries: [StreamMachineEntry; STREAM_MACHINE_CAPACITY];
+    count: u64;
+}
+
+// High-water marks captured after whole-program declarations, signatures,
+// constants, and record layouts finish. Resetting body-local scratch back to
+// this checkpoint keeps the working set hot in L1/L2 across machines.
+public data ScratchCheckpoint [copy] {
+    symbol_count: u32;
+    name_count: u32;
+    name_byte_len: u32;
+    closed_call_count: u32;
+    open_call_count: u32;
+    open_argument_count: u32;
+}
+
+public data StreamingMetrics [copy] {
+    machines_total: u64;
+    machines_streamed: u64;
+    machines_retained: u64;
+    scratch_resets: u64;
+    header_symbol_count: u32;
+    peak_symbol_count: u32;
+    peak_body_symbols: u32;
+    total_body_symbols: u64;
+}
+
+// Single reusable per-machine ScratchArena + whole-program StreamingManifest.
+public data StreamingScratchArena {
+    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+    manifest: StreamingManifest;
+    checkpoint: ScratchCheckpoint;
+    metrics: StreamingMetrics;
+    resolved: |rside|::ResolvedSyntaxSideTable;
+    typed: |tside|::TypedSyntaxSideTable;
+    prepared: |pside|::PreparedSyntaxSideTable;
+}
+
+public data StreamResult [copy] {
+    case Complete;
+    case InvalidInput;
+    case ResolveRefused(refusal: |rside|::ResolveRefusal);
+    case TypeRefused(refusal: |tside|::TypeRefusal);
+    case PrepareRefused(refusal: |pside|::PrepareRefusal);
+    case LowerRefused(refusal: |lpir|::LowerRefusal);
+}
+
+// Generic or bodyless machines retain their body/side-table entries across
+// machines so cross-body comptime or generic specialization can still inspect them.
+public machine requires_body_retention(
+    declaration: |machine_decl|::Machine
+) -> bool {
+    declaration.generics.type_parameters.count > 0 || declaration.bodyless
+}
+
+machine capture_checkpoint(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable
+) -> ScratchCheckpoint {
+    ScratchCheckpoint {
+        symbol_count: resolved.symbol_count,
+        name_count: resolved.names.count,
+        name_byte_len: resolved.names.byte_len,
+        closed_call_count: prepared.closed_count,
+        open_call_count: prepared.open_count,
+        open_argument_count: prepared.open_argument_count
+    }
+}
+
+// Reset body-local side-table slots allocated above `checkpoint` so the next
+// machine reuses the exact same hot buffers without growing peak live memory.
+machine reset_body_scratch(
+    checkpoint: ScratchCheckpoint,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let old_symbols: u64 = resolved.symbol_count as u64;
+    let base_symbols: u64 = checkpoint.symbol_count as u64;
+    match base_symbols < old_symbols {
+        true -> clear_symbol_slots(base_symbols, old_symbols, resolved, typed, prepared),
+        false -> {}
+    };
+    resolved.symbol_count = checkpoint.symbol_count;
+    resolved.names.count = checkpoint.name_count;
+    resolved.names.byte_len = checkpoint.name_byte_len;
+    prepared.closed_count = checkpoint.closed_call_count;
+    prepared.open_count = checkpoint.open_call_count;
+    prepared.open_argument_count = checkpoint.open_argument_count;
+
+    machine clear_symbol_slots(
+        index: u64,
+        limit: u64,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires index <= limit
+        terminates by limit - index
+    {
+        transition index < limit && index < resolved.symbol_parent.length && index < typed.sym_types.length && index < prepared.sym_flags.length {
+            false -> {},
+            true -> {
+                resolved.symbol_parent[index] = 0u32;
+                resolved.symbol_kind[index] = 0u8;
+                resolved.symbol_name[index] = 0u32;
+                resolved.symbol_decl_index[index] = 0u32;
+                typed.sym_types[index] = 0u32;
+                prepared.sym_flags[index] = 0u8;
+                prepared.sym_param_count[index] = 0u32;
+                prepared.bodies[index] = |pside|::BodyDemand::Unselected;
+                clear_symbol_slots(index + 1u64, limit, resolved, typed, prepared)
+            }
+        }
+    }
+}
+
+// Collect the ProgramArena manifest of all top-level machines in root order.
+machine build_manifest(
+    roots: @|parser|::ParsedRootItems,
+    root_syms: @[u32; |parser|::ROOT_ITEM_CAPACITY],
+    index: u64,
+    limit: u64,
+    manifest: @mutable StreamingManifest
+)
+    requires index <= limit && limit <= roots.items.length
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> {},
+        true -> {
+            let root: |parser|::Root = roots.items[index];
+            match root {
+                |parser|::Root::Machine { declaration } -> {
+                    let count: u64 = manifest.count;
+                    match count < manifest.entries.length && index < root_syms.length {
+                        true -> {
+                            manifest.entries[count] = StreamMachineEntry {
+                                root_index: index as u32,
+                                symbol: root_syms[index],
+                                statements: declaration.statements,
+                                retain_body_ast: requires_body_retention(declaration)
+                            };
+                            manifest.count = count + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            build_manifest(roots, root_syms, index + 1u64, limit, manifest)
+        }
+    }
+}
+
+// Compile one parsed Omega source file using per-machine body streaming:
+//   Phase 1 (whole-program): index declarations, resolve/type/prepare headers
+//     and lower record layouts + boundary requirements; capture ScratchCheckpoint.
+//   Phase 2 (per-machine): stream each machine body through resolve -> type ->
+//     prepare -> lower in the reused ScratchArena, resetting body-local scratch
+//     after every non-retained machine.
+//   Phase 3: finish LoweredProgram.
+public machine stream_compile_file(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    scratch: @mutable StreamingScratchArena,
+    program: @mutable |lpir|::LoweredProgram
+) -> StreamResult {
+    let item_count: u64 = parsed.roots.count;
+    let member_count: u64 = parsed.roots.used as u64;
+    let decoded_used: u64 = parsed.tokens.decoded_byte_len;
+    transition item_count <= parsed.roots.items.length && member_count <= parsed.roots.members.length && decoded_used <= parsed.tokens.decoded_bytes.length {
+        false -> StreamResult::InvalidInput,
+        true -> {
+            scratch.manifest.count = 0u64;
+            scratch.metrics = StreamingMetrics { .. };
+            // Phase 1: Whole-program headers, signatures, constants, and records.
+            |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable scratch.root_syms, @mutable scratch.resolved);
+            transition |rside|::is_ok(@scratch.resolved) {
+                false -> StreamResult::ResolveRefused { refusal: scratch.resolved.refusal },
+                true -> {
+                    |type_batch|::type_file_headers(source, @parsed.roots, @scratch.resolved, @mutable scratch.typed);
+                    transition |tside|::is_ok(@scratch.typed) {
+                        false -> StreamResult::TypeRefused { refusal: scratch.typed.refusal },
+                        true -> {
+                            |prepare_batch|::prepare_file_headers(@parsed.roots, @scratch.resolved, @scratch.typed, @mutable scratch.prepared);
+                            transition |pside|::is_ok(@scratch.prepared) {
+                                false -> StreamResult::PrepareRefused { refusal: scratch.prepared.refusal },
+                                true -> {
+                                    |lower_batch|::lower_file_records(source, parsed, @scratch.resolved, @scratch.typed, @scratch.prepared, program);
+                                    transition |lpir|::is_ok(program) {
+                                        false -> StreamResult::LowerRefused { refusal: program.refusal },
+                                        true -> {
+                                            build_manifest(@parsed.roots, @scratch.root_syms, 0u64, item_count, @mutable scratch.manifest);
+                                            scratch.checkpoint = capture_checkpoint(@scratch.resolved, @scratch.prepared);
+                                            scratch.metrics.machines_total = scratch.manifest.count;
+                                            scratch.metrics.header_symbol_count = scratch.checkpoint.symbol_count;
+                                            scratch.metrics.peak_symbol_count = scratch.checkpoint.symbol_count;
+                                            transition scratch.manifest.count <= scratch.manifest.entries.length {
+                                                false -> StreamResult::InvalidInput,
+                                                true -> {
+                                                    let streamed: StreamResult = stream_machines(source, parsed, member_count, 0u64, scratch, program);
+                                                    transition streamed in StreamResult::Complete {
+                                                        false -> streamed,
+                                                        true -> {
+                                                            |stage05|::finish_lowered_program(@scratch.resolved, @scratch.typed, program);
+                                                            transition |lpir|::is_ok(program) {
+                                                                true -> StreamResult::Complete,
+                                                                false -> StreamResult::LowerRefused { refusal: program.refusal }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stream_machines(
+        source: @[u8],
+        parsed: @|syntax|::ParsedText,
+        member_count: u64,
+        index: u64,
+        scratch: @mutable StreamingScratchArena,
+        program: @mutable |lpir|::LoweredProgram
+    ) -> StreamResult
+        requires index <= scratch.manifest.count && scratch.manifest.count <= scratch.manifest.entries.length && member_count <= parsed.roots.members.length
+        terminates by scratch.manifest.count - index
+    {
+        transition index < scratch.manifest.count {
+            false -> StreamResult::Complete,
+            true -> {
+                let entry: StreamMachineEntry = scratch.manifest.entries[index];
+                let root_idx: u64 = entry.root_index as u64;
+                transition root_idx < parsed.roots.items.length {
+                    false -> StreamResult::InvalidInput,
+                    true -> {
+                        let root: |parser|::Root = parsed.roots.items[root_idx];
+                        match root {
+                            |parser|::Root::Machine { declaration } -> {
+                                let sym: u32 = entry.symbol;
+                                match |rside|::body_deferred(@scratch.resolved, sym) {
+                                    true -> stream_machines(source, parsed, member_count, index + 1u64, scratch, program),
+                                    false -> {
+                                        let base_syms: u32 = scratch.checkpoint.symbol_count;
+                                        // Stage 02: resolve this machine's body only.
+                                        |stage02_resolve|::resolve_body_after_header(
+                                            source,
+                                            @parsed.roots.tables,
+                                            @parsed.roots.signatures,
+                                            @parsed.roots.parameters,
+                                            @parsed.roots.clauses,
+                                            @parsed.roots.members[0..member_count],
+                                            declaration,
+                                            sym,
+                                            @mutable scratch.resolved
+                                        );
+                                        transition |rside|::is_ok(@scratch.resolved) {
+                                            false -> StreamResult::ResolveRefused { refusal: scratch.resolved.refusal },
+                                            true -> {
+                                                // Stage 03: type this machine's body only.
+                                                |type_batch|::type_single_machine(
+                                                    source,
+                                                    @parsed.roots,
+                                                    declaration,
+                                                    sym,
+                                                    @scratch.resolved,
+                                                    @mutable scratch.typed
+                                                );
+                                                transition |tside|::is_ok(@scratch.typed) {
+                                                    false -> StreamResult::TypeRefused { refusal: scratch.typed.refusal },
+                                                    true -> {
+                                                        // Stage 04: prepare this machine's body only.
+                                                        |prepare_batch|::prepare_single_machine(
+                                                            @parsed.roots,
+                                                            @scratch.resolved,
+                                                            @scratch.typed,
+                                                            declaration,
+                                                            sym,
+                                                            @mutable scratch.prepared
+                                                        );
+                                                        transition |pside|::is_ok(@scratch.prepared) {
+                                                            false -> StreamResult::PrepareRefused { refusal: scratch.prepared.refusal },
+                                                            true -> {
+                                                                // Stage 05: lower this machine's body into LoweredProgram.
+                                                                |lower_batch|::lower_single_machine(
+                                                                    source,
+                                                                    parsed,
+                                                                    @scratch.resolved,
+                                                                    @scratch.typed,
+                                                                    @scratch.prepared,
+                                                                    declaration,
+                                                                    sym,
+                                                                    program
+                                                                );
+                                                                transition |lpir|::is_ok(program) {
+                                                                    false -> StreamResult::LowerRefused { refusal: program.refusal },
+                                                                    true -> {
+                                                                        let after_syms: u32 = scratch.resolved.symbol_count;
+                                                                        let body_syms: u32 = match after_syms >= base_syms {
+                                                                            true -> after_syms - base_syms,
+                                                                            false -> 0u32
+                                                                        };
+                                                                        match after_syms > scratch.metrics.peak_symbol_count {
+                                                                            true -> {
+                                                                                scratch.metrics.peak_symbol_count = after_syms;
+                                                                            },
+                                                                            false -> {}
+                                                                        };
+                                                                        match body_syms > scratch.metrics.peak_body_symbols {
+                                                                            true -> {
+                                                                                scratch.metrics.peak_body_symbols = body_syms;
+                                                                            },
+                                                                            false -> {}
+                                                                        };
+                                                                        scratch.metrics.total_body_symbols = scratch.metrics.total_body_symbols +| (body_syms as u64);
+                                                                        scratch.metrics.machines_streamed = scratch.metrics.machines_streamed +| 1u64;
+                                                                        match entry.retain_body_ast {
+                                                                            true -> {
+                                                                                // Retain body side-table entries for cross-body comptime or generic specialization.
+                                                                                scratch.checkpoint = capture_checkpoint(@scratch.resolved, @scratch.prepared);
+                                                                                scratch.metrics.machines_retained = scratch.metrics.machines_retained +| 1u64;
+                                                                            },
+                                                                            false -> {
+                                                                                reset_body_scratch(
+                                                                                    scratch.checkpoint,
+                                                                                    @mutable scratch.resolved,
+                                                                                    @mutable scratch.typed,
+                                                                                    @mutable scratch.prepared
+                                                                                );
+                                                                                scratch.metrics.scratch_resets = scratch.metrics.scratch_resets +| 1u64;
+                                                                            }
+                                                                        };
+                                                                        stream_machines(source, parsed, member_count, index + 1u64, scratch, program)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> stream_machines(source, parsed, member_count, index + 1u64, scratch, program)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

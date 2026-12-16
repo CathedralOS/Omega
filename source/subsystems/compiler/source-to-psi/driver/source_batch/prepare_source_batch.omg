@@ -1,6 +1,7 @@
 // Prepare declarations before bodies, sharing symbols across the module.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -16,6 +17,77 @@ data Pass [copy] {
     case Bodies;
     case Requested;
     case Records;
+}
+
+// Prepare whole-program declarations, constants, data layouts, predicates,
+// and machine specs without preparing machine bodies (used by streaming).
+public machine prepare_file_headers(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires roots.count <= roots.items.length
+{
+    |stage04_prepare|::init_prepared_side_table(prepared);
+    let empty_syms: [u32; 0] = [];
+    prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared);
+    prepare_non_machine_predicates(roots, resolved, typed, @empty_syms[..], 0, prepared);
+
+    machine prepare_non_machine_predicates(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbols: @[u32],
+        index: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires index <= roots.count && roots.count <= roots.items.length
+        terminates by roots.count - index
+    {
+        transition index < roots.count && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let root: |parser|::Root = roots.items[index];
+                match root {
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } -> {
+                                let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
+                                |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared);
+                            },
+                            _ -> {}
+                        },
+                    |parser|::Root::Domain { declaration } -> {
+                        let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
+                        |stage04_prepare|::prepare_predicates(
+                            sym,
+                            @roots.tables,
+                            resolved,
+                            typed,
+                            declaration.requires_facts,
+                            declaration.index_arguments.count > 0,
+                            prepared
+                        );
+                    },
+                    _ -> {}
+                };
+                prepare_non_machine_predicates(roots, resolved, typed, symbols, index + 1, prepared)
+            }
+        }
+    }
+}
+
+// Prepare a single machine body into the reused prepared side-table scratch.
+public machine prepare_single_machine(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: |machine_decl|::Machine,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, symbol, prepared);
 }
 
 machine prepare_page(

@@ -32,7 +32,27 @@ public machine resolve_parsed_file(
         true -> {
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, PageOrigin::User, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, false, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, false, false, resolved);
+        }
+    }
+}
+
+// Index all top-level declarations and resolve non-body signatures + machine
+// headers only, leaving machine bodies for per-machine streaming.
+public machine resolve_file_headers(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+) {
+    |stage02_resolve|::init_side_table(resolved);
+    let item_count: u64 = roots.count;
+    let member_count: u64 = roots.used as u64;
+    transition item_count <= roots.items.length && member_count <= roots.members.length {
+        false -> {},
+        true -> {
+            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], root_syms, 0u64, item_count, false, true, resolved);
         }
     }
 }
@@ -184,6 +204,7 @@ machine resolve_roots(
     root_index: u64,
     limit: u64,
     toolchain: bool,
+    headers_only: bool,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -241,9 +262,20 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
                     |stage02_resolve|::resolve_machine_attachment(source, members, declaration, sym, toolchain, resolved);
-                    match |rside|::body_deferred(resolved, sym) {
-                        true -> {},
-                        false -> {
+                    match {
+                        |rside|::body_deferred(resolved, sym) -> {},
+                        headers_only ->
+                            |stage02_resolve|::resolve_machine_header(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.clauses,
+                                declaration,
+                                sym,
+                                resolved
+                            ),
+                        _ ->
                             |stage02_resolve|::resolve_machine_body(
                                 source,
                                 @roots.tables,
@@ -254,13 +286,12 @@ machine resolve_roots(
                                 declaration,
                                 sym,
                                 resolved
-                            );
-                        }
+                            )
                     };
                 },
                 _ -> {}
             };
-            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, toolchain, resolved)
+            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, toolchain, headers_only, resolved)
         },
         false -> {}
     }
@@ -580,7 +611,7 @@ machine visit_page(
         },
         _ -> {
             resolved.active_module = binding.module_scope;
-            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, !(origin in PageOrigin::User), resolved);
+            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, !(origin in PageOrigin::User), false, resolved);
             resolved.active_module = |rside|::ROOT_SYMBOL;
             save_binding(resolved, binding);
             let empty: ResolvedPage = ResolvedPage { .. };
