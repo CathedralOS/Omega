@@ -460,7 +460,7 @@ pub(super) fn has_closed_service_reach(declaration: &BoundaryMachineDeclaration)
 /// across all targets in `module` to a single checked Omega provider machine in
 /// `module.machines` (with no competing external provider and exact signature
 /// agreement), return that machine's ID for write-frame inference.
-pub(crate) fn selected_checked_provider_body(
+pub fn selected_checked_provider_body(
     module: &TerminalModule,
     declaration: &BoundaryMachineDeclaration,
 ) -> Option<semantic_vocabulary::MachineId> {

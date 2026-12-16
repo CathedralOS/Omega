@@ -316,15 +316,47 @@ fn reviewed_for_publication(row: SynchronizationRow) -> bool {
     reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
 }
 
-/// An uninstalled artifact can carry a provider choice whose declared
-/// synchronous entries resolve to local leaf providers. The full scan
-/// inspects every candidate body. This evidence never selects a provider
-/// or authorizes an installed call.
-fn local_provider_choice(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+/// Portable publication scans all local candidates. Native lowering also
+/// requires a single checked selection across the module's targets. Neither
+/// screen grants permission to execute a provider in the interpreter.
+fn local_provider_choice(
+    module: &TerminalModule,
+    id: BoundaryMachineId,
+    admission: Admission,
+    interrupts: bool,
+) -> bool {
+    use terminal_semantics::descriptor_results::selected_checked_provider_body;
     let Some(boundary) = module.boundary_machine(id) else {
         return false;
     };
+    if admission == Admission::Execution || boundary.published_synchronous_entries.is_empty() {
+        return false;
+    }
+    // A registrar forwards its synchronous calls to the validator and work
+    // chosen at the installation site. Those helpers have no separate
+    // provider rows. Require the same caller, requirement and entry set.
+    if interrupts
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .iter()
+            .any(|r| {
+                r.registrar_boundary == id
+                    && selected_checked_provider_body(module, boundary) == Some(r.machine)
+                    && module
+                        .boundary_machine(r.installer)
+                        .is_some_and(|installer| {
+                            installer.published_synchronous_entries
+                                == boundary.published_synchronous_entries
+                        })
+            })
+    {
+        return true;
+    }
     let local = |requirement: &terminal_psi::BoundaryMachineDeclaration| {
+        if admission == Admission::Native {
+            return selected_checked_provider_body(module, requirement).is_some();
+        }
         let mut found = false;
         for candidate in &module.interfaces.provider_candidates {
             if candidate.boundary == requirement.id {
@@ -343,8 +375,7 @@ fn local_provider_choice(module: &TerminalModule, id: BoundaryMachineId) -> bool
                 Some(terminal_psi::CheckedBoundaryExecution::Provider)
             )
     };
-    !boundary.published_synchronous_entries.is_empty()
-        && local(boundary)
+    local(boundary)
         && boundary
             .published_synchronous_entries
             .iter()
@@ -389,7 +420,7 @@ fn first_unreviewed_with(
             SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
             SynchronizationRow::BoundaryCall(id) => {
                 reviewed_boundary(module, id, *interrupts)
-                    || (admission == Admission::Publication && local_provider_choice(module, id))
+                    || local_provider_choice(module, id, admission, *interrupts)
                     || (module.activation_operation(id).is_some() && *caller)
             }
             SynchronizationRow::Other(152 | 153) => *interrupts,

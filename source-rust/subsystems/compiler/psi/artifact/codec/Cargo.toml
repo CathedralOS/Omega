@@ -16,6 +16,7 @@ record-storage = { path = "../../../../../foundation/record-storage" }
 wire = { path = "../../../../../foundation/wire" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 terminal-psi = { path = "../.." }
+terminal-semantics = { path = "../../semantics" }
 terminal-wire = { path = "../wire" }
 
 [dev-dependencies]

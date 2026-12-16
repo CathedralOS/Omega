@@ -4,21 +4,35 @@
 //! Calling, installation, arrival and completion correspondence.
 
 use terminal_psi::{
-    CheckedBoundaryExecution, OperationKind, TerminalCallbackApplication, TerminalModule,
+    CheckedBoundaryCallable, CheckedBoundaryExecution, ClosedReachArgument, OperationKind,
+    TerminalCallbackApplication, TerminalModule,
 };
 
-pub(super) fn reviewed(module: &TerminalModule) -> bool {
-    let registrations = &module.interfaces.installed_interrupt_registrations;
-    if registrations.is_empty()
-        || terminal_wire::sealing::validate_installed_interrupts(module).is_err()
-    {
-        return false;
-    }
+fn selections(call: &CheckedBoundaryCallable) -> impl Iterator<Item = &ClosedReachArgument> {
+    call.method_arguments
+        .iter()
+        .filter(|arg| matches!(arg, ClosedReachArgument::Machine { .. }))
+}
 
-    // Each install selects the validator, work and completion machines.
-    // Ordinal zero is the logical table predicate. Beginning completion
-    // selects just the completion machine at ordinal zero.
-    let mut expected = Vec::new();
+fn selected(arg: &ClosedReachArgument, cb: &TerminalCallbackApplication) -> bool {
+    matches!(arg, ClosedReachArgument::Machine { identity, contract_commitment }
+        if cb.body.matches_selection(*identity, contract_commitment))
+}
+
+fn helpers_match(module: &TerminalModule) -> bool {
+    // Only nominal helper binders produce rows. Installation ordinal zero
+    // is a logical table predicate. The remaining binders select validation,
+    // work and completion. Beginning completion selects just the controller.
+    let mut helpers: Vec<_> = module.interfaces.callback_applications.iter().collect();
+    let key = |cb: &&TerminalCallbackApplication| {
+        (
+            cb.registrar_machine,
+            cb.registrar,
+            cb.static_machine_ordinal,
+        )
+    };
+    helpers.sort_unstable_by_key(key);
+    let mut matched = 0;
     for machine in &module.machines {
         for op in machine.operations() {
             let OperationKind::BoundaryCall { boundary, .. } = op.kind else {
@@ -35,33 +49,35 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
                 CheckedBoundaryExecution::StaticInterruptBeginCompletion => 0..=0,
                 _ => continue,
             };
-            expected.extend(ordinals.map(|ordinal| (machine.id, op.id, ordinal)));
+            for ordinal in ordinals {
+                let Ok(i) = helpers.binary_search_by_key(&(machine.id, op.id, ordinal), key) else {
+                    return false;
+                };
+                let helper = helpers[i];
+                if helper.entry_admitted
+                    || helper.boundary.is_some()
+                    || helper.published_contract != helper.body.contract
+                    || !selections(callable)
+                        .nth(ordinal as usize)
+                        .is_some_and(|arg| selected(arg, helper))
+                {
+                    return false;
+                }
+                matched += 1;
+            }
         }
     }
-    let helpers = &module.interfaces.callback_applications;
-    if expected.len() != helpers.len() {
-        return false;
-    }
-    let mut selected = Vec::with_capacity(helpers.len());
-    for helper in helpers {
-        if helper.entry_admitted
-            || helper.boundary.is_some()
-            || helper.published_contract != helper.body.contract
-        {
-            return false;
-        }
-        selected.push((
-            helper.registrar_machine,
-            helper.registrar,
-            helper.static_machine_ordinal,
-        ));
-    }
-    expected.sort_unstable();
-    selected.sort_unstable();
-    if selected != expected {
-        return false;
-    }
+    matched == helpers.len()
+}
 
+pub(super) fn reviewed(module: &TerminalModule) -> bool {
+    let registrations = &module.interfaces.installed_interrupt_registrations;
+    if registrations.is_empty()
+        || terminal_wire::sealing::validate_installed_interrupts(module).is_err()
+        || !helpers_match(module)
+    {
+        return false;
+    }
     let mut bodies: Vec<_> = module
         .machines
         .iter()
@@ -70,22 +86,38 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
     bodies.sort_unstable();
     let local = |cb: &TerminalCallbackApplication| {
         let i = bodies.partition_point(|decl| *decl < &cb.body);
-        bodies.get(i) == Some(&&cb.body) && bodies.get(i + 1) != Some(&&cb.body)
+        bodies.get(i).copied() == Some(&cb.body) && bodies.get(i + 1).copied() != Some(&cb.body)
     };
-    helpers.iter().all(local)
-        && registrations.iter().all(|registration| {
-            registration.callbacks.iter().all(|cb| {
-                local(cb)
-                    && cb
-                        .boundary
-                        .and_then(|id| module.boundary_machine(id))
-                        .is_some_and(|inbound| {
-                            module.identities.text(inbound.identity)
-                                == Some(cb.requirement.as_str())
-                                && inbound.declaration.as_ref().is_some_and(|decl| {
-                                    decl.source.contract == cb.published_contract
-                                })
-                        })
-            })
-        })
+    if !module.interfaces.callback_applications.iter().all(local) {
+        return false;
+    }
+    for registration in registrations {
+        let Some(registrar) = module
+            .boundary_machine(registration.registrar_boundary)
+            .and_then(|decl| decl.declaration.as_ref())
+        else {
+            return false;
+        };
+        let mut entries = selections(registrar);
+        for (ordinal, cb) in registration.callbacks.iter().enumerate() {
+            let Some(inbound) = cb.boundary.and_then(|id| module.boundary_machine(id)) else {
+                return false;
+            };
+            if !local(cb)
+                || cb.static_machine_ordinal as usize != ordinal
+                || !entries.next().is_some_and(|arg| selected(arg, cb))
+                || module.identities.text(inbound.identity) != Some(cb.requirement.as_str())
+                || inbound
+                    .declaration
+                    .as_ref()
+                    .is_none_or(|decl| decl.source.contract != cb.published_contract)
+            {
+                return false;
+            }
+        }
+        if entries.next().is_some() {
+            return false;
+        }
+    }
+    true
 }

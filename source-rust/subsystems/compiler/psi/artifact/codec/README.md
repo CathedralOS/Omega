@@ -34,7 +34,10 @@ Native code encodes structural domains, access plans and quotient declarations t
   still refuses these modules.
   Before installation, `admit_psi_publication` also permits a provider
   choice with local candidates for the declared synchronous services.
-  Neither execution gate accepts that choice as proof of installation.
+  Native lowering requires one checked selection across targets for the
+  caller and each synchronous leaf. A selected registrar may delegate to
+  the exact installation in its own body when both declare the same
+  synchronous entries. Provider and target admission still run separately.
   Missing declarations and unsupported operations still refuse the image.
 - [entry_receipt.rs](entry_receipt/entry_receipt.rs) binds an exact source declaration
   to one canonical artifact.
