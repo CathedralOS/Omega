@@ -488,7 +488,17 @@ impl TerminalBuildHost {
             crate::build_execution::admission::provider_execution::BuildProviderInstallation::for_summary(
                 &produced,
                 diagnostic_output_bytes,
-            )?,
+                filesystem_scope,
+                &package_compilation::build_execution::BuildNetworkInvocation::Offline,
+                std::path::Path::new("."),
+            )
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| error.message)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })?,
         );
         Self::init_with_owner(
             execution_purpose,
@@ -505,6 +515,43 @@ impl TerminalBuildHost {
             filesystem_scope,
             Arc::new(crate::build_execution::host::programs::ProgramInstallation::default()),
             package_compilation::build_execution::BuildNetworkInvocation::Offline,
+            execution_profile,
+            default_source,
+            None,
+            None,
+            arguments,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_admitted_summary(
+        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
+        produced: Arc<ProducedTerminalProgram>,
+        accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
+        providers: Arc<
+            crate::build_execution::admission::provider_execution::BuildProviderInstallation,
+        >,
+        account: &EvaluationInvocationAccount,
+        machine: HostBuildMachine,
+        entry_source_span: Option<source_text::SourceSpan>,
+        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
+        programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
+        network: package_compilation::build_execution::BuildNetworkInvocation,
+        execution_profile: Option<target::TargetProfile>,
+        default_source: bool,
+        arguments: Arc<[String]>,
+    ) -> Result<Arc<Self>, String> {
+        Self::init_with_owner(
+            execution_purpose,
+            produced,
+            AcceptedBuildOwner::Summary(accepted),
+            providers,
+            account,
+            machine,
+            entry_source_span,
+            filesystem_scope,
+            programs,
+            network,
             execution_profile,
             default_source,
             None,
@@ -652,7 +699,7 @@ impl TerminalBuildHost {
                 provider_installation::check_backings(accepted, &self.produced, provide)?
             }
             AcceptedBuildOwner::Summary(_) => {
-                provider_installation::check_backings_for_summary(&self.produced)?
+                provider_installation::check_backings_for_summary(&self.produced, &[], provide)?
             }
         };
         let instance = self.instantiate().map_err(refuse)?;

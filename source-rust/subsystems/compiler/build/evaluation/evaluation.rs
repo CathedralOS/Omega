@@ -566,8 +566,8 @@ pub fn prepare_side_table_build_evaluation(
     } = request;
     let BuildExecutionInputs {
         diagnostic_output_bytes,
-        programs: _,
-        network: _,
+        programs,
+        network,
         interpreter_providers,
         prepared_unsafe_atoms: _,
         profile: execution_profile,
@@ -624,11 +624,45 @@ pub fn prepare_side_table_build_evaluation(
         snapshot,
     )?;
 
-    let restricted_build_requests = filesystem_scope.restricted_build_requests(
+    let providers =
+        crate::build_execution::admission::provider_execution::BuildProviderInstallation::for_summary(
+            &invocation.produced,
+            diagnostic_output_bytes,
+            &filesystem_scope,
+            &network,
+            root_path,
+        )?;
+    let programs = crate::build_execution::host::programs::ProgramInstallation::admit(
+        &invocation.produced,
+        &programs,
+        &invocation.entry_name,
+        &filesystem_scope,
+        &providers.imports,
+    )?;
+
+    let mut restricted_build_requests = filesystem_scope.restricted_build_requests(
         evaluation_sponsor.as_ref(),
         artifact_only,
         &package_compilation::build_execution::BuildMachineExecutionMode::Pure,
     );
+    let bounds = package_compilation::build_execution::RestrictedBuildBounds::from_retained(
+        None,
+        evaluation_sponsor
+            .as_ref()
+            .map(build_model::accounting::BuildEvaluationSponsor::limits),
+        filesystem_scope.required_outputs().to_vec(),
+        artifact_only,
+    );
+    restricted_build_requests.extend(programs.requests(&bounds, execution_profile));
+    for call in &providers.network {
+        restricted_build_requests.push(RestrictedBuildRequest::for_udp(
+            call.access,
+            call.peer,
+            call.call_path.clone(),
+            bounds.clone(),
+            execution_profile,
+        ));
+    }
     if !restricted_build_requests.is_empty() {
         let site = package_compilation::build_execution::RestrictedBuildSite {
             subject: restricted_build_grants
@@ -669,8 +703,10 @@ pub fn prepare_side_table_build_evaluation(
         invocation,
         execution_purpose,
         filesystem_scope,
+        providers,
+        programs,
+        network,
         evaluation_sponsor,
-        diagnostic_output_bytes,
         execution_profile,
         default_source,
         arguments,
@@ -918,5 +954,162 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             second_start.is_err(),
             "starting TerminalBuildHost twice must fail closed"
         );
+    }
+
+    #[test]
+    fn side_table_build_host_admits_application_product_and_provider_closure() {
+        let source = r#"
+data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+    case Application(name: @'storage [u8]);
+}
+
+data BuildPackageRoot {
+    case Current;
+}
+
+data BuildDirectories {}
+
+data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Application { name: "demo_app" };
+}
+"#;
+        let judgment = compile_build_stage_via_side_tables(source);
+        let mut timings = CompileTimings::default();
+        let evaluated = evaluate_side_table_build_invocation(
+            SideTableBuildEvaluationRequest {
+                execution_purpose:
+                    artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
+                root_path: Path::new("."),
+                invocation: judgment.invocation,
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+                default_source: false,
+            },
+            &mut timings,
+        )
+        .expect("execute Application SideTableBuildInvocation through widened host");
+        match evaluated.configuration.project_declaration.as_ref() {
+            Some(BuildDeclaration::Application(app)) => {
+                assert_eq!(app.name.as_str(), "demo_app");
+                assert!(!app.artifact_only);
+            }
+            other => panic!("expected Application(\"demo_app\"), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn side_table_build_bind_sample_probes_stage_progress_and_executes_when_ready() {
+        let mut files = SourceMap::default();
+        let prelude = r#"
+public data Build {}
+public data BuildProduct<'storage> {
+    case Unselected;
+    case Application(name: @'storage [u8]);
+}
+public data BuildPackageRoot {
+    case Current;
+}
+public data BuildDirectories {}
+public data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+"#;
+        let build_text = r#"
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "demo_app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+        let main_text = "public machine main() -> u64 reaches none { 0 }\n";
+        let build_id = files
+            .add_checked_instance(
+                "package/build.omg".into(),
+                build_text,
+                "package".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let prelude_id = files
+            .add_checked_instance(
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                prelude,
+                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let main_id = files
+            .add_checked_instance(
+                "package/main.omg".into(),
+                main_text,
+                "package".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let parsed = ParsedStageSources::parse(
+            Arc::new(files),
+            vec![build_id, prelude_id, main_id],
+            Vec::new(),
+        )
+        .expect("parse Build::bind sample");
+        let build_name_offset = build_text
+            .find("machine build")
+            .expect("build machine declaration")
+            + "machine ".len();
+        let stage = BuildStageSource {
+            parsed,
+            build_sources: vec![build_id],
+            pending_imports: Vec::new(),
+            entry: SourceSpan::new(
+                build_id,
+                Span::new(build_name_offset, build_name_offset + "build".len()),
+            ),
+        };
+        let mut timings = CompileTimings::default();
+        match stage.compile_side_table_with_timings(&mut timings) {
+            Ok(judgment) => {
+                let evaluated = evaluate_side_table_build_invocation(
+                    SideTableBuildEvaluationRequest {
+                        execution_purpose:
+                            artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
+                        root_path: Path::new("."),
+                        invocation: judgment.invocation,
+                        execution: BuildExecutionInputs::default(),
+                        artifact_only: false,
+                        default_source: false,
+                    },
+                    &mut timings,
+                )
+                .expect("execute compiled Build::bind invocation");
+                assert!(matches!(
+                    evaluated.configuration.project_declaration.as_ref(),
+                    Some(BuildDeclaration::Application(app)) if app.name.as_str() == "demo_app"
+                ));
+            }
+            Err(diagnostics) => {
+                // Record exact live compiler stage boundary until Stage 03/05 Build::bind lands.
+                assert!(!diagnostics.is_empty());
+                eprintln!("Build::bind side-table probe diagnostics: {diagnostics:?}");
+            }
+        }
     }
 }

@@ -82,12 +82,29 @@ pub(super) fn check_backings(
     Ok(selected)
 }
 
-/// Verify that a source-free [`source_compiler::publication::AcceptedTerminalSummary`]
-/// Build invocation has no authored `ProviderReadiness` backing calls (failing closed
-/// if any are present, since side-table Build invocations do not yet resolve legacy
-/// `TypedTrees` provider backings).
+/// Source-free provider backing identity supplied for a summary-backed Build
+/// invocation's authored `ProviderReadiness` call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedSummaryProviderBacking {
+    pub package: semantic_vocabulary::PackageKeyIdentity,
+    pub path: String,
+    pub requirement: String,
+    pub application: String,
+}
+
+/// Check authored `ProviderReadiness` backing calls for a source-free
+/// [`source_compiler::publication::AcceptedTerminalSummary`] Build invocation.
+/// When a pre-resolved [`ResolvedSummaryProviderBacking`] is available for an
+/// authored backing, it is requested from `provide` and verified identically to
+/// the legacy path; unresolved backings fail closed.
 pub(super) fn check_backings_for_summary(
     produced: &source_compiler::publication::ProducedTerminalProgram,
+    resolved_backings: &[ResolvedSummaryProviderBacking],
+    mut provide: impl FnMut(
+        semantic_vocabulary::PackageKeyIdentity,
+        &str,
+    )
+        -> Result<ProducedBuildProvider, crate::build_execution::CompileFailure>,
 ) -> Result<
     Vec<(BuildProviderRequest, ProducedBuildProvider)>,
     crate::build_execution::CompileFailure,
@@ -105,19 +122,52 @@ pub(super) fn check_backings_for_summary(
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
             ]
         })?;
+    let mut selected = Vec::new();
     for call in calls.iter() {
-        if let BuildSelectionRequest::ProviderReadiness(request) = &call.request {
-            return Err(vec![
-                diagnostics::Diagnostic::error(
-                    "side-table Build invocation does not yet admit authored provider readiness backings",
-                )
-                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
-                .with_source_span(request.backing.source_span),
+        let BuildSelectionRequest::ProviderReadiness(request) = &call.request else {
+            continue;
+        };
+        if selected.iter().any(|(already, _)| already == request) {
+            continue;
+        }
+        let operand = &request.backing;
+        let refuse = |why: &str| {
+            vec![
+                diagnostics::Diagnostic::error(why)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
+                    .with_source_span(operand.source_span),
             ]
+        };
+        let Some(declaration) = resolved_backings
+            .iter()
+            .find(|decl| decl.path == operand.path)
+        else {
+            return Err(refuse(
+                "side-table Build invocation requires a resolved provider declaration for authored readiness backing",
+            )
+            .into());
+        };
+        let provider = provide(declaration.package, &declaration.path)?;
+        if declaration.requirement != provider.requirement()
+            || declaration.application != provider.application()
+        {
+            return Err(
+                refuse("supplied Build provider differs from the checked declaration").into(),
+            );
+        }
+        let identities = &receiver.module().identities;
+        if identities.text(request.requirement.declaration.identity())
+            != Some(provider.requirement())
+            || identities.text(request.requirement.application) != Some(provider.application())
+        {
+            return Err(refuse(
+                "supplied Build provider satisfies a different exact requirement application",
+            )
             .into());
         }
+        selected.push((request.clone(), provider));
     }
-    Ok(Vec::new())
+    Ok(selected)
 }
 
 pub(super) fn prepare<'host, 'code>(
