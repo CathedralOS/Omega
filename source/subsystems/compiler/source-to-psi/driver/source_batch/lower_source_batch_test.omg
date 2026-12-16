@@ -126,16 +126,26 @@ machine lower_pair(
     )
 }
 
+public trait ImportedApplicationTests {
+    machine run()
+        crashes? Trap;
+}
+
 public machine test_checked_application_uses_the_selected_entry_alias()
-    satisfies LowerSourceBatchTests::run
+    satisfies ImportedApplicationTests::run
     crashes? Trap
 {
     let entry: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { transition |selected|::value() == 31u64 { true -> {}, false -> { crash Trap; } } }";
     let bytes: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { transition |selected|::value() == 31u64 { true -> {}, false -> { crash Trap; } } }public machine value() -> u64 { 31u64 }";
     let split: u64 = entry.length;
     check(split < bytes.length);
-    let files: [|custody|::SourceFile; 1] = [file(1, split, bytes.length - split)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    // IDs index the complete source inventory. Only the helper needs a
+    // second parse here because the entry is already in work.parsed.
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    mutable selected: |sources|::SourceSelection;
+    selected.kind = |sources|::SEL_EXPLICIT;
+    selected.flag_len = 2;
+    selected.flags[1] = true;
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 1, declaration_source_id: 1 }];
     mutable work: |envelope|::Stage06Workspace;
     mutable pages: [|batch|::ParsedSource; 1];
@@ -144,10 +154,11 @@ public machine test_checked_application_uses_the_selected_entry_alias()
     mutable types: [|type_batch|::TypedPage; 2];
     mutable facts: [|prepare|::PreparedPage; 2];
     check(|syntax|::parse_text(entry, @mutable work.parsed) in |syntax|::ParseResult::Complete);
-    check(|batch|::parse_selected(@files[..], bytes, @all, 2u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @selected, 2u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(pages[0].file.source_id.index == 1);
     check(|resolve_batch|::resolve_imported_with_entry(
         entry,
-        file(0, 0, split),
+        files[0],
         @work.parsed.roots,
         bytes,
         @pages[..],
