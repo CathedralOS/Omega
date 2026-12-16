@@ -296,8 +296,8 @@ machine span_bytes_eq(
     let left_length: u64 = a.len as u64;
     let right_start: u64 = b.start as u64;
     let right_length: u64 = b.len as u64;
-    match left_length == right_length && left_start <= SCHEMA_MAX_BYTES && left_length <= SCHEMA_MAX_BYTES - left_start && right_start <= SCHEMA_MAX_BYTES
-            && left_length <= SCHEMA_MAX_BYTES - right_start {
+    match left_length == right_length && span_in_bounds(g, a) && span_in_bounds(g, b) && left_start <= SCHEMA_MAX_BYTES && left_length <= SCHEMA_MAX_BYTES - left_start
+            && right_start <= SCHEMA_MAX_BYTES && left_length <= SCHEMA_MAX_BYTES - right_start {
         true ->
             match left_start == right_start {
                 true -> true,
@@ -471,19 +471,28 @@ public machine schema_validate(
         transition node_index < node_count {
             true -> {
                 let nd: SchemaNode = g.nodes[node_index];
-                let next_pc: u64 = match nd.kind == NODE_PARAM_REF {
-                    true -> param_cnt + 1u64,
-                    _ -> param_cnt
+                let kind_ok: bool = match node_index == 0u64 {
+                    true -> nd.kind == NODE_INVALID,
+                    false -> nd.kind >= NODE_DECLARATION && nd.kind <= NODE_PARAM_REF
                 };
-                match nd.kind == NODE_DECLARATION {
-                    true -> {
-                        let st: u8 = check_decl_params(g, node_count, nd.handles_b);
-                        match st != SCHEMA_OK {
-                            true -> st,
+                match !kind_ok {
+                    true -> SCHEMA_ERR_BAD_MEMBER,
+                    _ -> {
+                        let next_pc: u64 = match nd.kind == NODE_PARAM_REF {
+                            true -> param_cnt + 1u64,
+                            _ -> param_cnt
+                        };
+                        match nd.kind == NODE_DECLARATION {
+                            true -> {
+                                let st: u8 = check_decl_params(g, node_count, nd.handles_b);
+                                match st != SCHEMA_OK {
+                                    true -> st,
+                                    _ -> check_nodes(g, node_count, node_index + 1u64, next_pc, expected_params)
+                                }
+                            },
                             _ -> check_nodes(g, node_count, node_index + 1u64, next_pc, expected_params)
                         }
-                    },
-                    _ -> check_nodes(g, node_count, node_index + 1u64, next_pc, expected_params)
+                    }
                 }
             },
             _ ->

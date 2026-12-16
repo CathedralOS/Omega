@@ -16,6 +16,7 @@ public const IMG_ERR_AUTHORITY: u8 = 4u8;
 public const IMG_ERR_SPAN: u8 = 5u8;
 public const IMG_ERR_CARRY_POLICY: u8 = 6u8;
 public const IMG_ERR_NODE_KIND: u8 = 7u8;
+public const IMG_ERR_ROOT: u8 = 8u8;
 
 public data ImageEncodeResult [copy] {
     ok: bool;
@@ -498,27 +499,39 @@ public machine schema_validate_image(
                                         source_rev_len: 0u64
                                     },
                                 _ ->
-                                    match w5.value > bytes.length || w6.value > bytes.length - w5.value || w7.value > bytes.length {
+                                    match w2.value == 0u64 || w2.value >= w1.value {
                                         true ->
                                             ImageHeaderInfo {
-                                                status: IMG_ERR_SPAN,
+                                                status: IMG_ERR_ROOT,
                                                 node_count: 0u64,
                                                 root: 0u64,
                                                 revision: 0u64,
                                                 authority: 0u64,
                                                 source_rev_len: 0u64
                                             },
-                                        _ -> {
-                                            let nst: u8 = check_nodes(bytes, w1.value, 0u64);
-                                            ImageHeaderInfo {
-                                                status: nst,
-                                                node_count: w1.value,
-                                                root: w2.value,
-                                                revision: w3.value,
-                                                authority: w4.value,
-                                                source_rev_len: w7.value
+                                        _ ->
+                                            match w5.value > bytes.length || w6.value > bytes.length - w5.value || w7.value > bytes.length {
+                                                true ->
+                                                    ImageHeaderInfo {
+                                                        status: IMG_ERR_SPAN,
+                                                        node_count: 0u64,
+                                                        root: 0u64,
+                                                        revision: 0u64,
+                                                        authority: 0u64,
+                                                        source_rev_len: 0u64
+                                                    },
+                                                _ -> {
+                                                    let nst: u8 = check_nodes(bytes, w1.value, w2.value, 0u64);
+                                                    ImageHeaderInfo {
+                                                        status: nst,
+                                                        node_count: w1.value,
+                                                        root: w2.value,
+                                                        revision: w3.value,
+                                                        authority: w4.value,
+                                                        source_rev_len: w7.value
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -529,6 +542,7 @@ public machine schema_validate_image(
     machine check_nodes(
         bytes: @[u8],
         node_count: u64,
+        root_index: u64,
         node_index: u64
     ) -> u8
         requires node_index <= node_count && node_count <= 262144u64
@@ -543,18 +557,26 @@ public machine schema_validate_image(
                     _ -> {
                         let node_slice: @[u8] = @bytes[off_w.value..(off_w.value + len_w.value)];
                         let kind_w: |cb|::OptU64 = get_word(node_slice, 0u64);
-                        match !kind_w.some || kind_w.value > 5u64 {
+                        let kind_ok: bool = kind_w.some && match node_index == 0u64 {
+                            true -> kind_w.value == 0u64,
+                            false -> kind_w.value >= 1u64 && kind_w.value <= 5u64
+                        };
+                        match !kind_ok {
                             true -> IMG_ERR_NODE_KIND,
                             _ ->
-                                match kind_w.value == 1u64 {
-                                    true -> {
-                                        let carry_len: |cb|::OptU64 = get_word(node_slice, 23u64);
-                                        match !carry_len.some || carry_len.value != 0u64 {
-                                            true -> IMG_ERR_CARRY_POLICY,
-                                            _ -> check_nodes(bytes, node_count, node_index + 1u64)
+                                match node_index == root_index && kind_w.value != 1u64 {
+                                    true -> IMG_ERR_ROOT,
+                                    _ ->
+                                        match kind_w.value == 1u64 {
+                                            true -> {
+                                                let carry_len: |cb|::OptU64 = get_word(node_slice, 23u64);
+                                                match !carry_len.some || carry_len.value != 0u64 {
+                                                    true -> IMG_ERR_CARRY_POLICY,
+                                                    _ -> check_nodes(bytes, node_count, root_index, node_index + 1u64)
+                                                }
+                                            },
+                                            _ -> check_nodes(bytes, node_count, root_index, node_index + 1u64)
                                         }
-                                    },
-                                    _ -> check_nodes(bytes, node_count, node_index + 1u64)
                                 }
                         }
                     }
