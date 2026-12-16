@@ -1543,7 +1543,8 @@ machine emit_measured_read(
     transition {
         argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             block_state_error(CANONICAL_PUB_CAPACITY),
-        path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) -> block_state_error(CANONICAL_PUB_CAPACITY),
+        first > workspace.input.path_segs.length || path.count > 16 || path.count > workspace.input.path_segs.length - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+            block_state_error(CANONICAL_PUB_CAPACITY),
         !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact, guarded_length) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
