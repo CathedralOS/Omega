@@ -2337,7 +2337,7 @@ fn spec(
                     },
                 ],
                 Kind::PackedConvertF32x4ToI32x4Saturating => {
-                    let mut ops = Vec::with_capacity(16);
+                    let mut ops = Vec::with_capacity(8);
                     ops.push(Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,

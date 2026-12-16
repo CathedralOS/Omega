@@ -537,7 +537,7 @@ pub(super) fn declaration(
                 | Semantic::PackedConvertI32x4ToF32x4 => crate::encoder_resolved(12, Some(16)),
                 Semantic::PackedNegF32x4 => crate::encoder_resolved(16, Some(32)),
                 Semantic::PackedConvertF32x4ToI32x4Saturating => {
-                    crate::encoder_resolved(58, Some(64))
+                    crate::encoder_resolved(34, Some(40))
                 }
                 Semantic::PackedWidenHighI16x8ToI32x4 => crate::encoder_resolved(17, Some(21)),
                 Semantic::PackedRoundingShiftRightArithmeticI32x4 => {
