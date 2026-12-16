@@ -4,7 +4,6 @@ We keep those contracts independent of target calling plans, retaining each exac
 typed declaration and application for later provider selection.
 */
 
-mod inventory_records;
 mod memberships;
 
 pub fn service_declaration_scope(

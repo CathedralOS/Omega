@@ -101,9 +101,6 @@ pub(crate) mod cursor {
     pub(crate) use ::wire::cursor::Cursor;
 }
 pub(crate) use ::wire::digest_encoder;
-pub use sections::semantic_module::provider_candidate_wire::{
-    decode_provider_candidate_record, encode_provider_candidate_record,
-};
 
 pub use codec_error::CodecError;
 pub use obligation_evidence::{

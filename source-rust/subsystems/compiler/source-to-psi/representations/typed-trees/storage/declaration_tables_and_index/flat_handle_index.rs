@@ -598,13 +598,6 @@ impl<K: Eq + Hash, V> FlatKeyMap<K, V> {
         &mut self.entries[next_entry_index as usize].1
     }
 
-    pub(crate) fn get_or_insert_default(&mut self, key: K) -> &mut V
-    where
-        V: Default,
-    {
-        self.get_or_insert_with(key, V::default)
-    }
-
     fn ensure_capacity_for_insert(&mut self) {
         if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
             let next_capacity = (self.buckets.len() * 2).max(INITIAL_BUCKET_CAPACITY);

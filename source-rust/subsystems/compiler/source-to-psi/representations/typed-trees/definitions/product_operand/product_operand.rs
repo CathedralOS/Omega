@@ -627,27 +627,6 @@ impl<'program> ProductEntryDeclaration<'program> {
     }
 }
 
-pub fn resolve_build_request_author(
-    typed: &TypedTrees,
-    author: source_text::SourceSpan,
-) -> Result<SymbolHandle, String> {
-    let target = source_span_key(typed.symbols.rejoin_product_occurrence(author));
-    let mut matched = None;
-    for machine in typed.machines() {
-        if typed
-            .symbols
-            .symbol_source_span(machine.symbol)
-            .is_some_and(|span| source_span_key(span) == target)
-        {
-            if matched.is_some() {
-                return Err("executed Build request has ambiguous authored machine custody".into());
-            }
-            matched = Some(machine.symbol);
-        }
-    }
-    matched.ok_or_else(|| "executed Build request has no authored selecting machine".into())
-}
-
 /// Retains exact authored-machine spans for one immutable source batch.
 pub struct ProductRequestAuthors<'program> {
     program: &'program TypedTrees,

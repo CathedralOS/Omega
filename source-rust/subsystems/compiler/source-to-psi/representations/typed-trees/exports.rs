@@ -44,9 +44,8 @@ pub use data_definitions::{
 pub use declaration_reflection::reflection;
 pub use declaration_tables_and_index::declaration_index;
 pub(crate) use declaration_tables_and_index::{
-    const_declarations, data_definitions, declaration_tables, machine_declarations,
-    machine_parameter_signatures, spelled_declarations, symbol_declarations, trait_declarations,
-    type_parameters,
+    const_declarations, data_definitions, machine_declarations, spelled_declarations,
+    symbol_declarations, trait_declarations, type_parameters,
 };
 pub use evidence_and_inspection::evidence;
 pub use expressions::constant_values::*;
@@ -55,7 +54,6 @@ pub use machine_declarations::{
     MachineDeclarationTable, MachineMut, MachineStateTable, StateMut, StateParameterMut,
     StateParameterTable,
 };
-pub use machine_parameter_signatures::MachineParameterSignatureQueries;
 pub use machine_specializations::MachineSpecializations;
 pub use selection_exclusions::AuthoredSelectionExclusions;
 pub use service_declarations::provider_declarations;
