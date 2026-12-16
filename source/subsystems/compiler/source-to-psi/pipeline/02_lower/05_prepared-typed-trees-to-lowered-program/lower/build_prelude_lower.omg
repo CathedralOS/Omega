@@ -425,14 +425,61 @@ public machine is_synthetic_build_prelude_constant(
     }
 }
 
+machine lookup_target_variant_for_const(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    target_data_sym: u32,
+    const_name: u32
+) -> u32 {
+    let variant_name: @[u8] = match {
+        |rside|::name_equals(@resolved.names, const_name, "linux_arm64") -> "LinuxArm64",
+        |rside|::name_equals(@resolved.names, const_name, "linux_x86_64") -> "LinuxX86_64",
+        |rside|::name_equals(@resolved.names, const_name, "macos_arm64") -> "MacosArm64",
+        |rside|::name_equals(@resolved.names, const_name, "macos_x86_64") -> "MacosX86_64",
+        |rside|::name_equals(@resolved.names, const_name, "windows_x86_64") -> "WindowsX86_64",
+        |rside|::name_equals(@resolved.names, const_name, "uefi_x86_64") -> "UefiX86_64",
+        |rside|::name_equals(@resolved.names, const_name, "cross_platform_cli") -> "CrossPlatformCli",
+        |rside|::name_equals(@resolved.names, const_name, "local_unchecked") -> "LocalUnchecked",
+        |rside|::name_equals(@resolved.names, const_name, "alpha_bootstrap") -> "AlphaBootstrap",
+        |rside|::name_equals(@resolved.names, const_name, "windows_arm64") -> "WindowsArm64",
+        |rside|::name_equals(@resolved.names, const_name, "interpreter") -> "Interpreter",
+        |rside|::name_equals(@resolved.names, const_name, "wasm32_wasi") -> "Wasm32Wasi",
+        |rside|::name_equals(@resolved.names, const_name, "wasm32_freestanding") -> "Wasm32Freestanding",
+        |rside|::name_equals(@resolved.names, const_name, "wasm32_wasi_p2") -> "Wasm32WasiP2",
+        |rside|::name_equals(@resolved.names, const_name, "wasm64_wasi") -> "Wasm64Wasi",
+        |rside|::name_equals(@resolved.names, const_name, "wasm64_freestanding") -> "Wasm64Freestanding",
+        _ -> ""
+    };
+    transition variant_name.length == 0u64 {
+        true -> |rside|::SYMBOL_NONE,
+        false -> {
+            let name_id: u32 = |rside|::lookup_name_id(@resolved.names, variant_name);
+            transition name_id == 0u32 {
+                true -> |rside|::SYMBOL_NONE,
+                false -> |rside|::find_child_by_name_and_kind(resolved, target_data_sym, name_id, |rside|::KIND_VARIANT)
+            }
+        }
+    }
+}
+
 public machine emit_prelude_constant(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram,
     block_id: u32,
     expr_ty: u32,
     sym: u32
 ) -> u32 {
     let arg_start: u32 = program.arg_count;
-    |lpir|::append_inst(program, block_id, |lpir|::OP_STRUCT_INIT, expr_ty, arg_start, 0u32, sym as u64)
+    let slot: u64 = (sym -| 1u32) as u64;
+    let data_sym: u32 = |tside|::type_data_a(@typed.pool, expr_ty);
+    let variant_sym: u32 = match sym != |rside|::SYMBOL_NONE && slot < |rside|::MAX_SYMBOLS {
+        true -> lookup_target_variant_for_const(resolved, data_sym, resolved.symbol_name[slot]),
+        false -> |rside|::SYMBOL_NONE
+    };
+    transition variant_sym != |rside|::SYMBOL_NONE && |tside|::is_variant(typed, variant_sym) {
+        true -> |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, arg_start, 0u32, variant_sym as u64),
+        false -> |lpir|::append_inst(program, block_id, |lpir|::OP_STRUCT_INIT, expr_ty, arg_start, 0u32, sym as u64)
+    }
 }
 
 machine is_synthetic_build_prelude_machine(
@@ -458,11 +505,154 @@ public machine ensure_called_prelude_machines(
     transition resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
         false -> {},
         true -> {
+            ensure_prelude_record_schemas(resolved, typed, program);
             let inst_limit: u64 = match (program.inst_count as u64) <= program.insts.length {
                 true -> program.inst_count as u64,
                 false -> program.insts.length
             };
             scan_insts(resolved, typed, prepared, 0u64, inst_limit, program)
+        }
+    }
+
+    machine ensure_prelude_record_schemas(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram
+    ) {
+        let sym_limit: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
+            true -> resolved.symbol_count as u64,
+            false -> |rside|::MAX_SYMBOLS
+        };
+        walk_data(resolved, typed, 0u64, sym_limit, program)
+    }
+
+    machine walk_data(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot == limit || !|lpir|::is_ok(program) {
+            true -> {},
+            false -> {
+                match slot < resolved.build_prelude_data.length && resolved.build_prelude_data[slot] && resolved.symbol_kind[slot] == |rside|::KIND_DATA
+                        && slot < program.records.length && (program.records[slot] in |lpir|::SourceRecord::Absent) {
+                    true -> {
+                        let owner: u32 = (slot + 1u64) as u32;
+                        let case_first: u64 = program.case_count;
+                        append_cases(resolved, typed, owner, 0u64, limit, program);
+                        let case_count: u64 = program.case_count -| case_first;
+                        match case_count > 0u64 && case_first <= 4294967295u64 && case_count <= 4294967295u64 {
+                            true -> {
+                                program.records[slot] = |lpir|::SourceRecord::Cases { first: case_first as u32, count: case_count as u32 };
+                            },
+                            false -> {
+                                let field_first: u64 = program.field_count;
+                                append_fields(resolved, typed, owner, 0u64, limit, program);
+                                let field_count: u64 = program.field_count -| field_first;
+                                match field_count > 0u64 && field_first <= 4294967295u64 && field_count <= 4294967295u64 {
+                                    true -> {
+                                        program.records[slot] = |lpir|::SourceRecord::Fields { first: field_first as u32, count: field_count as u32 };
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                walk_data(resolved, typed, slot + 1u64, limit, program)
+            }
+        }
+    }
+
+    machine append_cases(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u32,
+        slot: u64,
+        limit: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot == limit || !|lpir|::is_ok(program) {
+            true -> {},
+            false -> {
+                match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_VARIANT {
+                    true -> {
+                        let variant_sym: u32 = (slot + 1u64) as u32;
+                        let field_first: u64 = program.field_count;
+                        append_fields(resolved, typed, variant_sym, 0u64, limit, program);
+                        let field_count: u64 = program.field_count -| field_first;
+                        let case_slot: u64 = program.case_count;
+                        match case_slot < program.cases.length && field_first <= 4294967295u64 && field_count <= 4294967295u64 {
+                            true -> {
+                                program.cases[case_slot] = |lpir|::SourceCase {
+                                    symbol: variant_sym,
+                                    first: field_first as u32,
+                                    count: field_count as u32,
+                                    explicit_identity: false,
+                                    identity: 0u64,
+                                    has_retired: false
+                                };
+                                program.case_count = case_slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                append_cases(resolved, typed, owner, slot + 1u64, limit, program)
+            }
+        }
+    }
+
+    machine append_fields(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        parent: u32,
+        slot: u64,
+        limit: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot == limit || !|lpir|::is_ok(program) {
+            true -> {},
+            false -> {
+                match resolved.symbol_parent[slot] == parent && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                    true -> {
+                        let field_sym: u32 = (slot + 1u64) as u32;
+                        let field_ty: u32 = match slot < |tside|::MAX_TYPED_SYMBOLS {
+                            true -> typed.sym_types[slot],
+                            false -> |tside|::TYPE_NONE
+                        };
+                        let fslot: u64 = program.field_count;
+                        match fslot < program.fields.length {
+                            true -> {
+                                program.fields[fslot] = |lpir|::SourceField {
+                                    symbol: field_sym,
+                                    type_id: field_ty,
+                                    erased: false,
+                                    explicit_identity: false,
+                                    identity: 0u64
+                                };
+                                program.field_count = fslot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                append_fields(resolved, typed, parent, slot + 1u64, limit, program)
+            }
         }
     }
 
@@ -518,8 +708,8 @@ public machine ensure_called_prelude_machines(
                                 let local_start: u32 = program.local_count;
                                 let block_start: u32 = program.block_count;
                                 let entry_block: u32 = |lpir|::append_block(program);
-                                emit_stub_params(typed, entry_block, sym, param_base, 0u32, param_count, program);
-                                let ret_val: u32 = emit_stub_return_value(typed, entry_block, sym, ret_ty, program);
+                                let first_param_val: u32 = emit_stub_params(typed, entry_block, sym, param_base, 0u32, param_count, |lpir|::VALUE_NONE, program);
+                                let ret_val: u32 = emit_stub_return_value(typed, entry_block, sym, param_base, param_count, first_param_val, ret_ty, program);
                                 |lpir|::set_block_terminator(program, entry_block, |lpir|::TERM_RETURN, ret_val, 0u32, 0u32, 0u32);
                                 let local_count: u32 = match program.local_count >= local_start {
                                     true -> program.local_count - local_start,
@@ -559,13 +749,14 @@ public machine ensure_called_prelude_machines(
         param_base: u64,
         offset: u32,
         count: u32,
+        first_val: u32,
         program: @mutable |lpir|::LoweredProgram
-    )
+    ) -> u32
         requires offset <= count
         terminates by count - offset
     {
         transition offset == count || !|lpir|::is_ok(program) {
-            true -> {},
+            true -> first_val,
             false -> {
                 let arg_idx: u64 = param_base +| (offset as u64);
                 let param_ty: u32 = match arg_idx < typed.pool.args.length {
@@ -573,8 +764,12 @@ public machine ensure_called_prelude_machines(
                     false -> |tside|::TYPE_NONE
                 };
                 let local_id: u32 = |lpir|::append_local(program, owner_sym, param_ty, true, false);
-                _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, offset, 0u64);
-                emit_stub_params(typed, entry_block, owner_sym, param_base, offset + 1u32, count, program)
+                let inst_val: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, offset, 0u64);
+                let next_first: u32 = match offset == 0u32 {
+                    true -> inst_val,
+                    false -> first_val
+                };
+                emit_stub_params(typed, entry_block, owner_sym, param_base, offset + 1u32, count, next_first, program)
             }
         }
     }
@@ -583,12 +778,17 @@ public machine ensure_called_prelude_machines(
         typed: @|tside|::TypedSyntaxSideTable,
         entry_block: u32,
         sym: u32,
+        param_base: u64,
+        param_count: u32,
+        first_param_val: u32,
         ret_ty: u32,
         program: @mutable |lpir|::LoweredProgram
     ) -> u32 {
         let kind: u8 = |tside|::type_kind(@typed.pool, ret_ty);
+        let first_param_matches: bool = param_count > 0u32 && first_param_val != |lpir|::VALUE_NONE && param_base < typed.pool.args.length && typed.pool.args[param_base] == ret_ty;
         match {
             ret_ty == |tside|::TYPE_NONE || ret_ty == |tside|::TYPE_UNIT -> |lpir|::VALUE_NONE,
+            first_param_matches -> first_param_val,
             ret_ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 0u64),
             |tside|::is_int_type(@typed.pool, ret_ty) -> |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_UINT, ret_ty, 0u32, 0u32, 0u64),
             kind == |tside|::TY_KIND_DATA -> {
