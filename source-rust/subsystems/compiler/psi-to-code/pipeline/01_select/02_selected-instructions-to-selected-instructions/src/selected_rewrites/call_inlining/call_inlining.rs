@@ -818,19 +818,33 @@ fn packed_literal_fits(callee: &SelectedFunction, instructions: usize, sites: us
     if fits(instructions) {
         return true;
     }
-    if callee.blocks.len() != 1 || !fits(instructions.div_ceil(2)) {
+    if callee.blocks.len() != 1 || instructions > SMALL_LEAF_CALLEE_INSTRUCTIONS {
         return false;
     }
-    let copies = callee
-        .instructions()
-        .filter(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg
-            )
-        })
-        .count();
-    fits(instructions.saturating_sub(copies))
+    let mut copies = 0;
+    let mut setup = 0;
+    for inst in callee.instructions() {
+        match inst.kind {
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg => {
+                copies += 1;
+            }
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(_),
+                ..
+            }
+            | SelectedInstructionKind::PackedMaterializeZero => setup += 1,
+            _ => {}
+        }
+    }
+    let cost = instructions.saturating_sub(copies.min(instructions / 2));
+    if fits(cost) {
+        return true;
+    }
+    // Promotion can also remove local addresses and zero initializers for
+    // temporary vectors. Limit this extra credit to small bodies and never
+    // discount more setup than copies or more than one sixth of the body.
+    instructions <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
+        && fits(cost.saturating_sub(setup.min(copies).min(instructions / 6)))
 }
 
 fn callee_has_byte_literal(callee: &SelectedFunction) -> bool {
