@@ -1698,6 +1698,7 @@ public machine allocate_selected_instructions(
                                                 out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
                                                     opcode: inst.opcode,
                                                     saturating: inst.saturating,
+                                                    word_extension: inst.word_extension,
                                                     trapping: |bound_ir|::TrappingInteger {
                                                         psi_operation: inst.trapping.psi_operation,
                                                         form: inst.trapping.form,

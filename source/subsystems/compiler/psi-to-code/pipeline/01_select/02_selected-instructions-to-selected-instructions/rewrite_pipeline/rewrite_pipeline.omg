@@ -455,6 +455,46 @@ machine opcode_is_imm_def_trackable(
         || opcode == |selected_ir|::SEL_OP_SBFX
 }
 
+// A left shift followed by an equal right shift keeps exactly the low
+// 64 - count bits. The direction of the second shift determines the sign.
+machine rewrite_immediate(
+    inst: @mutable |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable,
+    is_x64: bool
+) -> bool {
+    let mid: u64 = inst.source_left_vreg;
+    let count: u8 = inst.shift_amount;
+    let signed: bool = inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
+    transition {
+        mid >= MAX_REWRITE_VREGS || !constants.has_imm_def[mid] || inst.writes_flags -> false,
+        (signed || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && constants.imm_def_opcode[mid] == |selected_ir|::SEL_OP_SHL_RI && constants.imm_def_shift[mid] == count -> {
+            let bits: u8 = 64 - count;
+            inst.opcode = |selected_ir|::extension_opcode(bits, signed);
+            inst.word_extension.bits = bits;
+            inst.word_extension.signed = signed;
+            inst.source_left_vreg = constants.imm_def_src[mid];
+            inst.source_right_vreg = 0;
+            inst.immediate_value = 0;
+            inst.shift_amount = 0;
+            true
+        },
+        _ -> {
+            let result: ImmReassocResult = try_reassociate_imm_chain($inst, constants, is_x64);
+            transition result.matched {
+                false -> false,
+                true -> {
+                    inst.opcode = result.opcode;
+                    inst.source_left_vreg = result.src_vreg;
+                    inst.source_right_vreg = 0;
+                    inst.immediate_value = result.imm;
+                    inst.shift_amount = result.shift;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine try_reassociate_imm_chain(
     inst: |selected_ir|::SelectedInstructionEntry,
     constants: @ConstantTrackTable,
@@ -737,35 +777,6 @@ machine try_reassociate_imm_chain(
                                 imm: 0u64,
                                 shift: combined_rot
                             }
-                    }
-                },
-                // 3b. Shift-pair zero/sign-extension fusion: `(x << k) >>u/>>s k` for k in {56, 48, 32} -> ZEXT/SEXT.
-                op1 == |selected_ir|::SEL_OP_SHL_RI && op2 == |selected_ir|::SEL_OP_SHR_U_RI && s1 == s2 && (s1 == 56u8 || s1 == 48u8 || s1 == 32u8) -> {
-                    let zext_op: u8 = match s1 {
-                        56u8 -> |selected_ir|::SEL_OP_ZEXT_U8,
-                        48u8 -> |selected_ir|::SEL_OP_ZEXT_U16,
-                        _ -> |selected_ir|::SEL_OP_ZEXT_U32
-                    };
-                    ImmReassocResult {
-                        matched: true,
-                        opcode: zext_op,
-                        src_vreg: base,
-                        imm: 0u64,
-                        shift: 0u8
-                    }
-                },
-                op1 == |selected_ir|::SEL_OP_SHL_RI && op2 == |selected_ir|::SEL_OP_SHR_S_RI && s1 == s2 && (s1 == 56u8 || s1 == 48u8 || s1 == 32u8) -> {
-                    let sext_op: u8 = match s1 {
-                        56u8 -> |selected_ir|::SEL_OP_SEXT_I8,
-                        48u8 -> |selected_ir|::SEL_OP_SEXT_I16,
-                        _ -> |selected_ir|::SEL_OP_SEXT_I32
-                    };
-                    ImmReassocResult {
-                        matched: true,
-                        opcode: sext_op,
-                        src_vreg: base,
-                        imm: 0u64,
-                        shift: 0u8
                     }
                 },
                 // 3b2. Disjoint and redundant shift-mask/extension folds (both x86-64 and AArch64):
@@ -3179,15 +3190,8 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2f. Reassociate chained RI / shift-RI / ZEXT operations and cancel inverse pairs.
-                    let reassoc_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-                    let reassoc: ImmReassocResult = try_reassociate_imm_chain(reassoc_cand, constants, addr_arch == |addr_mode|::ARCH_X86_64);
-                    match reassoc.matched {
+                    match rewrite_immediate(@mutable program.instructions[cursor], constants, addr_arch == |addr_mode|::ARCH_X86_64) {
                         true -> {
-                            program.instructions[cursor].opcode = reassoc.opcode;
-                            program.instructions[cursor].source_left_vreg = reassoc.src_vreg;
-                            program.instructions[cursor].source_right_vreg = 0u64;
-                            program.instructions[cursor].immediate_value = reassoc.imm;
-                            program.instructions[cursor].shift_amount = reassoc.shift;
                             program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                         },
                         false -> {}
@@ -4156,17 +4160,17 @@ machine clear_vreg_uses(
 machine opcode_is_pure_dce_candidate(
     opcode: u8
 ) -> bool {
-    opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64 || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI
-        || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG
-        || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RR
-        || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR
-        || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
-        || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED
-        || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8
-        || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
-        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_CSEL
-        || opcode == |selected_ir|::SEL_OP_MAT_BOOL || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI
-        || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
+    opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD || opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64
+        || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI
+        || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_AND_RI
+        || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR
+        || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR
+        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+        || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
+        || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX
+        || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR
+        || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
 }
 
 machine opcode_reads_left_operand(

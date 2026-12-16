@@ -16,11 +16,16 @@ machine reduce(
 ) -> bool {
     transition {
         width == 64 -> true,
-        width == 0 || width >= 63 -> false,
+        width == 0 || width > 63 -> false,
         _ -> {
             let modulus: u64 = 1u64 <<% (width as u64);
             |tape|::immediate(t, out, 3, modulus);
-            |tape|::pair(t, out, |tape|::MOD, dst, 3);
+            // Every signed input already lies in [-2^63, 2^63).
+            // For 63 bits the sign adjustment alone clears the top bit.
+            match width < 63 {
+                true -> |tape|::pair(t, out, |tape|::MOD, dst, 3),
+                false -> {}
+            };
             |tape|::immediate(t, out, 4, 18446744073709551615u64);
             skip_if_less(t, out, 4, dst);
             |tape|::pair(t, out, |tape|::ADD, dst, 3);
@@ -256,12 +261,10 @@ machine calculate(
             |tape|::pair(t, out, |tape|::MOV, 7, 5);
             transition {
                 code == |selected|::SEL_OP_COPY_I64 -> true,
-                code == |selected|::SEL_OP_ZEXT_U8 -> reduce(t, out, 7, 8, false),
-                code == |selected|::SEL_OP_ZEXT_U16 -> reduce(t, out, 7, 16, false),
-                code == |selected|::SEL_OP_ZEXT_U32 -> reduce(t, out, 7, 32, false),
-                code == |selected|::SEL_OP_SEXT_I8 -> reduce(t, out, 7, 8, true),
-                code == |selected|::SEL_OP_SEXT_I16 -> reduce(t, out, 7, 16, true),
-                code == |selected|::SEL_OP_SEXT_I32 -> reduce(t, out, 7, 32, true),
+                |selected|::is_extension(code) -> {
+                    let form: |arithmetic|::IntegerWordExtension = |selected|::extension(code, op.word_extension);
+                    form.bits < 64 && reduce(t, out, 7, form.bits as u16, form.signed)
+                },
                 _ -> {
                     let immediate: bool = code == |selected|::SEL_OP_ALPHA_COMPARE_RI || code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI
                         || code == |selected|::SEL_OP_MUL_RI;

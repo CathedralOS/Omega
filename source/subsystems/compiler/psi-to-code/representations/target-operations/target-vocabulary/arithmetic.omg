@@ -47,6 +47,12 @@ public data ClosedIntegerDesc [copy] {
     bits: u16;
 }
 
+// Extend the low 1..63 bits of a register to a full integer word.
+public data IntegerWordExtension [copy] {
+    signed: bool;
+    bits: u8;
+}
+
 public data OptSaturatingCarrier [copy] {
     some: bool;
     carrier: u8;
