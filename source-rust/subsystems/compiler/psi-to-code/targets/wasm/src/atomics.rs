@@ -82,12 +82,6 @@ pub const SUBOP_I64_ATOMIC_RMW8_CMPXCHG_U: u32 = 0x4C;
 pub const SUBOP_I64_ATOMIC_RMW16_CMPXCHG_U: u32 = 0x4D;
 pub const SUBOP_I64_ATOMIC_RMW32_CMPXCHG_U: u32 = 0x4E;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct AtomicsCapabilities {
-    pub shared_memory: bool,
-    pub passive_segments: bool,
-}
-
 /// Encodes a `0xFE` Wasm atomic instruction through `Instruction::Prefixed`.
 pub const fn atomic_instruction(subopcode: u32, memarg: Option<MemArg>) -> Instruction {
     let lane_or_imm = if subopcode == SUBOP_ATOMIC_FENCE {

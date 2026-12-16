@@ -7,8 +7,7 @@ use semantic_vocabulary::{
     StructuralTypeId,
 };
 
-use crate::wasm::codec::{BlockType, Instruction, MemArg, ValType};
-use crate::wasm::lower::scalar::scalar_to_val_type;
+use crate::wasm::codec::{BlockType, Instruction, MemArg};
 use crate::wasm::memory::{
     GLOBAL_STACK_POINTER, SHADOW_STACK_ALIGN, WasmLayouts, WasmSumCaseLayout, WasmTypeLayoutKind,
     align_up,
@@ -376,15 +375,6 @@ pub fn emit_write_sum_tag(
         }
     }
     true
-}
-
-pub fn val_type_for_field(
-    field_type: &terminal_psi::StructuralFieldType,
-    is_memory64: bool,
-) -> Option<ValType> {
-    field_type
-        .scalar_type()
-        .map(|scalar| scalar_to_val_type(scalar, is_memory64))
 }
 
 #[cfg(test)]

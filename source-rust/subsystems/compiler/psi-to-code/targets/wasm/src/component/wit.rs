@@ -141,10 +141,6 @@ impl WitType {
         }
     }
 
-    pub fn to_wit_syntax(&self) -> String {
-        self.wit_syntax().to_owned()
-    }
-
     pub fn collect_records<'a>(&'a self, out: &mut FlatMap<String, &'a [WitRecordField]>) {
         if let Self::Record { name, fields } = self {
             for f in fields {

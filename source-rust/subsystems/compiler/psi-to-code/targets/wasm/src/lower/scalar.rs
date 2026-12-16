@@ -2,7 +2,7 @@
 //! floating-point operations, and signed/unsigned/saturating conversions for Wasm.
 
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
-use terminal_psi::{FloatResultPolicy, TrappingIntegerPrimitive};
+use terminal_psi::TrappingIntegerPrimitive;
 
 use crate::wasm::codec::{BlockType, Instruction, ValType};
 
@@ -416,8 +416,4 @@ pub fn emit_checked_int_conversion(
     if dst_wasm == ValType::I32 {
         out.push(Instruction::I32WrapI64);
     }
-}
-
-pub fn emit_float_result_policy_trapping(policy: &FloatResultPolicy) -> bool {
-    policy.can_trap()
 }

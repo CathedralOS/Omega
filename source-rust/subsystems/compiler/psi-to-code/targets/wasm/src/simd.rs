@@ -171,15 +171,6 @@ pub const SUBOP_F64X2_MAX: u32 = 0xF5;
 pub const SUBOP_I32X4_TRUNC_SAT_F32X4_S: u32 = 0xF8;
 pub const SUBOP_F32X4_CONVERT_I32X4_S: u32 = 0xFA;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct SimdCapabilities {
-    pub v128_enabled: bool,
-}
-
-pub const fn v128_val_type() -> ValType {
-    ValType::V128
-}
-
 /// Encodes a `0xFD` Wasm SIMD instruction through `Instruction::Prefixed`.
 pub const fn simd_instruction(
     subopcode: u32,
@@ -264,57 +255,6 @@ pub const fn v128_const(bytes: [u8; 16]) -> Instruction {
 
 pub const fn i8x16_shuffle(lanes: [u8; 16]) -> Instruction {
     simd_instruction(SUBOP_I8X16_SHUFFLE, None, PrefixedImm::bytes16(lanes))
-}
-
-pub fn emit_addr_offset_const(
-    addr_local: u32,
-    off: u64,
-    is_memory64: bool,
-    out: &mut Vec<Instruction>,
-) {
-    out.push(Instruction::LocalGet(addr_local));
-    if off != 0 {
-        if is_memory64 {
-            out.push(Instruction::I64Const(off as i64));
-            out.push(Instruction::I64Add);
-        } else {
-            out.push(Instruction::I32Const(off as i32));
-            out.push(Instruction::I32Add);
-        }
-    }
-}
-
-pub fn emit_addr_scaled_offset(
-    addr_local: u32,
-    index_addr_local: u32,
-    byte_scale: u64,
-    byte_disp: i64,
-    is_memory64: bool,
-    out: &mut Vec<Instruction>,
-) {
-    out.push(Instruction::LocalGet(addr_local));
-    out.push(Instruction::LocalGet(index_addr_local));
-    if is_memory64 {
-        if byte_scale != 1 {
-            out.push(Instruction::I64Const(byte_scale as i64));
-            out.push(Instruction::I64Mul);
-        }
-        out.push(Instruction::I64Add);
-        if byte_disp != 0 {
-            out.push(Instruction::I64Const(byte_disp));
-            out.push(Instruction::I64Add);
-        }
-    } else {
-        if byte_scale != 1 {
-            out.push(Instruction::I32Const(byte_scale as i32));
-            out.push(Instruction::I32Mul);
-        }
-        out.push(Instruction::I32Add);
-        if byte_disp != 0 {
-            out.push(Instruction::I32Const(byte_disp as i32));
-            out.push(Instruction::I32Add);
-        }
-    }
 }
 
 pub trait SimdScratchAlloc {
