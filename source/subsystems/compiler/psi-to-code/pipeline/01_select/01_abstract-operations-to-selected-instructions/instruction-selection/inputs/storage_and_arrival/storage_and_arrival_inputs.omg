@@ -151,21 +151,24 @@ public machine validate_structural_local_storage(
 public machine validate_copied_projected_view(
     spec: CopiedProjectedViewSpec
 ) -> bool {
-    let mult_ok: bool = !(spec.access == ACCESS_MUTABLE_BORROW && spec.result_multiplicity != MULT_AFFINE);
+    let valid_access: bool = spec.access == ACCESS_SHARED_BORROW || spec.access == ACCESS_MUTABLE_BORROW;
+    let valid_result_mult: bool = spec.result_multiplicity == MULT_UNRESTRICTED || spec.result_multiplicity == MULT_AFFINE || spec.result_multiplicity == MULT_LINEAR;
+    let mult_ok: bool = valid_result_mult && !(spec.access == ACCESS_MUTABLE_BORROW && spec.result_multiplicity != MULT_AFFINE);
     let source_ok: bool = match spec.source_is_param {
         true -> {
             let access_ok: bool = match spec.access == ACCESS_SHARED_BORROW {
-                true -> spec.param_access != ACCESS_WRITE_ONLY_BORROW,
+                true -> spec.param_access == ACCESS_OWNED || spec.param_access == ACCESS_SHARED_BORROW || spec.param_access == ACCESS_MUTABLE_BORROW,
                 false ->
                     match spec.access == ACCESS_MUTABLE_BORROW {
                         true -> spec.param_access == ACCESS_OWNED,
                         false -> false
                     }
             };
-            access_ok && spec.param_multiplicity != MULT_LINEAR
+            let param_mult_ok: bool = spec.param_multiplicity == MULT_UNRESTRICTED || spec.param_multiplicity == MULT_AFFINE;
+            access_ok && param_mult_ok
         },
         false -> spec.has_home
     };
-    mult_ok && source_ok && spec.readable && spec.selected_matches && spec.offset_matches && spec.shape_matches && spec.indices_match && (spec.matching_field
-        || spec.selected_view_matches_access)
+    valid_access && mult_ok && source_ok && spec.readable && spec.selected_matches && spec.offset_matches && spec.shape_matches && spec.indices_match
+        && (spec.matching_field || spec.selected_view_matches_access)
 }

@@ -136,6 +136,59 @@ public machine test_arrival_store_structural_local_and_copied_view()
         selected_view_matches_access: false
     };
     assert_true(!|sa|::validate_copied_projected_view(mut_non_affine));
+
+    // Home-backed projected views must still reject non-borrow access kinds.
+    let home_write_only: |sa|::CopiedProjectedViewSpec = |sa|::CopiedProjectedViewSpec {
+        access: |sa|::ACCESS_WRITE_ONLY_BORROW,
+        result_multiplicity: |sa|::MULT_UNRESTRICTED,
+        source_is_param: false,
+        param_access: |sa|::ACCESS_OWNED,
+        param_multiplicity: |sa|::MULT_UNRESTRICTED,
+        has_home: true,
+        readable: true,
+        selected_matches: true,
+        offset_matches: true,
+        shape_matches: true,
+        indices_match: true,
+        matching_field: true,
+        selected_view_matches_access: true
+    };
+    assert_true(!|sa|::validate_copied_projected_view(home_write_only));
+
+    // Unknown param_access or multiplicity tags must fail closed.
+    let unknown_param_access: |sa|::CopiedProjectedViewSpec = |sa|::CopiedProjectedViewSpec {
+        access: |sa|::ACCESS_SHARED_BORROW,
+        result_multiplicity: |sa|::MULT_UNRESTRICTED,
+        source_is_param: true,
+        param_access: 99u64,
+        param_multiplicity: |sa|::MULT_UNRESTRICTED,
+        has_home: false,
+        readable: true,
+        selected_matches: true,
+        offset_matches: true,
+        shape_matches: true,
+        indices_match: true,
+        matching_field: true,
+        selected_view_matches_access: true
+    };
+    assert_true(!|sa|::validate_copied_projected_view(unknown_param_access));
+
+    let unknown_param_mult: |sa|::CopiedProjectedViewSpec = |sa|::CopiedProjectedViewSpec {
+        access: |sa|::ACCESS_SHARED_BORROW,
+        result_multiplicity: |sa|::MULT_UNRESTRICTED,
+        source_is_param: true,
+        param_access: |sa|::ACCESS_SHARED_BORROW,
+        param_multiplicity: 99u64,
+        has_home: false,
+        readable: true,
+        selected_matches: true,
+        offset_matches: true,
+        shape_matches: true,
+        indices_match: true,
+        matching_field: true,
+        selected_view_matches_access: true
+    };
+    assert_true(!|sa|::validate_copied_projected_view(unknown_param_mult));
 }
 
 public machine test_storage_origin_inventory_and_resolution()
