@@ -5,6 +5,7 @@ use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_build_settings}/normalized_settings.omg as settings;
 
 public machine apply(
     result: |receiver|::Invocation,
@@ -82,4 +83,12 @@ machine retain_product(
             }
         }
     }
+}
+
+// The receiver can return the initialized limit explicitly. Consumers
+// without policy overrides need the effective value from planning.
+public machine uses_default_proof_limit(
+    plan: @|planner|::ValidatedBuildPlan
+) -> bool {
+    plan.evaluated_settings.proof_index_expansion_terms == |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
 }

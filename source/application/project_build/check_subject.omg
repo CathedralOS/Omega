@@ -71,12 +71,11 @@ public machine select(
         !request.check_only || request.run_tests || request.compare_tests || request.is_successor -> false,
         subject.path_len == 0 || subject.path_len > subject.path.length -> false,
         !|returned|::apply(result, text, @mutable subject.manifest) -> false,
-        subject.manifest.has_proof_terms -> false,
         subject.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> false,
         _ -> {
             |planner|::plan_build_manifest(@subject.manifest, path, |targets|::profile_target_name(target), request, @mutable subject.plan);
-            subject.plan.status == |planner|::PLAN_OK && subject.plan.selected_target_profile == target && !subject.plan.default_main_slot.exists
-                && subject.plan.binding_count == 0 && subject.plan.product_kind == subject.manifest.product_kind
+            subject.plan.status == |planner|::PLAN_OK && |returned|::uses_default_proof_limit(@subject.plan) && subject.plan.selected_target_profile == target
+                && !subject.plan.default_main_slot.exists && subject.plan.binding_count == 0 && subject.plan.product_kind == subject.manifest.product_kind
         }
     }
 }
