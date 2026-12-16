@@ -98,9 +98,9 @@ public data TableOutcomeProofSelector [copy] {
 
 // Dispatches from every machine share these pages. Count rows separately
 // since one arm can use several patterns, and a tail can use a target alone.
-// The saved Psi driver has 279 dispatches across its machine bodies.
-public const DISPATCH_CAPACITY: u64 = 320u64;
-public const TRANSITION_TARGET_CAPACITY: u64 = 1024u64;
+// The canonical publisher uses 1,677 targets across its machine bodies.
+public const DISPATCH_CAPACITY: u64 = 896u64;
+public const TRANSITION_TARGET_CAPACITY: u64 = 1856u64;
 
 public data DispatchPage {
     items: [TableDispatch; DISPATCH_CAPACITY];
@@ -163,10 +163,10 @@ public data StatementNode [copy] {
     case Expression(expression: |rel|::PageHandle);
 }
 
-// The integer order proofs use over 1,400 statements but fewer than
-// 300 targets. Size statement rows and both handle pages independently
+// The binary and division proofs have 3,689 statements but fewer than
+// 400 targets. Size statement rows and both handle pages independently
 // of the dispatch arms, patterns and targets.
-public const STATEMENT_CAPACITY: u64 = 1536u64;
+public const STATEMENT_CAPACITY: u64 = 3840u64;
 
 public data StatementTable {
     assembly: |assembly|::Page;

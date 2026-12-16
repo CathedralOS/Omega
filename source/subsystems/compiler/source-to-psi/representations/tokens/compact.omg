@@ -5,8 +5,9 @@
 use keywords.omg;
 use punctuation.omg;
 
-// One Stage 00 batch slot of kinds and one start per kind plus the sentinel.
-public const COMPACT_MAX_TOKENS: u64 = 131072u64;
+// The canonical publisher uses over 145,000 tokens. Keep one kind
+// and one start per token plus the trailing start sentinel.
+public const COMPACT_MAX_TOKENS: u64 = 147456u64;
 public const COMPACT_MAX_STARTS: u64 = COMPACT_MAX_TOKENS + 1u64;
 public const COMPACT_MAX_LITERALS: u64 = COMPACT_MAX_TOKENS / 8u64;
 // Decoded payload size is independent of token count. Installed Build
