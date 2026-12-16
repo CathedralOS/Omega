@@ -1,0 +1,33 @@
+// A bundled child speaks for the catalog package selected by its parent.
+// Check the receiver against the key from member::acquire before answering
+// a query. The request alias and the directory can both differ from the
+// package name. Neither can substitute for that name.
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {pm_bundled_build_store}/member.omg;
+use {pm_dependency_declarations_edit}/identity.omg as keys;
+use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/record_views.omg as views;
+
+// The caller supplies the selected directory row and the byte prefix from
+// the same verified library snapshot that produced the acquired key.
+public machine matches(
+    key: @[u8; 32],
+    library: [u8; 32],
+    directory: |member|::Entry,
+    bytes: @[u8],
+    variant: u8,
+    name: @[u8]
+) -> bool {
+    let start: u64 = directory.start;
+    let end: u64 = directory.end;
+    transition {
+        variant != |project|::PRODUCT_VARIANT_PACKAGE || !|declarations|::project_name_is_valid(name) -> false,
+        !directory.directory || start >= end || end > bytes.length -> false,
+        _ -> {
+            mutable hasher: |blake3|::Hasher;
+            let expected: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, name, library, @bytes[start..end]);
+            |views|::view_bytes_equal(@key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected[..])
+        }
+    }
+}
