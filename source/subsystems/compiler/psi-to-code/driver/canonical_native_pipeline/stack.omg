@@ -2,18 +2,17 @@
 // output private until the complete module fits the caller's buffer.
 use {wire}/codec_bytes.omg;
 use {backend_wasm}/saved_psi_to_wasm.omg as wasm;
-use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
-use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
+use canonical_native_pipeline.omg as pipeline;
+use psiart_to_canonical_native.omg as bridge;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {backend_target}/target_profile.omg as profiles;
-use {emit_native_pipeline}/emit_pipeline.omg as emit;
 
 machine failed(
     code: u32
 ) -> |pipeline|::CanonicalNativeResult {
     |pipeline|::CanonicalNativeResult {
         target_profile: |profiles|::PROFILE_WASM32_FREESTANDING,
-        failed_stage: match code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
+        failed_stage: match code == |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
             true -> |pipeline|::STAGE_EMIT,
             false -> |bridge|::BRIDGE_STAGE_DECODE
         },
@@ -43,7 +42,7 @@ machine compile_freestanding(
         compiled.status == |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION -> failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_OP),
         compiled.status != |wasm|::WASM_COMPILE_OK || compiled.function_count < 2 || length == 0 || length > bytes.length ->
             failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE),
-        !|codec_bytes|::write_bytes(output, 0, @bytes[..length]).ok -> failed(|emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
+        !|codec_bytes|::write_bytes(output, 0, @bytes[..length]).ok -> failed(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
         _ -> {
             |pipeline|::CanonicalNativeResult {
                 admitted: true,

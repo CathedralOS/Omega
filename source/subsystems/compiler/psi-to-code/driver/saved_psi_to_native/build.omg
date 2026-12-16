@@ -9,7 +9,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/wasm" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../canonical_native_pipeline" }));
     _ = Build::dependency(
         builder,

@@ -4,8 +4,8 @@ The [hosted build](../../../application/project_build/source_to_native/applicati
 passes a checked artifact to the [artifact bridge](driver/canonical_native_pipeline/psiart_to_canonical_native.omg).
 Follow the [canonical driver](driver/canonical_native_pipeline/canonical_native_pipeline.omg)
 to see which stages run. [compile_saved_psi](driver/saved_psi_to_native/saved_psi_to_native.omg)
-is the driver entry for a saved program. It routes register targets to that same bridge.
-The [freestanding Wasm path](driver/saved_psi_to_native/saved_psi_wasm.omg)
+is the driver entry for a saved program. It uses that same bridge for target selection.
+The [freestanding Wasm path](driver/canonical_native_pipeline/stack.omg)
 uses the [Wasm module compiler](targets/wasm/saved_psi_to_wasm.omg) for all functions and blocks.
 It exports `_start`, which calls the declared entry and traps on a nonzero result.
 
@@ -54,7 +54,10 @@ The encoder receives the register assignments from the preceding stage.
 
 The [Wasm backend](targets/wasm/) uses [control-flow and local copy helpers](targets/wasm/lowering/cfg_stackifier.omg)
 and [module and component layout](targets/wasm/components/emit_and_component_wrap/emit_and_component_wrap.omg).
-The Omega-written CLI does not yet connect these pieces into a full Wasm build.
-For end-to-end Wasm compilation, follow the [Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs).
+For `wasm32_freestanding`, the hosted CLI and saved-program driver both
+use the [stack driver](driver/canonical_native_pipeline/stack.omg).
+It exports `_start` from a core Wasm module for closed scalar programs.
+The [Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs)
+also handles WASI, components and shared libraries.
 
 [Compiler map](../README.md) · [Rust driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/driver.rs)

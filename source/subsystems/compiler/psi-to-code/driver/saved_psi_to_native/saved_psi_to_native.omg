@@ -1,10 +1,6 @@
-// The saved artifact uses the same register pipeline as a source build.
-// The freestanding stack target has a distinct process entry convention.
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {backend_target}/target_profile.omg as profiles;
-use saved_psi_wasm.omg as stack;
 
 public machine compile_saved_psi(
     artifact_bytes: @[u8],
@@ -13,8 +9,5 @@ public machine compile_saved_psi(
     workspace: @mutable |bridge|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |pipeline|::CanonicalNativeResult {
-    transition selected_profile == |profiles|::PROFILE_WASM32_FREESTANDING {
-        true -> |stack|::compile_freestanding(artifact_bytes, load_limits, image_output),
-        false -> |bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(artifact_bytes, load_limits, selected_profile, workspace, image_output)
-    }
+    |bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(artifact_bytes, load_limits, selected_profile, workspace, image_output)
 }
