@@ -3566,3 +3566,25 @@ public machine test_application_publishes_sum_membership_with_both_cleanups()
     let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(!stale.ok && stale.written == 0);
 }
+
+public machine test_service_reach_resolves_only_declared_boundary_traits()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let forward: @[u8] = "machine read() reaches Device {} boundary trait Device {}";
+    require_ok(|envelope|::parse_and_resolve_text(forward, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let service: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Device", |envelope|::STAGE02_NS_TYPE);
+    require_ok(service != 0 && workspace.parsed.roots.tables.type_references.argument_count == 1);
+    let reference: u64 = workspace.parsed.roots.tables.type_references.arguments[0].arena_index as u64;
+    require_ok(reference > 0 && reference <= workspace.resolved.type_syms.length && workspace.resolved.type_syms[reference - 1] == service);
+
+    let plain: @[u8] = "trait Device {} machine read() reaches Device {}";
+    require_ok(|envelope|::parse_and_resolve_text(plain, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+    let missing: @[u8] = "machine read() reaches Missing {}";
+    require_ok(|envelope|::parse_and_resolve_text(missing, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+    let bare: @[u8] = "boundary trait Sensor<T> {} machine read() reaches Sensor {}";
+    require_ok(|envelope|::parse_and_resolve_text(bare, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+    let applied: @[u8] = "boundary trait Sensor<T> {} machine read() reaches Sensor<u64> {}";
+    require_ok(|envelope|::parse_and_resolve_text(applied, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+}

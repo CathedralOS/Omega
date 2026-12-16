@@ -1,6 +1,6 @@
 use {omega}/build/dependency.omg;
 use foundation_validation/foundation_validation_test.omg as fvtest;
-use declaration_foundations/declaration_foundations_test.omg as dftest;
+use foundation_validation/declarations/declaration_foundations/declaration_foundations_test.omg as dftest;
 use wire_test.omg as wtest;
 use structural_catalog_test.omg as catalog_tests;
 use service_reach_catalog_test.omg as service_reach_tests;
@@ -29,23 +29,23 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_artifact_wire" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/control-graph" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/execution/control-graph" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../optimization-selections" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../callable-encoding" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "block_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "call_operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "external_provider_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "service_schema_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage_operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural_field_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural_place_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural_result_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural_type_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural_type_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "terminator_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/block_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/block_wire/call_operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantic_module/external_provider_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantic_module/machine_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/service_schema_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/block_wire/storage_operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural_wire/structural_field_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural_wire/structural_place_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural_wire/structural_result_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/declarations/structural_type_foundations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural_wire/structural_type_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/block_wire/terminator_wire" }));
     _ = builder.tests.group::<|fvtest|::FoundationValidationTests::run>();
     _ = builder.tests.group::<|dftest|::DeclarationFoundationsTests::run>();
     _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();

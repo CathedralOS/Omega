@@ -58,32 +58,29 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_source_to_psi" };
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/statements_and_transitions" })
-    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/statements" }));
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/proofs/bounded/integer_bounds_and_open_terms" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/sync-model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/storage/sync-model" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_reflection" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_schema" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_tagged" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/reflection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/schema" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/tagged" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/validation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/source-files/bundled-declarations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/source-files/custody" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/parse_source_batch" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/entry_targets_and_contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/compile_product/entries/entry_targets_and_contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/source_inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/type_system_indices" }));
@@ -96,32 +93,32 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/lexer-literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types_and_cast_entries" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/file_qualifiers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/machines_and_math_bindings" })
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/file_qualifiers" })
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations" })
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees/display_and_root_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly_and_signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/domain_propositions_and_namespaces" })
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/domain_propositions_and_namespaces" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/parameters" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/parameters_and_properties" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/const_value_substitution" })
+        |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/const_value_substitution" })
     );
     _ = Build::dependency(
         builder,
@@ -134,17 +131,20 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/simd_masks" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/destructuring_and_local_data" })
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns/destructuring_and_local_data" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/nested_data_and_bodies" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/nested_data_and_bodies" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/signature_clauses_and_facts" })
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/signature_clauses_and_facts" })
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/unary_prefixes_and_constants" })
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions/unary_prefixes_and_constants" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }));

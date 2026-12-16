@@ -7,6 +7,9 @@ machine build(
     builder.product = BuildProduct::Package { name: "pm_bundled_build_store" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-acquisition/local" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/build/inputs/build-declarations-and-library" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../compiler/build/inputs/declarations/build-declarations-and-library" })
+    );
     _ = builder.tests.group::<|test|::BundledBuildStoreTests::run, |test|::with_store_bufs>();
 }

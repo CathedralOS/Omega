@@ -1,0 +1,21 @@
+use {omega}/build/dependency.omg;
+use machines_and_math_bindings_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_machines_and_math_bindings" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: ".." }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../data_and_domain_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../expressions/operators_and_postfix" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../statements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../parameters" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../expressions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../types" }));
+    _ = builder.tests.group::<|test|::Stage01MachinesAndMathBindingsTests::run>();
+}

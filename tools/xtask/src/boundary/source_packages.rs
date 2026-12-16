@@ -278,9 +278,9 @@ impl Packages<'_> {
             // Canonical Psi semantics verifiers compose leaf subpackages under compiler/psi/semantics
             // without pulling back the enclosing psi/semantics umbrella.
             Some(
-                "source/subsystems/compiler/psi/semantics/callables_packages_and_content_verifier"
-                | "source/subsystems/compiler/psi/semantics/dataflow_and_cells_verifier"
-                | "source/subsystems/compiler/psi/semantics/ownership_and_sync_verifier",
+                "source/subsystems/compiler/psi/semantics/verifiers/callables-packages-and-content-verifier"
+                | "source/subsystems/compiler/psi/semantics/verifiers/dataflow-and-cells-verifier"
+                | "source/subsystems/compiler/psi/semantics/verifiers/ownership-and-sync-verifier",
             ) => {
                 dependency != "source/subsystems/compiler/psi/semantics"
                     && under(dependency, &["source/subsystems/compiler/psi/semantics"])
@@ -293,8 +293,8 @@ impl Packages<'_> {
                         "source/subsystems/compiler/psi/artifact/codec"
                             | "source/subsystems/compiler/psi/artifact/wire"
                             | "source/subsystems/compiler/psi/artifact/declaration-encoding"
-                            | "source/subsystems/compiler/psi/artifact/wire/structural_field_wire"
-                            | "source/subsystems/compiler/psi/artifact/wire/structural_type_wire"
+                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_field_wire"
+                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_type_wire"
                     )
             }
             // The interpreter facade composes canonical interpreter subpackages without pulling
@@ -352,11 +352,11 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
     ),
     (
         "source/subsystems/compiler/psi/artifact/wire",
-        "source/subsystems/compiler/psi/semantics/control-graph",
+        "source/subsystems/compiler/psi/semantics/execution/control-graph",
     ),
     (
         "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
-        "source/subsystems/compiler/build/inputs/core-artifact-store",
+        "source/subsystems/compiler/build/inputs/source/core-artifact-store",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/evaluation-receipts",
@@ -364,7 +364,7 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
     ),
     (
         "source/subsystems/package-manager/project/bundled-build-store",
-        "source/subsystems/compiler/build/inputs/build-declarations-and-library",
+        "source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library",
     ),
     (
         "source/subsystems/package-manager/project/bundled-build-store",

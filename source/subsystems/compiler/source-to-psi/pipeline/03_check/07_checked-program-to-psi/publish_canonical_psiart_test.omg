@@ -486,6 +486,71 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     require_ok(!exact_shift.ok && exact_shift.written == 0 && exact_shift.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
+public machine test_generic_payload_publication_needs_its_own_field_application(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let root: u32 = |resolved_table|::ROOT_SYMBOL;
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, root, "Setting");
+    let parameter: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, owner, "Extension");
+    let variant: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, owner, "Set");
+    let payload: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, variant, "feature");
+    let feature: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, root, "Feature");
+    require_ok(owner > 0 && (owner as u64) <= program.records.length && (owner as u64) <= typed.data_parameters.length);
+    require_ok(feature > 0 && (feature as u64) <= program.records.length && variant > 0 && (variant as u64) <= typed.variant_owner.length);
+    require_ok(payload > 0 && (payload as u64) <= typed.sym_types.length && parameter > 0 && (parameter as u64) <= resolved.symbol_parent.length);
+    let concrete: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, feature, 0, 0);
+    let declared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, parameter, 0, 0);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, concrete));
+    let application: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, owner, first, 1);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, application, |typed_table|::FixedArrayLength::Literal { value: 5 });
+    resolved.type_parameters[(owner - 1) as u64].count = 1;
+    resolved.build_prelude_data[(owner - 1) as u64] = true;
+    resolved.build_prelude_data[(feature - 1) as u64] = true;
+    typed.data_parameters[(owner - 1) as u64].arguments = 1;
+    typed.variant_owner[(variant - 1) as u64] = owner;
+    typed.variant_arity[(variant - 1) as u64] = 1;
+    typed.sym_types[(payload - 1) as u64] = declared;
+    typed.field_applications[0] = |typed_table|::FieldApplication { receiver: application, symbol: payload, type_id: concrete };
+    typed.field_application_count = 1;
+    program.records[(feature - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
+    program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Cases { first: 0, count: 1 };
+    program.cases[0] = |lowered_ir|::SourceCase { symbol: variant, count: 1, .. };
+    program.case_count = 1;
+    program.fields[0] = |lowered_ir|::SourceField { symbol: payload, type_id: declared, .. };
+    program.field_count = 1;
+    _ = |lowered_ir|::append_local(@mutable program, 100, array, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 3 && bufs.workspace.input.structural_types[1].shape_tag == |type_wire|::TAG_SUM);
+    let row: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[2];
+    require_ok(row.target_type == 2 && row.name_start <= bufs.workspace.input.name_pool.length && row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
+    require_ok(slices_equal(
+        @bufs.workspace.input.name_pool[row.name_start..row.name_start + row.name_len],
+        "array(generic(name(nominal\\(toolchain-owner\\,path\\(Setting\\)\\)),named(name(nominal\\(toolchain-owner\\,path\\(Feature\\)\\)))),literal(5))"
+    ));
+    typed.field_applications[0].receiver = concrete;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.field_applications[0].receiver = application;
+    typed.field_applications[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.field_applications[0].type_id = concrete;
+    resolved.symbol_parent[(parameter - 1) as u64] = feature;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_interleaved_structural_and_scalar_parameters(
     bufs: @mutable CanonicalPsiartTestBufs
 )

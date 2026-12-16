@@ -11,7 +11,7 @@ mod physical_publication_tests;
 #[path = "verification/stage_validators.rs"]
 pub mod stage_validators;
 
-#[path = "wasm/src/lib.rs"]
+#[path = "targets/wasm/src/lib.rs"]
 pub mod wasm;
 
 pub use driver::inputs::components::ComponentSourcePublication;

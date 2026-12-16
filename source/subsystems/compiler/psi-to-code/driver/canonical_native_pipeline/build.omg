@@ -17,13 +17,13 @@ machine build(
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
-            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/aggregate_array_and_zeroed_inputs"
+            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/aggregate_array_and_zeroed"
         })
     );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
-            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/local_slot_forwarding"
+            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/local_slot_forwarding"
         })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../front_half_pipeline" }));
@@ -41,7 +41,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/block_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/codecs/block_wire" }));
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
     _ = builder.tests.group::<|shift_test|::TrappingShiftTests::run, |shift_test|::with_shift_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();

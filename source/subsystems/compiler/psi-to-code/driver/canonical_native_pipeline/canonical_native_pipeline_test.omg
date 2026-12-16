@@ -482,7 +482,7 @@ machine compile_sum_with_helper(
     bufs: @mutable CanonicalNativeTestBufs,
     count: u64
 ) -> |driver|::CanonicalNativeResult
-    requires count > 0 && count <= 64
+    requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_VREGS
     crashes? Trap
 {
     seed_published_sum(bufs);
@@ -555,9 +555,9 @@ public machine test_program_offsets_are_independent_of_machine_value_ids(
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap
 {
-    let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, 63);
-    require_ok(full.admitted && full.machine_count == 2 && full.abstract_operation_count == 66 && full.image_byte_length > 0);
-    let over: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, 64);
+    let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, 127);
+    require_ok(full.admitted && full.machine_count == 2 && full.abstract_operation_count == 130 && full.image_byte_length > 0);
+    let over: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, 128);
     require_ok(!over.admitted && over.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(over.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE && over.refusal_site == 2 && over.image_byte_length == 0);
 }

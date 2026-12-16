@@ -53,9 +53,30 @@ const POSITIVE: &[&str] = &[
     "aegraph::byte_replay::generated_scalar_matrix",
 ];
 const REQUIRED: &[&str] = &[
+    "aegraph::byte_matrix::misdirecting_only_the_duplicate_result_fails_validation - should panic",
+    "aegraph::byte_replay::an_omitted_shared_dependency_is_fatal - should panic",
+    "aegraph::byte_replay::correspondence::tests::second_occurrence_of_same_graph_has_wrong_input - should panic",
+    "aegraph::byte_replay::missing_cutoffs_separator_is_rejected - should panic",
+    "aegraph::byte_replay::unattainable_relaxed_cost_cannot_certify_a_rewrite - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::guarded::tests::omitted_callee_needs_a_group_at_every_visit - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_argument_inventory_after_visit - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_changed_receiver_type - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_consistent_same_width_swap - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_duplicate_in_place_of_second_argument - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_omitted_argument - should panic",
+    "aegraph::byte_site_replay::bindings::placement_tests::an_excluded_site_cannot_own_another_instruction - should panic",
+    "aegraph::byte_site_replay::origins::bodies::tests::losing_a_scalar_reference_is_not_a_structural_gap - should panic",
+    "aegraph::byte_site_replay::origins::tests::swapping_same_target_sibling_instructions_changes_order - should panic",
+    "aegraph::byte_site_replay::origins::tests::swapping_sibling_contract_indices_changes_occurrence - should panic",
+    "aegraph::byte_site_replay::tests::duplicating_one_visit_cannot_hide_another - should panic",
+    "aegraph::byte_site_replay::tests::empty_traces_cannot_pass_the_inventory_gate - should panic",
+    "aegraph::byte_site_replay::tests::excess_regions_for_one_visit_are_rejected - should panic",
+    "aegraph::byte_site_replay::tests::omission_of_a_barrier_is_visible_even_without_any_regions - should panic",
+    "aegraph::byte_site_replay::tests::omitting_a_whole_invocation_breaks_the_sequence - should panic",
+    "aegraph::byte_site_replay::visits::tests::an_absent_contract_cannot_be_inferred_from_a_call - should panic",
+    "aegraph::byte_site_replay::visits::tests::require_visit_summary - should panic",
     "aegraph::byte_cost::catalog::hosted_catalog",
     "aegraph::byte_cost::catalog::shifted::reject_omissions_same_length_mutations_and_wrong_prices",
-    "aegraph::byte_matrix::misdirecting_only_the_duplicate_result_fails_validation",
     "aegraph::byte_oracle::tests::a_partial_incumbent_is_not_a_certificate",
     "aegraph::byte_placement::computed_outputs_still_need_their_producers_when_deferred",
     "aegraph::byte_replay::correspondence::tests::exact_proofs_require_the_same_token_and_subjects",
@@ -72,6 +93,9 @@ fn passing<'a>(
     filtered: bool,
 ) -> Result<BTreeSet<&'a str>, String> {
     let mut names = BTreeSet::new();
+    // Match the harness outcome as well as the name. A negative test that
+    // stops expecting a panic must not satisfy its prior contract.
+    let mut outcomes = BTreeSet::new();
     for line in output
         .lines()
         .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
@@ -80,14 +104,15 @@ fn passing<'a>(
             .strip_prefix("test ")
             .and_then(|rest| rest.strip_suffix(" ... ok"))
             .ok_or_else(|| format!("optimizer test did not pass: {line}"))?;
+        outcomes.insert(name);
         let name = name.strip_suffix(" - should panic").unwrap_or(name);
         if !names.insert(name) {
             return Err(format!("duplicate optimizer test: {name}"));
         }
     }
     for name in required {
-        if !names.contains(name) {
-            return Err(format!("missing optimizer test: {name}"));
+        if !outcomes.contains(name) {
+            return Err(format!("missing optimizer test outcome: {name}"));
         }
     }
     let summary = format!(
@@ -137,6 +162,73 @@ fn complete_visits(row: &str) -> Result<usize, String> {
     Ok(count)
 }
 
+// The sealed dot-product captures have different instruction counts. Check the
+// complete inventory so duplicate evidence cannot cover a missing architecture.
+fn check_inventory(log: &str) -> Result<(), String> {
+    macro_rules! both {
+        ($row:literal) => {
+            [concat!("Aarch64 ", $row), concat!("X86_64 ", $row)]
+        };
+    }
+    for (prefix, mut expected) in [
+        (
+            "DAG functions ",
+            [
+                "Aarch64 input=32 unvisited=0 revisited=0",
+                "X86_64 input=32 unvisited=0 revisited=0",
+            ],
+        ),
+        (
+            "DAG inventory ",
+            [
+                "Aarch64 input=411 output=363 visits=32 admitted=159 barriers=162 settlements=1 unavailable=0 no_registers=0 terminators=63",
+                "X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63",
+            ],
+        ),
+        (
+            "DAG provenance ",
+            [
+                "Aarch64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130",
+                "X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130",
+            ],
+        ),
+        (
+            "DAG absent ",
+            [
+                "Aarch64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0",
+                "X86_64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0",
+            ],
+        ),
+        (
+            "DAG call bindings ",
+            both!("visits=32 bound=35 bypassed_visits=1 bypassed_calls=0"),
+        ),
+        (
+            "DAG retained calls ",
+            both!(
+                "stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3"
+            ),
+        ),
+        (
+            "DAG final operands ",
+            both!(
+                "functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0"
+            ),
+        ),
+    ] {
+        let mut observed: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .collect();
+        observed.sort_unstable();
+        expected.sort_unstable();
+        if observed != expected {
+            return Err(format!("unexpected {prefix}evidence: {observed:?}"));
+        }
+    }
+    Ok(())
+}
+
 fn check_reports(log: &str) -> Result<(), String> {
     let proofs = single_report(log, "DAG proof_coverage ")?;
     let observed = counter(proofs, "observed=")?;
@@ -163,29 +255,14 @@ fn check_reports(log: &str) -> Result<(), String> {
     {
         return Err("incomplete optimizer lineage".into());
     }
-    for (prefix, expected) in [
-        (
-            "DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0",
-            2,
-        ),
-        ("DAG retained stage=0 calls=37", 2),
-        ("DAG final operands functions=32", 2),
-    ] {
-        if log
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(prefix)
-                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
-            })
-            .count()
-            != expected
-        {
-            return Err(format!("incomplete optimizer evidence: {prefix}"));
-        }
-    }
+    check_inventory(log)?;
     for isa in ["x86_64", "arm64"] {
+        let checked = single_report(log, &format!("DAG matrix {isa} checked="))?;
+        if !checked.starts_with("64/1492992 elapsed=") {
+            return Err(format!("unexpected scalar matrix for {isa}: {checked}"));
+        }
         let matrix = single_report(log, &format!("DAG matrix {isa} replayed="))?;
-        if !matrix.starts_with("64 ") {
+        if !matrix.starts_with("64 elapsed=") {
             return Err(format!("missing scalar matrix for {isa}"));
         }
         for kind in ["proposal", "region"] {
@@ -300,9 +377,16 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qualification_requires_optimizer_outcomes() {
+        check_roster(REQUIRED, true);
+        check_roster(POSITIVE, true);
+    }
+
     #[test]
     fn qualification_requires_the_published_object_regressions_by_name() {
-        check_unfiltered(PUBLISHED_OBJECTS);
+        check_roster(PUBLISHED_OBJECTS, false);
     }
 
     #[test]
@@ -314,10 +398,10 @@ mod tests {
                 .iter()
                 .any(|name| name.contains("::shifted_alu_fusion::"))
         );
-        check_unfiltered(&required);
+        check_roster(&required, false);
     }
 
-    fn check_unfiltered(required: &[&str]) {
+    fn check_roster(required: &[&str], filtered: bool) {
         let mut log = String::new();
         for name in required {
             log.push_str(&format!("test {name} ... ok\n"));
@@ -326,18 +410,28 @@ mod tests {
             "test result: ok. {} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             required.len()
         ));
-        assert!(passing(&log, required, false).is_ok());
-        assert!(passing(&log.replace("0 filtered", "1 filtered"), required, false).is_err());
+        assert!(passing(&log, required, filtered).is_ok());
+        assert_eq!(
+            passing(&log.replace("0 filtered", "1 filtered"), required, filtered).is_ok(),
+            filtered
+        );
         for name in required {
             let replaced = log.replace(name, "unrelated::replacement");
-            assert!(passing(&replaced, required, false).is_err());
+            let changed = match name.strip_suffix(" - should panic") {
+                Some(ordinary) => log.replace(name, ordinary),
+                None => log.replace(name, &format!("{name} - should panic")),
+            };
+            assert!(passing(&changed, required, filtered).is_err());
+            assert!(passing(&replaced, required, filtered).is_err());
         }
     }
     #[test]
     fn qualification_requires_named_unique_passing_tests() {
         let log = "test aegraph::byte_example - should panic ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out";
-        let required = &["aegraph::byte_example"];
+        let required = &["aegraph::byte_example - should panic"];
         assert!(passing(log, required, true).is_ok());
+        assert!(passing(log, &["aegraph::byte_example"], true).is_err());
+        assert!(passing(&log.replace(" - should panic", ""), required, true).is_err());
         assert!(passing(log, &["aegraph::byte_other"], true).is_err());
         for change in [
             String::new(),
@@ -357,10 +451,26 @@ mod tests {
         log.push_str(
             "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2\n",
         );
-        for _ in 0..2 {
-            log.push_str("DAG call bindings visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\nDAG retained stage=0 calls=37 boundary_resolved=3\nDAG final operands functions=32 scalar_registers=29\n");
-        }
+        log.push_str(
+            "DAG call bindings Aarch64 visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\n",
+        );
+        log.push_str("DAG retained calls Aarch64 stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3\n");
+        log.push_str("DAG final operands Aarch64 functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
+        log.push_str("DAG absent Aarch64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\n");
+        log.push_str("DAG functions Aarch64 input=32 unvisited=0 revisited=0\n");
+        log.push_str("DAG provenance Aarch64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
+        log.push_str("DAG inventory Aarch64 input=411 output=363 visits=32 admitted=159 barriers=162 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
+        log.push_str(
+            "DAG call bindings X86_64 visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\n",
+        );
+        log.push_str("DAG retained calls X86_64 stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3\n");
+        log.push_str("DAG final operands X86_64 functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
+        log.push_str("DAG absent X86_64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\n");
+        log.push_str("DAG functions X86_64 input=32 unvisited=0 revisited=0\n");
+        log.push_str("DAG provenance X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
+        log.push_str("DAG inventory X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
         for isa in ["x86_64", "arm64"] {
+            log.push_str(&format!("DAG matrix {isa} checked=64/1492992 elapsed=1s\n"));
             log.push_str(&format!("DAG matrix {isa} replayed=64 elapsed=1s\n"));
             for kind in ["proposal", "region"] {
                 for count in [93, 64] {
@@ -371,6 +481,23 @@ mod tests {
         assert!(check_reports(&log).is_ok());
         for change in [
             log.replace("observed=8", "observed=0"),
+            log.replacen("Aarch64", "X86_64", 1),
+            log.replace("Aarch64", "X86_64"),
+            log.replace("bindings Aarch64", "bindings X86_64"),
+            log.replace("retained calls X86_64", "retained calls Aarch64"),
+            log.replace("operands X86_64", "operands Aarch64"),
+            log.replace("bindings Aarch64 ", "bindings "),
+            log.replacen("unvisited_sites=0", "unvisited_sites=1", 1),
+            log.replacen("surviving_operations=130", "surviving_operations=129", 1),
+            log.replacen("unavailable=0", "unavailable=1", 1),
+            log.replacen("final_excluded=0", "final_excluded=1", 1),
+            log.replacen("input=411", "input=416", 1),
+            log.replacen("no_registers=0", "no_registers=1", 1),
+            log.replacen("changed_unresolved=0", "changed_unresolved=1", 1),
+            log.replacen("missing_literals=0", "missing_literals=1", 1),
+            log.replacen("checked=64/1492992", "checked=63/1492992", 1),
+            log.replacen("checked=64/1492992", "checked=64/64", 1),
+            format!("{log}DAG inventory X86_64 input=0\n"),
             format!(
                 "{log}DAG lineage regions=186 indexed_regions=0 legacy_regions=186 checked_transports=0\n"
             ),

@@ -13,6 +13,8 @@ use call_arguments.omg as args;
 use machine_results.omg;
 use {psi_declaration_encoding}/tags.omg;
 use storage_types.omg as storage;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as layouts;
 
 public data Catalog {
     applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
@@ -59,18 +61,57 @@ machine service(
     }
 }
 
+// A requirement may name its input lifetimes just as it may elide
+// them. Publishing a borrowed result would additionally require Rust's
+// declared_result_lifetimes. Only accept results with no such frontier.
+machine independent_result(
+    typed: @|types|::TypedSyntaxSideTable,
+    shape: |machine_results|::Shape,
+    input: @|codec|::CanonicalPublishInput
+) -> bool {
+    let id: u64 = shape.storage;
+    let kind: u8 = |types|::type_kind(@typed.pool, shape.source);
+    transition {
+        id == 0 -> kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_INT,
+        id > input.structural_type_count || id > input.structural_types.length -> false,
+        _ -> {
+            let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+            row.id == id && row.shape_tag == |layouts|::TAG_RECORD_PACKED && !row.has_erased_lifetimes && scalar_fields(input, row.first_field, row.field_count)
+        }
+    }
+}
+
+machine scalar_fields(
+    input: @|codec|::CanonicalPublishInput,
+    start: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        input.structural_field_count > input.structural_fields.length || start > input.structural_field_count -> false,
+        count > input.structural_field_count - start -> false,
+        count == 0 -> true,
+        start >= input.structural_fields.length -> false,
+        !(input.structural_fields[start].field_type in |fields|::FieldType::Scalar) -> false,
+        _ -> scalar_fields(input, start + 1, count - 1)
+    }
+}
+
 // Only a closed, nonwaiting signature can use a plain trait declaration.
 // An invocation carrying designated operands also needs selection custody.
 machine owner_of(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    row: |types|::BoundaryApplication
+    row: |types|::BoundaryApplication,
+    shape: |machine_results|::Shape,
+    input: @|codec|::CanonicalPublishInput
 ) -> u32 {
     let id: u64 = row.symbol as u64;
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 || row.member_arguments != 0 || resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
-        resolved.type_parameters[id - 1].count != 0 || resolved.generic_binders[id - 1].lifetimes != 0 -> 0,
+        resolved.type_parameters[id - 1].count != 0 || (resolved.generic_binders[id - 1].lifetimes != 0 && !independent_result(typed, shape, input)) -> 0,
         typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER || typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER -> 0,
         _ -> {
             let owner: u32 = typed.boundary_owner[id - 1];
@@ -118,7 +159,7 @@ public machine emit(
         target >= input.ops.length || index >= input.struct_ops.length -> |args|::Emitted { .. },
         _ -> {
             let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
-            let owner: u32 = owner_of(resolved, typed, row);
+            let owner: u32 = owner_of(resolved, typed, row, shape, input);
             let start: u64 = input.arg_count;
             let rows: |args|::Arguments = |args|::Arguments {
                 start: inst.arg_b as u64,

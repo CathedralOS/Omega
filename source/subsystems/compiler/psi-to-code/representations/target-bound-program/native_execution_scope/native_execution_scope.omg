@@ -147,13 +147,13 @@ public data LookupU64 [copy] {
 // Pure helpers & guarded sorts
 // =========================================================================
 
-machine bsearch_u64_32(
-    arr: @[u64; 32],
+machine bsearch_u64(
+    arr: @[u64],
     lo: u64,
     hi: u64,
     target: u64
 ) -> bool
-    requires lo <= hi && hi <= 32
+    requires lo <= hi && hi <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -165,37 +165,8 @@ machine bsearch_u64_32(
                         true -> true,
                         _ ->
                             match arr[mid] < target {
-                                true -> bsearch_u64_32(arr, mid + 1, hi, target),
-                                _ -> bsearch_u64_32(arr, lo, mid, target)
-                            }
-                    },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
-machine bsearch_u64_16(
-    arr: @[u64; 16],
-    lo: u64,
-    hi: u64,
-    target: u64
-) -> bool
-    requires lo <= hi && hi <= 16
-    terminates by hi - lo
-{
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
-                true ->
-                    match arr[mid] == target {
-                        true -> true,
-                        _ ->
-                            match arr[mid] < target {
-                                true -> bsearch_u64_16(arr, mid + 1, hi, target),
-                                _ -> bsearch_u64_16(arr, lo, mid, target)
+                                true -> bsearch_u64(arr, mid + 1, hi, target),
+                                _ -> bsearch_u64(arr, lo, mid, target)
                             }
                     },
                 _ -> false
@@ -207,11 +178,11 @@ machine bsearch_u64_16(
 
 // AssemblyCallingPlan guarded sort + bsearch
 machine asm_ret_is_sorted(
-    arr: @[AssemblyCallingPlan; 16],
+    arr: @[AssemblyCallingPlan],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -225,23 +196,23 @@ machine asm_ret_is_sorted(
 }
 
 machine asm_ret_heap_sift_down(
-    arr: @mutable [AssemblyCallingPlan; 16],
+    arr: @mutable [AssemblyCallingPlan],
     root_index: u64,
     heap_len: u64,
     steps_remaining: u64
 )
-    requires heap_len <= 16u64 && root_index < heap_len
+    requires heap_len <= arr.length && root_index < heap_len
     terminates by steps_remaining
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < 16u64 {
+            match left_child < heap_len && left_child < arr.length {
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < 16u64 {
+                    let best_child: u64 = match right_child < heap_len && right_child < arr.length {
                         true ->
                             match arr[left_child].machine_id < arr[right_child].machine_id {
                                 true -> right_child,
@@ -249,7 +220,7 @@ machine asm_ret_heap_sift_down(
                             },
                         false -> left_child
                     };
-                    match arr[root_index].machine_id < arr[best_child].machine_id {
+                    match best_child < heap_len && best_child < arr.length && arr[root_index].machine_id < arr[best_child].machine_id {
                         true -> {
                             let tmp: AssemblyCallingPlan = arr[root_index];
                             arr[root_index] = arr[best_child];
@@ -265,11 +236,11 @@ machine asm_ret_heap_sift_down(
 }
 
 machine asm_ret_heap_build(
-    arr: @mutable [AssemblyCallingPlan; 16],
+    arr: @mutable [AssemblyCallingPlan],
     len: u64,
     remaining_parents: u64
 )
-    requires len <= 16u64 && remaining_parents <= len
+    requires len <= arr.length && remaining_parents <= len
     terminates by remaining_parents
 {
     match remaining_parents == 0u64 {
@@ -283,10 +254,10 @@ machine asm_ret_heap_build(
 }
 
 machine asm_ret_heap_extract(
-    arr: @mutable [AssemblyCallingPlan; 16],
+    arr: @mutable [AssemblyCallingPlan],
     heap_len: u64
 )
-    requires heap_len <= 16u64
+    requires heap_len <= arr.length
     terminates by heap_len
 {
     match heap_len <= 1u64 {
@@ -303,10 +274,10 @@ machine asm_ret_heap_extract(
 }
 
 machine sort_asm_ret_heapsort(
-    arr: @mutable [AssemblyCallingPlan; 16],
+    arr: @mutable [AssemblyCallingPlan],
     len: u64
 )
-    requires len <= 16u64
+    requires len <= arr.length
 {
     match len <= 1u64 {
         true -> {},
@@ -318,13 +289,13 @@ machine sort_asm_ret_heapsort(
 }
 
 machine bsearch_asm_ret(
-    arr: @[AssemblyCallingPlan; 16],
+    arr: @[AssemblyCallingPlan],
     lo: u64,
     hi: u64,
     mid_id: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -340,20 +311,20 @@ machine bsearch_asm_ret(
                                 _ -> bsearch_asm_ret(arr, lo, mid, mid_id)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 // AssemblyHardwareEntryPlan guarded sort + bsearch
 machine asm_hw_is_sorted(
-    arr: @[AssemblyHardwareEntryPlan; 16],
+    arr: @[AssemblyHardwareEntryPlan],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -367,23 +338,23 @@ machine asm_hw_is_sorted(
 }
 
 machine asm_hw_heap_sift_down(
-    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    arr: @mutable [AssemblyHardwareEntryPlan],
     root_index: u64,
     heap_len: u64,
     steps_remaining: u64
 )
-    requires heap_len <= 16u64 && root_index < heap_len
+    requires heap_len <= arr.length && root_index < heap_len
     terminates by steps_remaining
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < 16u64 {
+            match left_child < heap_len && left_child < arr.length {
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < 16u64 {
+                    let best_child: u64 = match right_child < heap_len && right_child < arr.length {
                         true ->
                             match arr[left_child].machine_id < arr[right_child].machine_id {
                                 true -> right_child,
@@ -391,7 +362,7 @@ machine asm_hw_heap_sift_down(
                             },
                         false -> left_child
                     };
-                    match arr[root_index].machine_id < arr[best_child].machine_id {
+                    match best_child < heap_len && best_child < arr.length && arr[root_index].machine_id < arr[best_child].machine_id {
                         true -> {
                             let tmp: AssemblyHardwareEntryPlan = arr[root_index];
                             arr[root_index] = arr[best_child];
@@ -407,11 +378,11 @@ machine asm_hw_heap_sift_down(
 }
 
 machine asm_hw_heap_build(
-    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    arr: @mutable [AssemblyHardwareEntryPlan],
     len: u64,
     remaining_parents: u64
 )
-    requires len <= 16u64 && remaining_parents <= len
+    requires len <= arr.length && remaining_parents <= len
     terminates by remaining_parents
 {
     match remaining_parents == 0u64 {
@@ -425,10 +396,10 @@ machine asm_hw_heap_build(
 }
 
 machine asm_hw_heap_extract(
-    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    arr: @mutable [AssemblyHardwareEntryPlan],
     heap_len: u64
 )
-    requires heap_len <= 16u64
+    requires heap_len <= arr.length
     terminates by heap_len
 {
     match heap_len <= 1u64 {
@@ -445,10 +416,10 @@ machine asm_hw_heap_extract(
 }
 
 machine sort_asm_hw_heapsort(
-    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    arr: @mutable [AssemblyHardwareEntryPlan],
     len: u64
 )
-    requires len <= 16u64
+    requires len <= arr.length
 {
     match len <= 1u64 {
         true -> {},
@@ -460,13 +431,13 @@ machine sort_asm_hw_heapsort(
 }
 
 machine bsearch_asm_hw(
-    arr: @[AssemblyHardwareEntryPlan; 16],
+    arr: @[AssemblyHardwareEntryPlan],
     lo: u64,
     hi: u64,
     mid_id: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -482,20 +453,20 @@ machine bsearch_asm_hw(
                                 _ -> bsearch_asm_hw(arr, lo, mid, mid_id)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 // PreparedWorkerRow guarded sort + validation + bsearch
 machine workers_is_sorted(
-    arr: @[PreparedWorkerRow; 16],
+    arr: @[PreparedWorkerRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -509,11 +480,11 @@ machine workers_is_sorted(
 }
 
 machine workers_is_strictly_sorted(
-    arr: @[PreparedWorkerRow; 16],
+    arr: @[PreparedWorkerRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -527,23 +498,23 @@ machine workers_is_strictly_sorted(
 }
 
 machine worker_heap_sift_down(
-    arr: @mutable [PreparedWorkerRow; 16],
+    arr: @mutable [PreparedWorkerRow],
     root_index: u64,
     heap_len: u64,
     steps_remaining: u64
 )
-    requires heap_len <= 16u64 && root_index < heap_len
+    requires heap_len <= arr.length && root_index < heap_len
     terminates by steps_remaining
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < 16u64 {
+            match left_child < heap_len && left_child < arr.length {
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < 16u64 {
+                    let best_child: u64 = match right_child < heap_len && right_child < arr.length {
                         true ->
                             match arr[left_child].preparation_boundary < arr[right_child].preparation_boundary {
                                 true -> right_child,
@@ -551,7 +522,7 @@ machine worker_heap_sift_down(
                             },
                         false -> left_child
                     };
-                    match arr[root_index].preparation_boundary < arr[best_child].preparation_boundary {
+                    match best_child < heap_len && best_child < arr.length && arr[root_index].preparation_boundary < arr[best_child].preparation_boundary {
                         true -> {
                             let tmp: PreparedWorkerRow = arr[root_index];
                             arr[root_index] = arr[best_child];
@@ -567,11 +538,11 @@ machine worker_heap_sift_down(
 }
 
 machine worker_heap_build(
-    arr: @mutable [PreparedWorkerRow; 16],
+    arr: @mutable [PreparedWorkerRow],
     len: u64,
     remaining_parents: u64
 )
-    requires len <= 16u64 && remaining_parents <= len
+    requires len <= arr.length && remaining_parents <= len
     terminates by remaining_parents
 {
     match remaining_parents == 0u64 {
@@ -585,10 +556,10 @@ machine worker_heap_build(
 }
 
 machine worker_heap_extract(
-    arr: @mutable [PreparedWorkerRow; 16],
+    arr: @mutable [PreparedWorkerRow],
     heap_len: u64
 )
-    requires heap_len <= 16u64
+    requires heap_len <= arr.length
     terminates by heap_len
 {
     match heap_len <= 1u64 {
@@ -605,10 +576,10 @@ machine worker_heap_extract(
 }
 
 machine sort_workers_heapsort(
-    arr: @mutable [PreparedWorkerRow; 16],
+    arr: @mutable [PreparedWorkerRow],
     len: u64
 )
-    requires len <= 16u64
+    requires len <= arr.length
 {
     match len <= 1u64 {
         true -> {},
@@ -620,22 +591,22 @@ machine sort_workers_heapsort(
 }
 
 machine workers_valid_loop(
-    arr: @[PreparedWorkerRow; 16],
+    arr: @[PreparedWorkerRow],
     i: u64,
     n: u64,
     artifact_id: u64,
-    emitted_b: @[u64; 16],
+    emitted_b: @[u64],
     emitted_b_n: u64,
-    emitted_m: @[u64; 32],
+    emitted_m: @[u64],
     emitted_m_n: u64
 ) -> bool
-    requires i <= n && n <= 16 && emitted_b_n <= 16 && emitted_m_n <= 32
+    requires i <= n && n <= arr.length && emitted_b_n <= emitted_b.length && emitted_m_n <= emitted_m.length
     terminates by n - i
 {
     transition i < n {
         true -> {
             let w: PreparedWorkerRow = arr[i];
-            match w.artifact_id != artifact_id || !bsearch_u64_16(emitted_b, 0, emitted_b_n, w.preparation_boundary) || !bsearch_u64_32(
+            match w.artifact_id != artifact_id || !bsearch_u64(emitted_b, 0, emitted_b_n, w.preparation_boundary) || !bsearch_u64(
                     emitted_m,
                     0,
                     emitted_m_n,
@@ -650,13 +621,13 @@ machine workers_valid_loop(
 }
 
 machine bsearch_worker(
-    arr: @[PreparedWorkerRow; 16],
+    arr: @[PreparedWorkerRow],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -672,55 +643,37 @@ machine bsearch_worker(
                                 _ -> bsearch_worker(arr, lo, mid, bid)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
-machine u64_16_is_sorted(
-    arr: @[u64; 16],
+machine u64_is_sorted(
+    arr: @[u64],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
         true ->
             match i > 0 && arr[i] <= arr[i - 1] {
                 true -> false,
-                _ -> u64_16_is_sorted(arr, i + 1, n)
-            },
-        _ -> true
-    }
-}
-
-machine u64_32_is_sorted(
-    arr: @[u64; 32],
-    i: u64,
-    n: u64
-) -> bool
-    requires i <= n && n <= 32
-    terminates by n - i
-{
-    transition i < n {
-        true ->
-            match i > 0 && arr[i] <= arr[i - 1] {
-                true -> false,
-                _ -> u64_32_is_sorted(arr, i + 1, n)
+                _ -> u64_is_sorted(arr, i + 1, n)
             },
         _ -> true
     }
 }
 
 machine asm_ret_has_duplicates(
-    arr: @[AssemblyCallingPlan; 16],
+    arr: @[AssemblyCallingPlan],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -734,11 +687,11 @@ machine asm_ret_has_duplicates(
 }
 
 machine asm_hw_has_duplicates(
-    arr: @[AssemblyHardwareEntryPlan; 16],
+    arr: @[AssemblyHardwareEntryPlan],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -854,15 +807,15 @@ public machine admit_scope_source(
 }
 
 machine find_module_machine(
-    arr: @[ModuleMachineSig; 32],
+    arr: @[ModuleMachineSig],
     i: u64,
     n: u64,
     mid: u64,
     found_count: u64,
     found_idx: u64
 ) -> u64
-    requires i <= n && n <= 32 && found_count <= i && found_idx <= 32
-    ensures result <= 32
+    requires i <= n && n <= arr.length && found_count <= i && found_idx <= n
+    ensures result <= n
     terminates by n - i
 {
     transition i < n {
@@ -874,24 +827,24 @@ machine find_module_machine(
         _ ->
             match found_count == 1 {
                 true -> found_idx,
-                _ -> 32
+                _ -> n
             }
     }
 }
 
 machine validate_cohort_roots_loop(
-    roots: @[u64; 16],
+    roots: @[u64],
     i: u64,
     n: u64,
-    machines: @[ModuleMachineSig; 32],
+    machines: @[ModuleMachineSig],
     m_n: u64
 ) -> u64
-    requires i <= n && n <= 16 && m_n <= 32
+    requires i <= n && n <= roots.length && m_n <= machines.length
     terminates by n - i
 {
     transition i < n {
         true -> {
-            let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[i], 0, 32);
+            let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[i], 0, m_n);
             match m_idx >= m_n {
                 true -> NES_ERR_COHORT_MACHINE_ABSENT,
                 _ -> {
@@ -907,19 +860,37 @@ machine validate_cohort_roots_loop(
     }
 }
 
+machine copy_u64_prefix(
+    dst: @mutable [u64],
+    src: @[u64],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= dst.length && n <= src.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_u64_prefix(dst, src, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
 public machine with_cohort_extra_roots(
     source: @NativeScopeSource,
     auth_artifact_id: u64,
-    extra_roots: @[u64; 16],
+    extra_roots: @[u64],
     extra_count: u64,
-    machines: @[ModuleMachineSig; 32],
+    machines: @[ModuleMachineSig],
     machine_count: u64
 ) -> NativeScopeSource {
     mutable out: NativeScopeSource = $source;
     transition source.status != NES_OK {
         true -> out,
         _ ->
-            match extra_count > MAX_ROOTS || machine_count > MAX_MACHINES {
+            match extra_count > MAX_ROOTS || extra_count > extra_roots.length || machine_count > machines.length {
                 true -> {
                     out.status = NES_ERR_CAPACITY_EXCEEDED;
                     out
@@ -943,7 +914,7 @@ public machine with_cohort_extra_roots(
                                         _ -> {
                                             out.status = NES_OK;
                                             out.cohort_extra_count = extra_count;
-                                            out.cohort_extra_roots = $extra_roots;
+                                            copy_u64_prefix(@mutable out.cohort_extra_roots[..], extra_roots, 0, extra_count);
                                             out
                                         }
                                     }
@@ -988,8 +959,8 @@ public machine bind_target_reach(
                             let em_b_n: u64 = input.emitted_boundary_count;
                             let em_m_n: u64 = input.emitted_machine_count;
                             let dir_n: u64 = input.direct_only_count;
-                            let sorted_ok: bool = u64_16_is_sorted(@input.emitted_boundaries, 0, em_b_n) && u64_32_is_sorted(@input.emitted_machines, 0, em_m_n)
-                                && u64_16_is_sorted(@input.direct_only, 0, dir_n);
+                            let sorted_ok: bool = u64_is_sorted(@input.emitted_boundaries[..], 0, em_b_n) && u64_is_sorted(@input.emitted_machines[..], 0, em_m_n)
+                                && u64_is_sorted(@input.direct_only[..], 0, dir_n);
                             match !sorted_ok {
                                 true -> {
                                     out.status = NES_ERR_UNSORTED_INPUT;
@@ -997,16 +968,16 @@ public machine bind_target_reach(
                                 },
                                 _ -> {
                                     mutable asm_rets: [AssemblyCallingPlan; 16] = input.asm_returns;
-                                    match asm_ret_n > 1 && !asm_ret_is_sorted(@asm_rets, 1, asm_ret_n) {
-                                        true -> sort_asm_ret_heapsort(@mutable asm_rets, asm_ret_n),
+                                    match asm_ret_n > 1 && !asm_ret_is_sorted(@asm_rets[..], 1, asm_ret_n) {
+                                        true -> sort_asm_ret_heapsort(@mutable asm_rets[..], asm_ret_n),
                                         _ -> {}
                                     };
                                     mutable asm_hws: [AssemblyHardwareEntryPlan; 16] = input.asm_hw_entries;
-                                    match asm_hw_n > 1 && !asm_hw_is_sorted(@asm_hws, 1, asm_hw_n) {
-                                        true -> sort_asm_hw_heapsort(@mutable asm_hws, asm_hw_n),
+                                    match asm_hw_n > 1 && !asm_hw_is_sorted(@asm_hws[..], 1, asm_hw_n) {
+                                        true -> sort_asm_hw_heapsort(@mutable asm_hws[..], asm_hw_n),
                                         _ -> {}
                                     };
-                                    match asm_ret_has_duplicates(@asm_rets, 0, asm_ret_n) || asm_hw_has_duplicates(@asm_hws, 0, asm_hw_n) {
+                                    match asm_ret_has_duplicates(@asm_rets[..], 0, asm_ret_n) || asm_hw_has_duplicates(@asm_hws[..], 0, asm_hw_n) {
                                         true -> {
                                             out.status = NES_ERR_DUPLICATE_PLAN;
                                             out
@@ -1016,18 +987,18 @@ public machine bind_target_reach(
                                             mutable workers_ok: bool = true;
                                             match workers_n > 0 {
                                                 true -> {
-                                                    match workers_n > 1 && !workers_is_sorted(@workers, 1, workers_n) {
-                                                        true -> sort_workers_heapsort(@mutable workers, workers_n),
+                                                    match workers_n > 1 && !workers_is_sorted(@workers[..], 1, workers_n) {
+                                                        true -> sort_workers_heapsort(@mutable workers[..], workers_n),
                                                         _ -> {}
                                                     };
                                                     workers_ok = workers_valid_loop(
-                                                        @workers,
+                                                        @workers[..],
                                                         0,
                                                         workers_n,
                                                         source.artifact_id,
-                                                        @input.emitted_boundaries,
+                                                        @input.emitted_boundaries[..],
                                                         em_b_n,
-                                                        @input.emitted_machines,
+                                                        @input.emitted_machines[..],
                                                         em_m_n
                                                     );
                                                 },
@@ -1075,18 +1046,18 @@ public machine permits_extended_arguments(
     scope: @NativeExecutionScope,
     machine_id: u64
 ) -> bool {
-    scope.status == NES_OK && scope.program_entry && scope.direct_only_count <= MAX_PLANS && u64_16_is_sorted(@scope.direct_only, 0, scope.direct_only_count)
-        && bsearch_u64_16(@scope.direct_only, 0, scope.direct_only_count, machine_id)
+    scope.status == NES_OK && scope.program_entry && scope.direct_only_count <= MAX_PLANS && u64_is_sorted(@scope.direct_only[..], 0, scope.direct_only_count)
+        && bsearch_u64(@scope.direct_only[..], 0, scope.direct_only_count, machine_id)
 }
 
 public machine lookup_prepared_worker(
     scope: @NativeExecutionScope,
     boundary_id: u64
 ) -> LookupU64 {
-    match scope.status == NES_OK && scope.worker_count <= MAX_WORKERS && workers_is_strictly_sorted(@scope.workers, 0, scope.worker_count) {
+    match scope.status == NES_OK && scope.worker_count <= MAX_WORKERS && workers_is_strictly_sorted(@scope.workers[..], 0, scope.worker_count) {
         false -> LookupU64 { found: false, value: 0 },
         true -> {
-            let idx: u64 = bsearch_worker(@scope.workers, 0, scope.worker_count, boundary_id);
+            let idx: u64 = bsearch_worker(@scope.workers[..], 0, scope.worker_count, boundary_id);
             match idx < scope.worker_count {
                 true -> LookupU64 { found: true, value: scope.workers[idx].worker_id },
                 _ -> LookupU64 { found: false, value: 0 }
@@ -1099,14 +1070,14 @@ public machine lookup_assembly_call_plan(
     scope: @NativeExecutionScope,
     machine_id: u64
 ) -> LookupU64 {
-    match scope.status == NES_OK && scope.asm_return_count <= MAX_PLANS && asm_ret_is_sorted(@scope.asm_returns, 0, scope.asm_return_count) && !asm_ret_has_duplicates(
-            @scope.asm_returns,
+    match scope.status == NES_OK && scope.asm_return_count <= MAX_PLANS && asm_ret_is_sorted(@scope.asm_returns[..], 0, scope.asm_return_count) && !asm_ret_has_duplicates(
+            @scope.asm_returns[..],
             0,
             scope.asm_return_count
         ) {
         false -> LookupU64 { found: false, value: 0 },
         true -> {
-            let idx: u64 = bsearch_asm_ret(@scope.asm_returns, 0, scope.asm_return_count, machine_id);
+            let idx: u64 = bsearch_asm_ret(@scope.asm_returns[..], 0, scope.asm_return_count, machine_id);
             match idx < scope.asm_return_count {
                 true -> LookupU64 { found: true, value: scope.asm_returns[idx].call_plan_id },
                 _ -> LookupU64 { found: false, value: 0 }
@@ -1119,14 +1090,14 @@ public machine lookup_assembly_hardware_entry(
     scope: @NativeExecutionScope,
     machine_id: u64
 ) -> LookupU64 {
-    match scope.status == NES_OK && scope.asm_hw_count <= MAX_PLANS && asm_hw_is_sorted(@scope.asm_hw_entries, 0, scope.asm_hw_count) && !asm_hw_has_duplicates(
-            @scope.asm_hw_entries,
+    match scope.status == NES_OK && scope.asm_hw_count <= MAX_PLANS && asm_hw_is_sorted(@scope.asm_hw_entries[..], 0, scope.asm_hw_count) && !asm_hw_has_duplicates(
+            @scope.asm_hw_entries[..],
             0,
             scope.asm_hw_count
         ) {
         false -> LookupU64 { found: false, value: 0 },
         true -> {
-            let idx: u64 = bsearch_asm_hw(@scope.asm_hw_entries, 0, scope.asm_hw_count, machine_id);
+            let idx: u64 = bsearch_asm_hw(@scope.asm_hw_entries[..], 0, scope.asm_hw_count, machine_id);
             match idx < scope.asm_hw_count {
                 true -> LookupU64 { found: true, value: scope.asm_hw_entries[idx].entry_kind },
                 _ -> LookupU64 { found: false, value: 0 }

@@ -3,9 +3,9 @@ psi-to-code/targets/wasm/lower_function_and_coroutine/lower_function_and_corouti
 1:1 Omega port of Wasm function signature/indirect-table planning, coroutine
 control-block argument/result/reply layout, atomic scalar geometry, and worker
 coroutine topological ordering from:
-- `source-rust/subsystems/compiler/psi-to-code/wasm/src/lower/function.rs`
-- `source-rust/subsystems/compiler/psi-to-code/wasm/src/lower/coroutine.rs`
-- `source-rust/subsystems/compiler/psi-to-code/wasm/src/lower/ops_ext.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/function.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/coroutine.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/ops_ext.rs`
 
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */

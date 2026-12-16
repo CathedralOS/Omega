@@ -1,0 +1,132 @@
+// Rust structural/projections/primitive_place.rs, preceding_collection_length
+// and the measured-extent arm of visit_runtime_index_goals.
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/integer_types.omg as integers;
+use {psi_access_capabilities}/capabilities.omg;
+use static_path.omg as path;
+
+// One row per preceding operation in the current block, in execution order.
+// Only ByteSequenceLength and ElementViewLength have a View operand.
+// StructuralByteSequenceFieldLength keeps the leaf field ID separately.
+// Every other operation, even a fixed-array length, ends the search.
+public data LengthOperand [copy] {
+    case Other;
+    case View(access: |capabilities|::StructuralAccess);
+    case ByteField(field: u64);
+}
+
+public data LengthOperation [copy] {
+    operand: LengthOperand;
+    place: u64;
+    path: |path|::PathSpan;
+    result: u64;
+    result_type: |integers|::OptIntegerType;
+}
+
+machine count_type(
+    ty: |integers|::OptIntegerType
+) -> bool {
+    let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64u16);
+    ty.some && |integers|::int_type_eq(ty.value, count.value)
+}
+
+machine last_step(
+    segments: @[|path|::PathSegment],
+    end: u64
+) -> |path|::PathSegment
+    requires end > 0, end <= segments.length
+{
+    segments[end - 1]
+}
+
+// The path stops before the index being proved. The caller resolves the
+// final field to its declaration ID, or supplies zero for a non-field.
+// A zero result means that no adjacent observation supplies this extent.
+public machine preceding_collection_length(
+    operations: @[LengthOperation],
+    segments: @[|path|::PathSegment],
+    root: u64,
+    prefix: |path|::PathSpan,
+    field: u64
+) -> u64 {
+    transition {
+        root == 0 || prefix.start > segments.length || prefix.len > segments.length - prefix.start -> 0,
+        _ -> scan(operations, segments, root, prefix, field, operations.length)
+    }
+
+    machine scan(
+        operations: @[LengthOperation],
+        segments: @[|path|::PathSegment],
+        root: u64,
+        prefix: |path|::PathSpan,
+        field: u64,
+        remaining: u64
+    ) -> u64
+        requires remaining <= operations.length
+        requires prefix.start <= segments.length, prefix.len <= segments.length - prefix.start
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> 0,
+            false -> {
+                let op: LengthOperation = operations[remaining - 1];
+                let same: bool = match op.operand {
+                    LengthOperand::View { access } ->
+                        access in |capabilities|::StructuralAccess::SharedBorrow && |path|::structural_paths_select_same_location(segments, op.path, prefix),
+                    LengthOperand::ByteField { field as selected } ->
+                        selected != 0 && selected == field && prefix.len > 0 && last_step(segments, prefix.start + prefix.len).kind == |path|::SP_SEG_FIELD
+                            && |path|::structural_paths_select_same_location(segments, op.path, |path|::PathSpan { start: prefix.start, len: prefix.len - 1 }),
+                    LengthOperand::Other -> false
+                };
+                transition {
+                    op.operand in LengthOperand::Other -> 0,
+                    op.place != root || !same -> scan(operations, segments, root, prefix, field, remaining - 1),
+                    !count_type(op.result_type) -> 0,
+                    _ -> op.result
+                }
+            }
+        }
+    }
+}
+
+// The strict upper bound is a value ID. A literal extent belongs to
+// static_path::runtime_index_bound and cannot stand in for this value.
+public data MeasuredIndexGoal [copy] {
+    case InvalidPath;
+    case MissingSelector;
+    case MissingExtent;
+    case UnsupportedSelector;
+    case LessThan(obligation: u64, index: u64, length: u64);
+}
+
+// Form the obligation for the final step of a validated live view path.
+// The earlier steps identify the descriptor, including prior selectors.
+public machine measured_index_goal(
+    operations: @[LengthOperation],
+    segments: @[|path|::PathSegment],
+    root: u64,
+    selection: |path|::PathSpan,
+    field: u64,
+    selector_type: |integers|::OptIntegerType
+) -> MeasuredIndexGoal {
+    transition {
+        root == 0 || selection.len == 0 || selection.start > segments.length || selection.len > segments.length - selection.start ->
+            MeasuredIndexGoal::InvalidPath,
+        _ -> {
+            let prefix: |path|::PathSpan = |path|::PathSpan { start: selection.start, len: selection.len - 1 };
+            let step: |path|::PathSegment = last_step(segments, selection.start + selection.len);
+            transition {
+                step.kind != |path|::SP_SEG_RUNTIME_INDEX || step.b == 0 -> MeasuredIndexGoal::InvalidPath,
+                step.a == 0 || !selector_type.some -> MeasuredIndexGoal::MissingSelector,
+                _ -> {
+                    let length: u64 = preceding_collection_length(operations, segments, root, prefix, field);
+                    transition {
+                        length == 0 -> MeasuredIndexGoal::MissingExtent,
+                        !count_type(selector_type) -> MeasuredIndexGoal::UnsupportedSelector,
+                        _ -> MeasuredIndexGoal::LessThan { obligation: step.b, index: step.a, length: length }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -33,7 +33,7 @@ use entry_signatures.omg;
 use canonical_publish.omg as canon;
 use tests/fixtures/entry/program.omg as entry_fixture;
 use calling_policy_requests.omg as policies;
-use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/operation_evidence.omg as oevd;
 
 public data CodecTestBufs {
@@ -2475,6 +2475,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 1u64,
         name_start: n_u32,
         name_len: 12u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2495,6 +2496,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 2u64,
         name_start: n_pair,
         name_len: 9u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2515,6 +2517,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 3u64,
         name_start: n_arr,
         name_len: 14u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2535,6 +2538,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 4u64,
         name_start: n_ref,
         name_len: 12u64,
+        has_type_coordinate: false,
         multiplicity: 2u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2555,6 +2559,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 5u64,
         name_start: n_sum,
         name_len: 11u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2595,6 +2600,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 6u64,
         name_start: n_ptr_fd,
         name_len: 18u64,
+        has_type_coordinate: false,
         multiplicity: 2u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2615,6 +2621,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 7u64,
         name_start: n_ptr_op,
         name_len: 18u64,
+        has_type_coordinate: false,
         multiplicity: 2u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2964,6 +2971,7 @@ public machine test_canonical_publish_domains_and_services(
         id: 1u64,
         name_start: n_u32,
         name_len: 12u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -2984,6 +2992,7 @@ public machine test_canonical_publish_domains_and_services(
         id: 2u64,
         name_start: n_rec,
         name_len: 18u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -3004,6 +3013,7 @@ public machine test_canonical_publish_domains_and_services(
         id: 3u64,
         name_start: n_ref_ty,
         name_len: 16u64,
+        has_type_coordinate: false,
         multiplicity: 2u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -3431,6 +3441,7 @@ public machine test_canonical_publish_boundary_machines(
         id: 1u64,
         name_start: n_u32,
         name_len: 12u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -3451,6 +3462,7 @@ public machine test_canonical_publish_boundary_machines(
         id: 2u64,
         name_start: n_rec,
         name_len: 18u64,
+        has_type_coordinate: false,
         multiplicity: 1u8,
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
@@ -3710,6 +3722,40 @@ public machine test_canonical_publish_boundary_machines(
         _ -> false
     };
     require_ok(inspected_and_reported);
+
+    // A declaration alone does not change the machine's empty frame.
+    // Calling it has an opaque effect until a provider is known.
+    require_ok(tables.machines[0].contract.has_published_writes && tables.machines[0].contract.published_write_count == 0);
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_BOUNDARY_CALL,
+        result_kind: |decl_tags|::CALL_RESULT_SCALAR,
+        id_a: 2,
+        ..
+    };
+    bufs.input.struct_op_count = 1;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(32) },
+        ..
+    };
+    bufs.input.op_count = 1;
+    bufs.input.blocks.rows[0].op_count = 1;
+    let call: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(call.ok && call.written > 0 && call.written <= bufs.artifact.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..call.written], |cm|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let size: u64 = envelope.slices.semantic_len;
+    require_ok(envelope.status == |env|::ENV_OK && start <= call.written && size <= call.written - start);
+    let invoked: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[start..start + size],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(invoked.status == 0 && invoked.counts.machine_count == 1 && !tables.machines[0].contract.has_published_writes);
+    bufs.input.struct_op_count = 0;
+    bufs.input.op_count = 0;
+    bufs.input.blocks.rows[0].op_count = 0;
 
     // Negative twin 1a: unknown attachment type refuses.
     bufs.input.boundary_machines[0].attachment = 99u64;
@@ -4023,6 +4069,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             id: idx + 1u64,
                             name_start: ns,
                             name_len: 8u64,
+                            has_type_coordinate: false,
                             multiplicity: 1u8,
                             owns_linear_claim: false,
                             no_code_affine_cleanup: false,

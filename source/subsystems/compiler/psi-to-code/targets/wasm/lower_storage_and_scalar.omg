@@ -2,7 +2,7 @@
 // shadow-stack prologue/epilogue with underflow traps, scalar/sum-tag load and
 // store opcode selection) and portable checked scalar lowering (Wasm value
 // types, exact signed/unsigned range-trap emission, checked integer conversions).
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/lower/{storage.rs,scalar.rs}`
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/{storage.rs,scalar.rs}`
 // 1:1 with zero heap allocation and proved totality.
 
 use atomics_and_memory64.omg as am;

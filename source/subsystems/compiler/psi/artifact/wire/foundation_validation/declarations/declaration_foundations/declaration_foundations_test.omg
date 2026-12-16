@@ -1,0 +1,631 @@
+use module_catalog.omg as catalog;
+use access_and_calling_catalog.omg as calls;
+use provider_and_schema_catalog.omg as providers;
+use foundation_validation/declarations/declaration_foundations/entry_contracts.omg as entries;
+use service_reach_catalog.omg as svc;
+use foundation_validation/foundation_validation.omg as fv;
+use foundation_validation/declarations/declaration_foundations/declaration_foundations.omg as df;
+
+public trait DeclarationFoundationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_boundary(
+    id: u64,
+    identity: u64,
+    kind: u8,
+    role: u8
+) -> |df|::BoundaryDecl {
+    |df|::BoundaryDecl {
+        id: id,
+        identity: identity,
+        kind: kind,
+        role: role,
+        owner_id_present: true,
+        has_attachment: false,
+        attachment_type: 0u64,
+        has_structural_result: false,
+        result_structural_type: 0u64,
+        param_order_valid: true,
+        service_reach_is_installation_bound: false,
+        has_owning_service: false,
+        owning_service: 0u64,
+        scalar_param_start: 0u64,
+        scalar_param_count: 0u64,
+        struct_param_start: 0u64,
+        struct_param_count: 0u64,
+        req_start: 0u64,
+        req_count: 0u64,
+        norm_start: 0u64,
+        norm_count: 0u64,
+        pub_ceil_start: 0u64,
+        pub_ceil_count: 0u64,
+        fixed_reach_start: 0u64,
+        fixed_reach_count: 0u64,
+        sync_entry_start: 0u64,
+        sync_entry_count: 0u64,
+        scalar_req_start: 0u64,
+        scalar_req_count: 0u64,
+        scalar_ens_start: 0u64,
+        scalar_ens_count: 0u64
+    }
+}
+
+public machine test_domains_and_services()
+    satisfies DeclarationFoundationsTests::run
+    crashes? Trap
+{
+    let known_types: [u64; 2] = [10u64, 20u64];
+    let good_routes: [|df|::IssuerRoute; 2] = [
+        |df|::IssuerRoute {
+            route_key: 1u64,
+            declaration_id_present: true,
+            callable_id_present: true
+        },
+        |df|::IssuerRoute {
+            route_key: 2u64,
+            declaration_id_present: true,
+            callable_id_present: true
+        }
+    ];
+    let bad_order_routes: [|df|::IssuerRoute; 2] = [
+        |df|::IssuerRoute {
+            route_key: 2u64,
+            declaration_id_present: true,
+            callable_id_present: true
+        },
+        |df|::IssuerRoute {
+            route_key: 2u64,
+            declaration_id_present: true,
+            callable_id_present: true
+        }
+    ];
+    let domains_ok: [|df|::DomainDecl; 1] = [|df|::DomainDecl { id: 100u64, carrier: 10u64, prereqs_well_formed: true, complete_predicate_theory: true, closure_complete: true, has_predicate: true, predicate_closed: true, route_start: 0u64, route_count: 2u64, }];
+    assert_eq_u32(|df|::validate_domains(@domains_ok[..], @good_routes[..], @known_types[..]), |df|::OK);
+    assert_eq_u32(|df|::validate_domains(@domains_ok[..], @bad_order_routes[..], @known_types[..]), |df|::ERR_DOMAIN_ROUTES_ORDER);
+
+    let domains_bad_theory: [|df|::DomainDecl; 1] = [|df|::DomainDecl { id: 100u64, carrier: 10u64, prereqs_well_formed: true, complete_predicate_theory: true, closure_complete: false, has_predicate: false, predicate_closed: true, route_start: 0u64, route_count: 0u64, }];
+    assert_eq_u32(|df|::validate_domains(@domains_bad_theory[..], @good_routes[..], @known_types[..]), |df|::ERR_DOMAIN_COMPLETE_THEORY);
+
+    // Service validation + installation reach fast path & general union path.
+    let services: [|svc|::ServiceDeclarationRow; 2] = [
+        |svc|::ServiceDeclarationRow {
+            service_id: 1u64,
+            parents_start: 0u64,
+            parents_count: 0u64,
+            ..
+        },
+        |svc|::ServiceDeclarationRow {
+            service_id: 2u64,
+            parents_start: 0u64,
+            parents_count: 1u64,
+            ..
+        }
+    ];
+    mutable visits: [|fv|::ServiceVisit; 2];
+    let service_parents: [u64; 1] = [1u64];
+    let root_concrete: [u64; 2] = [1u64, 2u64];
+    let install_deps: [|df|::InstallDependency; 1] = [|df|::InstallDependency { requirement_identity: 55u64, upper_start: 0u64, upper_count: 2u64, }];
+    let dep_upper_fast: [u64; 2] = [1u64, 2u64];
+    let dep_upper_unsorted: [u64; 2] = [2u64, 1u64];
+    let dep_upper_mismatch: [u64; 2] = [1u64, 1u64];
+    let empty_u64: [u64; 0] = [];
+    let pub_ceilings: [u64; 2] = [1u64, 2u64];
+
+    mutable b: |df|::BoundaryDecl = make_boundary(7u64, 55u64, |df|::BOUNDARY_KIND_TRAIT, |df|::BOUNDARY_ROLE_CALLABLE);
+    b.service_reach_is_installation_bound = true;
+    b.pub_ceil_start = 0u64;
+    b.pub_ceil_count = 2u64;
+    let boundaries: [|df|::BoundaryDecl; 1] = [b];
+
+    assert_eq_u32(
+        |df|::validate_services(
+            @services[..],
+            @service_parents[..],
+            @mutable visits[..],
+            @root_concrete[..],
+            @install_deps[..],
+            @dep_upper_fast[..],
+            @boundaries[..],
+            @empty_u64[..],
+            @pub_ceilings[..]
+        ),
+        |df|::OK
+    );
+    assert_eq_u32(
+        |df|::validate_services(
+            @services[..],
+            @service_parents[..],
+            @mutable visits[..],
+            @root_concrete[..],
+            @install_deps[..],
+            @dep_upper_unsorted[..],
+            @boundaries[..],
+            @empty_u64[..],
+            @pub_ceilings[..]
+        ),
+        |df|::OK
+    );
+    assert_eq_u32(
+        |df|::validate_services(
+            @services[..],
+            @service_parents[..],
+            @mutable visits[..],
+            @root_concrete[..],
+            @install_deps[..],
+            @dep_upper_mismatch[..],
+            @boundaries[..],
+            @empty_u64[..],
+            @pub_ceilings[..]
+        ),
+        |df|::ERR_INSTALL_BOUND_MISMATCH
+    );
+}
+
+public machine test_boundary_and_provider()
+    satisfies DeclarationFoundationsTests::run
+    crashes? Trap
+{
+    let known_types: [u64; 2] = [10u64, 20u64];
+    let domains: [|df|::DomainDecl; 1] = [|df|::DomainDecl { id: 100u64, carrier: 10u64, prereqs_well_formed: true, complete_predicate_theory: false, closure_complete: true, has_predicate: false, predicate_closed: true, route_start: 0u64, route_count: 0u64, }];
+    let services: [|svc|::ServiceDeclarationRow; 1] = [|svc|::ServiceDeclarationRow { service_id: 1u64, parents_start: 0u64, parents_count: 0u64,.. }];
+    let params: [|df|::BoundaryParam; 1] = [|df|::BoundaryParam { position: 0u32, structural_type: 10u64, access: |df|::ACCESS_MUTABLE_BORROW, }];
+    let reqs: [|df|::BoundaryQualClause; 1] = [|df|::BoundaryQualClause { argument_index: 0u32, domain_id: 100u64, has_resolved_carrier: true, resolved_carrier: 10u64, }];
+    let empty_u64: [u64; 0] = [];
+
+    mutable b: |df|::BoundaryDecl = make_boundary(7u64, 55u64, |df|::BOUNDARY_KIND_TRAIT, |df|::BOUNDARY_ROLE_CALLABLE);
+    b.struct_param_count = 1u64;
+    b.req_count = 1u64;
+    b.norm_count = 1u64;
+    b.has_owning_service = true;
+    b.owning_service = 1u64;
+    b.scalar_param_count = 1u64;
+    b.scalar_req_count = 1u64;
+    b.scalar_ens_count = 1u64;
+
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @params[..],
+            @reqs[..],
+            @reqs[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::OK
+    );
+
+    // Non-mutable parameter cannot carry normal qualification guarantee.
+    let shared_params: [|df|::BoundaryParam; 1] = [|df|::BoundaryParam { position: 0u32, structural_type: 10u64, access: |df|::ACCESS_SHARED_BORROW, }];
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @shared_params[..],
+            @reqs[..],
+            @reqs[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_BOUNDARY_GUAR_CARRIER
+    );
+
+    // Out-of-bounds struct_param_start must not wrap around to params[0].
+    mutable b_wrap: |df|::BoundaryDecl = b;
+    b_wrap.struct_param_start = 18446744073709551615u64;
+    b_wrap.struct_param_count = 2u64;
+    let reqs_wrap: [|df|::BoundaryQualClause; 1] = [|df|::BoundaryQualClause { argument_index: 1u32, domain_id: 100u64, has_resolved_carrier: true, resolved_carrier: 10u64, }];
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b_wrap,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @params[..],
+            @reqs_wrap[..],
+            @reqs_wrap[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_BOUNDARY_REQ_ARG_INDEX
+    );
+    b_wrap.req_count = 0u64;
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b_wrap,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @params[..],
+            @reqs_wrap[..],
+            @reqs_wrap[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_BOUNDARY_GUAR_ARG_INDEX
+    );
+
+    // Provider candidate & scalar contract validation.
+    let boundaries: [|df|::BoundaryDecl; 1] = [b];
+    let machines: [|df|::MachineDecl; 1] = [|df|::MachineDecl { id: 99u64, result_accepted: true, has_erased_formals: false, scalar_param_start: 0u64, scalar_param_count: 1u64, struct_param_start: 0u64, struct_param_count: 1u64, checked_req_start: 0u64, checked_req_count: 2u64, ensures_start: 0u64, ensures_count: 1u64, }];
+    let scalar_params: [u64; 1] = [3u64];
+    let b_reqs: [u64; 1] = [701u64];
+    let m_reqs_ok: [u64; 2] = [|df|::PROP_TRUTH, 701u64];
+    let m_reqs_extra: [u64; 2] = [701u64, 702u64];
+    let b_ens: [u64; 1] = [801u64];
+    let m_ens_ok: [u64; 1] = [801u64];
+    let m_ens_bad: [u64; 1] = [802u64];
+    let sig_params: [|df|::ProviderSigParam; 1] = [|df|::ProviderSigParam { structural_type: 10u64, qual_start: 0u64, qual_count: 1u64, }];
+    let sig_quals: [u64; 1] = [100u64];
+    let realized_ceil: [u64; 1] = [1u64];
+    let recv_regions: [bool; 1] = [true];
+
+    let candidate: |df|::ProviderCandidate = |df|::ProviderCandidate {
+        receiving_application: 12u64,
+        declaration_application: 11u64,
+        receiving_app_present: true,
+        declaration_app_present: true,
+        recv_region_start: 0u64,
+        recv_region_count: 1u64,
+        requirement_identity: 55u64,
+        source_req_present: true,
+        source_cand_present: true,
+        provider_identity: 66u64,
+        candidate_identity: 77u64,
+        provider_decl_present: true,
+        boundary_id: 7u64,
+        candidate_id: 99u64,
+        sig_param_start: 0u64,
+        sig_param_count: 1u64,
+        realized_ceil_start: 0u64,
+        realized_ceil_count: 1u64
+    };
+
+    assert_eq_u32(
+        |df|::validate_provider_candidate(
+            candidate,
+            @recv_regions[..],
+            @boundaries[..],
+            @machines[..],
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @b_reqs[..],
+            @m_reqs_ok[..],
+            @b_ens[..],
+            @m_ens_ok[..],
+            @sig_params[..],
+            @sig_quals[..],
+            @realized_ceil[..]
+        ),
+        |df|::OK
+    );
+
+    assert_eq_u32(
+        |df|::validate_provider_candidate(
+            candidate,
+            @recv_regions[..],
+            @boundaries[..],
+            @machines[..],
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @b_reqs[..],
+            @m_reqs_extra[..],
+            @b_ens[..],
+            @m_ens_ok[..],
+            @sig_params[..],
+            @sig_quals[..],
+            @realized_ceil[..]
+        ),
+        |df|::ERR_PROVIDER_REQUIRES_BEYOND
+    );
+
+    assert_eq_u32(
+        |df|::validate_provider_candidate(
+            candidate,
+            @recv_regions[..],
+            @boundaries[..],
+            @machines[..],
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @b_reqs[..],
+            @m_reqs_ok[..],
+            @b_ens[..],
+            @m_ens_bad[..],
+            @sig_params[..],
+            @sig_quals[..],
+            @realized_ceil[..]
+        ),
+        |df|::ERR_PROVIDER_ENSURES_MISSING
+    );
+
+    // Fast path: empty boundary scalar requires + ensures rejects non-Truth checked req.
+    mutable b_empty: |df|::BoundaryDecl = b;
+    b_empty.scalar_req_count = 0u64;
+    b_empty.scalar_ens_count = 0u64;
+    assert_eq_u32(
+        |df|::validate_provider_scalar_contract(
+            b_empty,
+            machines[0u64],
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @empty_u64[..],
+            @m_reqs_ok[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_PROVIDER_REQUIRES_BEYOND
+    );
+
+    // Negative twin: empty boundary scalar requires must fail closed when machine checked_req_start is out of bounds.
+    mutable m_oob_reqs: |df|::MachineDecl = machines[0u64];
+    m_oob_reqs.checked_req_start = 10u64;
+    m_oob_reqs.checked_req_count = 1u64;
+    assert_eq_u32(
+        |df|::validate_provider_scalar_contract(
+            b_empty,
+            m_oob_reqs,
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @empty_u64[..],
+            @m_reqs_ok[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_PROVIDER_REQUIRES_BEYOND
+    );
+    m_oob_reqs.checked_req_count = 0u64;
+    assert_eq_u32(
+        |df|::validate_provider_scalar_contract(
+            b_empty,
+            m_oob_reqs,
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @empty_u64[..],
+            @m_reqs_ok[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_PROVIDER_REQUIRES_BEYOND
+    );
+
+    // Negative twin: unknown boundary kind and role fail closed in validate_boundary_machine.
+    let b_bad_kind: |df|::BoundaryDecl = make_boundary(8u64, 56u64, 99u8, |df|::BOUNDARY_ROLE_CALLABLE);
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b_bad_kind,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @params[..],
+            @reqs[..],
+            @reqs[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_BOUNDARY_INVALID_ATTACHMENT
+    );
+    let b_bad_role: |df|::BoundaryDecl = make_boundary(9u64, 57u64, |df|::BOUNDARY_KIND_TRAIT, 99u8);
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b_bad_role,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @params[..],
+            @reqs[..],
+            @reqs[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_PROVIDER_NON_CALLABLE_ROLE
+    );
+}
+
+public machine test_service_graph_precedes_root_reach()
+    satisfies DeclarationFoundationsTests::run
+    crashes? Trap
+{
+    mutable services: [|svc|::ServiceDeclarationRow; 3] = [
+        |svc|::ServiceDeclarationRow { service_id: 2, parents_start: 0, parents_count: 1, .. },
+        |svc|::ServiceDeclarationRow { service_id: 7, parents_start: 2, parents_count: 1, .. },
+        |svc|::ServiceDeclarationRow { service_id: 11, parents_start: 3, parents_count: 0, .. }
+    ];
+    mutable parents: [u64; 4] = [7, 11, 11, 2];
+    mutable visits: [|fv|::ServiceVisit; 3];
+    let root: [u64; 1] = [17];
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..0], @mutable visits[..]), |df|::ERR_SERVICE_CLOSURE_INCOMPLETE);
+    services[2].parents_count = 1;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..0], @mutable visits[..]), |df|::ERR_SERVICE_CYCLE);
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_SERVICE_CYCLE);
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..2]), |df|::ERR_SERVICE_CAPACITY);
+    parents[3] = 17;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_SERVICE_SELF_OR_UNKNOWN_PARENT);
+    parents[3] = 11;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_SERVICE_SELF_OR_UNKNOWN_PARENT);
+    services[2].parents_count = 0;
+    services[0].parents_count = 2;
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..], @mutable visits[..]), |df|::ERR_UNKNOWN_SERVICE);
+    assert_eq_u32(receive(@services[..], @parents[..], @root[..0], @mutable visits[..]), |df|::OK);
+
+    machine receive(
+        services: @[|svc|::ServiceDeclarationRow],
+        parents: @[u64],
+        root: @[u64],
+        visits: @mutable [|fv|::ServiceVisit]
+    ) -> u32 {
+        let deps: [|df|::InstallDependency; 0] = [];
+        let boundaries: [|df|::BoundaryDecl; 0] = [];
+        let empty: [u64; 0] = [];
+        |df|::validate_services(services, parents, visits, root, @deps[..], @empty[..], @boundaries[..], @empty[..], @empty[..])
+    }
+}
+
+machine assert_entry(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_program_entry_uses_only_one_live_target()
+    satisfies DeclarationFoundationsTests::run
+    crashes? Trap
+{
+    let names: @[u8] = "linux_arm64linux_x86_64";
+    mutable rows: [|providers|::ProgramEntryContractRow; 3];
+    rows[0] = |providers|::ProgramEntryContractRow { target_start: 0, target_length: 11, entry: 43, .. };
+    rows[1] = |providers|::ProgramEntryContractRow { target_start: 11, target_length: 12, entry: 17, .. };
+    rows[2] = rows[0];
+    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux_arm64"), 43);
+    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux_x86_64"), 17);
+    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux"), 0);
+    assert_entry(|entries|::entry_for_target(names, @rows[..], 3, "linux_arm64"), 0);
+    assert_entry(|entries|::entry_for_target(names, @rows[..], 4, "linux_x86_64"), 0);
+    rows[1].target_length = 13;
+    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux_x86_64"), 0);
+}
+
+public machine test_program_entry_requires_one_callable_policy()
+    satisfies DeclarationFoundationsTests::run
+    crashes? Trap
+{
+    // Target, followed by a successful policy instance for application 7,
+    // declaration 8, machine 1 and the two ABI signature IDs 9 and 10.
+    // The proof rows bind declaration 4 to machine 2 and 8 to machine 1.
+    mutable bytes: [u8; 70] = "test\x07\0\0\0\x01\x08\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x09\0\0\0\0\0\0\0\x0A\0\0\0\0\0\0\0\x04\0\0\0\x01\x02\0\0\0\0\0\0\0\x08\0\0\0\x01\x01\0\0\0\0\0\0\0";
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
+        program_entry_contract_count: 1,
+        machine_count: 1,
+        calling_abi_signature_count: 2,
+        ..
+    };
+    counts.proof_declaration_count = 8;
+    counts.proof_callable_association_count = 2;
+    tables.proof_callable_associations.start = 44;
+    tables.proof_callable_associations.end = bytes.length;
+    tables.program_entry_contracts[0] = |providers|::ProgramEntryContractRow {
+        target_start: 0,
+        target_length: 4,
+        entry: 1,
+        schema_declaration: 5,
+        schema_application: 7,
+        ..
+    };
+    tables.machines[0].body.machine_id = 1;
+    tables.machines[0].contract.has_declaration = true;
+    tables.calling_abi_signatures[0] = |calls|::CallingAbiSignatureRow {
+        signature_id: 9,
+        declaring_application: 7,
+        requirement_identity: 12,
+        ..
+    };
+    tables.calling_abi_signatures[1] = |calls|::CallingAbiSignatureRow {
+        signature_id: 10,
+        declaring_application: 7,
+        requirement_identity: 13,
+        ..
+    };
+    tables.calling_policy_requests[0] = |calls|::CallingPolicyRequestRow {
+        end: 44,
+        declaration_ok: true,
+        declaration_identity: 5,
+        instances_ok: true,
+        instance_or_refusal_count: 1,
+        instances_start: 4,
+        ..
+    };
+    assert_entry(|entries|::entry_for_target(@bytes[..], @tables.program_entry_contracts[..], 1, "test"), 1);
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    counts.calling_policy_request_count = 1;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 1);
+    // The declaration and the callable each exist, but do not form a pair.
+    bytes[9] = 4;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    bytes[9] = 8;
+    bytes[61] = |calls|::CALLABLE_TARGET_BOUNDARY;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    bytes[61] = |calls|::CALLABLE_TARGET_MACHINE;
+    tables.proof_callable_associations.end = 69;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    tables.proof_callable_associations.end = bytes.length;
+    tables.calling_policy_requests[1] = tables.calling_policy_requests[0];
+    counts.calling_policy_request_count = 2;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    tables.calling_policy_requests[1].declaration_identity = 6;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 1);
+    tables.calling_policy_requests[0].instances_ok = false;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    tables.calling_policy_requests[0].instances_ok = true;
+    // The policy owns application 7 but inherits this ABI from 6.
+    tables.calling_abi_signatures[1].declaring_application = 6;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 1);
+    tables.calling_abi_signatures[1].declaring_application = 0;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    tables.calling_abi_signatures[1].declaring_application = 7;
+    counts.calling_abi_signature_count = 1;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    counts.calling_abi_signature_count = 2;
+    bytes[36] = 9;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    bytes[36] = 10;
+    bytes[4] = 6;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    bytes[4] = 7;
+    bytes[15] = 2;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+}

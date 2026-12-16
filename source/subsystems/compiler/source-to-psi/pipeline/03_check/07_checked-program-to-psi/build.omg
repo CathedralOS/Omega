@@ -7,11 +7,17 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "checked_program_to_psi" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/structural_type_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/structural_field_wire" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/codecs/structural_wire/structural_type_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/codecs/structural_wire/structural_field_wire" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/block_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/storage_operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/codecs/block_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/codecs/block_wire/storage_operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));

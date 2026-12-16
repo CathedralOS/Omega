@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use structural_projections_test.omg as sptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_structural_projections" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../access/capabilities" }));
+    _ = builder.tests.group::<|sptest|::PsiSemanticsStructuralProjectionsTests::run>();
+}

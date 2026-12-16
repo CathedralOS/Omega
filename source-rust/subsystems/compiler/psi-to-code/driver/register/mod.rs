@@ -1,0 +1,86 @@
+//! Register machines select instructions and assign homes before emission.
+pub(crate) mod compile_body;
+
+use super::observations::{NativePipelineObservation, NativePipelineStage};
+use super::{AdmittedRealization, Cohort, Produced, image};
+use artifacts::compile_timings::{BoundaryCounts, StageMeta};
+use diagnostics::Diagnostic;
+
+pub(super) fn produce(
+    artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    realization: AdmittedRealization<'_>,
+    planning: &image::plan_callables::NativeProgramPlanningRequest<'_, '_>,
+    image_request: target::ExecutableImageEmissionRequest,
+    components: image::components::Emission<'_>,
+    observation: NativePipelineObservation,
+    cohort: Option<Cohort<'_, '_>>,
+) -> Result<Produced, Vec<Diagnostic>> {
+    let clock = planning.clock;
+    // Keep the canonical declarations available to the independent call
+    // verifier, including definitions eliminated before selection.
+    #[cfg(feature = "dag-bytes")]
+    if std::env::var_os("OMEGA_DAG_PSI").is_some_and(|value| value == "1") {
+        use std::fmt::Write;
+        let bytes = artifact.semantic_bytes();
+        eprintln!("DAGPSI1 {}", bytes.len());
+        for (index, chunk) in bytes.chunks(4096).enumerate() {
+            let mut hex = String::with_capacity(chunk.len() * 2);
+            for byte in chunk {
+                write!(hex, "{byte:02x}").unwrap();
+            }
+            eprintln!("DAGPSICHUNK1 {index} {hex}");
+        }
+    }
+    if let Some((cohort_entries, on_image)) = cohort {
+        let (mut image, hosted_entries) = image::prepare_cohort_program_image(
+            std::sync::Arc::clone(artifact),
+            realization,
+            planning,
+            image_request,
+            cohort_entries,
+            &observation,
+        )?;
+        observation.enter(NativePipelineStage::ImageEmission);
+        image.components = components.products;
+        let emit_start = std::env::var_os("OMEGA_TEST_TIMINGS").map(|_| std::time::Instant::now());
+        let entry_count = hosted_entries.len();
+        let (terminal, runtime) = image.emit_cohort(hosted_entries, on_image)?;
+        if let Some(started) = emit_start {
+            eprintln!(
+                "OMEGA_TEST_TIMINGS cohort_emit_images count={} elapsed={:.3}s",
+                entry_count,
+                started.elapsed().as_secs_f64()
+            );
+        }
+        observation.complete();
+        return Ok(Produced::Cohort(terminal, runtime));
+    }
+    let (mut image, stage_inputs) = image::prepare_program_image(
+        std::sync::Arc::clone(artifact),
+        realization,
+        planning,
+        image_request,
+        &observation,
+    )?;
+    observation.enter(NativePipelineStage::ImageEmission);
+    image.components = components.products;
+    let stage_inputs = stage_inputs
+        .with_components(components.originals)
+        .map_err(|why| vec![why])?;
+    let object_count = (1 + image.components.len()) as u64;
+    let image = clock.measure_counted(
+        StageMeta::new("Native 15", "Objects", "ExecutableImage"),
+        || image.emit(),
+        |result| match result {
+            Ok(emitted) => BoundaryCounts::new(
+                object_count,
+                "objects",
+                emitted.emitted_byte_count(),
+                "emitted_bytes",
+            ),
+            Err(_) => BoundaryCounts::input(object_count, "objects"),
+        },
+    )?;
+    observation.complete();
+    Ok(Produced::Image(image, stage_inputs))
+}

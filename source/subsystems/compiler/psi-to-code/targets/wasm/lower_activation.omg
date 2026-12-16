@@ -1,7 +1,7 @@
 // Fixed-activation state buffer constants, coroutine retained-buffer layout
 // planner, claim split/merge emitters, multi-width fixed-tag writer, and
 // coroutine control-block header initialization mirroring
-// `source-rust/subsystems/compiler/psi-to-code/wasm/src/lower/{activation.rs,
+// `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/{activation.rs,
 // coroutine.rs}` 1:1 with zero heap allocation and proved totality.
 
 use atomics_and_memory64.omg as am;

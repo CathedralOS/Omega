@@ -1,0 +1,39 @@
+use {omega}/build/dependency.omg;
+use callables_packages_and_content_verifier_test.omg as verifier_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_callables_packages_and_content_verifier" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/bignum" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/callable-envelopes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/callable-reachable" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/callable-refinement" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/callable-solver" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/callable-values-terminal-projection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/caller-matching" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/call-composition-and-layout-target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/boundary-access-permissions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/boundary-invocations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../references/boundary-results" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/packages" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/package-construction" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/package-field-paths" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/package-opening" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/package-restoration" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/package-subjects-and-owned" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/package-witnesses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/supply-contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../supply/supply-packages-and-issuance" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../proofs/membership-contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../proofs/membership-promises" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../proofs/membership-state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../proofs/membership-validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/content-intervals-and-quotients" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/content-quotient-opacity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/content-forwarding-and-shape" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/closed-conformances" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../closed-predicates" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../invocations/closed-reach" }));
+    _ = builder.tests.group::<|verifier_test|::CallablesPackagesAndContentVerifierTests::run, |verifier_test|::with_verifier_test_scratch>();
+}

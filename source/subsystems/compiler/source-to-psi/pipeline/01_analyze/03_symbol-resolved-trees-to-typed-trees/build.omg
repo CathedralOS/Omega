@@ -15,24 +15,24 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/primitive_operators_and_visibility" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "access_borrow_factory" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "applied_callable_signatures" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constructor_applications" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "contracts_and_signatures" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations_and_progress" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "domain_casts_and_queries" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "domain_constraints_and_aliases" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "exhaustiveness" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "items_and_atomics" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "local_types" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowered_expression_index" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package_escapes" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package_fields" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package_openings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/access_borrow_factory" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/applied_callable_signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/constructor_applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/contracts_and_signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowerer" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/domain_casts_and_queries" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/domain_constraints_and_aliases" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "patterns/exhaustiveness" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/items_and_atomics" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "statements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/lowered_expression_index" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/package_escapes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/package_fields" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/package_openings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "patterns" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selections" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "type_reference_lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "typing_queries" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "undeclared_type_names" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/type_reference_lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/typing_queries" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/undeclared_type_names" }));
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::run>();
 }

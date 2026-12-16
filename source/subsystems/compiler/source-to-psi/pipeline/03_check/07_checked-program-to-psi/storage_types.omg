@@ -10,6 +10,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use stored_views.omg as views;
+use applied_storage.omg as applications;
 
 public machine scalar_type_for_type_id(
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -174,6 +175,63 @@ public machine push_name(
     }
 }
 
+// Keep the owner's authenticated path in the type coordinate. Import aliases
+// and local type pool indices are deliberately absent from the spelling.
+machine application_name(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    owner: u32,
+    argument: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    let start: u64 = input.name_len;
+    let prefix: @[u8] = match argument == 0 {
+        true -> "named(name(",
+        false -> "generic(name("
+    };
+    let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
+    transition {
+        argument != 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
+        !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
+        argument != 0 && (!append(input, "),named(name(") || !nominal(resolved, symbol, input) || !append(input, ")")) -> Name { full: true, .. },
+        !append(input, "))") -> Name { full: true, .. },
+        _ -> Name { start: start, len: input.name_len -| start, .. }
+    }
+
+    machine append(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        text: @[u8]
+    ) -> bool {
+        |canonical_publish|::push_name_bytes(input, text) < |canonical_publish|::CANONICAL_MAX_NAMES
+    }
+
+    machine nominal(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> bool {
+        let slot: u64 = (symbol as u64) -| 1;
+        transition {
+            symbol == 0 || slot >= |resolved_table|::MAX_SYMBOLS -> false,
+            _ -> {
+                let module_name: @[u8] = |resolved_table|::isa_module_prefix(resolved, resolved.symbol_parent[slot]);
+                let installed: bool = resolved.build_prelude_data[slot] || module_name.length > 0;
+                transition installed && !append(input, "nominal\\(toolchain-owner\\,path\\(") {
+                    true -> false,
+                    false -> {
+                        let path: @[u8] = match installed {
+                            true -> module_name,
+                            false -> "root::"
+                        };
+                        let name: Name = push_name(resolved, symbol, path, input);
+                        !name.full && name.len > 0 && (!installed || append(input, "\\)\\)"))
+                    }
+                }
+            }
+        }
+    }
+}
+
 public data Declaration [copy] {
     case Ready(id: u64);
     case Unsupported;
@@ -200,7 +258,7 @@ machine needs_layout(
         true -> |typed_table|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    |views|::is_record(resolved, typed, element)
+    |applications|::is_record(resolved, typed, element)
 }
 
 // Scalar values are inline. Borrows need a storage declaration even for a
@@ -360,12 +418,12 @@ machine visit(
                     }
                 },
                 owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
-                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
+                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
                     Declaration::Unsupported,
                 !row.valid || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
                 i < row.end && i < program.fields.length -> {
-                    let child: u32 = program.fields[i].type_id;
+                    let child: u32 = |typed_table|::applied_field_type(typed, frame.ty, program.fields[i].symbol);
                     let key: u64 = (child as u64) -| 1;
                     transition {
                         child == 0 || key >= map.ids.length -> Declaration::Unsupported,
@@ -408,6 +466,7 @@ machine visit(
                     let result: Declaration = aggregate(
                         resolved,
                         typed,
+                        frame.ty,
                         owner,
                         row.start,
                         @program.fields[row.start..row.end],
@@ -434,7 +493,8 @@ machine visit(
 // records.rs compares the declaration's regions with those used by its
 // fields across all alternatives. Here a single resolved binder is supported.
 // A nested application needs region evidence before it can prove erasure.
-data StoredLifetime {
+data StoredApplication {
+    receiver: u32;
     owner: u32;
     witnessed: bool;
     nested_application: bool;
@@ -443,6 +503,7 @@ data StoredLifetime {
 machine aggregate(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
+    receiver: u32,
     owner: u32,
     base: u64,
     fields: @[|lowered_ir|::SourceField],
@@ -465,11 +526,17 @@ machine aggregate(
                 _ -> 0
             };
             let linear: bool = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
-            let name: Name = push_name(resolved, owner, "root::", input);
+            let argument: u32 = |applications|::nominal_argument(resolved, typed, receiver);
+            let coordinate: bool = argument != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL;
+            let name: Name = match coordinate {
+                true -> application_name(resolved, typed, owner, argument, input),
+                false -> push_name(resolved, owner, "root::", input)
+            };
             mutable spec: |canonical_publish|::PublishedStructuralTypeSpec = |canonical_publish|::PublishedStructuralTypeSpec {
                 id: slot + 1,
                 name_start: name.start,
                 name_len: name.len,
+                has_type_coordinate: coordinate,
                 shape_tag: |type_wire|::TAG_RECORD_PACKED,
                 multiplicity: multiplicity,
                 owns_linear_claim: linear,
@@ -483,7 +550,8 @@ machine aggregate(
                 name.full -> Declaration::Full,
                 name.len == 0 || multiplicity == 0 -> Declaration::Unsupported,
                 _ -> {
-                    mutable lifetime: StoredLifetime = StoredLifetime {
+                    mutable application: StoredApplication = StoredApplication {
+                        receiver: receiver,
                         owner: match resolved.data_lifetime_count[index] == 1 {
                             true -> owner,
                             false -> 0
@@ -492,22 +560,22 @@ machine aggregate(
                         nested_application: false
                     };
                     let result: Declaration = match cases.length == 0 {
-                        true -> members(resolved, typed, owner, fields, map, input, @mutable spec, @mutable lifetime, 0),
+                        true -> members(resolved, typed, owner, fields, map, input, @mutable spec, @mutable application, 0),
                         false -> {
                             spec.shape_tag = |type_wire|::TAG_SUM;
                             spec.first_field = 0;
                             spec.field_count = 0;
                             spec.first_case = input.structural_case_count;
                             spec.case_count = cases.length;
-                            variants(resolved, typed, owner, base, fields, cases, map, input, @mutable spec, @mutable lifetime, 0, 0)
+                            variants(resolved, typed, owner, base, fields, cases, map, input, @mutable spec, @mutable application, 0, 0)
                         }
                     };
                     transition {
                         !(result in Declaration::Ready) -> result,
                         resolved.data_lifetime_count[index] > 1 -> Declaration::Unsupported,
-                        lifetime.owner != 0 && !lifetime.witnessed && lifetime.nested_application -> Declaration::Unsupported,
+                        application.owner != 0 && !application.witnessed && application.nested_application -> Declaration::Unsupported,
                         _ -> {
-                            spec.has_erased_lifetimes = lifetime.owner != 0 && !lifetime.witnessed;
+                            spec.has_erased_lifetimes = application.owner != 0 && !application.witnessed;
                             input.structural_types[slot] = spec;
                             input.structural_type_count = slot + 1;
                             result
@@ -529,7 +597,7 @@ machine variants(
     map: @TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     spec: @mutable |canonical_publish|::PublishedStructuralTypeSpec,
-    lifetime: @mutable StoredLifetime,
+    application: @mutable StoredApplication,
     offset: u64,
     consumed: u64
 ) -> Declaration
@@ -558,7 +626,7 @@ machine variants(
                         name.full -> Declaration::Full,
                         name.len == 0 -> Declaration::Unsupported,
                         _ -> {
-                            let result: Declaration = members(resolved, typed, row.symbol, @fields[consumed..end], map, input, spec, lifetime, 0);
+                            let result: Declaration = members(resolved, typed, row.symbol, @fields[consumed..end], map, input, spec, application, 0);
                             transition result in Declaration::Ready {
                                 false -> result,
                                 true -> {
@@ -570,7 +638,7 @@ machine variants(
                                         field_count: row.count as u64
                                     };
                                     input.structural_case_count = at + 1;
-                                    variants(resolved, typed, owner, base, fields, cases, map, input, spec, lifetime, offset + 1, end)
+                                    variants(resolved, typed, owner, base, fields, cases, map, input, spec, application, offset + 1, end)
                                 }
                             }
                         }
@@ -589,7 +657,7 @@ machine members(
     map: @TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     spec: @mutable |canonical_publish|::PublishedStructuralTypeSpec,
-    lifetime: @mutable StoredLifetime,
+    application: @mutable StoredApplication,
     offset: u64
 ) -> Declaration
     requires offset <= fields.length
@@ -602,22 +670,25 @@ machine members(
         _ -> {
             let field: |lowered_ir|::SourceField = fields[offset];
             let symbol: u64 = field.symbol as u64;
-            let ty: u64 = field.type_id as u64;
+            let applied: u32 = |typed_table|::applied_field_type(typed, application.receiver, field.symbol);
+            let ty: u64 = applied as u64;
             let index: u64 = symbol -| 1;
-            let view: bool = |typed_table|::type_kind(@typed.pool, field.type_id) == |typed_table|::TY_KIND_REFERENCE;
+            let view: bool = |typed_table|::type_kind(@typed.pool, applied) == |typed_table|::TY_KIND_REFERENCE;
             transition {
                 field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
                 resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id || typed.byte_field_domains[index] != 0 ->
                     Declaration::Unsupported,
-                view && (lifetime.owner == 0 || resolved.stored_view_owner[index] != lifetime.owner) -> Declaration::Unsupported,
+                field.type_id != applied && !|applications|::direct_argument(resolved, typed, application.receiver, field.type_id, applied) ->
+                    Declaration::Unsupported,
+                view && (application.owner == 0 || resolved.stored_view_owner[index] != application.owner) -> Declaration::Unsupported,
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
                     let child: u64 = map.ids[ty - 1];
                     transition {
                         name.full -> Declaration::Full,
                         name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
-                        child == 0 && fixed_storage_scalar(field.type_id) == |typed_table|::TYPE_NONE -> Declaration::Unsupported,
+                        child == 0 && fixed_storage_scalar(applied) == |typed_table|::TYPE_NONE -> Declaration::Unsupported,
                         _ -> {
                             let inline: bool = view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE;
                             let value: |field_wire|::FieldType = match child > 0 {
@@ -635,9 +706,8 @@ machine members(
                                         false -> |field_wire|::FieldType::Structural { type_id: child }
                                     }
                                 },
-                                false ->
-                                    |field_wire|::FieldType::Scalar {
-                                        value: |scalar_body|::scalar_type_to_wire(scalar_type_for_type_id(typed, field.type_id))
+                                false -> |field_wire|::FieldType::Scalar {
+                                        value: |scalar_body|::scalar_type_to_wire(scalar_type_for_type_id(typed, applied))
                                     }
                             };
                             input.structural_fields[at] = |canonical_publish|::PublishedStructuralField {
@@ -652,10 +722,11 @@ machine members(
                                 relevance: |field_wire|::TAG_RELEVANCE_RELEVANT
                             };
                             input.structural_field_count = at + 1;
-                            lifetime.witnessed = lifetime.witnessed || view;
-                            let kind: u8 = |typed_table|::type_kind(@typed.pool, field.type_id);
-                            lifetime.nested_application = lifetime.nested_application || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_table|::TY_KIND_ARRAY;
-                            members(resolved, typed, owner, fields, map, input, spec, lifetime, offset + 1)
+                            application.witnessed = application.witnessed || view;
+                            let kind: u8 = |typed_table|::type_kind(@typed.pool, applied);
+                            application.nested_application = application.nested_application || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE
+                                || kind == |typed_table|::TY_KIND_ARRAY;
+                            members(resolved, typed, owner, fields, map, input, spec, application, offset + 1)
                         }
                     }
                 }

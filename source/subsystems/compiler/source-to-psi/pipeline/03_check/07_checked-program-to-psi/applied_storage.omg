@@ -1,0 +1,82 @@
+// Select a nominal storage application from resolved and typed evidence.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public machine is_record(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let kind: u8 = |types|::type_kind(@typed.pool, ty);
+    let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
+    transition {
+        owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length -> false,
+        resolved.type_parameters[owner - 1].count != 0 -> nominal_argument(resolved, typed, ty) != 0,
+        resolved.data_lifetime_count[owner - 1] == 0 -> kind == |types|::TY_KIND_DATA,
+        _ ->
+            resolved.data_lifetime_count[owner - 1] == 1 && typed.data_parameters[owner - 1].lifetimes == 1 && |types|::valid_data_application(typed, ty)
+                && |types|::type_data_c(@typed.pool, ty) == 0
+    }
+}
+
+// Only closed applications with one concrete nominal argument are supported.
+// Lifetimes and constant arguments require a different identity.
+public machine nominal_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32
+) -> u32 {
+    let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
+    let first: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
+    transition {
+        owner == 0 || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length || first >= typed.pool.args.length -> 0,
+        !|types|::valid_data_application(typed, ty) || |types|::type_data_c(@typed.pool, ty) != 1 -> 0,
+        resolved.type_parameters[owner - 1].count != 1 || resolved.data_lifetime_count[owner - 1] != 0 || typed.data_parameters[owner - 1].lifetimes != 0 -> 0,
+        _ -> {
+            let argument: u32 = typed.pool.args[first];
+            let symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
+            transition {
+                |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0 || symbol >(resolved.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS ->
+                    0,
+                resolved.symbol_kind[symbol - 1] != |symbols|::KIND_DATA || resolved.type_parameters[symbol - 1].count != 0 || resolved.data_lifetime_count[symbol - 1] != 0 ->
+                    0,
+                _ -> argument
+            }
+        }
+    }
+}
+
+public machine known_owner(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> bool {
+    let slot: u64 = (owner as u64) -| 1;
+    transition owner > 0 && owner <= resolved.symbol_count && slot < |symbols|::MAX_SYMBOLS {
+        false -> false,
+        true -> {
+            let parent: u32 = resolved.symbol_parent[slot];
+            let prefix: @[u8] = |symbols|::isa_module_prefix(resolved, parent);
+            parent == |symbols|::ROOT_SYMBOL || prefix.length > 0
+        }
+    }
+}
+
+// A substituted payload must belong to this receiver's own binder.
+public machine direct_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    receiver: u32,
+    declared: u32,
+    applied: u32
+) -> bool {
+    let parameter: u64 = |types|::type_data_a(@typed.pool, declared) as u64;
+    transition {
+        |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_PARAM -> false,
+        parameter == 0 || parameter >(resolved.symbol_count as u64) || parameter > |symbols|::MAX_SYMBOLS -> false,
+        _ ->
+            resolved.symbol_kind[parameter - 1] == |symbols|::KIND_GENERIC_PARAM && resolved.symbol_parent[parameter - 1] == |types|::type_data_a(
+                @typed.pool,
+                receiver
+            ) && applied == nominal_argument(resolved, typed, receiver)
+    }
+}

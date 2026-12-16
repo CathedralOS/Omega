@@ -199,7 +199,8 @@ public machine transfer(
     let root: u64 = path.root;
     let invalid: Place = Place { .. };
     transition {
-        !valid || path.count != 1 || root >= values.length || root >= program.insts.length || slot >= program.insts.length -> invalid,
+        !valid || (path.count != 1 && !(path.count == 2 && path.segments[1].tag == |places|::SEG_CASE)) || root >= values.length || root >= program.insts.length || slot >= program.insts.length ->
+            invalid,
         _ -> {
             let parent: Place = values[root];
             let base: |ir|::LoweredInst = program.insts[root];

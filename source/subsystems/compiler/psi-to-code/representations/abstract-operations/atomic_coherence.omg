@@ -118,13 +118,13 @@ machine source_lt(
 // One bit per sorted reaching write, with zero for a missing source.
 // Six comparisons cover all 32 entries, including position zero.
 machine reaching_write_bit(
-    reached: @[ReachingWrite; 32],
+    reached: @[ReachingWrite],
     low: u64,
     high: u64,
     steps_remaining: u64,
     target: ReachingWrite
 ) -> u64
-    requires low <= high && high <= MAX_REACHED
+    requires low <= high && high <= reached.length && high <= 64u64
     terminates by steps_remaining
 {
     transition low < high && steps_remaining > 0u64 {
@@ -142,11 +142,11 @@ machine reaching_write_bit(
 }
 
 machine writes_strictly_sorted(
-    buf: @[ReachingWrite; 32],
+    buf: @[ReachingWrite],
     count: u64,
     entry_index: u64
 ) -> bool
-    requires count <= 32u64 && entry_index >= 1u64 && entry_index <= count
+    requires count <= buf.length && entry_index >= 1u64 && entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
@@ -160,23 +160,23 @@ machine writes_strictly_sorted(
 }
 
 machine write_heap_sift_down(
-    buf: @mutable [ReachingWrite; 32],
+    buf: @mutable [ReachingWrite],
     root_index: u64,
     heap_len: u64,
     steps_remaining: u64
 )
-    requires heap_len <= 32u64 && root_index < heap_len
+    requires heap_len <= buf.length && root_index < heap_len
     terminates by steps_remaining
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < 32u64 {
+            match left_child < heap_len && left_child < buf.length {
                 false -> {},
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < 32u64 {
+                    let best_child: u64 = match right_child < heap_len && right_child < buf.length {
                         true ->
                             match write_lt(buf[left_child], buf[right_child]) {
                                 true -> right_child,
@@ -184,7 +184,7 @@ machine write_heap_sift_down(
                             },
                         false -> left_child
                     };
-                    match write_lt(buf[root_index], buf[best_child]) {
+                    match best_child < heap_len && best_child < buf.length && write_lt(buf[root_index], buf[best_child]) {
                         true -> {
                             let tmp: ReachingWrite = buf[root_index];
                             buf[root_index] = buf[best_child];
@@ -200,11 +200,11 @@ machine write_heap_sift_down(
 }
 
 machine write_heap_build(
-    buf: @mutable [ReachingWrite; 32],
+    buf: @mutable [ReachingWrite],
     count: u64,
     remaining_parents: u64
 )
-    requires count <= 32u64 && remaining_parents <= count
+    requires count <= buf.length && remaining_parents <= count
     terminates by remaining_parents
 {
     match remaining_parents == 0u64 {
@@ -218,10 +218,10 @@ machine write_heap_build(
 }
 
 machine write_heap_extract(
-    buf: @mutable [ReachingWrite; 32],
+    buf: @mutable [ReachingWrite],
     heap_len: u64
 )
-    requires heap_len <= 32u64
+    requires heap_len <= buf.length
     terminates by heap_len
 {
     match heap_len <= 1u64 {
@@ -238,13 +238,13 @@ machine write_heap_extract(
 }
 
 machine dedup_sorted_writes(
-    buf: @mutable [ReachingWrite; 32],
+    buf: @mutable [ReachingWrite],
     count: u64,
     read_index: u64,
     write_index: u64
 ) -> u64
-    requires count <= 32u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
-    ensures result <= count && result <= 32u64
+    requires count <= buf.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
+    ensures result <= count && result <= buf.length
     terminates by count - read_index
 {
     match read_index < count {
@@ -263,16 +263,16 @@ machine dedup_sorted_writes(
 }
 
 public machine sort_dedup_writes(
-    buf: @mutable [ReachingWrite; 32],
+    buf: @mutable [ReachingWrite],
     count: u64
 ) -> u64
-    requires count <= 32u64
-    ensures result <= count && result <= 32u64
+    requires count <= buf.length
+    ensures result <= count && result <= buf.length
 {
     match count <= 1u64 {
         true -> count,
         false ->
-            match writes_strictly_sorted(buf, count, 1u64) {
+            match writes_strictly_sorted(@buf[..], count, 1u64) {
                 true -> count,
                 false -> {
                     write_heap_build(buf, count, count / 2u64);
@@ -284,21 +284,21 @@ public machine sort_dedup_writes(
 }
 
 machine append_write_compacting(
-    buf: @mutable [ReachingWrite; 32],
+    buf: @mutable [ReachingWrite],
     len: u64,
     value: ReachingWrite
 ) -> u64
-    requires len <= 32u64
-    ensures result <= 32u64
+    requires len <= buf.length
+    ensures result <= buf.length
 {
-    match len < 32u64 {
+    match len < buf.length {
         true -> {
             buf[len] = value;
             len + 1u64
         },
         false -> {
             let compacted: u64 = sort_dedup_writes(buf, len);
-            match compacted < 32u64 {
+            match compacted < buf.length {
                 true -> {
                     buf[compacted] = value;
                     compacted + 1u64
@@ -310,11 +310,11 @@ machine append_write_compacting(
 }
 
 machine clear_visited_loop(
-    visited: @mutable [bool; 16],
+    visited: @mutable [bool],
     count: u64,
     idx: u64
 ) -> u64
-    requires count <= 16u64 && idx <= count
+    requires count <= visited.length && idx <= count
     terminates by count - idx
 {
     transition idx < count {
@@ -468,14 +468,14 @@ machine reaching_writes_loop(
                             let hit: BlockScanHit = scan_block_backward(operations, span.op_start, block_number, location_id, scan_end);
                             match hit.stopped {
                                 true -> {
-                                    let next_count: u64 = append_write_compacting(@mutable workspace.reached, reached_count, hit.write);
+                                    let next_count: u64 = append_write_compacting(@mutable workspace.reached[..], reached_count, hit.write);
                                     reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, next_head, tail, next_count)
                                 },
                                 _ -> {
                                     let after_entry: u64 = match block_index == entry_block {
                                         true ->
                                             append_write_compacting(
-                                                @mutable workspace.reached,
+                                                @mutable workspace.reached[..],
                                                 reached_count,
                                                 ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
                                             ),
@@ -483,7 +483,7 @@ machine reaching_writes_loop(
                                             match span.pred_count == 0u64 {
                                                 true ->
                                                     append_write_compacting(
-                                                        @mutable workspace.reached,
+                                                        @mutable workspace.reached[..],
                                                         reached_count,
                                                         ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
                                                     ),
@@ -508,7 +508,7 @@ machine reaching_writes_loop(
                         },
                         _ -> {
                             let next_count: u64 = append_write_compacting(
-                                @mutable workspace.reached,
+                                @mutable workspace.reached[..],
                                 reached_count,
                                 ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
                             );
@@ -539,7 +539,7 @@ public machine compute_reaching_writes(
     blocks.length <= MAX_BLOCKS
     ensures result <= MAX_REACHED
 {
-    _ = clear_visited_loop(@mutable workspace.visited_block, blocks.length, 0u64);
+    _ = clear_visited_loop(@mutable workspace.visited_block[..], blocks.length, 0u64);
     match block_index < blocks.length && operation_index == blocks[block_index].op_count {
         true -> {
             workspace.visited_block[block_index] = true;
@@ -553,10 +553,10 @@ public machine compute_reaching_writes(
     // An unresolved edge cannot disappear behind a valid sibling. A closed
     // cycle without a reaching source also has unknown residency.
     let total: u64 = match workspace.unresolved_predecessor || count == 0u64 {
-        true -> append_write_compacting(@mutable workspace.reached, count, ReachingWrite { kind: WRITE_UNKNOWN,.. }),
+        true -> append_write_compacting(@mutable workspace.reached[..], count, ReachingWrite { kind: WRITE_UNKNOWN,.. }),
         _ -> count
     };
-    sort_dedup_writes(@mutable workspace.reached, total)
+    sort_dedup_writes(@mutable workspace.reached[..], total)
 }
 
 // =========================================================================
@@ -625,10 +625,10 @@ machine resolve_claimed_write(
     events: @[AtomicEventInfo],
     handle: u64,
     reader_location: u32,
-    reached: @[ReachingWrite; 32],
+    reached: @[ReachingWrite],
     reached_count: u64
 ) -> ClaimedWriteResult
-    requires reached_count <= MAX_REACHED
+    requires reached_count <= reached.length && reached_count <= MAX_REACHED
 {
     match handle != 0u64 && handle <= events.length {
         true -> {
@@ -680,10 +680,10 @@ machine check_path_alternatives(
     sources: @[AtomicResidencySource],
     events: @[AtomicEventInfo],
     reader_location: u32,
-    reached: @[ReachingWrite; 32],
+    reached: @[ReachingWrite],
     reached_count: u64
 ) -> u32
-    requires reached_count <= MAX_REACHED
+    requires reached_count <= reached.length && reached_count <= MAX_REACHED
 {
     transition sources.length >= 2u64 && sources_strictly_sorted(sources, 0u64) {
         true -> check_coverage(sources, 0u64, events, EventCursor { .. }, reader_location, reached, reached_count, 0u64, false),
@@ -696,12 +696,12 @@ machine check_path_alternatives(
         events: @[AtomicEventInfo],
         cursor: EventCursor,
         reader_location: u32,
-        reached: @[ReachingWrite; 32],
+        reached: @[ReachingWrite],
         reached_count: u64,
         covered: u64,
         has_extra: bool
     ) -> u32
-        requires index <= sources.length && reached_count <= MAX_REACHED
+        requires index <= sources.length && reached_count <= reached.length && reached_count <= MAX_REACHED
         terminates by sources.length - index
     {
         transition index < sources.length {
@@ -754,11 +754,11 @@ machine check_path_alternatives(
 }
 
 machine reached_is_singleton(
-    reached: @[ReachingWrite; 32],
+    reached: @[ReachingWrite],
     reached_len: u64,
     expected: ReachingWrite
 ) -> bool
-    requires reached_len <= 32u64
+    requires reached_len <= reached.length
 {
     reached_len == 1u64 && write_eq(reached[0u64], expected)
 }
@@ -786,7 +786,7 @@ public machine residency_edge_violation(
         edge.kind == EDGE_NONE -> VIOL_MISSING_EDGE,
         edge.kind == EDGE_INITIAL_RESIDENCY -> {
             let expected: ReachingWrite = ReachingWrite { kind: WRITE_INITIAL, .. };
-            match reached_is_singleton(@workspace.reached, reached_count, expected) {
+            match reached_is_singleton(@workspace.reached[..], reached_count, expected) {
                 true -> VIOL_NONE,
                 _ -> VIOL_INITIAL_AFTER_WRITE
             }
@@ -797,14 +797,14 @@ public machine residency_edge_violation(
                 block_or_op: edge.operation,
                 position: 0u32
             };
-            match edge.operation != 0u32 && reached_is_singleton(@workspace.reached, reached_count, expected) {
+            match edge.operation != 0u32 && reached_is_singleton(@workspace.reached[..], reached_count, expected) {
                 true -> VIOL_NONE,
                 _ -> VIOL_UNRESOLVED
             }
         },
         edge.kind == EDGE_WRITE -> {
             let writer: EventCursor = find_unique_event(events, edge.operation, EventCursor { .. }, false);
-            let claim: ClaimedWriteResult = resolve_claimed_write(events, writer.handle, reader_location, @workspace.reached, reached_count);
+            let claim: ClaimedWriteResult = resolve_claimed_write(events, writer.handle, reader_location, @workspace.reached[..], reached_count);
             transition {
                 claim.violation != VIOL_NONE -> claim.violation,
                 !writer_precedes_reader(claim, reader_block, reader_position, dominance, block_count) -> VIOL_NOT_HAPPENS_BEFORE,
@@ -814,7 +814,7 @@ public machine residency_edge_violation(
         },
         edge.kind != EDGE_PATH_ALTERNATIVES -> VIOL_INVALID_PATH_ALTERNATIVES,
         edge.alt_start > alternatives.length || edge.alt_count > alternatives.length - edge.alt_start -> VIOL_INVALID_PATH_ALTERNATIVES,
-        _ -> check_path_alternatives(@alternatives[edge.alt_start..edge.alt_start + edge.alt_count], events, reader_location, @workspace.reached, reached_count)
+        _ -> check_path_alternatives(@alternatives[edge.alt_start..edge.alt_start + edge.alt_count], events, reader_location, @workspace.reached[..], reached_count)
     }
 
     machine writer_precedes_reader(

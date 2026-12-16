@@ -1,6 +1,6 @@
 // WebAssembly Fixed-Width SIMD (`0xFD` prefix, `v128`) inline prefixed
 // instruction model, binary wire encoder, and packed address-offset emitters.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/simd.rs` and
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/simd.rs` and
 // `codec/module.rs::{PrefixedImm, Instruction::Prefixed}` 1:1 with zero heap
 // allocation and proved totality.
 

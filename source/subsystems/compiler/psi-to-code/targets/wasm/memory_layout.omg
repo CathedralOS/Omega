@@ -3,7 +3,7 @@
 // sequences, fixed arrays, sequential & authored records, and conventional
 // tagged-union sums across `wasm32` (4-byte pointers) and `wasm64` (8-byte
 // pointers).
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/memory/
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/memory/
 // layout.rs` 1:1 with zero heap allocation and proved totality.
 
 use memory_arena_and_validator.omg as mav;

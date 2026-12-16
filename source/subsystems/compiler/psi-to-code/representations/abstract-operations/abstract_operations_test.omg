@@ -320,7 +320,7 @@ public machine test_residency_claim_order_and_exact_coverage(
 
     // A 33rd distinct claim must remain visible even when all 32 slots match.
     mutable effects: [|ac|::AtomicResidencySource; 33];
-    fill_effects(@mutable buffers.ws.reached, @mutable effects, 0u64);
+    fill_effects(@mutable buffers.ws.reached[..], @mutable effects[..], 0u64);
     require_ok(check(@buffers.ws, 32u64, @events[..], @effects[0..32]) == |ac|::VIOL_NONE);
     require_ok(check(@buffers.ws, 32u64, @events[..], @effects[0..31]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
     require_ok(check(@buffers.ws, 32u64, @events[..], @effects[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
@@ -344,11 +344,11 @@ public machine test_residency_claim_order_and_exact_coverage(
     }
 
     machine fill_effects(
-        reached: @mutable [|ac|::ReachingWrite; 32],
-        sources: @mutable [|ac|::AtomicResidencySource; 33],
+        reached: @mutable [|ac|::ReachingWrite],
+        sources: @mutable [|ac|::AtomicResidencySource],
         index: u64
     )
-        requires index <= 32u64
+        requires index <= 32u64 && 32u64 <= reached.length && 33u64 <= sources.length
         terminates by 32u64 - index
     {
         let operation: u32 = (index + 1u64) as u32;
@@ -1013,7 +1013,7 @@ public machine test_publication_synchronizes_with_long_traces(
     crashes? Trap
 {
     mutable trace: [|ac|::PublicationTraceRow; 140];
-    fill_trace(@mutable trace, 0u64);
+    fill_trace(@mutable trace[..], 0u64);
     require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 130u32, 140u32));
     require_ok(!|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
     trace[129].event_kind = |ac|::PUB_EVENT_RMW;
@@ -1048,10 +1048,10 @@ public machine test_publication_synchronizes_with_long_traces(
     require_ok(!|ac|::publication_synchronizes_with(@sorted[..], 3u64, 1u32, 0u32));
 
     machine fill_trace(
-        trace: @mutable [|ac|::PublicationTraceRow; 140],
+        trace: @mutable [|ac|::PublicationTraceRow],
         index: u64
     )
-        requires index <= 140u64
+        requires index <= 140u64 && 140u64 <= trace.length
         terminates by 140u64 - index
     {
         transition index < 140u64 {
@@ -1095,16 +1095,16 @@ public machine test_sort_dedup_reaching_writes_heapsort(
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    fill_unsorted_writes(@mutable bufs.ws.reached, 0u64);
-    let unique_count: u64 = |ac|::sort_dedup_writes(@mutable bufs.ws.reached, 32u64);
+    fill_unsorted_writes(@mutable bufs.ws.reached[..], 0u64);
+    let unique_count: u64 = |ac|::sort_dedup_writes(@mutable bufs.ws.reached[..], 32u64);
     require_ok(unique_count == 8u64);
-    verify_sorted_writes(@bufs.ws.reached, 0u64, 8u64);
+    verify_sorted_writes(@bufs.ws.reached[..], 0u64, 8u64);
 
     machine fill_unsorted_writes(
-        buf: @mutable [|ac|::ReachingWrite; 32],
+        buf: @mutable [|ac|::ReachingWrite],
         slot_index: u64
     )
-        requires slot_index <= 32u64
+        requires slot_index <= 32u64 && 32u64 <= buf.length
         terminates by 32u64 - slot_index
     {
         match slot_index < 32u64 {
@@ -1122,11 +1122,11 @@ public machine test_sort_dedup_reaching_writes_heapsort(
     }
 
     machine verify_sorted_writes(
-        buf: @[|ac|::ReachingWrite; 32],
+        buf: @[|ac|::ReachingWrite],
         slot_index: u64,
         limit: u64
     )
-        requires slot_index <= limit && limit <= 32u64
+        requires slot_index <= limit && limit <= buf.length && limit <= 1024u64
         crashes? Trap
         terminates by limit - slot_index
     {

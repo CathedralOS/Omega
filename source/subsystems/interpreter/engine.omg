@@ -23,7 +23,7 @@ use {wire}/digest_encoder.omg as digest;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
-use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_catalog.omg as structural;

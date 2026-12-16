@@ -1,0 +1,263 @@
+// Descriptor query selection and packet transfers mirror
+// source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/contents.rs.
+
+public const STEP_ADDRESS: u8 = 0u8;
+public const STEP_ELEMENT_ANY: u8 = 1u8;
+public const STEP_ELEMENT_SELECT: u8 = 2u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_UNKNOWN_CONTENTS: u8 = 2u8;
+public const SEG_OTHER: u8 = 3u8;
+
+public const UNKNOWN_KIND_VALUE: u8 = 0u8;
+public const UNKNOWN_KIND_OTHER: u8 = 1u8;
+
+public data ContentsStep [copy] {
+    kind: u8;
+    seg_kind: u8;
+    id_or_element: u64;
+    selector_id: u64;
+    is_inline: bool;
+    container_is_nonzero_fixed_array: bool;
+}
+
+public data PathSegment [copy] {
+    seg_kind: u8;
+    id: u64;
+}
+
+public data TransferCheckInput [copy] {
+    slot_count: u64;
+    unknown_count: u64;
+    unknown_all_value_packets: bool;
+    source_selected_matches: bool;
+    dest_selected_matches: bool;
+    source_is_exact: bool;
+    dest_is_exact: bool;
+    source_can_identify: bool;
+    dest_can_identify: bool;
+    removes_source: bool;
+}
+
+public data TransferPlanResult [copy] {
+    valid: bool;
+    transfer_count: u64;
+}
+
+public machine step_may_match_segment(
+    step: ContentsStep,
+    segment: PathSegment
+) -> bool {
+    transition (step.kind == STEP_ADDRESS) {
+        true -> {
+            step.seg_kind == segment.seg_kind && step.id_or_element == segment.id
+        },
+        false -> {
+            segment.seg_kind == SEG_FIXED_INDEX
+        }
+    }
+}
+
+machine all_address_steps(
+    steps: @[ContentsStep],
+    step_index: u64
+) -> bool
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    transition (step_index == steps.length) {
+        true -> true,
+        false -> {
+            transition (steps[step_index].kind != STEP_ADDRESS) {
+                true -> false,
+                false -> all_address_steps(steps, step_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_exact_location(
+    steps: @[ContentsStep]
+) -> bool {
+    all_address_steps(steps, 0u64)
+}
+
+machine scan_symbolic_steps(
+    steps: @[ContentsStep],
+    step_index: u64,
+    saw_selector: bool
+) -> bool
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    transition (step_index == steps.length) {
+        true -> saw_selector,
+        false -> {
+            let kind: u8 = steps[step_index].kind;
+            transition (kind == STEP_ELEMENT_ANY) {
+                true -> false,
+                false -> scan_symbolic_steps(steps, step_index + 1u64, saw_selector || kind == STEP_ELEMENT_SELECT)
+            }
+        }
+    }
+}
+
+public machine is_symbolic_location(
+    steps: @[ContentsStep]
+) -> bool {
+    scan_symbolic_steps(steps, 0u64, false)
+}
+
+machine matches_symbolic_slot(
+    steps: @[ContentsStep],
+    path: @[PathSegment],
+    step_index: u64,
+    saw_selector: bool
+) -> bool
+    requires steps.length == path.length
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    transition (step_index == steps.length) {
+        true -> saw_selector,
+        false -> {
+            let step: ContentsStep = steps[step_index];
+            transition (step.kind == STEP_ELEMENT_ANY || !step_may_match_segment(step, path[step_index])) {
+                true -> false,
+                false -> matches_symbolic_slot(steps, path, step_index + 1u64, saw_selector || step.kind == STEP_ELEMENT_SELECT)
+            }
+        }
+    }
+}
+
+public machine selects_inline_slot(
+    query_root: u64,
+    steps: @[ContentsStep],
+    location_root: u64,
+    location_path: @[PathSegment]
+) -> bool {
+    transition (query_root != location_root || steps.length != location_path.length) {
+        true -> false,
+        false -> matches_symbolic_slot(steps, location_path, 0u64, false)
+    }
+}
+
+machine strip_selectors_loop(
+    steps: @[ContentsStep],
+    step_index: u64,
+    output: @mutable [ContentsStep]
+)
+    requires output.length >= steps.length
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    transition (step_index == steps.length) {
+        true -> {},
+        false -> {
+            let step: ContentsStep = steps[step_index];
+            transition (step.kind == STEP_ELEMENT_SELECT) {
+                true -> {
+                    output[step_index] = ContentsStep {
+                        kind: STEP_ELEMENT_ANY,
+                        seg_kind: step.seg_kind,
+                        id_or_element: step.id_or_element,
+                        selector_id: 0u64,
+                        is_inline: step.is_inline,
+                        container_is_nonzero_fixed_array: step.container_is_nonzero_fixed_array
+                    };
+                    strip_selectors_loop(steps, step_index + 1u64, output)
+                },
+                false -> {
+                    output[step_index] = step;
+                    strip_selectors_loop(steps, step_index + 1u64, output)
+                }
+            }
+        }
+    }
+}
+
+public machine without_selectors(
+    steps: @[ContentsStep],
+    output: @mutable [ContentsStep]
+)
+    requires output.length >= steps.length
+{
+    strip_selectors_loop(steps, 0u64, output)
+}
+
+// A wildcard requires an entirely inline path, including the prefix
+// before the first wildcard. Every wildcard needs a positive extent.
+machine scan_packet_storage(
+    steps: @[ContentsStep],
+    step_index: u64,
+    saw_wildcard: bool,
+    all_inline: bool,
+    all_addresses: bool,
+    saw_selector: bool
+) -> bool
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    transition (step_index == steps.length) {
+        true -> {
+            all_inline || all_addresses || (saw_selector && !saw_wildcard)
+        },
+        false -> {
+            let step: ContentsStep = steps[step_index];
+            let wildcard: bool = step.kind == STEP_ELEMENT_ANY;
+            let needs_enumeration: bool = saw_wildcard || wildcard;
+            let still_inline: bool = all_inline && step.is_inline;
+            transition ((needs_enumeration && !still_inline) || (wildcard && !step.container_is_nonzero_fixed_array)) {
+                true -> false,
+                false ->
+                    scan_packet_storage(
+                        steps,
+                        step_index + 1u64,
+                        needs_enumeration,
+                        still_inline,
+                        all_addresses && step.kind == STEP_ADDRESS,
+                        saw_selector || step.kind == STEP_ELEMENT_SELECT
+                    )
+            }
+        }
+    }
+}
+
+public machine can_identify_packet_storage(
+    steps: @[ContentsStep]
+) -> bool {
+    scan_packet_storage(steps, 0u64, false, true, true, false)
+}
+
+public machine plan_descriptor_contents_transfers(
+    input: TransferCheckInput
+) -> TransferPlanResult {
+    transition (input.slot_count == 0u64 && input.unknown_count == 0u64) {
+        true -> TransferPlanResult { valid: true, transfer_count: 0u64 },
+        false -> {
+            transition (input.unknown_count == 0u64) {
+                true -> TransferPlanResult { valid: true, transfer_count: input.slot_count },
+                false -> {
+                    transition (!input.source_selected_matches || !input.dest_selected_matches || !input.unknown_all_value_packets) {
+                        true -> TransferPlanResult { valid: false, transfer_count: 0u64 },
+                        false -> {
+                            transition (input.source_is_exact && input.dest_is_exact) {
+                                true -> TransferPlanResult { valid: true, transfer_count: input.slot_count },
+                                false -> {
+                                    transition (input.removes_source || !input.source_can_identify || !input.dest_can_identify || input.unknown_count > 18446744073709551615u64 - input.slot_count) {
+                                        true -> TransferPlanResult { valid: false, transfer_count: 0u64 },
+                                        false -> TransferPlanResult {
+                                                valid: true,
+                                                transfer_count: input.slot_count + input.unknown_count
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

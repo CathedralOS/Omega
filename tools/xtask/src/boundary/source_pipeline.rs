@@ -133,6 +133,9 @@ pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
             return area(provider)
                 .is_some_and(|directory| spec.allowed_subdirs.contains(&directory));
         }
+        if relative.starts_with("driver/parse_source_batch/parsed_files/") {
+            return provider == "representations/syntax-trees";
+        }
         if relative.starts_with("driver/parse_source_batch/") {
             return provider == "representations/source-files";
         }
@@ -408,10 +411,325 @@ fn check_retired_foundation_psi_files(root: &Path, violations: &mut Vec<String>)
     }
 }
 
+/// Aligned `source/` roots whose immediate subdirectories mirror `source-rust/`
+/// buckets. New subpackages belong inside one of the declared buckets instead of
+/// creating flat sibling directories at the root.
+const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
+    (
+        "source/application",
+        &[
+            "arguments",
+            "build",
+            "commands",
+            "execution",
+            "inspection",
+            "saved_program",
+        ],
+    ),
+    (
+        "source/subsystems/package-manager",
+        &[
+            "dependencies",
+            "driver",
+            "facade",
+            "lockfile",
+            "project",
+            "review",
+            "source-acquisition",
+            "transaction",
+        ],
+    ),
+    (
+        "source/subsystems/interpreter",
+        &[
+            "embedding",
+            "facade",
+            "host",
+            "instructions",
+            "memory",
+            "numeric-imports",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/build/inputs",
+        &[
+            "build_execution",
+            "declarations",
+            "package",
+            "source",
+            "trees",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi/artifact/wire",
+        &[
+            "codecs",
+            "contract_forms",
+            "foundation_validation",
+            "semantic_module",
+            "verification",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi/semantics",
+        &[
+            "access",
+            "closed-predicates",
+            "default-integer-layouts",
+            "descriptors",
+            "execution",
+            "invocations",
+            "proofs",
+            "references",
+            "scalars",
+            "storage",
+            "storage-bounds",
+            "structural",
+            "supply",
+            "verifiers",
+            "work",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations",
+        &[
+            "calls",
+            "candidates_and_scopes",
+            "constants",
+            "demand_order",
+            "demanded_values",
+            "demands_and_frontier",
+            "domain_access_plans",
+            "fixed_layouts",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/driver",
+        &[
+            "advisories",
+            "compile_build",
+            "compile_product",
+            "core_store",
+            "declaration_usage_and_native_exports",
+            "judge_lowered_source",
+            "parse_source_batch",
+            "registered_tests_and_package_handoff",
+            "resolve_and_type",
+            "rewrite_analysis",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
+        &[
+            "assembly",
+            "contracts",
+            "declarations",
+            "errors",
+            "expressions",
+            "literals",
+            "parameters",
+            "patterns",
+            "statements",
+            "token_input",
+            "transitions",
+            "types",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+        &[
+            "constants",
+            "declarations",
+            "deferred_bodies",
+            "lowering",
+            "names",
+            "selections",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+        &[
+            "declarations",
+            "expressions",
+            "lowerer",
+            "patterns",
+            "statements",
+            "types",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+        &["passes"],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        &[
+            "body",
+            "callables",
+            "compilation",
+            "components",
+            "core",
+            "declare",
+            "elaboration",
+            "lower",
+            "publication",
+            "read",
+            "references",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
+        &[
+            "calls",
+            "control_flow",
+            "discharge",
+            "effects",
+            "obligations",
+            "proofs",
+            "publication",
+            "reports",
+            "storage",
+            "verdict",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        &["build", "production", "provider_supply", "source"],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/driver",
+        &[
+            "back_half_pipeline",
+            "canonical_native_pipeline",
+            "compile_body_and_observations",
+            "front_half_pipeline",
+            "full_native_pipeline",
+            "image",
+            "inputs",
+            "psi_to_native_facade",
+            "runtime",
+            "saved_psi_to_native",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations",
+        &[
+            "abstract_lowering",
+            "admit_pipeline",
+            "calling_policy_plans",
+            "execution-scope",
+            "native_bindings",
+            "native_execution",
+            "program_entry",
+            "providers",
+            "published_application",
+            "scalar-applications",
+            "target_supply",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection",
+        &[
+            "bytes",
+            "call_abi",
+            "construction",
+            "edge_transfers",
+            "inputs",
+            "scalar_graph",
+            "structural",
+            "transport",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+        &[
+            "aegraph",
+            "pressure_order",
+            "rewrite_pipeline",
+            "selected_rewrites",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+        &[
+            "allocate_pipeline",
+            "allocation",
+            "entry-planning",
+            "frame_planning",
+            "post_allocation",
+            "traffic",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
+        &[
+            "emit_pipeline",
+            "encoding-and-layout",
+            "image",
+            "image-elf",
+            "image-emission",
+            "image-macho",
+            "image-pe",
+            "native-artifact",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission",
+        &[
+            "entries",
+            "function_fragments",
+            "image",
+            "object",
+            "object_artifact",
+            "published_entry_bytes",
+        ],
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/verification/provider-admission",
+        &[
+            "authority",
+            "bindings",
+            "cohorts",
+            "entries",
+            "installation",
+            "same-stack",
+        ],
+    ),
+];
+
+fn check_aligned_bucket_layout(root: &Path, violations: &mut Vec<String>) {
+    for &(relative_root, allowed_buckets) in ALIGNED_BUCKET_ALLOWLIST {
+        let directory = root.join(relative_root);
+        if !directory.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            violations.push(format!("{relative_root}: could not read directory"));
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if !kind.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !allowed_buckets.contains(&name.as_str()) {
+                violations.push(format!(
+                    "{relative_root}/{name}: unexpected top-level subdirectory; place subpackages under one of the Rust-aligned buckets ({})",
+                    allowed_buckets.join(", ")
+                ));
+            }
+        }
+    }
+}
+
 /// Audit `source/subsystems/compiler/{source-to-psi,psi-to-code}` layout and
 /// stage-to-stage DAG rules.
 pub(super) fn check(root: &Path, modules: &[Module], violations: &mut Vec<String>) {
     check_retired_foundation_psi_files(root, violations);
+    check_aligned_bucket_layout(root, violations);
     for spec in COMPILER_HALVES {
         check_half_layout(root, spec, violations);
     }
@@ -882,5 +1200,25 @@ mod tests {
             &format!("{PSI_TO_NATIVE_ROOT}/targets/target/build.omg"),
             &format!("{PSI_TO_NATIVE_ROOT}/targets/runtime-abi")
         ));
+    }
+
+    #[test]
+    fn aligned_bucket_layout_rejects_flat_sibling_directories() {
+        let root =
+            std::env::temp_dir().join(format!("omega_aligned_bucket_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("source/application/arguments")).unwrap();
+        std::fs::create_dir_all(root.join("source/application/unexpected_flat_pkg")).unwrap();
+
+        let mut violations = Vec::new();
+        check_aligned_bucket_layout(&root, &mut violations);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(violations.len(), 1, "expected 1 violation: {violations:?}");
+        assert!(
+            violations[0].contains("source/application/unexpected_flat_pkg"),
+            "unexpected message: {:?}",
+            violations[0]
+        );
     }
 }

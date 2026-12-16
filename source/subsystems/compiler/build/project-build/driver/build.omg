@@ -14,8 +14,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../providers/closure-recovery" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../providers/settled-roster" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build-time" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../inputs/build-execution-inputs" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../inputs/anonymous-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../inputs/build_execution/build-execution-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../inputs/source/anonymous-owner" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../model" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../evaluation/activation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../evaluation/admission" }));

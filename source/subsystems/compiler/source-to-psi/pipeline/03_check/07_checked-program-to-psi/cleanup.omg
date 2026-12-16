@@ -5,6 +5,7 @@ use {psi_artifact_codec}/canonical_publish.omg as codec;
 use {psi_artifact_wire}/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/places.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 
 // Both successors must discharge the same whole roots when the
@@ -250,28 +251,36 @@ machine complement(
     moved: |codec|::PublishedStructArg
 ) -> bool {
     let at: u64 = moved.first_seg as u64;
+    let leaf: u64 = at +| ((moved.seg_count as u64) -| 1);
     let id: u64 = param.structural_type;
     transition {
-        moved.seg_count != 1 || at >= input.path_seg_count || at >= input.path_segs.length -> false,
+        moved.seg_count == 0 || moved.seg_count > 2 || at >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length -> false,
         id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
         _ -> {
             let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
-            let selected: u64 = input.path_segs[at].field_index as u64;
-            parent.id == id && parent.multiplicity == |tags|::MULTIPLICITY_AFFINE && !parent.owns_linear_claim && parent.no_code_affine_cleanup
-                && parent.descriptor_cleanup && selected < parent.field_count && siblings(
-                input,
-                param.place_id,
-                selected,
-                parent.first_field,
-                parent.field_count
-            )
+            let selected: u64 = input.path_segs[leaf].field_index as u64;
+            let prefix: |codec|::PublishedPathSeg = input.path_segs[at];
+            let index: u64 = prefix.u64_a -| 1;
+            transition {
+                parent.id != id || parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup ->
+                    false,
+                input.path_segs[leaf].tag != |places|::SEG_FIELD -> false,
+                moved.seg_count == 1 -> selected < parent.field_count && siblings(input, moved, selected, parent.first_field, parent.field_count),
+                prefix.tag != |places|::SEG_CASE || prefix.u64_a == 0 || parent.field_count != 0 -> false,
+                index < parent.first_case || index -| parent.first_case >= parent.case_count || index >= input.structural_case_count || index >= input.structural_cases.length ->
+                    false,
+                _ -> {
+                    let variant: |codec|::PublishedStructuralCase = input.structural_cases[index];
+                    variant.id == prefix.u64_a && selected < variant.field_count && siblings(input, moved, selected, variant.first_field, variant.field_count)
+                }
+            }
         }
     }
 }
 
 machine siblings(
     input: @mutable |codec|::CanonicalPublishInput,
-    root: u64,
+    moved: |codec|::PublishedStructArg,
     selected: u64,
     first: u64,
     remaining: u64
@@ -282,17 +291,17 @@ machine siblings(
     transition {
         remaining == 0 -> true,
         at >= input.structural_field_count || at >= input.structural_fields.length -> false,
-        selected == remaining - 1 -> siblings(input, root, selected, first, remaining - 1),
+        selected == remaining - 1 -> siblings(input, moved, selected, first, remaining - 1),
         _ -> {
             let field: |codec|::PublishedStructuralField = input.structural_fields[at];
             let ok: bool = match field.field_type {
                 |fields|::FieldType::Scalar { .. } -> true,
-                |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, root, remaining - 1, type_id),
-                |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, root, remaining - 1, field.inline_carrier),
+                |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, remaining - 1, type_id),
+                |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, remaining - 1, field.inline_carrier),
                 _ -> false
             };
             transition ok {
-                true -> siblings(input, root, selected, first, remaining - 1),
+                true -> siblings(input, moved, selected, first, remaining - 1),
                 false -> false
             }
         }

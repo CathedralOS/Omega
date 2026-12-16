@@ -783,6 +783,42 @@ machine check_candidate_match(
     require_true(reader.offset == body.length && !sites.exhausted && sites.ambiguous == ambiguous && sites.matched == expected);
 }
 
+// Rust's installed calling policy contains an exact addition even when
+// the selected main is empty. Indexing must stop before the trailer.
+public machine test_index_integer_goal_payloads()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 25];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_id(@mutable writer, @mutable bytes[..], 1));
+    require_ok(|wire|::write_id(@mutable writer, @mutable bytes[..], 2));
+    require_ok(|wire|::write_id(@mutable writer, @mutable bytes[..], 101));
+    check_tags(@bytes[..], 24);
+    mutable reader: |wire|::WireReader;
+    require_true(|catalog|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..23], 24) != |codec|::CODEC_OK);
+    reader.offset = 0;
+    bytes[16] = 0;
+    require_true(|catalog|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..], 24) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+
+    machine check_tags(
+        bytes: @[u8],
+        tag: u8
+    )
+        crashes? Trap
+        requires tag >= 24 && tag <= 32
+        terminates by 32u8 - tag
+    {
+        mutable cursor: |wire|::WireReader;
+        require_ok(|catalog|::skip_operation_kind_payload_pub(@mutable cursor, bytes, tag));
+        require_true(cursor.offset == 24);
+        transition tag < 32 {
+            true -> check_tags(bytes, tag + 1),
+            false -> {}
+        }
+    }
+}
+
 public machine test_rich_structural_machine_and_all_truncations()
     satisfies MachineBodyCatalogTests::run
     crashes? Trap

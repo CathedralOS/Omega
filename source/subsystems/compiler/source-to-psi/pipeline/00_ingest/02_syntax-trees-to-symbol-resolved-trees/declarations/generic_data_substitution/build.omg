@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use generic_data_substitution_test.omg as gdstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_generic_data_substitution" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
+    _ = builder.tests.group::<|gdstest|::GenericDataSubstitutionTests::run>();
+}

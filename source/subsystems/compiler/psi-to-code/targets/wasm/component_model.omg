@@ -2,7 +2,7 @@
 // index-space counters, primitive value types, extern names/descriptors,
 // component/core sorts, aliases, canonical lift/lower/resource options,
 // core module section wrapping, and zero-copy custom section framing.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/component/model.rs`
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs`
 // 1:1 with zero heap allocation and proved totality.
 
 use leb128.omg as leb;

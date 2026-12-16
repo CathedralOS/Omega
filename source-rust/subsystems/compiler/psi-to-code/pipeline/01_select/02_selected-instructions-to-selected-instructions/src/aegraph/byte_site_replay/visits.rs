@@ -6,14 +6,19 @@ use std::fmt::Write;
 pub(super) struct Visits {
     pending: Vec<Visit>,
     stack: Vec<StackCall>,
-    complete: usize,
-    bound: usize,
-    bypassed: usize,
-    bypassed_calls: usize,
+    totals: [BindingTotals; super::TARGETS.len()],
     pub(super) strict: bool,
     pub(super) compare_registers: bool,
     x86_inputs: RegisterInputs,
     arm_inputs: RegisterInputs,
+}
+
+#[derive(Default)]
+struct BindingTotals {
+    complete: usize,
+    bound: usize,
+    bypassed: usize,
+    bypassed_calls: usize,
 }
 
 struct Visit {
@@ -781,7 +786,6 @@ impl Visits {
             visit.sealed && machine == visit.machine,
             "unsealed or foreign visit"
         );
-        self.complete += 1;
         let bypass = bindings == "!!";
         if self.strict || self.compare_registers {
             assert!(!bypass || visit.calls.is_empty(), "unobserved call inputs");
@@ -931,18 +935,23 @@ impl Visits {
             blocks.windows(2).all(|pair| pair[0] != pair[1]),
             "reused call block"
         );
+        let totals = &mut self.totals[super::target(architecture)];
+        totals.complete += 1;
         if bypass {
-            self.bypassed += 1;
-            self.bypassed_calls += visit.calls.len();
+            totals.bypassed += 1;
+            totals.bypassed_calls += visit.calls.len();
         } else {
-            self.bound += visit.calls.len();
+            totals.bound += visit.calls.len();
         }
         scalars
     }
 
     pub(super) fn finish(self) {
         assert!(self.stack.is_empty(), "unchecked stack calls");
-        assert!(self.complete != 0, "missing visit inventory");
+        assert!(
+            self.totals.iter().any(|totals| totals.complete != 0),
+            "missing visit inventory"
+        );
         assert!(self.pending.is_empty(), "orphan visit evidence");
         if self.x86_inputs.calls != 0 {
             eprintln!(
@@ -969,10 +978,14 @@ impl Visits {
                 "DAG ARM64 direct inputs calls={calls} integer_views={checked} vector_lanes={vectors} private_views={private} scalar_registers={scalar_registers}"
             );
         }
-        eprintln!(
-            "DAG call bindings visits={} bound={} bypassed_visits={} bypassed_calls={}",
-            self.complete, self.bound, self.bypassed, self.bypassed_calls
-        );
+        for (architecture, totals) in super::TARGETS.into_iter().zip(self.totals) {
+            if totals.complete != 0 {
+                eprintln!(
+                    "DAG call bindings {architecture} visits={} bound={} bypassed_visits={} bypassed_calls={}",
+                    totals.complete, totals.bound, totals.bypassed, totals.bypassed_calls
+                );
+            }
+        }
     }
 }
 
@@ -1221,6 +1234,22 @@ mod tests {
     }
 
     #[test]
+    fn binding_counts_follow_the_visit_architecture() {
+        let mut visits = Visits::default();
+        visits.record("DAGVISIT1 4 5 0 0");
+        visits.bind(4, 5, "Aarch64", "t2,", "!!");
+        visits.record(CALL);
+        visits.record(CONTRACT);
+        visits.record(SUMMARY);
+        visits.bind(7, 5, "X86_64", "b88.7,t92,", INPUT);
+        let arm = &visits.totals[super::super::target("Aarch64")];
+        let x86 = &visits.totals[super::super::target("X86_64")];
+        assert_eq!((arm.complete, arm.bound, arm.bypassed), (1, 0, 1));
+        assert_eq!((x86.complete, x86.bound, x86.bypassed), (1, 1, 0));
+        visits.finish();
+    }
+
+    #[test]
     fn verify_visit_occurrence_before_binding_arguments() {
         let read = |call: &str, contract: &str, input: &str| {
             let mut visits = Visits::default();
@@ -1230,8 +1259,8 @@ mod tests {
             visits.bind(4, 5, "X86_64", "t2,", "!!");
             visits.record(SUMMARY);
             visits.bind(7, 5, "X86_64", "b88.7,t92,", input);
-            assert_eq!(visits.bound, 1);
-            assert_eq!(visits.bypassed, 1);
+            assert_eq!(visits.totals[super::super::target("X86_64")].bound, 1);
+            assert_eq!(visits.totals[super::super::target("X86_64")].bypassed, 1);
             visits.finish();
         };
         read(CALL, CONTRACT, INPUT);
@@ -1322,7 +1351,8 @@ mod tests {
             visits
         };
         let bypass = read("u88.7,t92,", "!!");
-        assert_eq!((bypass.bound, bypass.bypassed_calls), (0, 1));
+        let totals = &bypass.totals[super::super::target("X86_64")];
+        assert_eq!((totals.bound, totals.bypassed_calls), (0, 1));
         bypass.finish();
         for (sites, input) in [
             ("b88.7,t92,", "!!"),

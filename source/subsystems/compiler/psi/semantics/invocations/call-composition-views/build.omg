@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use call_composition_views_test.omg as ccvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "call_composition_views" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|ccvtest|::CallCompositionViewsTests::run>();
+}
