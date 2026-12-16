@@ -246,10 +246,13 @@ machine pop_assembly_scc_members(
     root_block: u64,
     tarjan_length: u64,
     member_count: u64,
-    tarjan_stack: @mutable [u64; 64],
-    on_stack: @mutable [bool; 64],
-    scc_members: @mutable [u64; 64]
+    tarjan_stack: @mutable [u64],
+    on_stack: @mutable [bool],
+    scc_members: @mutable [u64]
 ) -> AssemblySccPopResult
+    requires tarjan_stack.length >= 64u64
+    requires on_stack.length >= 64u64
+    requires scc_members.length >= 64u64
     requires tarjan_length <= 64u64
     requires member_count <= 64u64
     ensures result.tarjan_length <= 64u64
@@ -288,9 +291,11 @@ machine pop_assembly_scc_members(
 machine mark_assembly_scc_cycle_members(
     member_index: u64,
     member_count: u64,
-    scc_members: @[u64; 64],
-    on_cycle: @mutable [bool; 64]
+    scc_members: @[u64],
+    on_cycle: @mutable [bool]
 ) -> u64
+    requires scc_members.length >= 64u64
+    requires on_cycle.length >= 64u64
     requires member_count <= 64u64
     requires member_index <= member_count
     terminates by member_count - member_index
@@ -319,15 +324,23 @@ machine run_assembly_tarjan_dfs(
     dfs_length: u64,
     tarjan_length: u64,
     next_time: u64,
-    disc: @mutable [u64; 64],
-    low: @mutable [u64; 64],
-    on_stack: @mutable [bool; 64],
-    on_cycle: @mutable [bool; 64],
-    tarjan_stack: @mutable [u64; 64],
-    dfs_nodes: @mutable [u64; 64],
-    dfs_edges: @mutable [u64; 64],
-    scc_members: @mutable [u64; 64]
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    on_cycle: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_nodes: @mutable [u64],
+    dfs_edges: @mutable [u64],
+    scc_members: @mutable [u64]
 ) -> u64
+    requires disc.length >= 64u64
+    requires low.length >= 64u64
+    requires on_stack.length >= 64u64
+    requires on_cycle.length >= 64u64
+    requires tarjan_stack.length >= 64u64
+    requires dfs_nodes.length >= 64u64
+    requires dfs_edges.length >= 64u64
+    requires scc_members.length >= 64u64
     requires block_count <= 64u64
     requires block_count <= reachable.length
     requires block_count + 1u64 <= succ_offsets.length
@@ -514,7 +527,7 @@ machine run_assembly_tarjan_dfs(
                                     );
                                     match popped.member_count > 1u64 {
                                         true -> {
-                                            _ = mark_assembly_scc_cycle_members(0u64, popped.member_count, scc_members, on_cycle);
+                                            _ = mark_assembly_scc_cycle_members(0u64, popped.member_count, @scc_members[..], on_cycle);
                                         },
                                         false -> {}
                                     };
@@ -554,15 +567,23 @@ machine scan_assembly_scc_roots(
     succ_offsets: @[u32],
     succ_targets: @[u32],
     next_time: u64,
-    disc: @mutable [u64; 64],
-    low: @mutable [u64; 64],
-    on_stack: @mutable [bool; 64],
-    on_cycle: @mutable [bool; 64],
-    tarjan_stack: @mutable [u64; 64],
-    dfs_nodes: @mutable [u64; 64],
-    dfs_edges: @mutable [u64; 64],
-    scc_members: @mutable [u64; 64]
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    on_cycle: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_nodes: @mutable [u64],
+    dfs_edges: @mutable [u64],
+    scc_members: @mutable [u64]
 ) -> u64
+    requires disc.length >= 64u64
+    requires low.length >= 64u64
+    requires on_stack.length >= 64u64
+    requires on_cycle.length >= 64u64
+    requires tarjan_stack.length >= 64u64
+    requires dfs_nodes.length >= 64u64
+    requires dfs_edges.length >= 64u64
+    requires scc_members.length >= 64u64
     requires block_count <= 64u64
     requires block_count <= reachable.length
     requires block_count + 1u64 <= succ_offsets.length
@@ -648,8 +669,9 @@ machine find_first_unranked_cyclic_step(
     block_count: u64,
     reachable: @[bool],
     has_ranking: @[bool],
-    on_cycle: @[bool; 64]
+    on_cycle: @[bool]
 ) -> u64
+    requires on_cycle.length >= 64u64
     requires block_count <= 64u64
     requires block_count <= reachable.length
     requires block_count <= has_ranking.length
@@ -1220,16 +1242,16 @@ public machine find_first_unranked_cyclic_block_scc(
         succ_offsets,
         succ_targets,
         1u64,
-        @mutable disc,
-        @mutable low,
-        @mutable on_stack,
-        @mutable on_cycle,
-        @mutable tarjan_stack,
-        @mutable dfs_nodes,
-        @mutable dfs_edges,
-        @mutable scc_members
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable on_cycle[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edges[..],
+        @mutable scc_members[..]
     );
-    find_first_unranked_cyclic_step(0u64, block_count, reachable, has_ranking, @on_cycle)
+    find_first_unranked_cyclic_step(0u64, block_count, reachable, has_ranking, @on_cycle[..])
 }
 
 machine init_assembly_must_init_step(

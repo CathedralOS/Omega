@@ -102,13 +102,13 @@ machine read_expr_node(
 }
 
 machine zero_anon_visited(
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     idx: u64
 )
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= visited.length
+    terminates by visited.length - idx
 {
-    match idx < 16u64 {
+    match idx < visited.length {
         false -> {},
         true -> {
             visited[idx] = 0u64;
@@ -123,12 +123,13 @@ machine wholly_anonymous_loop(
     stack: @mutable [u64],
     sp: u64,
     pushes: u64,
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     rem_unvisited: u64
 ) -> AnonWalkOut
     requires node_count <= nodes.length
     requires stack.length <= 1048576u64
     requires sp <= stack.length
+    requires visited.length >= 16u64
     requires rem_unvisited <= 1024u64
     terminates by 1048577u64 * rem_unvisited + sp
 {
@@ -198,10 +199,10 @@ public machine wholly_anonymous(
                                 false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
                                 true -> {
                                     mutable visited: [u64; 16];
-                                    zero_anon_visited(@mutable visited, 0u64);
+                                    zero_anon_visited(@mutable visited[..], 0u64);
                                     stack[0u64] = root_node.left;
                                     stack[1u64] = root_node.right;
-                                    wholly_anonymous_loop(nodes, node_count, stack, 2u64, 2u64, @mutable visited, 1024u64)
+                                    wholly_anonymous_loop(nodes, node_count, stack, 2u64, 2u64, @mutable visited[..], 1024u64)
                                 }
                             }
                     }
