@@ -1555,6 +1555,63 @@ machine layout_query_type(
     }
 }
 
+data SpecConstValue [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine spec_const_param_value(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable,
+    spec_id: u32,
+    param_sym: u32
+) -> SpecConstValue {
+    let spec_slot: u64 = match spec_id > 0u32 {
+        true -> (spec_id - 1u32) as u64,
+        false -> |pside|::MAX_SPECS
+    };
+    transition spec_slot < (specs.count as u64) && spec_slot < |pside|::MAX_SPECS {
+        false -> SpecConstValue { .. },
+        true -> {
+            let raw_owner: u64 = specs.template_sym[spec_slot] as u64;
+            let raw_slot: u64 = match raw_owner > 0u64 {
+                true -> raw_owner - 1u64,
+                false -> resolved.type_parameters.length
+            };
+            let owner: u64 = match raw_slot < resolved.type_parameters.length && raw_slot < resolved.symbol_parent.length {
+                false -> raw_owner,
+                true ->
+                    match resolved.type_parameters[raw_slot].count == 0u32 && specs.arg_count[spec_slot] > 0u32 && resolved.symbol_parent[raw_slot] != 0u32 {
+                        true -> resolved.symbol_parent[raw_slot] as u64,
+                        false -> raw_owner
+                    }
+            };
+            let id: u64 = param_sym as u64;
+            transition {
+                owner == 0u64 || owner > resolved.type_parameters.length || id == 0u64 || id > resolved.symbol_kind.length || id > resolved.symbol_parent.length || id > resolved.symbol_decl_index.length || id >(resolved.symbol_count as u64) ->
+                    SpecConstValue { .. },
+                resolved.symbol_kind[id - 1u64] != |rside|::KIND_GENERIC_PARAM || (resolved.symbol_parent[id - 1u64] as u64) != owner -> SpecConstValue { .. },
+                _ -> {
+                    let first: u64 = resolved.type_parameters[owner - 1u64].start.arena_index as u64;
+                    let index: u64 = resolved.symbol_decl_index[id - 1u64] as u64;
+                    let start: u64 = specs.arg_start[spec_slot] as u64;
+                    let count: u64 = specs.arg_count[spec_slot] as u64;
+                    transition first > 0u64 && index >= first - 1u64 && index - (first - 1u64) < count && start <= |pside|::MAX_SPEC_ARGS && count <= |pside|::MAX_SPEC_ARGS - start {
+                        false -> SpecConstValue { .. },
+                        true -> {
+                            let position: u64 = start + (index - (first - 1u64));
+                            transition position < specs.has_const_value.length && position < specs.const_values.length && specs.has_const_value[position] {
+                                true -> SpecConstValue { found: true, value: specs.const_values[position] },
+                                false -> SpecConstValue { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine peel_callable_machine_type(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32,
@@ -2349,7 +2406,16 @@ machine finish_lower_expr(
                                                         expr_ty,
                                                         8u64
                                                     ) != |tside|::TYPE_NONE;
+                                                    let const_param: SpecConstValue = match kind == |rside|::KIND_GENERIC_PARAM && |tside|::is_int_type(
+                                                            @typed.pool,
+                                                            expr_ty
+                                                        ) {
+                                                        true -> spec_const_param_value(resolved, @prepared.specs, val_map.owner_spec, sym),
+                                                        false -> SpecConstValue { .. }
+                                                    };
                                                     match {
+                                                        const_param.found ->
+                                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_INT, expr_ty, 0u32, 0u32, const_param.value),
                                                         kind == |rside|::KIND_MACHINE -> {
                                                             let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, sym);
                                                             match spec != |pside|::SPEC_NONE && peel_callable_machine_type(typed, expr_ty, 8u64) != |tside|::TYPE_NONE {
