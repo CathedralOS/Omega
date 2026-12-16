@@ -1,5 +1,33 @@
 use super::*;
 
+/// A nonreturning call into a checked privilege transfer ends the caller's
+/// frame too. Follow terminal calls through ordinary wrappers, but leave
+/// crashes, divergence and external process exit their abandonment semantics.
+fn reaches_privilege_exit(
+    module: &terminal_psi::TerminalModule,
+    callee: semantic_vocabulary::MachineId,
+) -> bool {
+    use terminal_psi::Terminator;
+    let mut pending = vec![callee];
+    let mut visited = IdSet::default();
+    while let Some(id) = pending.pop() {
+        let Some(body) = module.machine(id) else {
+            continue;
+        };
+        if !visited.insert(id) {
+            continue;
+        }
+        for block in &body.blocks {
+            match block.terminator {
+                Terminator::PrivilegeExit { .. } => return true,
+                Terminator::InvokeNoNormal { callee, .. } => pending.push(callee),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 impl<'a> Analysis<'a> {
     pub(super) fn prepare_residences(
         &mut self,
@@ -690,7 +718,18 @@ impl<'a> Analysis<'a> {
                 ..
             } => {}
         }
-        if let Terminator::PrivilegeExit { edge, .. } = block.terminator {
+        let privilege_exit = match block.terminator {
+            Terminator::PrivilegeExit { edge, .. } => Some(edge),
+            Terminator::InvokeNoNormal { edge, callee, .. }
+                if self
+                    .module
+                    .is_some_and(|module| reaches_privilege_exit(module, callee)) =>
+            {
+                Some(edge)
+            }
+            _ => None,
+        };
+        if let Some(edge) = privilege_exit {
             // Non-local trap/privilege exits (`iretq`, `sysretq`) do not run
             // ordinary drop cleanups, and they must honor every open
             // restoration window and linear obligation (including an enclosing

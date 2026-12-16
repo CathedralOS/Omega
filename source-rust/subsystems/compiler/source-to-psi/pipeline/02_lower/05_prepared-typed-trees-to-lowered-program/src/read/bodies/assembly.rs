@@ -1439,14 +1439,10 @@ impl Program<'_> {
         id: MachineId,
         slots: &[Slot],
         parameter_count: usize,
-        is_machine_body: bool,
         blocks: &[AssemblyGraphBlock],
         result: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<AssemblyHardwareEntry>> {
-        if !is_machine_body {
-            return Ok(None);
-        }
         let has_privilege_exit = blocks
             .iter()
             .any(|block| matches!(block.exit, AssemblyGraphExit::PrivilegeExit));
@@ -2266,7 +2262,6 @@ impl Program<'_> {
             id,
             slots,
             parameter_count,
-            graph.is_machine_body,
             &lowered_blocks,
             result,
             default_site,

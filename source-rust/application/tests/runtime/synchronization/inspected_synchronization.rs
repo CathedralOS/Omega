@@ -329,9 +329,7 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
 #[test]
 fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
     let asm_main = r#"
-        public machine entry() {
-            asm { mfence }
-        }
+        public asm machine entry() { mfence; ret; }
     "#;
     let native_build = r#"
         use main.omg as app;

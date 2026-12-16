@@ -171,9 +171,9 @@ fn structured_parse_refusal_kinds_distinguish_grammar_families() {
         "suspends",
     );
     assert_parse_refusal(
-        "machine f() { asm { } }",
-        ParseRefusalKind::InvalidAssembly,
-        "}",
+        "machine f() { asm { nop } }",
+        ParseRefusalKind::RetiredSyntax,
+        "asm",
     );
 }
 

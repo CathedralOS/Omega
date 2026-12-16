@@ -124,7 +124,7 @@ pub(crate) fn reject_packed_contract_imports(
         if is_packed_contract_import_path(trees, import) {
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
-                "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead",
+                "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm machine` instead",
                 import.span,
             ));
         }

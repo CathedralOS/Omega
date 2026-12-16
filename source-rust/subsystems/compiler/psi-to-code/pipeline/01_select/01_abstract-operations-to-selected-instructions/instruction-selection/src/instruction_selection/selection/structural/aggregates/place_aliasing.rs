@@ -2,7 +2,7 @@
 //!
 //! Straight-line wrapper records (`Lanes { values: v }`), whole-place leaf copies
 //! of immutable aggregates, and single-overwrite structural locals (`mutable v;
-//! asm { op v, ... }; return Lanes { values: v }`) frequently copy identical bytes
+//! operation(@write v, ...); return Lanes { values: v }`) frequently copy identical bytes
 //! across multiple consecutive stack slots. When neither the source nor destination
 //! place can be mutated after the copy, Stage 05 aliases the destination place's
 //! pointer directly to the source pointer instead of allocating a new stack slot

@@ -1,4 +1,3 @@
-use crate::assembly::parse::parse_asm_block_statement_handles;
 use crate::declarations::items::starts_machine_declaration;
 use crate::expressions::parse::parse_expression_handle;
 use crate::statements::destructuring::parse_data_pattern_let;
@@ -26,7 +25,12 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
     let leading_word = match input.current_word_spelling() {
         Some("transition") => return parse_transition_block_handles(syntax_trees, input),
-        Some("asm") => return parse_asm_block_statement_handles(syntax_trees, input),
+        Some("asm") => {
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments",
+            ));
+        }
         word => word,
     };
     if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {

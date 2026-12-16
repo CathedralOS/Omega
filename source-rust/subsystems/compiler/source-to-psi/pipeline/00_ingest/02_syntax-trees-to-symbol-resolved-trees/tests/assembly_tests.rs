@@ -61,8 +61,9 @@ fn prepares_x86_memory_fences_as_zero_operand_intrinsics() {
     let source = r#"
         data Main {}
 
-        machine Main::main(main: @mutable Main) {
-            asm { lfence; sfence; mfence }
+        asm machine Main::main(main: @mutable Main) {
+            lfence; sfence; mfence;
+            ret;
         }
         "#;
 
@@ -89,8 +90,9 @@ fn prepares_x86_interrupt_control_as_zero_operand_intrinsics() {
     let source = r#"
         data Main {}
 
-        machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm { cli; sti }
+        asm machine Main::main(main: @mutable Main) reaches MachineControl {
+            cli; sti;
+            ret;
         }
         "#;
 
@@ -114,11 +116,10 @@ fn prepares_x86_flags_as_explicit_value_operations() {
     let source = r#"
         data Main { saved: u64; }
 
-        machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm {
-                pushfq main.saved;
-                popfq main.saved
-            }
+        asm machine Main::main(main: @mutable Main) reaches MachineControl {
+            pushfq main.saved;
+            popfq main.saved;
+            ret;
         }
         "#;
 
@@ -148,11 +149,10 @@ fn prepares_x86_msr_as_structured_value_operations() {
     let source = r#"
         data Main { value: u64; }
 
-        machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm {
-                rdmsr main.value, 3221225600;
-                wrmsr 3221225600, main.value
-            }
+        asm machine Main::main(main: @mutable Main) reaches MachineControl {
+            rdmsr main.value, 3221225600;
+            wrmsr 3221225600, main.value;
+            ret;
         }
         "#;
 
@@ -182,16 +182,15 @@ fn prepares_x86_control_registers_as_structured_value_operations() {
     let source = r#"
         data Main { value: u64; }
 
-        machine Main::main(main: @mutable Main) reaches MachineControl {
-            asm {
-                read_cr0 main.value;
-                write_cr0 main.value;
-                read_cr2 main.value;
-                read_cr3 main.value;
-                write_cr3 main.value;
-                read_cr4 main.value;
-                write_cr4 main.value
-            }
+        asm machine Main::main(main: @mutable Main) reaches MachineControl {
+            read_cr0 main.value;
+            write_cr0 main.value;
+            read_cr2 main.value;
+            read_cr3 main.value;
+            write_cr3 main.value;
+            read_cr4 main.value;
+            write_cr4 main.value;
+            ret;
         }
         "#;
 
@@ -234,70 +233,45 @@ fn prepares_x86_control_registers_as_structured_value_operations() {
 
 #[test]
 fn prepares_multi_instruction_asm_in_nested_machines_and_trait_defaults() {
-    let source = r#"
+    let parsed = prepare_source(
+        r#"
         trait Idle<Processor> {
             machine idle(value: @mutable Processor) {
-                asm { hlt; hlt }
+                pause();
+                asm machine pause() { hlt; hlt; ret; }
             }
         }
-
-        data Main {}
-
-        machine Main::main(main: @mutable Main) {
-            transition { _ -> next() }
-
-            machine next() {
-                asm { hlt; hlt }
-            }
+        machine main() {
+            next();
+            asm machine next() { hlt; hlt; ret; }
         }
-        "#;
-
-    let parsed = prepare_source(source).expect("prepare assembly instructions");
-    let trait_definition = parsed
+    "#,
+    )
+    .expect("prepare assembly instructions");
+    let default_body = parsed
         .root_items()
         .find_map(|item| match item {
-            Item::Trait(definition) => Some(definition),
+            Item::Trait(definition) => {
+                let signature = parsed.items.state_signatures(definition.machines)[0];
+                parsed.items.state_signature(signature).default_body
+            }
             _ => None,
         })
-        .expect("trait root item");
-    let default_signature = parsed
-        .items
-        .state_signatures(trait_definition.machines)
-        .first()
-        .map(|handle| parsed.items.state_signature(*handle))
-        .expect("default trait signature");
-    assert_eq!(
-        instruction_statements(
-            &parsed,
-            parsed
-                .items
-                .statements(default_signature.default_body.unwrap().statements)
-        )
-        .len(),
-        2,
-        "trait default should retain both asm instructions"
-    );
-    let machine = root_machine(&parsed);
-    let child = machine
-        .nested_machines
-        .handles()
-        .find_map(|handle| match parsed.items.item(handle) {
-            syntax_trees::item::Item::Machine(child) => Some(child),
-            _ => None,
-        })
-        .expect("nested machine");
-    let explicit = parsed.items.state_handles(child.states)[0];
-    assert_eq!(
-        instruction_statements(
-            &parsed,
-            parsed
-                .items
-                .statements(parsed.items.state(explicit).statements)
-        )
-        .len(),
-        2,
-        "nested machine should retain both asm instructions"
-    );
+        .expect("default body");
+    for children in [
+        default_body.nested_machines,
+        root_machine(&parsed).nested_machines,
+    ] {
+        let child = children.handles().next().expect("nested declaration");
+        let Item::Machine(child) = parsed.items.item(child) else {
+            panic!("nested machine")
+        };
+        let state = parsed.items.state_handles(child.states)[0];
+        let statements = parsed
+            .items
+            .statements(parsed.items.state(state).statements);
+        assert_eq!(instruction_statements(&parsed, statements).len(), 2);
+    }
 }
 
 #[test]
@@ -307,14 +281,14 @@ fn rejects_asm_availability_and_unmodeled_operation_classes() {
     for (instruction, expected_span) in [
         ("eret", "eret"),
         ("lidt main.value", "lidt"),
-        ("ret", "ret"),
+        ("retf", "retf"),
         ("ldrb x0, main.value", "ldrb"),
         ("ldur x0, main.value", "ldur"),
     ] {
         let source = format!(
             r#"
             data Main {{ value: i32; }}
-            machine Main::main(main: @mutable Main) {{ asm {{ {instruction} }} }}
+            asm machine Main::main(main: @mutable Main) {{ {instruction}; ret; }}
             "#
         );
         let errors = prepare_source(&source).expect_err("asm instruction should reject");
@@ -367,12 +341,9 @@ fn a_machine_transition_requires_its_named_block_to_be_adjacent() {
 fn register_addition_and_subtraction_retain_modular_arithmetic() {
     use numerics::arithmetic::ArithmeticDomain;
     use syntax_trees::expression::BinaryOperator;
-    let prepared = prepare_source(
-        "machine answer() {
-        asm { mov eax, 0; sub eax, 1; add eax, 1; }
-    }",
-    )
-    .expect("prepare arithmetic instructions");
+    let prepared =
+        prepare_source("asm machine answer() { mov eax, 0; sub eax, 1; add eax, 1; ret; }")
+            .expect("prepare arithmetic instructions");
     let arithmetic: Vec<_> = prepared
         .expressions
         .iter_expressions()
@@ -394,27 +365,25 @@ fn prepares_register_move_as_an_ordinary_checked_assignment() {
             buffer: [u64; 4];
         }
 
-        machine Main::main(main: @mutable Main) {
-            mutable scratch: u64 = 0;
-            asm {
-                mov main.value, 3;
-                movq scratch, main.buffer[1]
-            }
+        asm machine Main::main(main: @mutable Main, scratch: @write u64) {
+            mov main.value, 3;
+            movq $scratch, main.buffer[1];
+            ret;
         }
         "#;
 
     let parsed = prepare_source(source).expect("prepare assembly instructions");
     let statements = main_statements(&parsed);
 
-    assert_eq!(statements.len(), 3, "let + two desugared moves");
-    let StatementNode::Assignment(first) = parsed.statements.statement(statements[1]) else {
+    assert_eq!(statements.len(), 2, " two desugared moves");
+    let StatementNode::Assignment(first) = parsed.statements.statement(statements[0]) else {
         panic!("mov should desugar to an assignment");
     };
     assert!(matches!(
         parsed.expressions.expression(first.value),
         ExpressionNode::Integer(_)
     ));
-    let StatementNode::Assignment(second) = parsed.statements.statement(statements[2]) else {
+    let StatementNode::Assignment(second) = parsed.statements.statement(statements[1]) else {
         panic!("movq should desugar to an assignment");
     };
     assert!(matches!(
@@ -425,42 +394,61 @@ fn prepares_register_move_as_an_ordinary_checked_assignment() {
 
 #[test]
 fn each_assembly_owns_its_register_bindings_and_preserves_adjacent_locals() {
-    let source = r#"
+    let tree = prepare_source(
+        r#"
         machine main() {
             mutable eax: u32 = 0;
-            asm { mov eax, 1 }
-            asm { mov eax, 2 }
+            first();
+            second();
             eax = 3;
+            asm machine first() { mov eax, 1; ret; }
+            asm machine second() { mov eax, 2; ret; }
         }
-    "#;
-    let tree = prepare_source(source).expect("prepare both register scopes");
-    let mut declarations = Vec::new();
-    let mut assignments = Vec::new();
-    for statement in main_statements(&tree) {
-        match tree.statements.statement(statement) {
-            StatementNode::LocalData(local) => declarations.push(local.name.as_str(&tree)),
-            StatementNode::Assignment(assignment) => {
-                let ExpressionNode::Name { members, .. } =
-                    tree.expressions.expression(assignment.target)
-                else {
-                    panic!("assignment to a single name");
-                };
-                let [name] = tree.expressions.identifier_path_members(*members) else {
-                    panic!("assignment to a single name");
-                };
-                assignments.push(name.as_str(&tree));
-            }
-            other => panic!("unexpected statement {other:?}"),
-        }
-    }
-    let [outer, first, second] = declarations.as_slice() else {
-        panic!("expected an ordinary local and two private registers: {declarations:?}");
+    "#,
+    )
+    .expect("prepare both register scopes");
+    let outer = main_statements(&tree);
+    let [local, _, _, assignment] = outer.as_slice() else {
+        panic!("calls between local and assignment")
     };
-    assert_eq!(*outer, "eax");
-    assert_ne!(first, outer);
-    assert_ne!(second, outer);
-    assert_ne!(first, second);
-    assert_eq!(assignments, [*first, *second, *outer]);
+    let StatementNode::LocalData(local) = tree.statements.statement(*local) else {
+        panic!("outer local")
+    };
+    assert_eq!(local.name.as_str(&tree), "eax");
+    let assignment_target = |handle| {
+        let StatementNode::Assignment(assignment) = tree.statements.statement(handle) else {
+            panic!("assignment")
+        };
+        let ExpressionNode::Name { members, .. } = tree.expressions.expression(assignment.target)
+        else {
+            panic!("name")
+        };
+        tree.expressions.identifier_path_members(*members)[0].as_str(&tree)
+    };
+    assert_eq!(assignment_target(*assignment), "eax");
+    let mut registers = Vec::new();
+    for child in root_machine(&tree).nested_machines.handles() {
+        let Item::Machine(machine) = tree.items.item(child) else {
+            panic!("machine")
+        };
+        let state = tree.items.state_handles(machine.states)[0];
+        let body = instruction_statements(
+            &tree,
+            tree.items.statements(tree.items.state(state).statements),
+        );
+        let [register, write] = body.as_slice() else {
+            panic!("register and write")
+        };
+        let StatementNode::LocalData(register) = tree.statements.statement(*register) else {
+            panic!("register")
+        };
+        let name = register.name.as_str(&tree);
+        assert_ne!(name, "eax");
+        assert_eq!(name, assignment_target(*write));
+        registers.push(name);
+    }
+    assert_eq!(registers.len(), 2);
+    assert_ne!(registers[0], registers[1]);
 }
 
 #[test]
@@ -471,11 +459,10 @@ fn prepares_memory_transfers_as_place_assignments() {
             buffer: [u64; 4];
         }
 
-        machine Main::main(main: @mutable Main) {
-            asm {
-                str main.value, main.buffer[0];
-                ldr main.value, main.buffer[0]
-            }
+        asm machine Main::main(main: @mutable Main) {
+            str main.value, main.buffer[0];
+            ldr main.value, main.buffer[0];
+            ret;
         }
         "#;
 
@@ -511,7 +498,7 @@ fn prepares_memory_transfers_as_place_assignments() {
         let source = format!(
             r#"
             data Main {{ value: u64; buffer: [u64; 4]; }}
-            machine Main::main(main: @mutable Main) {{ asm {{ {instruction} }} }}
+            asm machine Main::main(main: @mutable Main) {{ {instruction}; ret; }}
             "#
         );
         let errors = prepare_source(&source)
@@ -548,7 +535,7 @@ fn rejects_bracketed_memory_operands_on_register_moves() {
         let source = format!(
             r#"
             data Main {{ value: i32; other: i32; buffer: [u64; 4]; }}
-            machine Main::main(main: @mutable Main) {{ asm {{ {instruction} }} }}
+            asm machine Main::main(main: @mutable Main) {{ {instruction}; ret; }}
             "#
         );
         let errors = prepare_source(&source).expect_err("bracketed operand should reject");
@@ -613,11 +600,12 @@ fn assembly_machines_infer_catalog_and_entry_register_clobbers() {
 fn prepares_asm_requires_facts_at_entry_and_exit() {
     let source = r#"
         data Main { port: u16; value: u8; ready: bool; }
-        machine Main::main(main: @mutable Main) {
-            asm
-                requires main.ready
-                ensures main.ready
-            { out main.port, main.value }
+        asm machine Main::main(main: @mutable Main) {
+            transition -> write;
+            asm machine write requires main.ready ensures main.ready {
+                out main.port, main.value;
+                ret;
+            }
         }
     "#;
     let parsed = prepare_source(source).expect("prepare assembly facts");
@@ -633,8 +621,8 @@ fn prepares_asm_requires_facts_at_entry_and_exit() {
     let blocks = parsed
         .statements
         .assembly_blocks(parsed.statements.assembly(*graph).blocks);
-    assert_eq!(blocks.len(), 1);
-    let block = &blocks[0];
+    assert_eq!(blocks.len(), 2);
+    let block = &blocks[1];
     assert_eq!(block.requires.count(), 1);
     assert_eq!(block.ensures.count(), 1);
     for expression in parsed
@@ -656,15 +644,15 @@ fn prepares_asm_requires_facts_at_entry_and_exit() {
 
 #[test]
 fn rejects_unknown_asm_mnemonics() {
-    for (block, mnemonic) in [("asm { db 0xF4 }", "db"), ("asm { invlpg }", "invlpg")] {
+    for (block, mnemonic) in [("db 0xF4", "db"), ("invlpg", "invlpg")] {
         let source = format!(
             r#"
             data Main {{
                 value: i32;
             }}
 
-            machine Main::main(main: @mutable Main) {{
-                {block}
+            asm machine Main::main(main: @mutable Main) {{
+                {block}; ret;
             }}
             "#
         );
@@ -696,13 +684,10 @@ fn prepares_asm_jmp_block_as_transition_statement() {
             value: i32;
         }
 
-        machine Main::main(main: @mutable Main) {
-            asm {
-                jmp other()
-            }
-
-            machine other() {}
+        asm machine Main::main(main: @mutable Main) {
+            jmp other()
         }
+        machine other() {}
         "#;
 
     let parsed = prepare_source(source).expect("prepare assembly instructions");
@@ -719,7 +704,7 @@ fn prepares_asm_jmp_block_as_transition_statement() {
 
 #[test]
 fn jump_label_can_share_the_spelling_of_an_unsupported_register_view() {
-    let tree = prepare_source("machine main() { asm { jmp al; al: lfence } }")
+    let tree = prepare_source("asm machine main() { jmp al; asm machine al { lfence; ret; } }")
         .expect("label names are independent of register aliases");
     let machine = root_machine(&tree);
     let state = tree.items.state_handles(machine.states)[0];
@@ -748,12 +733,11 @@ fn prepares_asm_mnemonics_as_intrinsic_calls() {
         data Main {
             port: u16;
         }
-
-        machine Main::main(main: @mutable Main) {
-            mutable status: u8 = 0;
-            asm { hlt }
-            asm { out main.port, status }
-            asm { in status, main.port }
+        asm machine Main::main(main: @mutable Main, status: u8) {
+            hlt;
+            out main.port, status;
+            in status, main.port;
+            ret;
         }
         "#;
 
@@ -762,28 +746,28 @@ fn prepares_asm_mnemonics_as_intrinsic_calls() {
     let entry = parsed.items.state_handles(machine.states)[0];
     let state = parsed.items.state(entry);
     let statements = instruction_statements(&parsed, parsed.items.statements(state.statements));
-    assert_eq!(statements.len(), 4, "let + three asm statements");
+    assert_eq!(statements.len(), 3, "three assembly instructions");
 
-    let StatementNode::Call(hlt) = parsed.statements.statement(statements[1]).clone() else {
-        panic!("asm {{ hlt }} should desugar to a call statement");
+    let StatementNode::Call(hlt) = parsed.statements.statement(statements[0]).clone() else {
+        panic!("hlt should desugar to a call statement");
     };
     let hlt = hlt.call(&parsed);
     assert_eq!(hlt.target.as_str(&parsed), "asm#hlt");
     assert!(!hlt.receiver.is_valid());
     assert_eq!(hlt.arguments.count(), 0);
 
-    let StatementNode::Call(out) = parsed.statements.statement(statements[2]).clone() else {
-        panic!("asm {{ out .. }} should desugar to a call statement");
+    let StatementNode::Call(out) = parsed.statements.statement(statements[1]).clone() else {
+        panic!("out should desugar to a call statement");
     };
     let out = out.call(&parsed);
     assert_eq!(out.target.as_str(&parsed), "asm#port_out");
     assert_eq!(out.arguments.count(), 2);
 
-    let StatementNode::Assignment(read) = parsed.statements.statement(statements[3]).clone() else {
-        panic!("asm {{ in .. }} should desugar to an assignment");
+    let StatementNode::Assignment(read) = parsed.statements.statement(statements[2]).clone() else {
+        panic!("in should desugar to an assignment");
     };
     let ExpressionNode::Call(port_in) = parsed.expressions.expression(read.value).clone() else {
-        panic!("asm {{ in .. }} assignment value should be the intrinsic call");
+        panic!("in assignment value should be the intrinsic call");
     };
     assert_eq!(port_in.target.as_str(&parsed), "asm#port_in");
     assert_eq!(port_in.arguments.count(), 1);
@@ -796,17 +780,15 @@ fn refuses_invalid_control_flow_contracts() {
 
     for (block, expected_kind) in [
         (
-            "asm ensures true { hlt }",
+            "asm machine test() { hlt }",
             ResolutionRefusalKind::InvalidAssemblyControlFlow,
         ),
         (
-            "asm { jmp done(); hlt }",
+            "asm machine test() { jmp done(); hlt }",
             ResolutionRefusalKind::InvalidAssemblyControlFlow,
         ),
     ] {
-        let source = format!(
-            "data Main {{ port: u16; value: u8; }} machine Main::main(main: @mutable Main) {{ {block} machine done() {{}} }}"
-        );
+        let source = format!("{block} machine done() {{}}");
         let errors = prepare_source(&source).expect_err("catalog validation should reject");
         let diagnostic = errors
             .iter()
@@ -818,7 +800,7 @@ fn refuses_invalid_control_flow_contracts() {
 
 #[test]
 fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
-    let body = "let first: u64 = 1; asm { lfence; sfence } transition { _ -> done() }";
+    let body = "let first: u64 = 1; fence(); transition { _ -> done() } asm machine fence() { lfence; sfence; ret; }";
     for source in [
         format!("machine process() {{ {body} machine done() {{}} }}"),
         format!("machine process() {{ machine begin() {{ {body} }} machine done() {{}} }}"),
@@ -852,18 +834,35 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
                 .items
                 .statements(trees.items.state(states[0]).statements),
         );
-        assert_eq!(statements.len(), 4);
+        assert_eq!(statements.len(), 3);
         assert!(matches!(
             trees.statements.statement(statements[0]),
             StatementNode::LocalData(_)
         ));
-        for (handle, expected) in [(statements[1], "asm#lfence"), (statements[2], "asm#sfence")] {
+        assert!(matches!(
+            trees.statements.statement(statements[1]),
+            StatementNode::Call(_)
+        ));
+        let fence = machine
+            .nested_machines
+            .handles()
+            .find_map(|handle| match trees.items.item(handle) {
+                Item::Machine(child) if child.name.as_str(&trees) == "fence" => Some(child),
+                _ => None,
+            })
+            .expect("nested fence");
+        let entry = trees
+            .items
+            .state(trees.items.state_handles(fence.states)[0]);
+        let body = instruction_statements(&trees, trees.items.statements(entry.statements));
+        assert_eq!(body.len(), 2);
+        for (handle, expected) in [(body[0], "asm#lfence"), (body[1], "asm#sfence")] {
             assert!(
                 matches!(trees.statements.statement(handle), StatementNode::Call(call) if call.call(&trees).target.as_str(&trees) == expected)
             );
         }
         assert!(matches!(
-            trees.statements.statement(statements[3]),
+            trees.statements.statement(statements[2]),
             StatementNode::Dispatch(_)
         ));
     }
@@ -871,7 +870,7 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
 
 #[test]
 fn full_and_deferred_resolution_check_the_authored_instruction_catalog() {
-    let source = "machine main() { asm { unknown_mnemonic } }";
+    let source = "asm machine main() { unknown_mnemonic; ret; }";
     let tokens = Lexer::new(source).tokenize().unwrap();
     let syntax = parse_syntax_trees(&tokens).expect("the assembly block is well formed");
     let full = crate::resolver::resolve_complete(crate::ResolutionRequest::new(syntax.clone()))
@@ -897,32 +896,22 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
 
     // Positive: `mov cr3, root`, `mov saved, cr3`, `fxsave64`, `fxrstor64`, `iretq` (5-word and `@frame`), `sysret`/`sysretq`.
     let positive = r#"
-        machine test_all(
-            root: u64,
-            user_rip: u64,
-            user_cs: u64,
-            user_flags: u64,
-            user_stack: u64,
-            user_ss: u64,
-            frame: @[u64; 5],
-            buf: @mutable [u8; 512]
-        ) {
-            mutable saved: u64 = 0;
-            mutable fault_addr: u64 = 0;
-            asm {
-                swapgs;
-                mov fault_addr, cr2;
-                mov saved, cr3;
-                mov cr3, root;
-                fxsave64 @mutable buf;
-                fxrstor64 @buf;
-                swapgs;
-            }
-            asm { iretq user_rip, user_cs, user_flags, user_stack, user_ss }
-            asm { iretq @frame }
-            asm { sysret user_rip, user_flags }
-            asm { sysretq user_rip, user_flags }
+        asm machine test_all(root: u64, saved: @write u64, fault_addr: @write u64, buf: @mutable [u8; 512]) {
+            swapgs;
+            mov $fault_addr, cr2;
+            mov $saved, cr3;
+            mov cr3, root;
+            fxsave64 @mutable $buf;
+            fxrstor64 @$buf;
+            swapgs;
+            ret;
         }
+        asm machine interrupt_return(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64) {
+            iretq user_rip, user_cs, user_flags, user_stack, user_ss
+        }
+        asm machine from_frame(frame: @[u64; 5]) { iretq frame }
+        asm machine syscall_return(user_rip: u64, user_flags: u64) { sysret user_rip, user_flags }
+        asm machine syscall_return64(user_rip: u64, user_flags: u64) { sysretq user_rip, user_flags }
     "#;
     let parsed = prepare_source(positive).expect("valid privilege/fxstate asm must prepare");
     let machine = root_machine(&parsed);
@@ -935,6 +924,7 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
     // Negative twins:
     for (bad_asm, expected_kind) in [
         ("swapgs root", ResolutionRefusalKind::InvalidAssemblyOperand),
+        ("ret 1", ResolutionRefusalKind::InvalidAssemblyOperand),
         (
             "mov cr2, root",
             ResolutionRefusalKind::InvalidAssemblyOperand,
@@ -983,7 +973,7 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
         ),
     ] {
         let source = format!(
-            "machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64, buf: @mutable [u8; 512]) {{ asm {{ {bad_asm} }} }}"
+            "asm machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64, buf: @mutable [u8; 512]) {{ {bad_asm}; ret; }}"
         );
         let errors =
             prepare_source(&source).expect_err(&format!("expected refusal for `{bad_asm}`"));
@@ -1001,7 +991,7 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
         "sysretq user_rip, user_flags",
     ] {
         let source = format!(
-            "machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64) {{ asm ensures user_rip == user_rip {{ {exit} }} }}"
+            "asm machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64) {{ transition -> leave; asm machine leave ensures user_rip == user_rip {{ {exit} }} }}"
         );
         let errors = prepare_source(&source).expect_err("ensures on non-local exit must reject");
         assert!(

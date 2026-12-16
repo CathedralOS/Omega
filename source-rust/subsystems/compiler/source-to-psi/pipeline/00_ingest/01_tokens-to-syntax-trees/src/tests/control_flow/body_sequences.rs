@@ -261,7 +261,7 @@ fn nested_machine_layout_rejects_resumed_statements_and_package_exports() {
 
 #[test]
 fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
-    let body = "let first: u64 = 1; asm { lfence; sfence } transition { _ -> done() }";
+    let body = "let first: u64 = 1; fence(); transition { _ -> done() } asm machine fence() { lfence; sfence; ret; }";
     for source in [
         format!("machine process() {{ {body} machine done() {{}} }}"),
         format!("machine process() {{ machine begin() {{ {body} }} machine done() {{}} }}"),
@@ -299,7 +299,25 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
             trees.statements.statement(*local),
             StatementNode::LocalData(_)
         ));
-        let StatementNode::AuthoredAssembly(assembly) = trees.statements.statement(*assembly)
+        assert!(matches!(
+            trees.statements.statement(*assembly),
+            StatementNode::Call(_)
+        ));
+        let helper = machine
+            .nested_machines
+            .handles()
+            .find_map(|handle| match trees.items.item(handle) {
+                Item::Machine(helper) if helper.name.as_str(&trees) == "fence" => Some(helper),
+                _ => None,
+            })
+            .expect("nested fence");
+        let entry = trees
+            .items
+            .state(trees.items.state_handles(helper.states)[0]);
+        let [statement] = trees.items.statements(entry.statements) else {
+            panic!("assembly body")
+        };
+        let StatementNode::AuthoredAssembly(assembly) = trees.statements.statement(*statement)
         else {
             panic!("authored assembly");
         };
@@ -312,7 +330,7 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
             .iter()
             .map(|op| op.mnemonic.as_str(&trees))
             .collect();
-        assert_eq!(names, ["lfence", "sfence"]);
+        assert_eq!(names, ["lfence", "sfence", "ret"]);
         assert!(matches!(
             trees.statements.statement(*dispatch),
             StatementNode::Dispatch(_)

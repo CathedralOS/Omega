@@ -73,7 +73,7 @@ public machine parse_assembly_body(
     transition (first as u64) < table.statements.handles.length && first < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
-            transition read_assembly(true, source, stream, cursor, generation, table) {
+            transition read_assembly(source, stream, cursor, generation, table) {
                 ExpressionStep::Stop { result } -> result,
                 ExpressionStep::Parsed { rest } -> {
                     transition append_handle(@mutable table.statements, row, generation) {
@@ -95,7 +95,6 @@ public machine parse_assembly_body(
 }
 
 machine read_assembly(
-    is_machine_body: bool,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -104,7 +103,7 @@ machine read_assembly(
 ) -> ExpressionStep
     crashes? Trap
 {
-    transition |assembly|::parse_statement(is_machine_body, source, stream, cursor, generation, table) {
+    transition |assembly|::parse_machine_body(source, stream, cursor, generation, table) {
         |assembly|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
         |assembly|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
         |assembly|::Result::Invalid { issue, site } -> refused(Issue::Assembly { issue: issue }, site),
@@ -688,7 +687,7 @@ machine statement(
                 |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> refused(Issue::RetiredRelax, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> refused(Issue::RetiredSpawn, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_IF -> refused(Issue::RetiredIf, cursor),
-                |dispatch|::STATEMENT_WORD_ASM -> read_assembly(false, source, stream, cursor, generation, table),
+                |dispatch|::STATEMENT_WORD_ASM -> refused(Issue::Assembly { issue: |assembly|::Issue::RetiredStatement }, cursor),
                 |dispatch|::STATEMENT_WORD_CRASH -> {
                     transition parse_crash(source, stream, cursor, generation) {
                         CrashStep::Invalid { issue, site } -> refused(issue, site),

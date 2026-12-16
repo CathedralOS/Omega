@@ -3717,8 +3717,12 @@ FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
         "{FX_STORAGE_PRELUDE}\n\
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
-             asm {{ fxsave64 @mutable saved.bytes }}\n\
-             asm {{ fxrstor64 @saved.bytes }}\n\
+             roundtrip(@mutable saved);\n\
+             asm machine roundtrip(saved: @mutable FxSaveStorage) reaches none {{\n\
+                 fxsave64 @mutable saved.bytes;\n\
+                 fxrstor64 @saved.bytes;\n\
+                 ret;\n\
+             }}\n\
          }}\n"
     );
     judge_activation_with_layouts(&local_roundtrip, &["main"])
@@ -3727,10 +3731,11 @@ FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
     // Positive 2: borrowed LayoutStorage parameter round-trip called from main.
     let borrowed_roundtrip = format!(
         "{FX_STORAGE_PRELUDE}\n\
-         machine roundtrip(saved: @mutable FxSaveStorage, user: @FxSaveStorage) reaches none {{\n\
-             asm {{ fxsave64 @mutable saved.bytes }}\n\
-             asm {{ fxrstor64 @user.bytes }}\n\
-             asm {{ fxrstor64 @saved.bytes }}\n\
+         asm machine roundtrip(saved: @mutable FxSaveStorage, user: @FxSaveStorage) reaches none {{\n\
+             fxsave64 @mutable saved.bytes;\n\
+             fxrstor64 @user.bytes;\n\
+             fxrstor64 @saved.bytes;\n\
+             ret;\n\
          }}\n\
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
@@ -3746,7 +3751,8 @@ FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
         "{}\n\
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
-             asm {{ fxsave64 @mutable saved.bytes }}\n\
+             save(@mutable saved);\n\
+             asm machine save(saved: @mutable FxSaveStorage) reaches none {{ fxsave64 @mutable saved.bytes; ret; }}\n\
          }}\n",
         FX_STORAGE_PRELUDE.replace("align: 16,", "align: 8,")
     );
@@ -3789,7 +3795,8 @@ MisalignedFxLayout satisfies |layout|::FixedLayout<MisalignedFxArea> {
 
 machine main() reaches none {
     mutable saved: MisalignedFxStorage;
-    asm { fxsave64 @mutable saved.bytes }
+    save(@mutable saved);
+    asm machine save(saved: @mutable MisalignedFxStorage) reaches none { fxsave64 @mutable saved.bytes; ret; }
 }
 "#;
     let err = judge_activation_with_layouts(misaligned_field, &["main"])
@@ -3806,10 +3813,14 @@ machine main() reaches none {
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
              let user: FxSaveStorage;\n\
-             asm {{ fxsave64 @mutable saved.bytes }}\n\
-             asm {{ fxrstor64 @user.bytes }}\n\
-             saved.bytes[0u64] = 0u8;\n\
-             asm {{ fxrstor64 @saved.bytes }}\n\
+             tamper(@mutable saved, @user);\n\
+             asm machine tamper(saved: @mutable FxSaveStorage, user: @FxSaveStorage) reaches none {{\n\
+                 fxsave64 @mutable saved.bytes;\n\
+                 fxrstor64 @user.bytes;\n\
+                 mov saved.bytes[0u64], 0u8;\n\
+                 fxrstor64 @saved.bytes;\n\
+                 ret;\n\
+             }}\n\
          }}\n"
     );
     let err = judge_activation_with_layouts(&mutated_field, &["main"])
@@ -3826,11 +3837,15 @@ machine main() reaches none {
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
              let user: FxSaveStorage;\n\
-             asm {{ fxsave64 @mutable saved.bytes }}\n\
-             asm {{ fxrstor64 @user.bytes }}\n\
              let alias: @mutable [u8; 512] = @mutable saved.bytes;\n\
-             alias[0u64] = 0u8;\n\
-             asm {{ fxrstor64 @saved.bytes }}\n\
+             tamper(alias, @user);\n\
+             asm machine tamper(alias: @mutable [u8; 512], user: @FxSaveStorage) requires align_of(alias) >= 16u64 reaches none {{\n\
+                 fxsave64 @mutable alias;\n\
+                 fxrstor64 @user.bytes;\n\
+                 mov alias[0u64], 0u8;\n\
+                 fxrstor64 @alias;\n\
+                 ret;\n\
+             }}\n\
          }}\n"
     );
     let err = judge_activation_with_layouts(&mutated_alias, &["main"])

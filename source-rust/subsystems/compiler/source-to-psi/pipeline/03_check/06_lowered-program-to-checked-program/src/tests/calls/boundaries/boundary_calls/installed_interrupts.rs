@@ -400,7 +400,7 @@ use {omega}/language/core/hardware/static_interrupt.omg;
 
 data Ctx {}
 machine spin() -> |never|::Never { spin() }
-machine enable_via_helper() reaches |assembly|::InterruptControl { asm { sti; } }
+asm machine enable_via_helper() reaches |assembly|::InterruptControl { sti; ret; }
 
 MaskedWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
     machine run(context: @Ctx) -> |never|::Never
@@ -752,15 +752,14 @@ use {omega}/language/core/hardware/interrupt.omg;
 use {omega}/language/core/hardware/static_interrupt.omg;
 
 public PicTimerAcknowledgement satisfies |interrupt|::InterruptAcknowledgementCompletion {
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     ensures |assembly_model|::port_written(0x20, 0x20)
     {
-        asm ensures |assembly_model|::port_written(0x20, 0x20) {
-            out 0x20, 0x20
-        }
+        out 0x20, 0x20;
+        ret;
     }
 }
 
@@ -899,12 +898,13 @@ use {omega}/language/core/hardware/interrupt.omg;
 use {omega}/language/core/hardware/static_interrupt.omg;
 
 public NopAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     {
-        asm { nop }
+        nop;
+        ret;
     }
 }
 
@@ -943,19 +943,21 @@ public BypassAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
             true -> do_eoi(acknowledgement),
             false -> skip_eoi(acknowledgement)
         }
-        machine do_eoi(
+        asm machine do_eoi(
             acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
         )
         reaches |assembly|::PortIo
         {
-            asm { out 0x20, 0x20 }
+            out 0x20, 0x20;
+            ret;
         }
-        machine skip_eoi(
+        asm machine skip_eoi(
             acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
         )
         reaches |assembly|::PortIo
         {
-            asm { nop }
+            nop;
+            ret;
         }
     }
 }
@@ -984,12 +986,13 @@ crashes? Trap
     let non_provider = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/hardware/interrupt.omg;
 
-machine main(
+asm machine main(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::PortIo
 {
-    asm { out 0x20, 0x20 }
+    out 0x20, 0x20;
+    ret;
 }
 "#;
     let non_provider_result = run(non_provider);
@@ -1009,13 +1012,14 @@ use {omega}/language/core/hardware/interrupt.omg;
 use {omega}/language/core/hardware/static_interrupt.omg;
 
 public CrashingAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     crashes? Trap
     {
-        asm { out 0x20, 0x20 }
+        out 0x20, 0x20;
+        ret;
     }
 }
 
@@ -1125,12 +1129,13 @@ TimerHandler satisfies TimerVector {{
 }}
 
 Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {{
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     {{
-        asm {{ out 0x20, 0x20 }}
+        out 0x20, 0x20;
+        ret;
     }}
 }}
 
@@ -1161,8 +1166,9 @@ Validator satisfies |static_interrupt|::StaticInterruptTableValidation<Interrupt
     }}
 }}
 machine halt_forever() -> |never|::Never reaches |assembly|::MachineControl crashes? Trap terminates? {{
-    asm {{ hlt }}
+    pause();
     halt_forever()
+    asm machine pause() reaches |assembly|::MachineControl {{ hlt; ret; }}
 }}
 Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {{
     machine run(context: @InterruptContext) -> |never|::Never
@@ -1585,12 +1591,13 @@ TimerHandler satisfies TimerVector {{
     }}
 }}
 Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {{
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     {{
-        asm {{ out 0x20, 0x20 }}
+        out 0x20, 0x20;
+        ret;
     }}
 }}
 public data InterruptTable {{ value: u64; }}
@@ -1619,8 +1626,9 @@ Validator satisfies |static_interrupt|::StaticInterruptTableValidation<Interrupt
     }}
 }}
 machine loop_forever() -> |never|::Never {work_reach} crashes? Trap terminates? {{
-    {work_body}
+    pause();
     loop_forever()
+    asm machine pause() {work_reach} {{ {work_body} ret; }}
 }}
 Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {{
     machine run(context: @InterruptContext) -> |never|::Never
@@ -1783,7 +1791,7 @@ terminates?
     // Positive 1: Work reaches InterruptControl -> propagated onto X86StaticInterruptScope::run.
     let unmasking = make_source(
         "reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl",
-        "asm { sti; hlt }",
+        "sti; hlt;",
         "reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl",
     );
     let unmasking_verdicts = lower_and_judge(&unmasking);
@@ -1802,7 +1810,7 @@ terminates?
     // Positive 2: Masked Work adds no InterruptControl requirement to X86StaticInterruptScope::run.
     let masked = make_source(
         "reaches |assembly|::MachineControl + |assembly|::PortIo",
-        "asm { hlt }",
+        "hlt;",
         "reaches |assembly|::MachineControl + |assembly|::PortIo",
     );
     let masked_verdicts = lower_and_judge(&masked);
@@ -1822,7 +1830,7 @@ terminates?
     // must be rejected by Stage 06 reach ceiling checks.
     let missing_caller_ic = make_source(
         "reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl",
-        "asm { sti; hlt }",
+        "sti; hlt;",
         "reaches |assembly|::MachineControl + |assembly|::PortIo",
     );
     let missing_verdicts = lower_and_judge(&missing_caller_ic);
@@ -1880,14 +1888,13 @@ use {{omega}}/language/core/hardware/interrupt.omg;
 use {{omega}}/language/core/hardware/static_interrupt.omg;
 
 public PicTimerAcknowledgement satisfies |interrupt|::InterruptAcknowledgementCompletion {{
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     {{
-        asm {{
-            out 0x20, 0x20
-        }}
+        out 0x20, 0x20;
+        ret;
     }}
 }}
 
@@ -1915,15 +1922,24 @@ reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptC
     requires rip <= 140737488355327u64 && rsp <= 140737488355327u64
     reaches |assembly|::MachineControl + |assembly|::InterruptControl
     {{
-        let frame: [u64; 5] = [rip, 27u64, 514u64, rsp, 35u64];
-        asm {{ iretq @frame, @regs }}
+        restore(rip, rsp, regs);
+        asm machine restore(instruction: u64, stack: u64, values: @[u64; 15])
+        requires instruction <= 140737488355327u64 && stack <= 140737488355327u64
+        reaches |assembly|::MachineControl + |assembly|::InterruptControl
+        ensures false {{
+            iretq instruction, 27u64, 514u64, stack, 35u64, @values;
+        }}
     }}
 
     machine fallback(regs: @[u64; 15])
     reaches |assembly|::MachineControl + |assembly|::InterruptControl
     {{
-        let frame: [u64; 5] = [4096u64, 27u64, 514u64, 65536u64, 35u64];
-        asm {{ iretq @frame, @regs }}
+        restore(regs);
+        asm machine restore(values: @[u64; 15])
+        reaches |assembly|::MachineControl + |assembly|::InterruptControl
+        ensures false {{
+            iretq 4096u64, 27u64, 514u64, 65536u64, 35u64, @values;
+        }}
     }}
 }}
 "#
@@ -1956,7 +1972,7 @@ reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptC
 
     // Positive: reads `view_static_interrupt_arrival_frame(@acknowledgement)`,
     // discharges linear `acknowledgement` via `complete_installed_interrupt`,
-    // then exits via `asm { iretq @frame, @regs }`.
+    // then exits via `iretq`.
     let positive_source = make_source(
         "|static_interrupt|::complete_installed_interrupt::<PicTimerAcknowledgement::complete>(acknowledgement);",
     );
@@ -1989,7 +2005,7 @@ reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptC
     );
 
     // Negative twin: skips `complete_installed_interrupt` so linear
-    // `InterruptAcknowledgement in Pending` is still live at `asm { iretq }`.
+    // `InterruptAcknowledgement in Pending` is still live at `iretq`.
     let negative_source = make_source("");
     let negative_verdicts = judge(&negative_source);
     assert!(
@@ -2074,12 +2090,13 @@ TimerHandler satisfies TimerVector {
     }
 }
 Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     {
-        asm { out 0x20, 0x20 }
+        out 0x20, 0x20;
+        ret;
     }
 }
 public data InterruptTable { value: u64; }
