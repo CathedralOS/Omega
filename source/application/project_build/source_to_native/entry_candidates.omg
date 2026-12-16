@@ -72,12 +72,15 @@ machine append_projection(
     let declaration: u64 = names.declaration.length;
     let application: u64 = names.application.length;
     let surface: u64 = names.service.length;
+    let machine_name: u64 = names.policy_machine.length;
+    let entry_name: u64 = names.policy_entry.length;
     transition selected {
         |frontend|::Selection::Selected { source_id, physical_source_digest,.. } ->
             match {
                 generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
                 slot.owner != |targets|::PROFILE_UEFI_X64 && !|plans|::forwards_to(policy, names.realization, names.plan.helper, names.source_id) -> false,
                 declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > names.service.bytes.length -> false,
+                machine_name > names.policy_machine.bytes.length || entry_name > names.policy_entry.bytes.length -> false,
                 _ ->
                     |publisher|::append_toolchain_entry(
                         input,
@@ -86,6 +89,8 @@ machine append_projection(
                         @names.declaration.bytes[..declaration],
                         @names.application.bytes[..application],
                         @names.service.bytes[..surface],
+                        @names.policy_machine.bytes[..machine_name],
+                        @names.policy_entry.bytes[..entry_name],
                         |signatures|::Formals {
                             checked_extent: false,
                             count: names.methods.items[0].parameter_count,
