@@ -1,4 +1,4 @@
-use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {wire}/hashes/blake3.omg;
 use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {checked_program}/checked_program_verdict.omg as verdict;
@@ -441,7 +441,9 @@ public machine test_checked_literal_result_publication()
     // These bounds give Stage 06 the same interval but make distinct promises.
     expect(inclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     let second: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(second.ok && second.written > 0 && !|closed|::digest32_eq(@first.fingerprint, @second.fingerprint));
+    let first_hash: |blake3|::Hash = |blake3|::Hash { bytes: first.fingerprint };
+    let second_hash: |blake3|::Hash = |blake3|::Hash { bytes: second.fingerprint };
+    check(second.ok && second.written > 0 && !|blake3|::hash_eq(@first_hash, @second_hash));
 
     // Do not discard the premise that made a bound provable.
     expect(
