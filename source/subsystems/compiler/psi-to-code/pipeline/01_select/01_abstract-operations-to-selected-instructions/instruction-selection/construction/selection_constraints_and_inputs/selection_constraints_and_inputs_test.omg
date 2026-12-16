@@ -1,4 +1,5 @@
 use selection_constraints_and_inputs.omg as sci;
+use caller_ranges.omg as cr;
 
 public trait SelectionConstraintsAndInputsTests {
     machine run()
@@ -226,4 +227,585 @@ public machine test_constraint_rows_store_regs_and_receipt()
     // Identity receipt projection.
     let rcpt: |sci|::ValidationReceipt = |sci|::build_validation_receipt(77u64, 88u64);
     assert_true(rcpt.optimization_unit == 77u64 && rcpt.work_schedule == 88u64);
+}
+
+public machine test_caller_ranges_join_distinct_sites_and_completeness()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let byte_range: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(255u64)
+    };
+    let literal: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+        has: true,
+        site: |cr|::CallSite { machine_id: 1u64, operation_id: 1u64 },
+        range: |cr|::CallerRange {
+            min_v: |cr|::s128_from_u64(7u64),
+            max_v: |cr|::s128_from_u64(7u64)
+        }
+    };
+    let returned: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+        has: true,
+        site: |cr|::CallSite { machine_id: 1u64, operation_id: 2u64 },
+        range: byte_range
+    };
+    let wider: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+        has: true,
+        site: |cr|::CallSite { machine_id: 2u64, operation_id: 1u64 },
+        range: |cr|::CallerRange {
+            min_v: |cr|::s128_from_u64(256u64),
+            max_v: |cr|::s128_from_u64(256u64)
+        }
+    };
+    let missing: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+        has: false,
+        site: |cr|::CallSite { machine_id: 0u64, operation_id: 0u64 },
+        range: |cr|::caller_range_zero()
+    };
+
+    // Two distinct sites: [7, 7] U [0, 255] == [0, 255].
+    let pair: [|cr|::JoinSiteInput; 2] = [literal, returned];
+    let r_pair: |cr|::OptCallerRange = |cr|::join_caller_inputs(2u64, @pair[..]);
+    assert_true(r_pair.has && |cr|::caller_range_eq(r_pair.range, byte_range));
+
+    // Three distinct sites including 256: [0, 256].
+    let triple: [|cr|::JoinSiteInput; 3] = [literal, returned, wider];
+    let r_triple: |cr|::OptCallerRange = |cr|::join_caller_inputs(3u64, @triple[..]);
+    let expected_256: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(256u64)
+    };
+    assert_true(r_triple.has && |cr|::caller_range_eq(r_triple.range, expected_256));
+
+    // Zero sites fails closed.
+    assert_true(!|cr|::join_caller_inputs(0u64, @pair[0u64..0u64]).has);
+
+    // Count mismatch (missing or extra site) fails closed.
+    assert_true(!|cr|::join_caller_inputs(3u64, @pair[..]).has);
+    assert_true(!|cr|::join_caller_inputs(2u64, @triple[..]).has);
+
+    // Duplicate site fails closed.
+    let dup: [|cr|::JoinSiteInput; 3] = [literal, returned, returned];
+    assert_true(!|cr|::join_caller_inputs(3u64, @dup[..]).has);
+
+    // Missing proof in middle or first position vetoes the join.
+    let mid_missing: [|cr|::JoinSiteInput; 3] = [literal, missing, wider];
+    assert_true(!|cr|::join_caller_inputs(3u64, @mid_missing[..]).has);
+    let first_missing: [|cr|::JoinSiteInput; 2] = [missing, returned];
+    assert_true(!|cr|::join_caller_inputs(2u64, @first_missing[..]).has);
+}
+
+public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guards()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let full_u64: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(u64_max)
+    };
+    let lit_7: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(7u64),
+        max_v: |cr|::s128_from_u64(7u64)
+    };
+    let byte_range: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(255u64)
+    };
+
+    // Private helper machine 2 called by machine 1 at ops 10 ([7, 7]) and 11 ([0, 255]).
+    // Put call_insts in reverse order (op 11 before op 10) to exercise sorting.
+    let reg_env: [|cr|::RegViewMapRow; 1] = [|cr|::RegViewMapRow { register_id: 1u64, fixed_view: 10u64 }];
+    let vregs: [|cr|::VirtualRegisterRow; 3] = [
+        |cr|::VirtualRegisterRow {
+            machine_id: 1u64,
+            vreg_id: 10u64,
+            origin_kind: |cr|::VREG_ORIGIN_INST_RESULT,
+            parameter_index: 0u64,
+            source_value: 100u64,
+            scalar_type: 1u64,
+            class_id: 0u64,
+            has_entry_fixed_view: false,
+            entry_fixed_view: 0u64
+        },
+        |cr|::VirtualRegisterRow {
+            machine_id: 1u64,
+            vreg_id: 11u64,
+            origin_kind: |cr|::VREG_ORIGIN_BLOCK_PARAM,
+            parameter_index: 0u64,
+            source_value: 101u64,
+            scalar_type: 1u64,
+            class_id: 0u64,
+            has_entry_fixed_view: false,
+            entry_fixed_view: 0u64
+        },
+        |cr|::VirtualRegisterRow {
+            machine_id: 2u64,
+            vreg_id: 0u64,
+            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            parameter_index: 0u64,
+            source_value: 200u64,
+            scalar_type: 1u64,
+            class_id: 0u64,
+            has_entry_fixed_view: true,
+            entry_fixed_view: 10u64
+        }
+    ];
+    let call_args: [|cr|::LegalizedScalarArgRow; 2] = [
+        |cr|::LegalizedScalarArgRow {
+            is_scalar: true,
+            source_value: 100u64,
+            source_scalar_type: 1u64,
+            location_count: 1u64,
+            is_register_location: true,
+            value_byte_offset: 0u64,
+            location_byte_size: 8u64,
+            shape_byte_size: 8u64,
+            register_id: 1u64
+        },
+        |cr|::LegalizedScalarArgRow {
+            is_scalar: true,
+            source_value: 101u64,
+            source_scalar_type: 1u64,
+            location_count: 1u64,
+            is_register_location: true,
+            value_byte_offset: 0u64,
+            location_byte_size: 8u64,
+            shape_byte_size: 8u64,
+            register_id: 1u64
+        }
+    ];
+    let reached_scalars: [u64; 2] = [100u64, 101u64];
+    let operands: [|cr|::SelectedOperandRow; 2] = [
+        |cr|::SelectedOperandRow {
+            access: |cr|::OP_ACCESS_USE,
+            vreg_id: 10u64,
+            class_id: 0u64,
+            has_fixed_view: true,
+            fixed_view: 10u64
+        },
+        |cr|::SelectedOperandRow {
+            access: |cr|::OP_ACCESS_USE,
+            vreg_id: 11u64,
+            class_id: 0u64,
+            has_fixed_view: true,
+            fixed_view: 10u64
+        }
+    ];
+    let call_insts: [|cr|::SelectedCallInstRow; 2] = [
+        |cr|::SelectedCallInstRow {
+            caller_machine: 1u64,
+            instruction_id: 21u64,
+            callee_machine: 2u64,
+            operands_start: 1u64,
+            operands_len: 1u64
+        },
+        |cr|::SelectedCallInstRow {
+            caller_machine: 1u64,
+            instruction_id: 20u64,
+            callee_machine: 2u64,
+            operands_start: 0u64,
+            operands_len: 1u64
+        }
+    ];
+    mutable call_contracts: [|cr|::SelectedCallContractRow; 2] = [
+        |cr|::SelectedCallContractRow {
+            caller_machine: 1u64,
+            instruction_id: 20u64,
+            owner_is_operation: true,
+            operation_id: 10u64,
+            call_target_is_machine: true,
+            call_target_machine: 2u64,
+            call_origin_is_authored: true,
+            inline_path_len: 0u64,
+            args_start: 0u64,
+            args_len: 1u64
+        },
+        |cr|::SelectedCallContractRow {
+            caller_machine: 1u64,
+            instruction_id: 21u64,
+            owner_is_operation: true,
+            operation_id: 11u64,
+            call_target_is_machine: true,
+            call_target_machine: 2u64,
+            call_origin_is_authored: true,
+            inline_path_len: 0u64,
+            args_start: 1u64,
+            args_len: 1u64
+        }
+    ];
+    mutable reached: [|cr|::ReachedInvocationRow; 2] = [
+        |cr|::ReachedInvocationRow {
+            caller_machine: 1u64,
+            operation_id: 10u64,
+            targets_resolved: true,
+            target_is_declaration: true,
+            target_machine: 2u64,
+            selected_machine_count: 1u64,
+            selected_machine_0: 2u64,
+            invocation_target_is_machine: true,
+            invocation_target_machine: 2u64,
+            scalar_args_start: 0u64,
+            scalar_args_len: 1u64
+        },
+        |cr|::ReachedInvocationRow {
+            caller_machine: 1u64,
+            operation_id: 11u64,
+            targets_resolved: true,
+            target_is_declaration: true,
+            target_machine: 2u64,
+            selected_machine_count: 1u64,
+            selected_machine_0: 2u64,
+            invocation_target_is_machine: true,
+            invocation_target_machine: 2u64,
+            scalar_args_start: 1u64,
+            scalar_args_len: 1u64
+        }
+    ];
+    mutable callee_contracts: [|cr|::CalleeContractRow; 2] = [
+        |cr|::CalleeContractRow { machine_id: 1u64, requires_entry_integer_normalization: true },
+        |cr|::CalleeContractRow {
+            machine_id: 2u64,
+            requires_entry_integer_normalization: false
+        }
+    ];
+    mutable reg_ranges: [|cr|::RegisterRangeEntry; 3] = [
+        |cr|::RegisterRangeEntry {
+            machine_id: 1u64,
+            vreg_id: 10u64,
+            has_range: true,
+            range: lit_7
+        },
+        |cr|::RegisterRangeEntry {
+            machine_id: 1u64,
+            vreg_id: 11u64,
+            has_range: true,
+            range: byte_range
+        },
+        |cr|::RegisterRangeEntry {
+            machine_id: 2u64,
+            vreg_id: 0u64,
+            has_range: true,
+            range: full_u64
+        }
+    ];
+    mutable site_scratch: [|cr|::JoinSiteInput; 4];
+    mutable updates_scratch: [|cr|::RangeUpdate; 4];
+
+    // 1. Positive: private helper narrows from [0, u64::MAX] to [0, 255].
+    let res_ok: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable reg_ranges[..],
+        @callee_contracts[..],
+        @call_insts[..],
+        @call_contracts[..],
+        @call_args[..],
+        @reached[..],
+        @reached_scalars[..],
+        @operands[..],
+        @reg_env[..],
+        @vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(res_ok.ok && res_ok.updates_applied == 1u64);
+    assert_true(|cr|::caller_range_eq(reg_ranges[2u64].range, byte_range));
+
+    // 2. External entry (requires_entry_integer_normalization == true) must NOT narrow.
+    reg_ranges[2u64].range = full_u64;
+    callee_contracts[1u64].requires_entry_integer_normalization = true;
+    let res_ext: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable reg_ranges[..],
+        @callee_contracts[..],
+        @call_insts[..],
+        @call_contracts[..],
+        @call_args[..],
+        @reached[..],
+        @reached_scalars[..],
+        @operands[..],
+        @reg_env[..],
+        @vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(res_ext.ok && res_ext.updates_applied == 0u64);
+    assert_true(|cr|::caller_range_eq(reg_ranges[2u64].range, full_u64));
+    callee_contracts[1u64].requires_entry_integer_normalization = false;
+
+    // 3. Unresolved target anywhere in reached invocations fails closed.
+    reached[0u64].targets_resolved = false;
+    let res_unres: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable reg_ranges[..],
+        @callee_contracts[..],
+        @call_insts[..],
+        @call_contracts[..],
+        @call_args[..],
+        @reached[..],
+        @reached_scalars[..],
+        @operands[..],
+        @reg_env[..],
+        @vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(res_unres.ok && res_unres.updates_applied == 0u64);
+    reached[0u64].targets_resolved = true;
+
+    // 4. Deleted/missing call site (only 1 of 2 reached sites selected) fails closed.
+    let res_missing: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable reg_ranges[..],
+        @callee_contracts[..],
+        @call_insts[0u64..1u64],
+        @call_contracts[..],
+        @call_args[..],
+        @reached[..],
+        @reached_scalars[..],
+        @operands[..],
+        @reg_env[..],
+        @vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(res_missing.ok && res_missing.updates_applied == 0u64);
+
+    // 5. Non-empty inline_path or non-authored call fails closed.
+    call_contracts[1u64].inline_path_len = 1u64;
+    let res_inlined: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable reg_ranges[..],
+        @callee_contracts[..],
+        @call_insts[..],
+        @call_contracts[..],
+        @call_args[..],
+        @reached[..],
+        @reached_scalars[..],
+        @operands[..],
+        @reg_env[..],
+        @vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(res_inlined.ok && res_inlined.updates_applied == 0u64);
+    call_contracts[1u64].inline_path_len = 0u64;
+
+    // 6. Deferred publication snapshot isolation:
+    //    Chain: M3 (param0: [0, 50]) -> M1 (param0: [0, 200]) -> M2 (param0: [0, 150]).
+    //    Inspecting original tables: M1 narrows to [0, 50], while M2 sees M1's
+    //    ORIGINAL [0, 200] and stays [0, 150] (updates_applied == 1). An eager update
+    //    would erroneously propagate [0, 50] into M2 on the same pass.
+    let range_100: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(100u64)
+    };
+    let range_50: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(50u64)
+    };
+    let range_150: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(150u64)
+    };
+    let range_200: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(200u64)
+    };
+    let chain_contracts: [|cr|::CalleeContractRow; 3] = [
+        |cr|::CalleeContractRow {
+            machine_id: 1u64,
+            requires_entry_integer_normalization: false
+        },
+        |cr|::CalleeContractRow {
+            machine_id: 2u64,
+            requires_entry_integer_normalization: false
+        },
+        |cr|::CalleeContractRow { machine_id: 3u64, requires_entry_integer_normalization: true }
+    ];
+    let chain_vregs: [|cr|::VirtualRegisterRow; 3] = [
+        |cr|::VirtualRegisterRow {
+            machine_id: 1u64,
+            vreg_id: 0u64,
+            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            parameter_index: 0u64,
+            source_value: 10u64,
+            scalar_type: 1u64,
+            class_id: 0u64,
+            has_entry_fixed_view: true,
+            entry_fixed_view: 10u64
+        },
+        |cr|::VirtualRegisterRow {
+            machine_id: 2u64,
+            vreg_id: 0u64,
+            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            parameter_index: 0u64,
+            source_value: 20u64,
+            scalar_type: 1u64,
+            class_id: 0u64,
+            has_entry_fixed_view: true,
+            entry_fixed_view: 10u64
+        },
+        |cr|::VirtualRegisterRow {
+            machine_id: 3u64,
+            vreg_id: 0u64,
+            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            parameter_index: 0u64,
+            source_value: 30u64,
+            scalar_type: 1u64,
+            class_id: 0u64,
+            has_entry_fixed_view: true,
+            entry_fixed_view: 10u64
+        }
+    ];
+    let chain_args: [|cr|::LegalizedScalarArgRow; 2] = [
+        |cr|::LegalizedScalarArgRow {
+            is_scalar: true,
+            source_value: 30u64,
+            source_scalar_type: 1u64,
+            location_count: 1u64,
+            is_register_location: true,
+            value_byte_offset: 0u64,
+            location_byte_size: 8u64,
+            shape_byte_size: 8u64,
+            register_id: 1u64
+        },
+        |cr|::LegalizedScalarArgRow {
+            is_scalar: true,
+            source_value: 10u64,
+            source_scalar_type: 1u64,
+            location_count: 1u64,
+            is_register_location: true,
+            value_byte_offset: 0u64,
+            location_byte_size: 8u64,
+            shape_byte_size: 8u64,
+            register_id: 1u64
+        }
+    ];
+    let chain_scalars: [u64; 2] = [30u64, 10u64];
+    let chain_ops: [|cr|::SelectedOperandRow; 2] = [
+        |cr|::SelectedOperandRow {
+            access: |cr|::OP_ACCESS_USE,
+            vreg_id: 0u64,
+            class_id: 0u64,
+            has_fixed_view: true,
+            fixed_view: 10u64
+        },
+        |cr|::SelectedOperandRow {
+            access: |cr|::OP_ACCESS_USE,
+            vreg_id: 0u64,
+            class_id: 0u64,
+            has_fixed_view: true,
+            fixed_view: 10u64
+        }
+    ];
+    let chain_insts: [|cr|::SelectedCallInstRow; 2] = [
+        |cr|::SelectedCallInstRow {
+            caller_machine: 3u64,
+            instruction_id: 1u64,
+            callee_machine: 1u64,
+            operands_start: 0u64,
+            operands_len: 1u64
+        },
+        |cr|::SelectedCallInstRow {
+            caller_machine: 1u64,
+            instruction_id: 1u64,
+            callee_machine: 2u64,
+            operands_start: 1u64,
+            operands_len: 1u64
+        }
+    ];
+    let chain_call_contracts: [|cr|::SelectedCallContractRow; 2] = [
+        |cr|::SelectedCallContractRow {
+            caller_machine: 3u64,
+            instruction_id: 1u64,
+            owner_is_operation: true,
+            operation_id: 1u64,
+            call_target_is_machine: true,
+            call_target_machine: 1u64,
+            call_origin_is_authored: true,
+            inline_path_len: 0u64,
+            args_start: 0u64,
+            args_len: 1u64
+        },
+        |cr|::SelectedCallContractRow {
+            caller_machine: 1u64,
+            instruction_id: 1u64,
+            owner_is_operation: true,
+            operation_id: 1u64,
+            call_target_is_machine: true,
+            call_target_machine: 2u64,
+            call_origin_is_authored: true,
+            inline_path_len: 0u64,
+            args_start: 1u64,
+            args_len: 1u64
+        }
+    ];
+    let chain_reached: [|cr|::ReachedInvocationRow; 2] = [
+        |cr|::ReachedInvocationRow {
+            caller_machine: 3u64,
+            operation_id: 1u64,
+            targets_resolved: true,
+            target_is_declaration: true,
+            target_machine: 1u64,
+            selected_machine_count: 1u64,
+            selected_machine_0: 1u64,
+            invocation_target_is_machine: true,
+            invocation_target_machine: 1u64,
+            scalar_args_start: 0u64,
+            scalar_args_len: 1u64
+        },
+        |cr|::ReachedInvocationRow {
+            caller_machine: 1u64,
+            operation_id: 1u64,
+            targets_resolved: true,
+            target_is_declaration: true,
+            target_machine: 2u64,
+            selected_machine_count: 1u64,
+            selected_machine_0: 2u64,
+            invocation_target_is_machine: true,
+            invocation_target_machine: 2u64,
+            scalar_args_start: 1u64,
+            scalar_args_len: 1u64
+        }
+    ];
+    mutable chain_ranges: [|cr|::RegisterRangeEntry; 3] = [
+        |cr|::RegisterRangeEntry {
+            machine_id: 1u64,
+            vreg_id: 0u64,
+            has_range: true,
+            range: range_200
+        },
+        |cr|::RegisterRangeEntry {
+            machine_id: 2u64,
+            vreg_id: 0u64,
+            has_range: true,
+            range: range_150
+        },
+        |cr|::RegisterRangeEntry {
+            machine_id: 3u64,
+            vreg_id: 0u64,
+            has_range: true,
+            range: range_50
+        }
+    ];
+    let res_chain: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable chain_ranges[..],
+        @chain_contracts[..],
+        @chain_insts[..],
+        @chain_call_contracts[..],
+        @chain_args[..],
+        @chain_reached[..],
+        @chain_scalars[..],
+        @chain_ops[..],
+        @reg_env[..],
+        @chain_vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(res_chain.ok && res_chain.updates_applied == 1u64);
+    assert_true(|cr|::caller_range_eq(chain_ranges[0u64].range, range_50));
+    assert_true(|cr|::caller_range_eq(chain_ranges[1u64].range, range_150));
+
+    // Verify signed negative bounds in s128_from_i64 and intersection.
+    let neg_to_100: |cr|::OptCallerRange = |cr|::caller_range_new(|cr|::s128_from_i64(-5i64), |cr|::s128_from_u64(100u64));
+    assert_true(neg_to_100.has);
+    let inter_0_100: |cr|::OptCallerRange = |cr|::caller_range_intersect(neg_to_100.range, range_100);
+    assert_true(inter_0_100.has && |cr|::caller_range_eq(inter_0_100.range, range_100));
 }
