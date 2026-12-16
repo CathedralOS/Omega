@@ -268,7 +268,7 @@ machine load(
                         |src|::SourceEncoding::Valid -> {
                             let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
                             match status {
-                                |syntax|::ParseResult::Complete -> blocks? |sources|::retain(source, parsed, "build.omg", prefix, child, inputs),
+                                |syntax|::ParseResult::Complete -> blocks? |sources|::retain(source, parsed, "build.omg", prefix, child, inputs, false),
                                 _ -> |batch|::BatchResult::Refused { source_id: 0, error: status }
                             }
                         }

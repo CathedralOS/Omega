@@ -556,13 +556,12 @@ machine compile_and_run(
                 !tests && !slot.exists -> execution_result(|engine|::RunEvent::NoTargetEntry, target),
                 slot.exists && (slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0) ->
                     execution_result(|engine|::RunEvent::NoTargetEntry, target),
-                !(|frontend|::check_parsed_text(source, @mutable scratch.frontend_workspace) in |frontend|::ParseThroughCheckResult::Complete) ->
+                !|project|::accepted(blocks? |project|::check_product(source, logical_path, prefix, inventory, @mutable scratch.build_inputs, @mutable scratch.frontend_workspace)) ->
                     source_failure("could not check the selected source"),
                 // Without a Build there is no registration authority. An
                 // empty test plan checks the product and never runs main.
                 tests -> {
                     transition {
-                        scratch.frontend_workspace.parsed.roots.import_count != 0 -> source_failure("checking imported sources is unavailable"),
                         slot.exists && !|executable|::check_default_application(@scratch.frontend_workspace, slot) ->
                             source_failure("unsupported program entry contract"),
                         _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, outputs_arg_index)
