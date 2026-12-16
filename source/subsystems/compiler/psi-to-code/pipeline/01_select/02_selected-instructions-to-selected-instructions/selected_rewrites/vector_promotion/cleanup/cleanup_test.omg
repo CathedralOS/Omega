@@ -1393,3 +1393,69 @@ public machine test_grouped_provenance_duplicate_newest_claims_stay_visible()
     verify_duplicate_newest_claims_count(1u64);
     verify_duplicate_newest_claims_count(32u64);
 }
+
+// Mirrors Rust `#19175` & `#19184`: `collect_settled_blocks_into`, spill-aware
+// `count_vreg_uses_with_spills_into`, exact flag-unit tracking across non-flag
+// clobbers and cross-block flag readers, and Pass 1/2 dead-compare/fold gates.
+public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // 1. Settled blocks collection: empty fast path, populated marks, and OOB fail-closed.
+    mutable settled: [bool; 4] = [true, true, true, true];
+    let empty_blocks: [u32; 0] = [];
+    assert_eq_bool(|cl|::collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
+    assert_eq_bool(settled[0u64] || settled[1u64] || settled[2u64] || settled[3u64], false);
+
+    let some_blocks: [u32; 2] = [1u32, 3u32];
+    assert_eq_bool(|cl|::collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(!settled[0u64] && settled[1u64] && !settled[2u64] && settled[3u64], true);
+
+    let oob_blocks: [u32; 1] = [9u32];
+    assert_eq_bool(|cl|::collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(settled[0u64] && settled[1u64] && settled[2u64] && settled[3u64], true);
+
+    // 2. Spill-aware vreg use counts across operand uses + all 3 spill reference sources.
+    let op_uses: [u32; 1] = [0u32];
+    let spill_addrs: [u32; 1] = [1u32];
+    let spill_slots: [u32; 1] = [2u32];
+    let spill_accesses: [u32; 2] = [2u32, 3u32];
+    mutable counts: [u32; 5];
+    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), true);
+    assert_eq_u32(counts[0u64], 1u32);
+    assert_eq_u32(counts[1u64], 1u32);
+    assert_eq_u32(counts[2u64], 2u32);
+    assert_eq_u32(counts[3u64], 1u32);
+    assert_eq_u32(counts[4u64], 0u32);
+
+    // Negative twin: OOB spill vreg returns false so caller fails closed.
+    let oob_spill: [u32; 1] = [99u32];
+    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), false);
+
+    // 3. Exit flag liveness + exact flag-unit backward step (non-flag clobber keeps flags live!).
+    // Successor reads flags on entry, terminator neither reads nor writes flags -> live!
+    let live_exit: bool = |cl|::initial_flags_live_at_block_exit(false, false, false, false);
+    assert_eq_bool(live_exit, true);
+    // Terminator writes flags -> dead on entry to terminator even if successor reads flags.
+    assert_eq_bool(|cl|::initial_flags_live_at_block_exit(false, false, true, false), false);
+    // Non-flag clobber/def (inst_writes_or_clobbers_flag_unit == false) MUST NOT kill live flags!
+    assert_eq_bool(|cl|::step_flags_live_backward(live_exit, false, false), true);
+    // Exact condition-flag write kills live flags.
+    assert_eq_bool(|cl|::step_flags_live_backward(live_exit, false, true), false);
+    // Exact condition-flag read makes flags live even if previously dead.
+    assert_eq_bool(|cl|::step_flags_live_backward(false, true, true), true);
+
+    // 4. Pass 1 dead-compare deletion & Pass 2 boolean-branch fold gates (positive + negative twins).
+    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, false, false, false, true, true), true);
+    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(true, false, false, false, false, false, true, false), false);
+    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, true, false, false, false, false, true, false), false);
+    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, true, false, false, true, false), false);
+    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, false, true, false, true, false), false);
+    assert_eq_bool(|cl|::can_delete_dead_compare_in_block(false, false, false, false, false, false, false, true), false);
+
+    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, true, true), true);
+    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(true, false, true, true), false);
+    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, true, true, true), false);
+    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, false, true), false);
+    assert_eq_bool(|cl|::can_fold_boolean_branch_in_block(false, false, true, false), false);
+}
