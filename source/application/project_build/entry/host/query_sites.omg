@@ -1,0 +1,145 @@
+// The interpreter orders all sites by machine and operation. Stage 07
+// publishes root and provider pairs separately from the ordinary calls.
+// Mark both endpoints of each pair, then check the remaining sequence.
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {checked_program_to_psi}/production/provider_bindings.omg as providers;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+
+// One-based ordinary call index. Zero also covers a pause on a pair.
+public machine ordinary(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    requested: |requests|::Site
+) -> u64 {
+    let count: u64 = publication.count;
+    let bindings: u64 = publication.roots.count;
+    let providers: u64 = publication.providers.count;
+    mutable paired: [bool; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    transition {
+        count == 0 || count > publication.calls.length || sites.length > paired.length -> 0,
+        bindings > publication.roots.rows.length || providers > publication.providers.rows.length -> 0,
+        sites.length != count + (bindings + providers) * 2 -> 0,
+        !mark_pairs(publication, sites, @mutable paired[..sites.length], 0, bindings + providers) -> 0,
+        _ -> scan(@publication.calls[..count], sites, @paired[..sites.length], requested, 0, 0, 0)
+    }
+}
+
+machine mark_pairs(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    paired: @mutable [bool],
+    index: u64,
+    count: u64
+) -> bool
+    requires index <= count
+    terminates by count - index
+{
+    let roots_count: u64 = publication.roots.count;
+    let provider: u64 = index -| roots_count;
+    transition {
+        index == count -> true,
+        index < roots_count && index < publication.roots.rows.length -> {
+            let row: |roots|::Binding = publication.roots.rows[index];
+            transition mark(sites, paired, row.prepare, row.bind) {
+                false -> false,
+                true -> mark_pairs(publication, sites, paired, index + 1, count)
+            }
+        },
+        index >= roots_count && provider < publication.providers.count && provider < publication.providers.rows.length -> {
+            let row: |providers|::Binding = publication.providers.rows[provider];
+            transition mark(sites, paired, row.prepare, row.select) {
+                false -> false,
+                true -> mark_pairs(publication, sites, paired, index + 1, count)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine mark(
+    sites: @[|requests|::Site],
+    paired: @mutable [bool],
+    first: |roots|::Site,
+    last: |roots|::Site
+) -> bool {
+    transition {
+        first.machine_id != last.machine_id || first.operation_id >= last.operation_id || first.boundary_id == last.boundary_id -> false,
+        _ -> {
+            let a: u64 = find(sites, first, 0, sites.length);
+            let b: u64 = find(sites, last, 0, sites.length);
+            transition {
+                a >= b || a >= paired.length || b >= paired.length || paired[a] || paired[b] -> false,
+                _ -> {
+                    paired[a] = true;
+                    paired[b] = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine find(
+    sites: @[|requests|::Site],
+    wanted: |roots|::Site,
+    first: u64,
+    end: u64
+) -> u64
+    requires first <= end && end <= sites.length
+    terminates by end - first
+{
+    transition first == end {
+        true -> sites.length,
+        false -> {
+            let middle: u64 = first + (end - first) / 2;
+            transition {
+                middle < first || middle >= end -> sites.length,
+                end - (middle + 1) >= end - first || middle - first >= end - first -> sites.length,
+                sites[middle].machine_id < wanted.machine_id || (sites[middle].machine_id == wanted.machine_id && sites[middle].operation_id < wanted.operation_id) ->
+                    find(sites, wanted, middle + 1, end),
+                sites[middle].machine_id != wanted.machine_id || sites[middle].operation_id != wanted.operation_id -> find(sites, wanted, first, middle),
+                sites[middle].boundary_id != wanted.boundary_id -> sites.length,
+                _ -> middle
+            }
+        }
+    }
+}
+
+machine scan(
+    rows: @[|source|::Call],
+    sites: @[|requests|::Site],
+    paired: @[bool],
+    requested: |requests|::Site,
+    index: u64,
+    cursor: u64,
+    found: u64
+) -> u64
+    requires index <= sites.length
+    terminates by sites.length - index
+{
+    transition {
+        index == sites.length && cursor == rows.length -> found,
+        index >= sites.length || index >= paired.length -> 0,
+        _ -> {
+            let site: |requests|::Site = sites[index];
+            transition {
+                site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> 0,
+                index > 0 && sites[index - 1].machine_id > site.machine_id -> 0,
+                index > 0 && sites[index - 1].machine_id == site.machine_id && sites[index - 1].operation_id >= site.operation_id -> 0,
+                paired[index] -> scan(rows, sites, paired, requested, index + 1, cursor, found),
+                cursor >= rows.length -> 0,
+                _ -> {
+                    let row: |source|::Call = rows[cursor];
+                    transition {
+                        row.machine_id != site.machine_id || row.operation_id != site.operation_id || row.boundary_id != site.boundary_id -> 0,
+                        requested.machine_id == site.machine_id && requested.operation_id == site.operation_id && requested.boundary_id == site.boundary_id ->
+                            scan(rows, sites, paired, requested, index + 1, cursor + 1, cursor + 1),
+                        _ -> scan(rows, sites, paired, requested, index + 1, cursor + 1, found)
+                    }
+                }
+            }
+        }
+    }
+}

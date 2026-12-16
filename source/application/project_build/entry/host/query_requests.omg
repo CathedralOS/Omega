@@ -8,6 +8,7 @@ use {checked_program_to_psi}/production/product_queries.omg as queries;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {omega_interpreter}/engine.omg;
 use host/query_results.omg as results;
+use host/query_sites.omg as roster;
 use product/query_answers.omg as answers;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
@@ -32,51 +33,29 @@ public machine select(
 ) -> Selection {
     let call: |requests|::Pending = waiting.call;
     transition {
-        publication.refused || entry == 0 || entry != publication.entry_id || publication.count != sites.length || sites.length > publication.calls.length ->
-            Selection::Refused,
+        publication.refused || entry == 0 || entry != publication.entry_id -> Selection::Refused,
         !|closed|::digest32_eq(@publication.fingerprint, @waiting.summary.identity.program_fingerprint) -> Selection::Refused,
         !call.available || call.serial == 0 || call.serial != waiting.serial || call.receiver_root == 0 || !call.aggregate -> Selection::Refused,
         call.scalar_count != 0 || call.structural_count != 0 || call.result_type == 0 || call.result_place == 0 || call.result_scalar != 0 || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL ->
             Selection::Refused,
-        _ -> lookup(@publication.calls[..sites.length], sites, call, publication.service_names.count, Selection::Refused, 0)
-    }
-}
-
-machine lookup(
-    rows: @[|source|::Call],
-    sites: @[|requests|::Site],
-    call: |requests|::Pending,
-    names: u32,
-    prior: Selection,
-    i: u64
-) -> Selection
-    requires i <= rows.length
-    terminates by rows.length - i
-{
-    transition {
-        i == rows.length -> prior,
-        i >= sites.length -> Selection::Refused,
         _ -> {
-            let row: |source|::Call = rows[i];
-            let site: |requests|::Site = sites[i];
-            transition {
-                row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 -> Selection::Refused,
-                row.machine_id != site.machine_id || row.operation_id != site.operation_id || row.boundary_id != site.boundary_id -> Selection::Refused,
-                row.machine_id != call.site.machine_id || row.operation_id != call.site.operation_id -> lookup(rows, sites, call, names, prior, i + 1),
-                row.boundary_id != call.site.boundary_id || prior in Selection::Selected -> Selection::Refused,
-                _ ->
-                    match row.request {
+            let index: u64 = |roster|::ordinary(publication, sites, call.site);
+            transition index > 0 && index <= publication.calls.length {
+                false -> Selection::Refused,
+                true ->
+                    match publication.calls[index - 1].request {
                         |source|::Request::ProductQuery { query } -> {
                             let operand: u32 = query.operand.subject.name;
                             transition {
                                 query.occurrence == 0 || query.result_type != call.result_type || (query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION && query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION) ->
                                     Selection::Refused,
-                                operand == 0 || operand > names || query.operand.subject.applied || query.operand.provider.name != 0 -> Selection::Refused,
+                                operand == 0 || operand > publication.service_names.count || query.operand.subject.applied || query.operand.provider.name != 0 ->
+                                    Selection::Refused,
                                 query.selecting_machine.source_id != query.operand.source_span.source_id || query.selecting_machine.span.start >= query.selecting_machine.span.end ->
                                     Selection::Refused,
                                 query.selecting_machine.span.end > query.operand.source_span.span.start || query.operand.source_span.span.start >= query.operand.source_span.span.end ->
                                     Selection::Refused,
-                                _ -> lookup(rows, sites, call, names, Selection::Selected { serial: call.serial, query: query }, i + 1)
+                                _ -> Selection::Selected { serial: call.serial, query: query }
                             }
                         },
                         _ -> Selection::Refused

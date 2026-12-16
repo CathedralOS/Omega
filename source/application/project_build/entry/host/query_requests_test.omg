@@ -6,6 +6,7 @@ use host/query_results_test.omg as wire;
 use product/query_answers_test.omg as local;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {omega_interpreter}/record_requests.omg as requests;
@@ -143,6 +144,37 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
         }
     );
     mutable payload: [u8; 512];
+    // A query can execute between the preparation and commit of a pair.
+    // Keep the full, sorted interpreter roster throughout the reply.
+    mutable mixed: [|requests|::Site; 6];
+    mixed[0] = first;
+    mixed[1] = |requests|::Site { machine_id: 3, operation_id: 2, boundary_id: 8 };
+    mixed[2] = |requests|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
+    mixed[3] = |requests|::Site { machine_id: 3, operation_id: 4, boundary_id: 7 };
+    mixed[4] = |requests|::Site { machine_id: 3, operation_id: 5, boundary_id: 10 };
+    mixed[5] = |requests|::Site { machine_id: 3, operation_id: 6, boundary_id: 11 };
+    publication.calls[1].operation_id = 4;
+    publication.roots.count = 1;
+    publication.roots.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 2, boundary_id: 8 };
+    publication.roots.rows[0].bind = |roots|::Site { machine_id: 3, operation_id: 6, boundary_id: 11 };
+    publication.providers.count = 1;
+    publication.providers.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
+    publication.providers.rows[0].select = |roots|::Site { machine_id: 3, operation_id: 5, boundary_id: 10 };
+    waiting.call.site = mixed[3];
+    check(prepare(@publication, @mixed[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) > 0);
+    check(|adapter|::select(@publication, 3, @mixed[..5], @waiting) in |adapter|::Selection::Refused);
+    mixed[5].boundary_id = 12;
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    mixed[5].boundary_id = 11;
+    publication.providers.rows[0].prepare = publication.roots.rows[0].prepare;
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    publication.providers.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
+    waiting.call.site = mixed[2];
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    publication.providers.count = 0;
+    publication.roots.count = 0;
+    publication.calls[1].operation_id = 2;
+    waiting.call.site = second;
     let used: u64 = prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]);
     check(used > 0 && fixture.result.serial == 15 && fixture.result.structural_type == 12 && fixture.result.count == 6);
     check(
