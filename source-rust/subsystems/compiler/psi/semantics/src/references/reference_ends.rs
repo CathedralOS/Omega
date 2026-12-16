@@ -31,7 +31,6 @@ use terminal_psi::{
 #[derive(Debug, PartialEq)]
 pub struct Candidate {
     pub argument: StructuralArgument,
-    pub unproved_case: Option<crate::descriptor_results::DescriptorCasePredicate>,
 }
 
 /// One packed release list per machine. Each sorted position stores the
@@ -2703,7 +2702,6 @@ fn machine_candidates(
                         path: resolved_segments.to_vec(),
                         access: StructuralAccess::Owned,
                     },
-                    unproved_case: None,
                 }),
             ));
         }
@@ -3548,7 +3546,6 @@ mod tests {
                         path: Vec::new(),
                         access: StructuralAccess::Owned,
                     },
-                    unproved_case: None,
                 };
                 (location, Some(candidate))
             })
@@ -4318,7 +4315,6 @@ mod tests {
                 path: Vec::new(),
                 access: StructuralAccess::Owned,
             },
-            unproved_case: None,
         };
         let mut table = Candidates::from([
             ((second_block, 1), vec![make(2)]),

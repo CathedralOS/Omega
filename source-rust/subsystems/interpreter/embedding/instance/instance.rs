@@ -137,35 +137,6 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         &self.program
     }
 
-    /// Visit installed rows before invocation. Only the host that actually
-    /// bound the adapters can supply winning slots. A missing entry means
-    /// this installation has no complete serial projection.
-    pub fn visit_synchronization_dispatch(
-        &self,
-        cohort: Option<semantic_vocabulary::MachineId>,
-        descriptors: &[BoundaryMachineId],
-        numeric: &[BoundaryMachineId],
-        timers: &[BoundaryMachineId],
-        synchronous: &[BoundaryMachineId],
-        mut record: impl FnMut(
-            Option<&terminal_psi::TerminalMachine>,
-            u8,
-            u8,
-            Option<semantic_vocabulary::MachineId>,
-        ),
-    ) -> Option<semantic_vocabulary::MachineId> {
-        self.visit_synchronization_bindings(
-            cohort,
-            descriptors,
-            numeric,
-            timers,
-            synchronous,
-            |owner, row, fact, provider| {
-                record(owner, row.tag(), fact, provider);
-            },
-        )
-    }
-
     /// Preserve the exact boundary ID and whether this is a call or a completion.
     pub fn visit_synchronization_bindings(
         &self,

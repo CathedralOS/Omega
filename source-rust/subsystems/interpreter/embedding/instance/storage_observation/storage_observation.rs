@@ -624,54 +624,6 @@ impl TerminalInstance<'_, '_> {
             }
         }
     }
-    /// Read the extent selected by the same rooted path used to observe its elements.
-    pub fn observe_sequence_length(
-        &self,
-        root: TerminalObservationRoot,
-        path: &[Path],
-    ) -> Result<u64, TerminalStorageObservationError> {
-        let execution = self
-            .execution
-            .as_ref()
-            .ok_or(TerminalStorageObservationError::Closed)?;
-        let returned_value;
-        let value = if let Some((_, value)) = borrowed_argument(execution, root)? {
-            value
-        } else {
-            let result = execution
-                .result
-                .as_ref()
-                .ok_or(TerminalStorageObservationError::NormalReturnRequired)?;
-            let crate::TerminalExecutionResult::Structural(returned) = result else {
-                return Err(TerminalStorageObservationError::NotStructuralResult);
-            };
-            returned_value = returned.observation_value();
-            &returned_value
-        };
-        let (_, leaf) = selected_leaf(execution, value, path)?;
-        let StorageLeafKind::Opaque {
-            destination,
-            declaration,
-        } = leaf.kind
-        else {
-            return Err(TerminalStorageObservationError::UnknownPath);
-        };
-        if !matches!(
-            execution.structural_declaration(declaration)?.shape,
-            StructuralTypeShape::ElementView { .. }
-        ) {
-            return Err(TerminalStorageObservationError::UnknownPath);
-        }
-        let descriptor = TerminalStructuralValue {
-            opaque_identity: destination.opaque_identity,
-            structural_type: declaration,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            path: destination.path,
-        };
-        let view = execution.element_view_at_resolved_home(&descriptor)?;
-        u64::try_from(view.len()).map_err(|_| malformed().into())
-    }
 }
 
 fn borrowed_entry<'storage>(

@@ -432,33 +432,6 @@ impl DescriptorSlotKind {
             .is_empty()
             .then_some(inventory.slots)
     }
-    /// A borrow of this place uses its outer address. Descriptor cells held
-    /// within its value keep their independent lifetimes.
-    pub fn borrows_inline_storage(
-        self,
-        types: &[StructuralTypeDeclaration],
-        place: PlaceId,
-        structural_type: StructuralTypeId,
-    ) -> bool {
-        let erased_lifetime_aggregate = self == Self::BorrowedStorage
-            && find_structural_type(types, structural_type).is_some_and(|declaration| {
-                declaration.has_erased_lifetimes
-                    && matches!(
-                        declaration.shape,
-                        StructuralTypeShape::Record { .. }
-                            | StructuralTypeShape::Sum { .. }
-                            | StructuralTypeShape::Mixed { .. }
-                    )
-            });
-        self.owned_inventory(types, place, structural_type)
-            .is_some_and(|inventory| {
-                erased_lifetime_aggregate
-                    || !inventory
-                        .into_observations()
-                        .any(|slot| slot.path.is_empty())
-            })
-    }
-
     pub fn owned_slots(
         self,
         types: &[StructuralTypeDeclaration],

@@ -367,11 +367,6 @@ impl<'a> Analysis<'a> {
             if !self.nominal_ancestors_partitioned(state, argument.place, &affine)? {
                 continue;
             }
-            if candidate.unproved_case.is_some() {
-                return Err(Error::unsupported(
-                    "last-use reference disposition needs an established active case",
-                ));
-            }
             self.restore_reference_leaves(
                 state,
                 argument.place,
