@@ -1,0 +1,122 @@
+use expressions/inferred_call_types.omg as inference;
+use expressions/inferred_constructor_arguments.omg as constructors;
+use types/type_declarations.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+
+public trait InferredArgumentTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
+    satisfies InferredArgumentTests::run
+    crashes? Trap
+{
+    // As in bind_native<Locator>, only the third parameter determines
+    // the generic argument. Each call shares a single typed source batch.
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    let operation: u32 = |symbols|::intern_name(@mutable resolved.names, "bind_native");
+    let locator: u32 = |symbols|::intern_name(@mutable resolved.names, "Locator");
+    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_STATE, |symbols|::ROOT_SYMBOL, operation, true, 0, 0, 11);
+    let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, locator, false, 0, 12, 19);
+    check(owner != 0 && binder != 0);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.count = 3;
+    tables.expressions.handle_count = 3;
+    tables.expressions.expression_handles[0] = |rel|::PageHandle { generation: 1, arena_index: 1 };
+    tables.expressions.expression_handles[1] = |rel|::PageHandle { generation: 1, arena_index: 2 };
+    tables.expressions.expression_handles[2] = |rel|::PageHandle { generation: 1, arena_index: 3 };
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let formal: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+    check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+    check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+    check(|types|::append_type_arg(@mutable typed.pool, formal));
+    let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 3, |types|::TYPE_UNIT);
+    typed.expr_types[0] = |types|::TYPE_U64;
+    typed.expr_types[1] = |types|::TYPE_U64;
+    typed.expr_types[2] = |types|::TYPE_U8;
+    let first: u32 = apply(@tables, @resolved, owner, signature, @mutable typed);
+    check(first != 0 && typed.pool.args_count == 4 && typed.pool.args[3] == |types|::TYPE_U8);
+    check(apply(@tables, @resolved, owner, signature, @mutable typed) == first);
+    check(typed.pool.args_count == 4);
+    typed.expr_types[2] = |types|::TYPE_BOOL;
+    let second: u32 = apply(@tables, @resolved, owner, signature, @mutable typed);
+    check(second != 0 && second != first && typed.pool.args_count == 5 && typed.pool.args[4] == |types|::TYPE_BOOL);
+    typed.expr_types[2] = |types|::TYPE_U8;
+    check(apply(@tables, @resolved, owner, signature, @mutable typed) == first);
+    check(typed.pool.args_count == 5 && typed.pool.args[3] == |types|::TYPE_U8 && typed.pool.args[4] == |types|::TYPE_BOOL && |types|::is_ok(@typed));
+
+    // No room for a distinct application must still refuse, with the
+    // argument extent and previously interned arguments intact.
+    typed.pool.args_count = |types|::MAX_TYPE_ARGS as u32;
+    typed.expr_types[2] = |types|::TYPE_U16;
+    check(apply(@tables, @resolved, owner, signature, @mutable typed) == 0);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_CAPACITY && typed.pool.args_count as u64 == |types|::MAX_TYPE_ARGS);
+    check(typed.pool.args[3] == |types|::TYPE_U8 && typed.pool.args[4] == |types|::TYPE_BOOL);
+}
+
+public machine test_constructor_lengths_keep_only_their_own_spans()
+    satisfies InferredArgumentTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    let name: u32 = |symbols|::intern_name(@mutable resolved.names, "DllImport");
+    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name, true, 0, 0, 9);
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
+    mutable lengths: |constructors|::Arguments;
+    lengths.owner = owner;
+    lengths.inferred = true;
+    lengths.parameters.count = 3;
+    lengths.selected[0] = |types|::intern_u64_argument(@mutable typed.pool, 24);
+    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 14);
+    lengths.selected[2] = |types|::intern_u64_argument(@mutable typed.pool, 0);
+    let first: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
+    check(first != 0 && typed.pool.args_count == 3);
+    check(|constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0) == first);
+    check(typed.pool.args_count == 3);
+    let prior: u32 = lengths.selected[1];
+    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 15);
+    let second: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
+    check(second != 0 && second != first && typed.pool.args_count == 6 && |types|::is_ok(@typed));
+    check(typed.pool.args[1] == prior && typed.pool.args[4] == lengths.selected[1]);
+
+    // An old, still-owned span cannot be presented as the staged suffix.
+    check(|type_declarations|::finish_instance(owner, 0, 3, @mutable typed) == 0);
+    check(typed.pool.args_count == 6 && typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
+machine apply(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    signature: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let start: |rel|::PageHandle = |rel|::PageHandle { generation: 1, arena_index: 1 };
+    let parameters: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: start, count: 1 };
+    let arguments: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: start, count: 3 };
+    |inference|::complete_arguments(tables, resolved, owner, parameters, signature, 0, 0, arguments, typed)
+}

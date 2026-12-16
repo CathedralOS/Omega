@@ -176,7 +176,7 @@ public machine finish(
             };
             let first: u32 = typed.pool.args_count;
             transition append(@mutable typed.pool, @arguments.selected[..], 0, count) {
-                true -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, arguments.owner, first, arguments.parameters.count),
+                true -> |type_declarations|::finish_instance(arguments.owner, first, arguments.parameters.count, typed),
                 false -> {
                     typed.pool.args_count = first;
                     |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, receiver, 0);
