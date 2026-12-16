@@ -23,7 +23,7 @@ use {psi_semantics_logical_providers}/conservation.omg as sem_p2_021;
 use {psi_semantics_membership_presentations}/byte_carriers.omg as sem_p2_022;
 use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg as sem_p2_023;
 use {psi_semantics_numeric_primitives}/numeric_primitives.omg as sem_p2_024;
-use {psi_semantics_operation_cohorts}/proof_bearing_scalar.omg as sem_p2_025;
+use {psi_semantics_operation_cohorts}/structural_effect.omg as sem_p2_025;
 use {psi_semantics_operation_rows}/byte_sequence_predicates.omg as sem_p2_026;
 use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as sem_p2_027;
 use {psi_semantics_package_construction}/construction.omg as sem_p2_028;
@@ -158,7 +158,7 @@ public machine validate_psi_semantics_part2(
             _ = touch_u8(|sem_p2_022|::LEAF_BOOL);
             _ = |sem_p2_023|::status_ok();
             _ = touch_u8(|sem_p2_024|::FMT_F32);
-            _ = touch_u8(|sem_p2_025|::COHORT_OK);
+            _ = touch_u8(|sem_p2_025|::SE_OK);
             _ = touch_u8(|sem_p2_026|::CARRIER_SHAPE_BYTE_SEQ);
             _ = touch_u8(|sem_p2_027|::CAT_OK);
             _ = touch_u8(|sem_p2_028|::ACCESS_OWNED);

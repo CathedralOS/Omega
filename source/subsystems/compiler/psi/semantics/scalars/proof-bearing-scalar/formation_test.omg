@@ -1,0 +1,69 @@
+use proof_bearing_scalar.omg as pb;
+use canonical_goal.omg as cg;
+use {compiler_foundation}/numerics/integer_policy.omg as policy;
+use {compiler_foundation}/numerics/arithmetic.omg;
+
+public trait FormationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine proof_bearing_scalar_cohort_and_policy_test()
+    satisfies FormationTests::run
+    crashes? Trap
+{
+    mutable rows: [|pb|::ProofBearingRow; 12];
+    rows[0] = |pb|::row_for_tag(21);
+    rows[1] = |pb|::row_for_tag(22);
+    rows[2] = |pb|::row_for_tag(23);
+    rows[3] = |pb|::row_for_tag(24);
+    rows[4] = |pb|::row_for_tag(25);
+    rows[5] = |pb|::row_for_tag(26);
+    rows[6] = |pb|::row_for_tag(27);
+    rows[7] = |pb|::row_for_tag(28);
+    rows[8] = |pb|::row_for_tag(29);
+    rows[9] = |pb|::row_for_tag(30);
+    rows[10] = |pb|::row_for_tag(31);
+    rows[11] = |pb|::row_for_tag(32);
+    expect(rows[0].tag == |pb|::TAG_INTEGER_EXACT_CAST && rows[0].goal_shape == |cg|::GOAL_EXACT_CAST);
+    expect(rows[1].tag == |pb|::TAG_EXACT_SHR && rows[1].goal_shape == |cg|::GOAL_EXACT_SHIFT_COUNT);
+    expect(rows[2].tag == |pb|::TAG_EXACT_SHL && rows[2].goal_shape == |cg|::GOAL_EXACT_SHIFT_LEFT);
+    expect(rows[3].tag == |pb|::TAG_EXACT_ADD && rows[3].goal_shape == |cg|::GOAL_EXACT_ARITH);
+    expect(rows[4].tag == |pb|::TAG_EXACT_SUB && rows[4].goal_shape == |cg|::GOAL_EXACT_ARITH);
+    expect(rows[5].tag == |pb|::TAG_EXACT_MUL && rows[5].goal_shape == |cg|::GOAL_EXACT_ARITH);
+    expect(rows[6].tag == |pb|::TAG_EXACT_DIV && rows[6].goal_shape == |cg|::GOAL_EXACT_DIVISION);
+    expect(rows[7].tag == |pb|::TAG_EXACT_REM && rows[7].goal_shape == |cg|::GOAL_EXACT_DIVISION);
+    expect(rows[8].tag == |pb|::TAG_WRAP_DIV && rows[8].goal_shape == |cg|::GOAL_NONZERO_DIVISOR);
+    expect(rows[9].tag == |pb|::TAG_WRAP_REM && rows[9].goal_shape == |cg|::GOAL_NONZERO_DIVISOR);
+    expect(rows[10].tag == |pb|::TAG_SAT_DIV && rows[10].goal_shape == |cg|::GOAL_NONZERO_DIVISOR);
+    expect(rows[11].tag == |pb|::TAG_SAT_REM && rows[11].goal_shape == |cg|::GOAL_NONZERO_DIVISOR);
+
+    expect(|pb|::validate_rows(@rows[..]) == |pb|::COHORT_OK);
+    expect(!rows[0].binding.has_binding && rows[0].operands == |pb|::OPERANDS_EXACT_CAST);
+    expect(rows[1].operands == |pb|::OPERANDS_SHIFT && rows[1].binding.primitive == |policy|::PRIM_SHIFT_RIGHT);
+    expect(rows[3].binding.has_binding && rows[3].binding.primitive == |policy|::PRIM_ADD);
+    expect(rows[3].binding.policy == |arithmetic|::ARITH_EXACT);
+    expect(rows[8].binding.policy == |arithmetic|::ARITH_WRAPPING);
+    expect(rows[10].binding.policy == |arithmetic|::ARITH_SATURATING);
+    expect(!|pb|::row_for_tag(20).valid && !|pb|::row_for_tag(33).valid);
+    expect(|pb|::validate_rows(@rows[..11]) == |pb|::COHORT_MISSING);
+    rows[3].goal_shape = |cg|::GOAL_NONZERO_DIVISOR;
+    expect(|pb|::validate_rows(@rows[..]) == |pb|::COHORT_SCHEMA_MISMATCH);
+    rows[3] = rows[0];
+    expect(|pb|::validate_rows(@rows[..]) == |pb|::COHORT_DUPLICATE);
+    rows[3] = |pb|::row_for_tag(99);
+    expect(|pb|::validate_rows(@rows[..]) == |pb|::COHORT_UNEXPECTED);
+}

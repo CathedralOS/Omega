@@ -1,4 +1,3 @@
-use proof_bearing_scalar.omg as pb;
 use structural_effect.omg as se;
 
 public trait PsiSemanticsOperationCohortsTests {
@@ -17,59 +16,6 @@ machine expect(
             crash Trap;
         }
     }
-}
-
-machine proof_bearing_scalar_cohort_and_policy_test()
-    satisfies PsiSemanticsOperationCohortsTests::run
-    crashes? Trap
-{
-    mutable rows: [|pb|::ProofBearingScalarRow; 12];
-    rows[0u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_INTEGER_EXACT_CAST).row;
-    rows[1u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_SHIFT_LEFT).row;
-    rows[2u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_SHIFT_RIGHT).row;
-    rows[3u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_ADD).row;
-    rows[4u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_SUBTRACT).row;
-    rows[5u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_MULTIPLY).row;
-    rows[6u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_DIVIDE).row;
-    rows[7u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_REMAINDER).row;
-    rows[8u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_WRAPPING_DIVIDE).row;
-    rows[9u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_WRAPPING_REMAINDER).row;
-    rows[10u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_SATURATING_DIVIDE).row;
-    rows[11u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_SATURATING_REMAINDER).row;
-
-    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_OK);
-    expect(!|pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_NON_COHORT).found);
-
-    // Trapping operations map to their Exact proof-bearing counterpart.
-    expect(|pb|::trapping_exact_tag(|pb|::TRAPPING_ADD) == |pb|::PB_TAG_EXACT_ADD);
-    expect(|pb|::trapping_exact_tag(|pb|::TRAPPING_DIVIDE) == |pb|::PB_TAG_EXACT_DIVIDE);
-    expect(|pb|::trapping_exact_tag(|pb|::TRAPPING_CONVERT) == |pb|::PB_TAG_INTEGER_EXACT_CAST);
-
-    // Integer policy catalog bridge agrees with canonical goal shape.
-    let add_bind: |pb|::ProofBearingIntegerPolicyBinding = |pb|::proof_bearing_integer_policy_binding(|pb|::PB_TAG_EXACT_ADD);
-    expect(add_bind.has_binding);
-    expect(|pb|::catalog_goal_shape(add_bind) == |pb|::GOAL_EXACT_ARITHMETIC_REPRESENTABLE);
-    let cast_bind: |pb|::ProofBearingIntegerPolicyBinding = |pb|::proof_bearing_integer_policy_binding(|pb|::PB_TAG_INTEGER_EXACT_CAST);
-    expect(!cast_bind.has_binding);
-
-    // Missing row detected when truncated.
-    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 11u64) == |pb|::COHORT_MISSING);
-
-    // Schema mismatch detected.
-    rows[3u64] = |pb|::ProofBearingScalarRow {
-        tag: |pb|::PB_TAG_EXACT_ADD,
-        operands: |pb|::OPERAND_BINARY_INTEGER,
-        goal: |pb|::GOAL_NONZERO_DIVISOR
-    };
-    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_SCHEMA_MISMATCH);
-
-    // Duplicate detected.
-    rows[3u64] = rows[0u64];
-    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_DUPLICATE);
-
-    // Unexpected tag detected.
-    rows[3u64] = |pb|::ProofBearingScalarRow { tag: |pb|::PB_TAG_NON_COHORT, operands: 0u8, goal: 0u8 };
-    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_UNEXPECTED);
 }
 
 machine structural_effect_cohort_and_multiplicity_test()
