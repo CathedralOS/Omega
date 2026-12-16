@@ -1985,6 +1985,7 @@ fn compute_base_views(
 struct RegisterUsage {
     defs: Vec<u32>,
     inst_defs: Vec<u32>,
+    edge_defs: Vec<u32>,
     uses: Vec<u32>,
     use_def: Vec<bool>,
     tied_use: Vec<bool>,
@@ -2039,11 +2040,27 @@ impl RegisterUsage {
         let mut usage = Self {
             defs: vec![0u32; n],
             inst_defs: vec![0u32; n],
+            edge_defs: vec![0u32; n],
             uses: vec![0u32; n],
             use_def: vec![false; n],
             tied_use: vec![false; n],
             fixed_operand: vec![false; n],
         };
+        for vreg in &function.virtual_registers {
+            let idx = vreg.id.0 as usize;
+            if idx < n && (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some()) {
+                usage.defs[idx] = usage.defs[idx].saturating_add(1);
+            }
+            if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+                if (register.0 as usize) < n {
+                    usage.uses[register.0 as usize] =
+                        usage.uses[register.0 as usize].saturating_add(1);
+                }
+                if idx < n {
+                    usage.uses[idx] = usage.uses[idx].saturating_add(1);
+                }
+            }
+        }
         for block in &function.blocks {
             for inst in &block.instructions {
                 usage.record_inst(&inst.operands);
@@ -2063,6 +2080,8 @@ impl RegisterUsage {
                         if (parameter.0 as usize) < n {
                             usage.defs[parameter.0 as usize] =
                                 usage.defs[parameter.0 as usize].saturating_add(1);
+                            usage.edge_defs[parameter.0 as usize] =
+                                usage.edge_defs[parameter.0 as usize].saturating_add(1);
                         }
                     }
                 }
@@ -2108,6 +2127,8 @@ impl RegisterUsage {
                                 if (parameter.0 as usize) < n {
                                     usage.defs[parameter.0 as usize] =
                                         usage.defs[parameter.0 as usize].saturating_add(1);
+                                    usage.edge_defs[parameter.0 as usize] =
+                                        usage.edge_defs[parameter.0 as usize].saturating_add(1);
                                 }
                             }
                             SelectedCasePayloadTransport::Unmaterialized { parameter }
@@ -2115,6 +2136,8 @@ impl RegisterUsage {
                             {
                                 usage.defs[parameter.0 as usize] =
                                     usage.defs[parameter.0 as usize].saturating_add(1);
+                                usage.edge_defs[parameter.0 as usize] =
+                                    usage.edge_defs[parameter.0 as usize].saturating_add(1);
                             }
                             _ => {}
                         }
@@ -2134,7 +2157,8 @@ impl RegisterUsage {
         let idx = reg.0 as usize;
         idx < self.defs.len()
             && self.inst_defs[idx] == 0
-            && self.defs[idx] > 0
+            && self.edge_defs[idx] > 0
+            && self.edge_defs[idx] == self.defs[idx]
             && !self.use_def[idx]
     }
 
