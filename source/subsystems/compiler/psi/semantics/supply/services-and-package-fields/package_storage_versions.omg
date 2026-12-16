@@ -144,7 +144,7 @@ machine popcount16(
 }
 
 machine unwrap_fixed_array_scalar(
-    types: @[StorageTypeRow; 16],
+    types: @[StorageTypeRow],
     type_id: u64,
     seen_mask: u64,
     unseen: u64
@@ -152,7 +152,7 @@ machine unwrap_fixed_array_scalar(
     requires unseen <= 16u64
     terminates by unseen
 {
-    transition (type_id < 16u64) {
+    transition (type_id < 16u64 && type_id < types.length) {
         false -> {
             ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
         },
@@ -209,7 +209,7 @@ machine select_u64(
 }
 
 machine resolve_scalar_leaf(
-    types: @[StorageTypeRow; 16],
+    types: @[StorageTypeRow],
     target_id: u64,
     target: StorageTypeRow
 ) -> ScalarLeaf {
@@ -231,10 +231,10 @@ machine resolve_scalar_leaf(
 }
 
 public machine primitive_output_storage(
-    types: @[StorageTypeRow; 16],
+    types: @[StorageTypeRow],
     formal_type: u64
 ) -> bool {
-    transition (formal_type < 16u64) {
+    transition (formal_type < types.length) {
         false -> false,
         true -> {
             let declared: StorageTypeRow = types[formal_type];
@@ -245,7 +245,7 @@ public machine primitive_output_storage(
                         true -> true,
                         false -> {
                             let target_id: u64 = select_u64(declared.shape == PRIM_SHAPE_ELEMENT_VIEW, declared.element_type, formal_type);
-                            transition (target_id < 16u64) {
+                            transition (target_id < types.length) {
                                 false -> false,
                                 true -> {
                                     let target: StorageTypeRow = types[target_id];
@@ -272,18 +272,18 @@ public machine primitive_output_storage(
 }
 
 public machine path_has_runtime_index(
-    steps: @[u64; 16],
+    steps: @[u64],
     start: u64,
     len: u64,
     step: u64
 ) -> bool
-    requires step <= 16u64
-    terminates by 16u64 - step
+    requires step <= steps.length
+    terminates by steps.length - step
 {
-    transition (start > 16u64 || len > 16u64 - start) {
+    transition (start > steps.length || len > steps.length - start) {
         true -> true,
         false -> {
-            transition (step < len && step < 16u64 - start) {
+            transition (step < len && step < steps.length - start) {
                 false -> false,
                 true -> {
                     transition (steps[start + step] == STEP_RUNTIME_INDEX) {
@@ -297,25 +297,25 @@ public machine path_has_runtime_index(
 }
 
 machine path_is_static_only(
-    steps: @[u64; 16],
+    steps: @[u64],
     start: u64,
     len: u64,
     step: u64
 ) -> bool
-    requires step <= 16u64
-    terminates by 16u64 - step
+    requires step <= steps.length
+    terminates by steps.length - step
 {
     transition (step < len) {
         false -> {
             true
         },
         true -> {
-            transition (start <= 16u64 && step < 16u64) {
+            transition (start <= steps.length && step < steps.length) {
                 false -> {
                     false
                 },
                 true -> {
-                    transition (step < 16u64 - start) {
+                    transition (step < steps.length - start) {
                         false -> {
                             false
                         },
@@ -339,17 +339,17 @@ machine path_is_static_only(
 }
 
 machine has_matching_machine_param(
-    params: @[MachineParamRow; 16],
+    params: @[MachineParamRow],
     param_len: u64,
     place: u64,
     formal_type: u64,
     arg_access: u64,
     idx: u64
 ) -> bool
-    requires param_len <= 16u64 && idx <= 16u64
-    terminates by 16u64 - idx
+    requires param_len <= params.length && idx <= params.length
+    terminates by params.length - idx
 {
-    transition (idx < param_len && idx < 16u64) {
+    transition (idx < param_len && idx < params.length) {
         false -> {
             false
         },
@@ -369,8 +369,8 @@ machine has_matching_machine_param(
 }
 
 public machine separate_primitive_input(
-    types: @[StorageTypeRow; 16],
-    params: @[MachineParamRow; 16],
+    types: @[StorageTypeRow],
+    params: @[MachineParamRow],
     param_len: u64,
     opened: OpenedSubject,
     subject_has_runtime_index: bool,
@@ -378,7 +378,7 @@ public machine separate_primitive_input(
     materialized_place: u64,
     arg: CallArgRow
 ) -> bool {
-    let disjoint_places: bool = param_len <= 16u64 && arg.path_empty && arg.place != opened.place && (!has_materialized || arg.place != materialized_place)
+    let disjoint_places: bool = param_len <= params.length && arg.path_empty && arg.place != opened.place && (!has_materialized || arg.place != materialized_place)
         && !subject_has_runtime_index;
     transition (disjoint_places) {
         false -> {
@@ -391,7 +391,7 @@ public machine separate_primitive_input(
 }
 
 public machine preserves_package_witness(
-    subject_steps: @[u64; 16],
+    subject_steps: @[u64],
     opened: OpenedSubject,
     op: StoreOpCheck
 ) -> bool {
@@ -435,10 +435,10 @@ machine mask_has(
 }
 
 machine call_args_preserve_version(
-    types: @[StorageTypeRow; 16],
-    params: @[MachineParamRow; 16],
+    types: @[StorageTypeRow],
+    params: @[MachineParamRow],
     param_len: u64,
-    args: @[CallArgRow; 16],
+    args: @[CallArgRow],
     arg_start: u64,
     arg_len: u64,
     opened: OpenedSubject,
@@ -448,20 +448,20 @@ machine call_args_preserve_version(
     step: u64,
     saw_witness: bool
 ) -> bool
-    requires step <= 16u64
-    terminates by 16u64 - step
+    requires step <= args.length
+    terminates by args.length - step
 {
     transition (step < arg_len) {
         false -> {
             saw_witness
         },
         true -> {
-            transition (arg_start <= 16u64 && step < 16u64) {
+            transition (arg_start <= args.length && step < args.length) {
                 false -> {
                     false
                 },
                 true -> {
-                    transition (step < 16u64 - arg_start) {
+                    transition (step < args.length - arg_start) {
                         false -> {
                             false
                         },
@@ -538,27 +538,27 @@ machine call_args_preserve_version(
 }
 
 machine straight_line_loop(
-    types: @[StorageTypeRow; 16],
-    params: @[MachineParamRow; 16],
+    types: @[StorageTypeRow],
+    params: @[MachineParamRow],
     param_len: u64,
-    between: @[BetweenOpRow; 16],
+    between: @[BetweenOpRow],
     between_len: u64,
-    args: @[CallArgRow; 16],
+    args: @[CallArgRow],
     opened: OpenedSubject,
     subject_has_runtime_index: bool,
     has_materialized: bool,
     materialized_place: u64,
     idx: u64
 ) -> bool
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= between.length
+    terminates by between.length - idx
 {
     transition (idx < between_len) {
         false -> {
             true
         },
         true -> {
-            transition (idx < 16u64) {
+            transition (idx < between.length) {
                 false -> {
                     false
                 },
@@ -626,13 +626,13 @@ machine straight_line_loop(
 }
 
 public machine same_storage_version_straight_line(
-    types: @[StorageTypeRow; 16],
-    params: @[MachineParamRow; 16],
+    types: @[StorageTypeRow],
+    params: @[MachineParamRow],
     param_len: u64,
-    subject_steps: @[u64; 16],
-    between: @[BetweenOpRow; 16],
+    subject_steps: @[u64],
+    between: @[BetweenOpRow],
     between_len: u64,
-    args: @[CallArgRow; 16],
+    args: @[CallArgRow],
     opened: OpenedSubject,
     has_materialized: bool,
     materialized_place: u64,
@@ -641,7 +641,7 @@ public machine same_storage_version_straight_line(
     use_block: u64,
     use_offset: u64
 ) -> bool {
-    transition (read_block == use_block && read_offset < use_offset && param_len <= 16u64 && between_len <= 16u64) {
+    transition (read_block == use_block && read_offset < use_offset && param_len <= params.length && between_len <= between.length) {
         false -> {
             false
         },
