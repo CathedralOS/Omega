@@ -331,6 +331,101 @@ machine portable_proposition_digest_ignores_local_ids_test()
         atom_prop
     );
     expect(!d_atom_strict.ok && d_atom_lax.ok);
+
+    // Unknown proposition, scalar-term, and path-segment tags must fail closed in both strict and lax modes.
+    let bad_prop: |pp|::PortableProposition = |pp|::PortableProposition {
+        kind: 99u8,
+        primary: 0u64,
+        secondary: 1u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let d_bad_prop_strict: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        true,
+        bad_prop
+    );
+    let d_bad_prop_lax: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @terms[..],
+        false,
+        bad_prop
+    );
+    expect(!d_bad_prop_strict.ok && !d_bad_prop_lax.ok);
+
+    let bad_terms: [|pp|::PortableScalarTerm; 2] = [
+        |pp|::PortableScalarTerm {
+            kind: 99u8,
+            root_or_value: 1u64,
+            scalar_type_kind: |pp|::SCALAR_INTEGER,
+            scalar_type_detail: 8u64,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        terms[1u64]
+    ];
+    let d_bad_term: |pp|::DigestResult = |pp|::portable_proposition_digest(
+        @left_types[..],
+        2u64,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        @segs[..],
+        @bad_terms[..],
+        false,
+        left_field_prop
+    );
+    expect(!d_bad_term.ok);
+
+    let seg_ref_ok: [|pp|::CanonicalPathSegment; 1] = [|pp|::CanonicalPathSegment { kind: |pp|::SEG_REFERENT, value: 0u64 }];
+    let seg_ref_bad: [|pp|::CanonicalPathSegment; 1] = [|pp|::CanonicalPathSegment { kind: 99u8, value: 0u64 }];
+    let d_seg_ok: |pp|::DigestResult = |pp|::encode_path(
+        |pp|::FNV1A_OFFSET_BASIS,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        false,
+        @seg_ref_ok[..],
+        0u64,
+        1u64
+    );
+    let d_seg_bad: |pp|::DigestResult = |pp|::encode_path(
+        |pp|::FNV1A_OFFSET_BASIS,
+        @left_fields[..],
+        2u64,
+        @left_cases[..],
+        2u64,
+        @ids[..],
+        7u64,
+        false,
+        @seg_ref_bad[..],
+        0u64,
+        1u64
+    );
+    expect(d_seg_ok.ok && !d_seg_bad.ok);
 }
 
 machine quotients_catalog_test()
