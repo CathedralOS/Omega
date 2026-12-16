@@ -1,0 +1,124 @@
+use check_lowered.omg as checker;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as verdict;
+
+public trait ProgramCapacityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Cross the old 1,024 argument and 2,048 instruction limits together.
+// A failed field predicate in the final row must still be reported.
+public machine test_field_obligations_after_the_first_2048_instructions()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    program.records[1] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |ir|::SourceField { symbol: 3, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 1;
+    program.field_bounds[0] = |ir|::FieldBound {
+        owner: 2,
+        depth: 1,
+        lower: true,
+        strict: true,
+        endpoint: 10,
+        ..
+    };
+    program.field_bound_count = 1;
+    let block: u32 = |ir|::append_block(@mutable program);
+    let last: u32 = append_records(@mutable program, record, block, 1025);
+    check(|ir|::is_ok(@program) && program.arg_count == 1025 && program.inst_count == 2050 && last == 2050);
+    |ir|::set_block_terminator(@mutable program, block, |ir|::TERM_RETURN, last, 0, 0, 0);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        return_type: record,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable facts: |verdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable facts);
+    check(|checker|::is_admitted(@facts) && facts.checked_inst_count == last && facts.ranges[2048].known);
+    program.insts[2048].imm_u64 = 10;
+    |checker|::check_lowered_program(@program, @typed, @mutable facts);
+    check(!|checker|::is_admitted(@facts));
+    check(facts.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && facts.refusal.inst_index == last);
+}
+
+machine append_records(
+    program: @mutable |ir|::LoweredProgram,
+    record: u32,
+    block: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> program.inst_count,
+        false -> {
+            let value: u32 = |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 11);
+            let first: u32 = program.arg_count;
+            transition value != 0 && |ir|::append_arg(program, value) && |ir|::append_inst(program, block, |ir|::OP_STRUCT_INIT, record, first, 1, 0) != 0 {
+                false -> 0,
+                true -> append_records(program, record, block, remaining - 1)
+            }
+        }
+    }
+}
+
+public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+{
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    program.inst_count = (|ir|::MAX_LOWERED_INSTS - 1) as u32;
+    let last: u32 = |ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 11);
+    check(last as u64 == |verdict|::MAX_CHECKED_VALUES);
+    check(|ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 12) == 0);
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_CAPACITY && program.inst_count == last);
+    check(program.insts[|ir|::MAX_LOWERED_INSTS - 1].imm_u64 == 11);
+    mutable facts: |verdict|::CheckedProgramVerdict;
+    |verdict|::init_checked_verdict(@mutable facts);
+    |verdict|::set_value_range(@mutable facts, last, |verdict|::unsigned_interval(11, 11));
+    let tail: u64 = |verdict|::MAX_CHECKED_VALUES - 1;
+    check(facts.ranges[tail].known);
+    facts.index_minimum_length[tail] = 11;
+    facts.exact_arithmetic_proved[tail] = true;
+    facts.moved_into_argument[tail] = 1;
+    facts.moved_into_local[tail] = 2;
+    facts.payload_case[tail] = 3;
+    facts.literal_domain[tail] = 4;
+    |verdict|::init_checked_verdict(@mutable facts);
+    check(!facts.ranges[tail].known && facts.index_minimum_length[tail] == 0 && !facts.exact_arithmetic_proved[tail]);
+    check(facts.moved_into_argument[tail] == 0 && facts.moved_into_local[tail] == 0);
+    check(facts.payload_case[tail] == 0 && facts.literal_domain[tail] == 0);
+
+    |ir|::init_lowered_program(@mutable program);
+    program.arg_count = (|ir|::MAX_LOWERED_ARGS - 1) as u32;
+    check(|ir|::append_arg(@mutable program, 1));
+    check(!|ir|::append_arg(@mutable program, 2));
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_CAPACITY && program.arg_count as u64 == |ir|::MAX_LOWERED_ARGS);
+    check(program.args[|ir|::MAX_LOWERED_ARGS - 1] == 1);
+}
