@@ -206,6 +206,7 @@ with the reported path. The constructor moved and was later retired,
 leaving two different obsolete paths in older binaries. Run
 `mbx xtask check-rules` from the updated worker to refresh the checker
 before investigating source files or restoring retired paths.
+
 ## Avoid duplicate interpreter runs
 
 Read the test plan before starting another process. On alpha.5,
@@ -248,3 +249,12 @@ reached 14.9 GB. Preserve bundled services and grants, check the focused
 copy with the compiler, and report the reduced scope. After a compiler
 is killed, verify its recorded PID is gone before moving a stale
 .omega-occupant out of the disposable build directory.
+
+An explicit import list is only a starting point. Keep all declared
+edges between selected packages, even if a file never names the package.
+A field read can require direct authority for its defining package.
+Removing pattern_bindings from statements_and_transitions prevented
+transition_blocks.collect from reading BoundFieldDescriptor.binding.
+Compare the selected manifests with the current originals when a
+selection reports missing direct dependency authority. Restore the
+existing authority in the copy before diagnosing the compiler.
