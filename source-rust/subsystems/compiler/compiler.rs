@@ -330,6 +330,122 @@ pub fn review_package_source_via_side_tables(
     })
 }
 
+/// Review provider selection and portable component assumptions directly from a
+/// [`SideTableCheckedPackageSource`] without constructing legacy `TypedTrees` or
+/// `PublishedTargetProviders`.
+pub fn review_package_providers_via_side_tables(
+    checked: &SideTableCheckedPackageSource,
+    target: SourceNativeTarget<'_>,
+    inputs: &package_compilation::PackageCompilationInputs,
+) -> Result<ReviewedPackageProviders, Vec<Diagnostic>> {
+    if checked.subject() != inputs.root() {
+        return Err(vec![
+            Diagnostic::error("package review and its deployment have different source subjects")
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
+    }
+    let module = checked.psi().semantic_module();
+    let target_name = target.profile.target_name();
+    let mut direct: Vec<semantic_vocabulary::PackageKeyIdentity> = module
+        .interfaces
+        .provider_selections
+        .iter()
+        .filter(|selection| {
+            selection.target == target_name
+                && selection.composition_mode
+                    == semantic_vocabulary::source_selections::CompositionMode::Independent
+        })
+        .map(|selection| {
+            selection.provider_package.ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "separately compiled supplier needs a package-owned provider",
+                    )
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+                ]
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    direct.sort_unstable();
+    direct.dedup();
+
+    let mut pending = direct.clone();
+    pending.reverse();
+    let mut imported: Vec<(
+        semantic_vocabulary::PackageKeyIdentity,
+        std::sync::Arc<component_description::VerifiedComponent>,
+    )> = Vec::with_capacity(direct.len());
+    while let Some(package) = pending.pop() {
+        let Err(insert_at) = search_imported_package(&imported, package) else {
+            continue;
+        };
+        let description = inputs.independent_component_description(package).ok_or_else(|| {
+            vec![
+                Diagnostic::error(format!(
+                    "completed Product for `{}` has no exported provider description for this target",
+                    inputs.package_label(package)
+                ))
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+            ]
+        })?;
+        let verified = component_description::verify_component(
+            description.description(),
+            &component_description::ComponentVerificationRequest {
+                expected_subject: description.expected_subject(),
+                accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA]
+                    .into_iter()
+                    .collect(),
+                accepted_assumptions:
+                    component_description::AcceptedComponentAssumptions::PendingConsumerAcceptance,
+            },
+        )
+        .map_err(|why| {
+            vec![
+                Diagnostic::error(why.to_string())
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+            ]
+        })?;
+        let mut added = false;
+        for &supplier in description.independent_suppliers() {
+            if search_imported_package(&imported, supplier).is_err() {
+                pending.push(supplier);
+                added = true;
+            }
+        }
+        if added {
+            pending.sort_unstable_by(|left, right| right.cmp(left));
+            pending.dedup();
+        }
+        imported.insert(insert_at, (package, std::sync::Arc::new(verified)));
+    }
+    let component_assumptions = runtime_consent::component_assumptions(
+        imported.iter().map(|(key, value)| (*key, value.as_ref())),
+    )?;
+    let mut direct_index = 0usize;
+    imported.retain(|(package, _)| {
+        while direct_index < direct.len() && direct[direct_index] < *package {
+            direct_index += 1;
+        }
+        direct_index < direct.len() && direct[direct_index] == *package
+    });
+    let subject = checked.psi().view().identity();
+    let authorized = authorize_current_compilation(std::sync::Arc::clone(checked.psi()))?;
+    let (providers, description) =
+        native_compiler::review_side_table_providers(authorized, target, imported, inputs.root())?;
+    Ok(ReviewedPackageProviders {
+        component_assumptions,
+        providers,
+        component: description.map(|bytes| {
+            package_compilation::IndependentComponentDescription::new(
+                inputs.root(),
+                subject,
+                direct,
+                bytes,
+            )
+        }),
+    })
+}
+
 /// Provider selection and component assumptions derived for one checked source
 /// package under a specific set of accepted semantic bindings.
 pub struct ReviewedPackageProviders {
@@ -881,14 +997,7 @@ impl Program<'_> {
                 runtime_consent,
                 suppliers,
             } => {
-                let can_try_side_table = cohort_entries.is_empty()
-                    && target.isolated_execution_grant.is_none()
-                    && target.semantic_bindings.is_empty()
-                    && target.installation_assumptions.is_empty()
-                    && ((target.package_permissions.is_none()
-                        && SideTablePipelineRequest::is_product_stage_source_eligible(&source))
-                        || side_table_source_supports_local_providers(&source));
-                if can_try_side_table {
+                if SideTablePipelineRequest::is_product_stage_source_eligible(&source) {
                     let mut observed_usage = declaration_usage
                         .as_ref()
                         .map(|_| DeclarationUsageAdvisories::default());
@@ -899,11 +1008,12 @@ impl Program<'_> {
                         None,
                         observed_usage.as_mut(),
                         &mut side_table_timings,
-                    ) && side_table_product_ready_for_source(
-                        &compiled,
-                        &source,
-                        Some(target_name),
-                    ) && !compiled.has_native_borrow_unsafe_operations()
+                    ) && side_table_provider_work_ready(&compiled, target_name)
+                        && (source.product.reach_policy.edges.is_empty()
+                            || compiled
+                                .unsafe_services
+                                .iter()
+                                .all(|(_, atom)| atom.is_none()))
                     {
                         let SideTableCompiledProduct {
                             psi,
@@ -912,55 +1022,78 @@ impl Program<'_> {
                             behavior_exclusions,
                             ..
                         } = compiled;
-                        let artifact_identity = psi.manifest().identity();
+                        let has_publication_metadata = psi.publication_metadata().is_some();
+                        let subject = source.product.subject;
                         if let Ok(authorized) = authorize_current_compilation(psi) {
-                            let saved_target = NativeTarget {
+                            let target_copy = SourceNativeTarget {
                                 profile: target.profile,
-                                requested_boundaries: Vec::new(),
-                                installation: TargetProviderInstallation::new(
-                                    artifact_identity,
-                                    target.profile,
-                                    Default::default(),
-                                ),
-                                application: target.settings.application.clone(),
-                                optimizations: target.settings.optimizations,
-                                behavior_exclusions: &behavior_exclusions,
-                                x86_features: target.settings.x86_features,
-                                x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
+                                settings: NativeApplicationSettings {
+                                    application: target.settings.application.clone(),
+                                    optimizations: target.settings.optimizations,
+                                    x86_features: target.settings.x86_features,
+                                    x86_scalar_fma_provider: target
+                                        .settings
+                                        .x86_scalar_fma_provider,
+                                },
+                                isolated_execution_grant: target.isolated_execution_grant.clone(),
+                                package_permissions: target.package_permissions.clone(),
+                                semantic_bindings: std::sync::Arc::clone(&target.semantic_bindings),
+                                installation_assumptions: target.installation_assumptions.clone(),
                             };
-                            if let Ok(prepared) =
-                                native_compiler::prepare_saved_program_with_timings(
+                            let prepared_result = if has_publication_metadata {
+                                native_compiler::prepare_side_table_source_cohort_program_with_timings(
                                     authorized,
-                                    saved_target,
+                                    &behavior_exclusions,
+                                    |package, profile| suppliers.publish(package, profile),
+                                    target_copy,
+                                    extra_roots,
                                     &mut side_table_timings,
+                                    |policy| {
+                                        let assumptions = runtime_consent::component_assumptions(
+                                            policy.component_descriptions(),
+                                        )?;
+                                        if let Some(accepted) = runtime_consent {
+                                            runtime_consent::compare(
+                                                accepted,
+                                                subject,
+                                                policy,
+                                                &assumptions,
+                                                &target.semantic_bindings,
+                                                &runtime_declarations,
+                                            )
+                                        } else if assumptions.is_empty() {
+                                            Ok(())
+                                        } else {
+                                            Err(assumptions
+                                                .into_iter()
+                                                .map(|row| {
+                                                    Diagnostic::error(format!(
+                                                        "the consuming project has no accepted lock for the independent component assumption bound to {}",
+                                                        row.bound_rows.join(", ")
+                                                    ))
+                                                    .with_refusal_kind(
+                                                        diagnostics::DriverRefusalKind::CompilerOrchestrationFailed,
+                                                    )
+                                                })
+                                                .collect())
+                                        }
+                                    },
                                 )
-                            {
-                                let consent_ok = match runtime_consent {
-                                    Some(accepted) => verify_runtime_consent(
-                                        accepted,
-                                        source.product.subject,
-                                        &prepared,
-                                        &target.semantic_bindings,
-                                        &runtime_declarations,
-                                    )
-                                    .is_ok(),
-                                    None => runtime_consent::component_assumptions(
-                                        prepared.component_descriptions(),
-                                    )
-                                    .is_ok_and(|assumptions| assumptions.is_empty()),
-                                };
-                                if consent_ok {
-                                    timings.extend(&side_table_timings);
-                                    if let Some(out_advisories) = advisories {
-                                        out_advisories.extend(compiled_advisories);
-                                    }
-                                    if let (Some(target_usage), Some(observed)) =
-                                        (declaration_usage, observed_usage)
-                                    {
-                                        target_usage.extend(&observed);
-                                    }
-                                    return Ok(prepared);
+                                .ok()
+                            } else {
+                                None
+                            };
+                            if let Some(prepared) = prepared_result {
+                                timings.extend(&side_table_timings);
+                                if let Some(out_advisories) = advisories {
+                                    out_advisories.extend(compiled_advisories);
                                 }
+                                if let (Some(target_usage), Some(observed)) =
+                                    (declaration_usage, observed_usage)
+                                {
+                                    target_usage.extend(&observed);
+                                }
+                                return Ok(prepared);
                             }
                         }
                     }
@@ -1762,17 +1895,18 @@ machine main() -> u64 { exported_add(41u64) }
         let dep_pkg = PackageKeyIdentity::from_digest([0x77; 32]).expect("dep package key");
         let mut multi_pkg_stage = standalone_stage(source_text);
         multi_pkg_stage.product.subject = Some(root_pkg);
-        let mut multi_policy =
-            semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default();
-        multi_policy.root = Some(root_pkg);
-        multi_policy.edges.push(
-            semantic_vocabulary::dependency_reach::DependencyServiceEdge {
-                requester: Some(root_pkg),
-                package: dep_pkg,
-                alias: "dep".to_owned(),
-                max_reach: Default::default(),
-            },
-        );
+        let multi_policy = semantic_vocabulary::dependency_reach::ExecutionReachPolicy {
+            root: Some(root_pkg),
+            edges: vec![
+                semantic_vocabulary::dependency_reach::DependencyServiceEdge {
+                    requester: Some(root_pkg),
+                    package: dep_pkg,
+                    alias: "dep".to_owned(),
+                    max_reach: Default::default(),
+                },
+            ],
+            ..Default::default()
+        };
         multi_pkg_stage.product.reach_policy = Arc::new(multi_policy);
         assert!(side_table_source_supports_local_providers(&multi_pkg_stage));
 
@@ -1834,6 +1968,48 @@ machine main() -> u64 { exported_add(41u64) }
         wrong_stage.product.subject = Some(root_pkg);
         assert!(
             review_package_source_via_side_tables(&wrong_stage, &wrong_inputs, &mut review_timings)
+                .is_err()
+        );
+
+        // Provider review directly over SideTableCheckedPackageSource without TypedTrees.
+        let optimizations = optimization_core::OptimizationSelections::default();
+        let review_target = SourceNativeTarget {
+            profile: target::TargetProfile::LinuxX64,
+            settings: NativeApplicationSettings {
+                application: target::NativeApplicationMetadata::default(),
+                optimizations: &optimizations,
+                x86_features: target::X86FeatureSet::default(),
+                x86_scalar_fma_provider: None,
+            },
+            isolated_execution_grant: None,
+            package_permissions: Some(pkg_inputs.declaration_scope(
+                package_compilation::build_declarations::DependencyPurpose::Product,
+            )),
+            semantic_bindings: Arc::from([]),
+            installation_assumptions: Vec::new(),
+        };
+        let reviewed_providers =
+            review_package_providers_via_side_tables(&reviewed, review_target, &pkg_inputs)
+                .expect("review_package_providers_via_side_tables succeeds without TypedTrees");
+        assert!(reviewed_providers.component_assumptions.is_empty());
+        assert!(reviewed_providers.component.is_none());
+
+        // Negative twin: mismatched inputs root fails closed in review_package_providers_via_side_tables.
+        let wrong_target = SourceNativeTarget {
+            profile: target::TargetProfile::LinuxX64,
+            settings: NativeApplicationSettings {
+                application: target::NativeApplicationMetadata::default(),
+                optimizations: &optimizations,
+                x86_features: target::X86FeatureSet::default(),
+                x86_scalar_fma_provider: None,
+            },
+            isolated_execution_grant: None,
+            package_permissions: None,
+            semantic_bindings: Arc::from([]),
+            installation_assumptions: Vec::new(),
+        };
+        assert!(
+            review_package_providers_via_side_tables(&reviewed, wrong_target, &wrong_inputs)
                 .is_err()
         );
     }

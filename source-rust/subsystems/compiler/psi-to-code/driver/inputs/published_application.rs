@@ -257,6 +257,237 @@ pub fn review_source_providers(
     Ok((selected.result().clone(), description))
 }
 
+/// Determine the checked target supply for a side-table-compiled package directly
+/// from its authorized `PublishedPsi` without legacy `PublishedTargetProviders`
+/// or `TypedTrees`.
+pub fn review_side_table_providers(
+    authorization: psi_authorization::AuthorizedTerminalArtifact,
+    target: SourceNativeTarget<'_>,
+    components: impl IntoIterator<
+        Item = (
+            semantic_vocabulary::PackageKeyIdentity,
+            Arc<component_description::VerifiedComponent>,
+        ),
+    >,
+    package: semantic_vocabulary::PackageKeyIdentity,
+) -> Result<
+    (
+        provider_realization::SelectedProviderResult,
+        Option<Vec<u8>>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let (issued, _) = side_table_demand(
+        &authorization,
+        target.profile,
+        target.package_permissions,
+        target.semantic_bindings,
+    )?;
+    let selected = provider_realization::bind(provider_realization::PublishedProviderSelection {
+        authorization: authorization.into(),
+        demand: issued,
+        components: components.into_iter().collect(),
+    })?;
+    let artifact = selected.published_authorization().shared_artifact();
+    let interfaces = &artifact.semantic_module().interfaces;
+    let needs_description = !interfaces.provider_exports.is_empty()
+        || interfaces
+            .provider_candidates
+            .iter()
+            .any(|candidate| candidate.source_candidate_package_identity == Some(package));
+    let description = if needs_description {
+        Some(
+            native_artifact::describe_portable_component(artifact, selected.plans()).map_err(
+                |error| {
+                    vec![Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::NativeInputAdmissionFailed,
+                    )]
+                },
+            )?,
+        )
+    } else {
+        None
+    };
+    Ok((selected.result().clone(), description))
+}
+
+/// Prepare a native program directly from an authorized side-table `PublishedPsi`
+/// artifact, supporting independent component suppliers (`external_providers`),
+/// `package_permissions`, `semantic_bindings`, `isolated_execution_grant`, and
+/// `installation_assumptions` under `ProductPolicySource::SourceBuild`.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_side_table_source_cohort_program_with_timings(
+    authorization: psi_authorization::AuthorizedTerminalArtifact,
+    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    publish: impl FnMut(
+        semantic_vocabulary::PackageKeyIdentity,
+        target::TargetProfile,
+    ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
+    target: SourceNativeTarget<'_>,
+    cohort_extra_roots: &[semantic_vocabulary::MachineId],
+    timings: &mut CompileTimings,
+    receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
+) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
+    let (issued, packages) = timings.record_result(
+        StageMeta::new("Native 00 demand", "PublishedPsi", "IssuedDemand"),
+        || {
+            side_table_demand(
+                &authorization,
+                target.profile,
+                target.package_permissions,
+                target.semantic_bindings,
+            )
+        },
+    )?;
+    let supplied = super::components::verify(packages, target.profile, publish)?;
+    let descriptions = supplied
+        .iter()
+        .map(|(package, supplier)| (*package, Arc::clone(&supplier.component)))
+        .collect();
+    let psi_bytes = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_bytes().len() as u64);
+    let psi_ops = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_module().operation_count());
+    let (terminal, permissions) = timings.record_result_counted(
+        StageMeta::new("Native 01 binding", "IssuedDemand", "BoundProgram"),
+        || {
+            if cohort_extra_roots.is_empty() {
+                provider_realization::bind(provider_realization::PublishedApplicationBinding {
+                    authorization: authorization.into(),
+                    demand: issued,
+                    settings: target.settings,
+                    components: descriptions,
+                    behavior_exclusions: exclusions,
+                })
+            } else {
+                provider_realization::bind(
+                    provider_realization::PublishedCohortApplicationBinding {
+                        authorization: authorization.into(),
+                        demand: issued,
+                        settings: target.settings,
+                        components: descriptions,
+                        behavior_exclusions: exclusions,
+                        cohort_extra_roots,
+                    },
+                )
+            }
+        },
+        |result| {
+            let input = psi_bytes.unwrap_or(0);
+            match result {
+                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                    input,
+                    "psi_bytes",
+                    psi_ops.unwrap_or(0),
+                    "psi_ops",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_bytes"),
+            }
+        },
+    )?;
+    let program = crate::NativeProgram {
+        terminal,
+        policy_source: ProductPolicySource::SourceBuild,
+        suppliers: supplied,
+        permissions,
+        terminal_authority_policy: None,
+        terminal_authority_permission_policy: None,
+        isolated_execution_grant: target.isolated_execution_grant,
+        installation_assumptions: target.installation_assumptions,
+    };
+    receive(&program)?;
+    Ok(program)
+}
+
+fn side_table_demand(
+    authorization: &psi_authorization::AuthorizedTerminalArtifact,
+    profile: target::TargetProfile,
+    permissions: Option<declaration_scope::ProductDeclarationScope>,
+    bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
+) -> Result<
+    (
+        provider_demand::IssuedProviderDemand<terminal_codec::TerminalArtifactIdentity>,
+        Vec<semantic_vocabulary::PackageKeyIdentity>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let artifact = authorization.shared_artifact();
+    let module = artifact.semantic_module();
+    let target_name = profile.target_name();
+    let roots: Vec<semantic_vocabulary::MachineId> =
+        match module.program_entry_contract(target_name) {
+            Ok(contract) => vec![contract.entry],
+            Err(_) => match module.entry {
+                Some(semantic_vocabulary::TargetMachineCallable::Machine(id)) => vec![id],
+                _ => Vec::new(),
+            },
+        };
+    let numeric_support = profile.numeric_source_capabilities();
+    let closed = psi_provider_selections::logical_reach::ProviderReach::with_identity(
+        module,
+        artifact.view().identity(),
+    )
+    .close_roots_with_numeric_support(target_name, &roots, &[], Some(&numeric_support))?;
+    let mut packages: Vec<semantic_vocabulary::PackageKeyIdentity> = closed
+        .selection()
+        .providers()
+        .iter()
+        .filter(|provider| {
+            provider.choice.composition_mode
+                == semantic_vocabulary::source_selections::CompositionMode::Independent
+        })
+        .map(|provider| {
+            provider.choice.provider_package.ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "separately compiled supplier needs a package-owned provider",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+                ]
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    packages.sort_unstable();
+    packages.dedup();
+    let (logical, bodies) = closed.into_parts();
+    let requirements = logical.requirements();
+    let mut labels = Vec::with_capacity(requirements.len());
+    for id in requirements {
+        if let Some(boundary) = module.boundary_machine(*id)
+            && let Some(text) = module.identities.text(boundary.identity)
+        {
+            labels.push((*id, text.to_owned()));
+        }
+    }
+    let has_bound_applications = artifact
+        .publication_metadata()
+        .is_some_and(|metadata| metadata.has_bound_applications());
+    let origins = host_provider_inputs::ProviderExecutionOrigins::from_inputs(
+        Arc::clone(artifact),
+        profile,
+        host_provider_inputs::ProviderInstallationInputs {
+            bindings: Vec::new(),
+            package_permissions: permissions,
+            semantic_bindings: bindings,
+        },
+    );
+    let issued = provider_demand::IssuedProviderDemand::issue(
+        artifact.manifest().identity(),
+        provider_demand::ProviderDemandInputs::Target {
+            profile,
+            logical,
+            has_bound_applications,
+            bodies,
+            labels,
+            origins,
+            review: None,
+        },
+    );
+    Ok((issued, packages))
+}
+
 fn source_demand(
     authorization: &psi_authorization::AuthorizedTerminalArtifact,
     publication: provider_demand::PublishedTargetProviders,

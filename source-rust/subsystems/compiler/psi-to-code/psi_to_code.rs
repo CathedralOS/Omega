@@ -20,8 +20,9 @@ pub mod wasm;
 pub use driver::inputs::components::ComponentSourcePublication;
 pub use driver::inputs::published_application::{
     SavedProgramTarget, SourceNativeTarget, prepare_contained_saved_program, prepare_saved_program,
-    prepare_saved_program_with_timings, prepare_source_cohort_program_with_timings,
-    prepare_source_program_with_timings, review_source_providers,
+    prepare_saved_program_with_timings, prepare_side_table_source_cohort_program_with_timings,
+    prepare_source_cohort_program_with_timings, prepare_source_program_with_timings,
+    review_side_table_providers, review_source_providers,
 };
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub use native_artifact::AdmittedRuntimeProgram;

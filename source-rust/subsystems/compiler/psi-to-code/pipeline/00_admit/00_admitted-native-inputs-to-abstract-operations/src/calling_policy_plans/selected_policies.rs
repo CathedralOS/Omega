@@ -212,16 +212,23 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         >,
     ) -> Result<Self, Vec<Diagnostic>> {
         let artifact = &calling.artifact;
-        artifact
-            .publication_metadata()
-            .ok_or_else(|| {
-                refuse(
-                    "saved Psi lacks calling declaration owners; recompile it to publish them"
-                        .into(),
-                )
-            })?
-            .require_calling_custody()
-            .map_err(refuse)?;
+        if !artifact
+            .semantic_module()
+            .interfaces
+            .calling_policy_requests
+            .is_empty()
+        {
+            artifact
+                .publication_metadata()
+                .ok_or_else(|| {
+                    refuse(
+                        "saved Psi lacks calling declaration owners; recompile it to publish them"
+                            .into(),
+                    )
+                })?
+                .require_calling_custody()
+                .map_err(refuse)?;
+        }
         Ok(Self {
             calling,
             terminal,
