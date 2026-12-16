@@ -242,8 +242,8 @@ machine atomic_proves_nonzero(
                                 false -> {
                                     transition p.kind == PROP_EQUAL {
                                         true -> {
-                                            (lm && p.rhs_kind == TERM_CONST && p.rhs_signum != SIGNUM_ZERO) || (rm && p.lhs_kind == TERM_CONST
-                                                && p.lhs_signum != SIGNUM_ZERO)
+                                            (lm && p.rhs_kind == TERM_CONST && (p.rhs_signum == SIGNUM_NEG || p.rhs_signum == SIGNUM_POS)) || (rm
+                                                && p.lhs_kind == TERM_CONST && (p.lhs_signum == SIGNUM_NEG || p.lhs_signum == SIGNUM_POS))
                                         },
                                         false -> false
                                     }
@@ -476,13 +476,16 @@ machine exact_single_require(
     }
 }
 
+// Mix each structural path step non-commutatively so repeated wrapper field IDs
+// cannot cancel out (x ^ y ^ y == x) and reordered steps do not collide.
 public machine hash_path_step(
     acc: u64,
     tag: u64,
     id: u32
 ) -> u64 {
     let masked_tag: u64 = tag & 255u64;
-    acc ^ ((masked_tag << 32u64) | (id as u64))
+    let step: u64 = (masked_tag << 32u64) | (id as u64);
+    ((acc ^ 14695981039346656037u64) *% 1099511628211u64) ^ step
 }
 
 machine has_live_field_step(
