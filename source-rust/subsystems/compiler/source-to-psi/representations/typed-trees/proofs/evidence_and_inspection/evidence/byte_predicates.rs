@@ -115,14 +115,6 @@ pub fn byte_observation_declaration(
     Some((declaration.symbol, predicate))
 }
 
-pub fn domain_byte_predicate(
-    program: &TypedTrees,
-    domain_symbol: SymbolHandle,
-) -> Option<ByteSequencePredicate> {
-    let domain = program.domain_definition(domain_symbol)?;
-    domain_byte_predicate_fact(program, domain).map(|(_, predicate)| predicate)
-}
-
 /// The exact fact read by the byte-slice checker. Keep the authored
 /// subject and call occurrence when an applied theory supplies the carrier.
 pub fn byte_slice_domain_predicate(

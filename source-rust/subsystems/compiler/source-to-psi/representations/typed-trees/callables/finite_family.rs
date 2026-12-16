@@ -569,10 +569,6 @@ impl FiniteCallableFamily {
             .iter()
             .position(|row| row.values.as_slice() == tuple)
     }
-
-    pub fn is_all_const(&self) -> bool {
-        self.parameters.iter().all(|param| param.is_const)
-    }
 }
 
 impl TypedTrees {

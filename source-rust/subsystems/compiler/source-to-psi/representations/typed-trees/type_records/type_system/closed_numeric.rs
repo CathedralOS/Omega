@@ -6,7 +6,7 @@ use crate::source_state::{
 use bignum::{BigInt, BigRational};
 use numeric_literals::LandedIntegerType;
 use numerics::arithmetic::ArithmeticDomain;
-use semantic_vocabulary::{IntegerType, IntegerValue};
+use semantic_vocabulary::IntegerType;
 
 pub struct AnonymousNumericValue {
     pub value: BigRational,
@@ -435,10 +435,6 @@ fn apply_numeric(
         type_reference: left.type_reference.or(right.type_reference),
         fractional_origin: ExpressionHandle::invalid(),
     })
-}
-
-pub fn land_integer(value: &BigInt, primitive: PrimitiveType) -> Option<IntegerValue> {
-    integer_carrier(primitive)?.compact_literal(value)
 }
 
 fn land_integer_big(value: &BigInt, primitive: PrimitiveType) -> Option<BigInt> {

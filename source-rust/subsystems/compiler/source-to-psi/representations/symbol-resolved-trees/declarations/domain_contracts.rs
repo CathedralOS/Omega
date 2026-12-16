@@ -66,14 +66,6 @@ impl DomainEstablishmentRoute {
         }
     }
 
-    pub const fn established_declaration(self) -> symbols::SymbolHandle {
-        match self {
-            Self::CheckedRequirement { requirement, .. }
-            | Self::BoundaryRequirement { requirement, .. } => requirement,
-            Self::ExactMachine { machine } => machine,
-        }
-    }
-
     pub const fn requirement_symbol(self) -> symbols::SymbolHandle {
         match self {
             Self::CheckedRequirement { requirement, .. }

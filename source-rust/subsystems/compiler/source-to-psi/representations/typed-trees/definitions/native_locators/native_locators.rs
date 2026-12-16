@@ -500,30 +500,6 @@ fn require_fixed_bytes(
     Ok(())
 }
 
-pub fn binding_widths(
-    typed: &TypedTrees,
-    binding_symbol: SymbolHandle,
-    return_type: TypeReferenceHandle,
-) -> Result<[u64; 3], String> {
-    let application = match typed.type_reference_table.type_reference(return_type) {
-        TypeReferenceNode::Named { symbol, .. } => typed
-            .data_definition_by_symbol(*symbol)
-            .and_then(|definition| definition.generic_instance)
-            .ok_or_else(|| {
-                "ordinary external `via` producer must return a closed Binding application"
-                    .to_owned()
-            })?,
-        TypeReferenceNode::Generic { .. } => return_type,
-        _ => {
-            return Err(
-                "ordinary external `via` producer must return a closed Binding application"
-                    .to_owned(),
-            );
-        }
-    };
-    binding_widths_from_application(typed, binding_symbol, application)
-}
-
 fn binding_widths_from_application(
     typed: &TypedTrees,
     binding_symbol: SymbolHandle,

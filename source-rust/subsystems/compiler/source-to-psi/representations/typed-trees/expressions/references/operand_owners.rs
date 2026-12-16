@@ -72,42 +72,6 @@ impl ProgramOperandOwners {
         }
     }
 
-    /// Re-walk the outgoing edges of `reference` (including any newly retained
-    /// applied data view) under every owner that already reaches it.
-    pub fn propagate_type_reference(
-        &mut self,
-        program: &TypedTrees,
-        reference: TypeReferenceHandle,
-    ) {
-        if !reference.is_valid()
-            || !program
-                .type_reference_table
-                .contains_type_reference(reference)
-        {
-            return;
-        }
-        let mut iter = self.types.owners(reference);
-        let Some(first) = iter.next() else {
-            return;
-        };
-        if let Some(second) = iter.next() {
-            let mut owners = Vec::with_capacity(4);
-            owners.push(first);
-            owners.push(second);
-            owners.extend(iter);
-            let mut propagator = OperandOwnerPropagator::new(self);
-            for owner in owners {
-                propagator.reset(owner);
-                visit_type_reference_children(program, &mut propagator, reference, None);
-            }
-        } else {
-            drop(iter);
-            let mut propagator = OperandOwnerPropagator::new(self);
-            propagator.reset(first);
-            visit_type_reference_children(program, &mut propagator, reference, None);
-        }
-    }
-
     /// Visit a newly attached type reference under `owner`.
     pub fn propagate_type_under(
         &mut self,

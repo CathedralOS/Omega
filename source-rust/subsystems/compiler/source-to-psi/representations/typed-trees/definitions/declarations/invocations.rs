@@ -44,17 +44,6 @@ pub fn declared_machine_invocations(
     declared_targets(program, declarations, parameters)
 }
 
-pub fn machine_entry_parameters<'a>(
-    program: &'a TypedTrees,
-    machine: &Machine,
-) -> Vec<&'a StateParameter> {
-    program
-        .machine_states(machine)
-        .first()
-        .map(|state| program.state_parameters(state).iter().collect())
-        .unwrap_or_default()
-}
-
 // Entry identities are not service reach: ordinary callback traits and
 // parameter bindings remain meaningful. An unresolved row must refuse the
 // projection instead of publishing a narrower contract than was authored.

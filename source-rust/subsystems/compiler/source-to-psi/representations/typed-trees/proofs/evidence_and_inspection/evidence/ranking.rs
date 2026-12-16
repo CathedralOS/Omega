@@ -81,12 +81,6 @@ pub fn resolve_witness_expressions(
     Some(resolved)
 }
 
-pub fn witness_expression_text(program: &TypedTrees, expression: ExpressionHandle) -> String {
-    let mut out = String::new();
-    write_witness_expression_text(program, expression, &mut out);
-    out
-}
-
 fn write_witness_expression_text(
     program: &TypedTrees,
     expression: ExpressionHandle,

@@ -85,13 +85,13 @@ pub use crate::source_selections::{
     AuthoredDeclarationSelectionRecordError, AuthoredDeclarationSelections,
 };
 pub use access_views::{
-    AccessAtomicObservingResultContract, AccessAtomicResidentContract, AccessContentShape,
-    AccessExecutionDeclaration, AccessFieldPlan, AccessLifecycleOperation, AccessLifecycleOwner,
-    AccessLifecyclePlan, AccessLifecycleStorage, AccessViewPlan, AccessorPrimitive, AccessorTarget,
-    FixedStoragePlan, PlanLaidFieldLayoutSource, PlanLaidGeometry, PlanLaidLayout,
-    PlanLaidRealizations, PlanLaidRetiredIdentity, PlanLaidSchemaArgument, PlanLaidSchemaCase,
-    PlanLaidSchemaField, PlanLaidSchemaFieldKind, PlanLaidTargetLayout,
-    PrivateCallbackSlotApplication, ScalarAccessorDeclaration, ScalarAccessorOperation,
+    AccessContentShape, AccessExecutionDeclaration, AccessFieldPlan, AccessLifecycleOperation,
+    AccessLifecycleOwner, AccessLifecyclePlan, AccessLifecycleStorage, AccessViewPlan,
+    AccessorPrimitive, AccessorTarget, FixedStoragePlan, PlanLaidFieldLayoutSource,
+    PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations, PlanLaidRetiredIdentity,
+    PlanLaidSchemaArgument, PlanLaidSchemaCase, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
+    PlanLaidTargetLayout, PrivateCallbackSlotApplication, ScalarAccessorDeclaration,
+    ScalarAccessorOperation,
 };
 pub use calls::{signature, static_applications};
 pub use commitments::{

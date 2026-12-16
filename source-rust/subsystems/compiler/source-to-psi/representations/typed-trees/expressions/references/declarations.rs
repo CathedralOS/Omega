@@ -695,9 +695,6 @@ pub(super) fn visit_data(
             for field in &plan.fields {
                 visit_type_reference(program, retained, field.accessor_type);
                 visit_type_reference(program, retained, field.value_type);
-                if let Some(resident) = &field.atomic_resident {
-                    visit_type_reference(program, retained, resident.resident_type);
-                }
             }
         }
     }
