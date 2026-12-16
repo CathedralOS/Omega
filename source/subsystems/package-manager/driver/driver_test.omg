@@ -1,5 +1,7 @@
 use driver/publication_recovery.omg as recovery;
 use driver/review_admission.omg as admission;
+use driver/command_plan.omg as command;
+use {wire}/record_views.omg as views;
 use driver/cache_policy.omg;
 use driver/driver.omg as pm_driver;
 use driver/publication_lifecycle.omg;
@@ -1484,6 +1486,73 @@ public machine test_pathless_check_keeps_the_nearest_entry_and_stops_at_the_volu
 public trait PublicationRecoveryTests {
     machine run()
         crashes? Trap;
+}
+
+public machine test_install_plans_preserve_alias_and_normalize_local_file_urls()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable positions: [|views|::FieldSpan; 2];
+    mutable bytes: [u8; 96];
+    mutable selected: |command|::Selection = |command|::Selection { offline: true, .. };
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Alias, "my_lib"));
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "file:///work/lib"));
+    require_condition(|views|::view_bytes_equal(@bytes[..], selected.alias, "my_lib"));
+    require_condition(
+        match |command|::plan(@selected, @positions[..], @bytes[..], false) {
+            |command|::Plan::LocalRequest { location } -> |views|::view_bytes_equal(@bytes[..], location, "/work/lib"),
+            _ -> false
+        }
+    );
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "branch"));
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::LocalRevision);
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Member, "member"));
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::LocalMember);
+    bytes[0] = 65u8;
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::InvalidAlias);
+}
+
+public machine test_update_plan_requires_an_accepted_graph_for_explicit_selections()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable positions: [|views|::FieldSpan; 2];
+    mutable bytes: [u8; 16];
+    mutable selected: |command|::Selection = |command|::Selection { update: true, .. };
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::RefreshAll);
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "rev"));
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::RevisionNeedsOneSelection);
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "lib"));
+    require_condition(|command|::contains (@selected, @positions[..], @bytes[..], "lib"));
+    require_condition(!|command|::contains (@selected, @positions[..], @bytes[..], "rev"));
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::MissingAcceptedGraph);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], true) in |command|::Plan::SelectUpdates);
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "second"));
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], true) in |command|::Plan::RevisionNeedsOneSelection);
+    require_condition(!|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "more"));
+    require_condition(selected.count == 2 && selected.used == 12);
+}
+
+public machine test_install_selection_separates_network_and_local_paths()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable positions: [|views|::FieldSpan; 1];
+    mutable bytes: [u8; 32];
+    mutable selected: |command|::Selection = |command|::Selection { .. };
+    require_condition(!|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..2], |command|::Field::Positional, "../pkg"));
+    require_condition(selected.count == 0 && selected.used == 0);
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "../pkg"));
+    require_condition(
+        match |command|::plan(@selected, @positions[..], @bytes[..], false) {
+            |command|::Plan::LocalRequest { location } -> |views|::view_bytes_equal(@bytes[..], location, "../pkg"),
+            _ -> false
+        }
+    );
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..2], false) in |command|::Plan::InvalidArguments);
+    mutable remote: |command|::Selection = |command|::Selection { .. };
+    require_condition(|command|::retain(@mutable remote, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "https://example.org/pkg"));
+    require_condition(|command|::plan(@remote, @positions[..], @bytes[..], false) in |command|::Plan::GitRequest);
 }
 
 public machine test_review_state_distinguishes_new_and_pending_commands()
