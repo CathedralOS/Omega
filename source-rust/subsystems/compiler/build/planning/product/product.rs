@@ -53,13 +53,23 @@ pub struct PublishedProduct<'a> {
 
 struct PolicyPublication {
     targets: Vec<&'static str>,
-    source: source_compiler::PublishedProductSource,
+    source: PolicyPublicationSource,
+}
+
+enum PolicyPublicationSource {
+    Legacy(source_compiler::PublishedProductSource),
+    SideTable(source_compiler::PublishedPsi),
+}
+
+enum DeploymentPublication {
+    Legacy(source_compiler::PublishedTargetProgram),
+    SideTable(source_compiler::PublishedPsi),
 }
 
 fn published_target(
     publications: &[PolicyPublication],
     profile: TargetProfile,
-) -> Result<source_compiler::PublishedTargetProgram, Vec<Diagnostic>> {
+) -> Result<DeploymentPublication, Vec<Diagnostic>> {
     let name = profile.target_name();
     let publication = publications
         .iter()
@@ -70,14 +80,21 @@ fn published_target(
                     .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
             ]
         })?;
-    publication.source.for_target(name)
+    match &publication.source {
+        PolicyPublicationSource::Legacy(source) => {
+            source.for_target(name).map(DeploymentPublication::Legacy)
+        }
+        PolicyPublicationSource::SideTable(artifact) => {
+            Ok(DeploymentPublication::SideTable(Arc::clone(artifact)))
+        }
+    }
 }
 
 /// The source-issued provider demand for one target, kept with its originating Build.
 pub struct PublishedDeployment<'a> {
     stage: Arc<ProductStage<'a>>,
     profile: TargetProfile,
-    publication: Result<source_compiler::PublishedTargetProgram, Vec<Diagnostic>>,
+    publication: Result<DeploymentPublication, Vec<Diagnostic>>,
 }
 
 impl<'a> PublishedDeployment<'a> {
@@ -90,9 +107,11 @@ impl<'a> PublishedDeployment<'a> {
         assumptions: Vec<InstallationEnvironmentAssumption>,
         consume: impl FnOnce(Program<'_>) -> R,
     ) -> Result<R, Vec<Diagnostic>> {
-        let program = self
-            .stage
-            .published_program(self.profile, self.publication?, assumptions)?;
+        let program = self.stage.published_deployment_program(
+            self.profile,
+            self.publication?,
+            assumptions,
+        )?;
         Ok(consume(program))
     }
 }
@@ -120,7 +139,7 @@ impl<'a> PublishedProduct<'a> {
         profile: TargetProfile,
         assumptions: Vec<InstallationEnvironmentAssumption>,
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
-        self.stage.published_program(
+        self.stage.published_deployment_program(
             profile,
             published_target(&self.publications, profile)?,
             assumptions,
@@ -320,6 +339,30 @@ impl<'a> ProductStage<'a> {
             } else {
                 retained_typing.clone()
             };
+            if partition_typing.is_none() && self.is_side_table_eligible(&source) {
+                let mut side_table_timings = if timings.is_enabled() {
+                    source_compiler::CompileTimings::enabled()
+                } else {
+                    source_compiler::CompileTimings::default()
+                };
+                let mut observed_usage = source_compiler::DeclarationUsageAdvisories::default();
+                if let Ok(compiled) = compiler::compile_product_via_side_tables(
+                    &source,
+                    None,
+                    Some(&mut observed_usage),
+                    &mut side_table_timings,
+                ) && Self::side_table_psi_is_self_contained(&compiled.psi, !targets.is_empty())
+                {
+                    advisories.extend(compiled.advisories);
+                    declaration_usage.extend(&observed_usage);
+                    timings.extend(&side_table_timings);
+                    publications.push(PolicyPublication {
+                        targets,
+                        source: PolicyPublicationSource::SideTable(compiled.psi),
+                    });
+                    continue;
+                }
+            }
             let publication = source_compiler::publish_product_source_with_retained_typing(
                 source,
                 partition_typing,
@@ -329,7 +372,7 @@ impl<'a> ProductStage<'a> {
             )?;
             publications.push(PolicyPublication {
                 targets,
-                source: publication,
+                source: PolicyPublicationSource::Legacy(publication),
             });
         }
         Ok(PublishedProduct {
@@ -378,6 +421,99 @@ impl<'a> ProductStage<'a> {
             partitions.push(Vec::new());
         }
         Ok(partitions)
+    }
+
+    pub(super) fn is_side_table_eligible(&self, source: &StageSource<'_>) -> bool {
+        self.product.runtime_consents.is_none()
+            && self.product.package_inputs().is_none()
+            && self.scope.is_none()
+            && self
+                .product
+                .evaluated()
+                .configuration
+                .enabled_unsafe_atoms
+                .is_empty()
+            && source.product.subject.is_none()
+            && source.product.reach_policy.edges.is_empty()
+            && source.product.policy.declared.is_empty()
+            && source.product.policy.executed.is_empty()
+            && source.product.policy.native_bindings.is_empty()
+            && source.product.policy.native_exports.is_empty()
+            && source.product.policy.exclusions.is_empty()
+            && source.product.default_provider_selections.is_empty()
+            && source.product.native_bindings.evaluation.is_none()
+            && source.product.native_bindings.packages.is_empty()
+    }
+
+    pub(super) fn side_table_psi_is_self_contained(
+        artifact: &source_compiler::PublishedPsi,
+        requires_entry: bool,
+    ) -> bool {
+        let module = artifact.view().module();
+        (!requires_entry || module.entry.is_some())
+            && module.interfaces.boundary_machines.is_empty()
+            && module.interfaces.provider_selections.is_empty()
+            && module.interfaces.external_providers.is_empty()
+            && module.interfaces.boundary_application_demands.is_empty()
+    }
+
+    fn published_deployment_program(
+        &self,
+        profile: TargetProfile,
+        publication: DeploymentPublication,
+        assumptions: Vec<InstallationEnvironmentAssumption>,
+    ) -> Result<Program<'_>, Vec<Diagnostic>> {
+        match publication {
+            DeploymentPublication::Legacy(publication) => {
+                self.published_program(profile, publication, assumptions)
+            }
+            DeploymentPublication::SideTable(artifact) => {
+                self.published_side_table_program(profile, artifact, assumptions)
+            }
+        }
+    }
+
+    pub(super) fn published_side_table_program(
+        &self,
+        profile: TargetProfile,
+        artifact: source_compiler::PublishedPsi,
+        assumptions: Vec<InstallationEnvironmentAssumption>,
+    ) -> Result<Program<'_>, Vec<Diagnostic>> {
+        if !assumptions.is_empty() {
+            return Err(vec![
+                Diagnostic::error(
+                    "side-table Product publication does not carry installation assumptions",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]);
+        }
+        let target = self.native_target(profile, assumptions)?;
+        let artifact_identity = artifact.manifest().identity();
+        let producer = psi_authorization::HostProducerTrust::accept("current compiler invocation");
+        let authorized = psi_authorization::authorize_terminal_artifact(artifact, Some(&producer))
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason.to_string())
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?;
+        Ok(Program::Psi {
+            program: authorized,
+            target: compiler::NativeTarget {
+                profile: target.profile,
+                requested_boundaries: Vec::new(),
+                installation: compiler::TargetProviderInstallation::new(
+                    artifact_identity,
+                    target.profile,
+                    Default::default(),
+                ),
+                application: target.settings.application,
+                optimizations: target.settings.optimizations,
+                behavior_exclusions: &[],
+                x86_features: target.settings.x86_features,
+                x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
+            },
+        })
     }
 
     fn published_program(
