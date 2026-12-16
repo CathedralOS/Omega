@@ -87,6 +87,37 @@ public machine uses_binder(
     }
 }
 
+// In @'a [u8] in Utf8 the reference points at a constrained type.
+// Keep the borrow on the outer slice. Stage 03 still resolves and checks
+// the domain. Do not flatten qualifications inside a sequence of views.
+machine qualified_slice(
+    table: @|types|::TypeReferenceTable,
+    base: |rel|::PageHandle,
+    constraints: |rel|::PageHandleSpan,
+    generation: u32
+) -> bool {
+    let slice: u64 = (base.arena_index as u64) -| 1;
+    let start: u64 = constraints.start.arena_index as u64;
+    transition {
+        base.generation != generation || base.arena_index == 0 || slice >= table.count -> false,
+        constraints.start.generation != generation || start == 0 || start > table.constraint_count || table.constraint_count > table.constraints.length -> false,
+        constraints.count == 0 || (constraints.count as u64) > table.constraint_count - (start - 1) -> false,
+        slice >= table.nodes.length -> false,
+        _ ->
+            match table.nodes[slice] {
+                |types|::TypeReferenceNode::Slice { element_type } -> {
+                    let at: u64 = (element_type.arena_index as u64) -| 1;
+                    transition {
+                        element_type.generation != generation || element_type.arena_index == 0 || at >= table.count -> false,
+                        at >= table.nodes.length -> false,
+                        _ -> table.nodes[at] in |types|::TypeReferenceNode::Named
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
 // A sequence of borrowed slices must carry the same binder at both
 // references. Stop only at a named leaf, whose meaning is checked by typing.
 machine shared_slice(
@@ -113,6 +144,8 @@ machine shared_slice(
                         referee.generation != handle.generation || slice == 0 || slice > table.count || slice > table.nodes.length -> false,
                         _ -> {
                             transition table.nodes[slice - 1] {
+                                |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
+                                    remaining == 2 && qualified_slice(table, base_type, constraints, handle.generation),
                                 |types|::TypeReferenceNode::Slice { element_type } -> {
                                     let element: u64 = element_type.arena_index as u64;
                                     transition {
