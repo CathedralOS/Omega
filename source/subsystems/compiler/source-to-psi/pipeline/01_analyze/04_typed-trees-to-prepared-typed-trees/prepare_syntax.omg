@@ -2174,11 +2174,30 @@ machine prepare_call_expression(
                 false -> fallback_application
             };
             let boundary: u32 = |tside|::applied_boundary_signature(typed, application);
-            let expected_boundary_generics: u32 = |pside|::get_sym_generic_param_count(prepared, callee_sym);
+            let prepared_generics: u32 = |pside|::get_sym_generic_param_count(prepared, callee_sym);
+            let resolved_generics: u32 = match callee_sym > 0u32 && (callee_sym as u64) <= resolved.type_parameters.length {
+                true -> resolved.type_parameters[(callee_sym - 1u32) as u64].count,
+                false -> 0u32
+            };
+            let expected_boundary_generics: u32 = match prepared_generics >= resolved_generics {
+                true -> prepared_generics,
+                false -> resolved_generics
+            };
+            let boundary_inferred: u32 = typed.inferred_calls[expr_slot];
+            let member_args_ty: u32 = match application > 0u32 && (application as u64) <= typed.boundary_count && (application as u64) <= typed.boundary_applications.length {
+                true -> typed.boundary_applications[(application - 1u32) as u64].member_arguments,
+                false -> |tside|::TYPE_NONE
+            };
+            let supplied_boundary_generics: u32 = match {
+                boundary_inferred != |tside|::TYPE_NONE -> |tside|::type_data_c(@typed.pool, boundary_inferred),
+                member_args_ty != |tside|::TYPE_NONE && |tside|::type_kind(@typed.pool, member_args_ty) == |tside|::TY_KIND_GENERIC_INSTANCE ->
+                    |tside|::type_data_c(@typed.pool, member_args_ty),
+                _ -> call_value.machine_arguments.count
+            };
             transition {
                 boundary == |tside|::TYPE_NONE || !call_value.target_is_static || call_value.evidence_count != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
-                call_value.machine_arguments.count != expected_boundary_generics ->
+                supplied_boundary_generics != expected_boundary_generics ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, true) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym),
@@ -2553,6 +2572,29 @@ machine contract_embedding(
     }
 }
 
+machine all_record_fields_const(
+    table: @|exprs|::ExpressionTable,
+    fields: |rel|::PageHandleSpan,
+    remaining: u32,
+    prepared: @|pside|::PreparedSyntaxSideTable
+) -> bool
+    terminates by remaining
+{
+    let first: u64 = fields.start.arena_index as u64;
+    let end: u64 = first + (remaining as u64);
+    transition {
+        remaining == 0 -> true,
+        first == 0 || end < 2 || end - 2 >= table.fields.length || end - 2 >= (table.field_count as u64) -> false,
+        _ -> {
+            let field_const: |pside|::ConstValue = get_expr_const(prepared, table.fields[end - 2].value);
+            match field_const.kind == |pside|::CONST_NONE {
+                true -> false,
+                false -> all_record_fields_const(table, fields, remaining - 1, prepared)
+            }
+        }
+    }
+}
+
 machine finish_prep_expr(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -2599,6 +2641,18 @@ machine finish_prep_expr(
                                 _ -> |pside|::const_uint(value.magnitude)
                             },
                         |exprs|::ExpressionNode::Boolean { value } -> |pside|::const_bool(value),
+                        |exprs|::ExpressionNode::Float { .. } -> |pside|::const_float(),
+                        |exprs|::ExpressionNode::StructLiteral { value } ->
+                            match all_record_fields_const(@tables.expressions, value.fields, value.fields.count, prepared) {
+                                true -> |pside|::const_struct(),
+                                false -> {
+                                    match require_const {
+                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                        false -> {}
+                                    };
+                                    |pside|::const_none()
+                                }
+                            },
                         |exprs|::ExpressionNode::Name { .. } -> {
                             let sym_id: u32 = resolved.expr_syms[expr_slot];
                             let eval_state: u8 = |pside|::get_const_eval_state(prepared, sym_id);
@@ -2730,16 +2784,17 @@ machine finish_prep_expr(
                             // A parent expression must not fold through an undischarged
                             // addition. Keep the operand constant for the range proof.
                             let row: u64 = domain -| 1;
-                            let needs_proof: bool = match adding && carrier == |tside|::TY_KIND_INT && domain != 0 && row < typed.domain_predicates.length {
+                            let domain_has_facts: bool = match domain != 0 && row < typed.domain_predicates.length {
                                 true -> typed.domain_predicates[row].facts.count > 0,
                                 false -> false
                             };
+                            let needs_proof: bool = adding && carrier == |tside|::TY_KIND_INT && domain_has_facts;
                             let cast_val: |pside|::ConstValue = match needs_proof {
                                 true -> |pside|::const_none(),
                                 false -> get_expr_const(prepared, expression.value)
                             };
                             match {
-                                (has_entry && carrier == |tside|::TY_KIND_DATA) || (adding && expression.semantic_domain.arguments.count > 0) || (require_const && needs_proof) ->
+                                (adding && carrier == |tside|::TY_KIND_DATA && domain_has_facts) || (adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts) || (require_const && needs_proof) ->
                                     |pside|::record_refusal(
                                         prepared,
                                         |pside|::PREP_REFUSAL_DOMAIN_APPLICATION,
