@@ -20,7 +20,7 @@ pub(in crate::planning::package_review) struct ReviewedService {
 /// Source-free boundary service declaration metadata used to join published
 /// `TerminalModule` services without reading `TypedTrees`.
 #[derive(Clone)]
-pub(in crate::planning::package_review) struct ReviewedServiceDeclaration {
+pub struct ReviewedServiceDeclaration {
     pub exact_identity: String,
     pub owner: symbols::SymbolHandle,
     pub nominal: review_evidence::record::PackageReviewNominalIdentity,
