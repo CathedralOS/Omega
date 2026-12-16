@@ -31,7 +31,7 @@ pub(super) struct ActiveGenericParam {
 pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<TypeId> {
     match name {
         "unit" | "Unit" => Some(TypeId::UNIT),
-        "bool" => Some(TypeId::BOOL),
+        "bool" | "Prop" => Some(TypeId::BOOL),
         "never" | "Never" => Some(TypeId::NEVER),
         "str" => Some(TypeId::STR),
         "char" => Some(TypeId::U32),
@@ -48,6 +48,8 @@ pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<
         "isize" => Some(TypeId::ISIZE),
         "f32" => Some(TypeId::F32),
         "f64" => Some(TypeId::F64),
+        "i" => Some(pool.intern(TypeKind::Int, 1, 0, 1)),
+        "u" => Some(pool.intern(TypeKind::Int, 0, 0, 1)),
         _ => parse_arbitrary_width_integer(pool, name),
     }
 }
@@ -73,7 +75,10 @@ fn parse_arbitrary_width_integer(pool: &mut TypePool, name: &str) -> Option<Type
     Some(pool.intern(TypeKind::Int, signed, bit_width, 0))
 }
 
-pub(super) fn type_id_from_landed_integer(landed: LandedIntegerType) -> TypeId {
+pub(super) fn type_id_from_landed_integer(
+    pool: &mut TypePool,
+    landed: LandedIntegerType,
+) -> TypeId {
     if matches!(landed, LandedIntegerType::Addr) {
         return TypeId::ADDRESS;
     }
@@ -86,6 +91,11 @@ pub(super) fn type_id_from_landed_integer(landed: LandedIntegerType) -> TypeId {
         (true, Some(16)) => TypeId::I16,
         (true, Some(32)) => TypeId::I32,
         (true, Some(64)) => TypeId::I64,
+        (signed, Some(bit_width)) if (1..=128).contains(&bit_width) => {
+            pool.intern(TypeKind::Int, u32::from(signed), bit_width as u32, 0)
+        }
+        (true, None) => pool.intern(TypeKind::Int, 1, 0, 1),
+        (false, None) => pool.intern(TypeKind::Int, 0, 0, 1),
         _ => TypeId::UNTYPED_INT,
     }
 }
