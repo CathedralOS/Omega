@@ -205,6 +205,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     // must never be checked against bytes of the next module.
     mutable old: |evidence|::GoalLink;
     old.start = 300;
+    old.psi_operation = 4294967299;
     old.site.operation = 23;
     goals[0] = old;
     goals[1] = old;
@@ -226,7 +227,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
             false -> {},
             true -> {
                 let link: |evidence|::GoalLink = links[i];
-                require_true(link.site.operation == 0);
+                require_true(link.site.operation == 0 && link.psi_operation == 0);
                 let key: |prefix|::IdentitySlot = keys[i];
                 require_true(
                     match {
@@ -240,6 +241,51 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
             }
         }
     }
+}
+
+public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 232];
+    companion(@mutable data [..]);
+    mutable keys: [|prefix|::IdentitySlot; 2];
+    mutable goals: [|evidence|::GoalLink; 2];
+    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100, .. };
+    require_true(|evidence|::read(@data [..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
+    // Receipt alone supplies no operation owner. Simulate the catalog
+    // linking the second seal at a site with a full-width operation ID.
+    let op: u64 = 4294967299;
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    let index: u64 = match keys[0].end == 4 {
+        true -> 0,
+        false -> 1
+    };
+    match index < goals.length {
+        true -> {
+            goals[index].psi_operation = op;
+            goals[index].site.operation = |scalar|::TAG_EXACT_ADD;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    match |evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable work) {
+        |evidence|::IntegerSeal::Sealed { fingerprint } -> {
+            let expected: [u8; 32] = |loading|::read_bytes32_from(@data [200..232]);
+            require_true(|loading|::bytes32_eq(fingerprint, expected));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, 3, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [..231], @keys[..], @goals[..], 1, op, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 4294967297, op, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    mutable spent: |loading|::LoadAccount;
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
 }
 
 public machine test_every_seal_binds_parts_and_all_digest_bytes()

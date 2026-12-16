@@ -208,7 +208,7 @@ machine copy_bytes32_into(
     }
 }
 
-machine read_bytes32_from(
+public machine read_bytes32_from(
     src: @[u8]
 ) -> [u8; 32]
     requires src.length == 32u64

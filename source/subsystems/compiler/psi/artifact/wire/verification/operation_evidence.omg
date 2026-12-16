@@ -340,6 +340,7 @@ public data IntegerSite [copy] {
 // The payload ends at the verified 32-byte fingerprint. Both offsets
 // are relative to the evidence section and valid only after intact receipt.
 public data GoalLink [copy] {
+    psi_operation: u64;
     start: u64;
     fingerprint_start: u64;
     site: IntegerSite;
@@ -543,6 +544,66 @@ public machine observe_operation(
     }
 }
 
+// An unsealed checked operation and a refusal to locate its seal are
+// distinct. Only the former has a zero proof fingerprint in target lowering.
+public data IntegerSeal {
+    case Unsealed;
+    case Sealed(fingerprint: [u8; 32]);
+    case Invalid;
+    case ResourceLimit;
+}
+
+// After receipt, site matching and canonical goal comparison, read the
+// original digest from the same evidence section. The hash index uses
+// (machine, obligation), so an occupied key must also name this operation.
+public machine integer_seal(
+    section: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[GoalLink],
+    owner: u64,
+    operation: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> IntegerSeal {
+    transition {
+        owner == 0 || operation == 0 || obligation == 0 || keys.length > goals.length -> IntegerSeal::Invalid,
+        _ -> {
+            let position: ProbeResult = seal_position(keys, owner, obligation, work);
+            let index: u64 = position.index;
+            transition {
+                position.exhausted -> IntegerSeal::ResourceLimit,
+                index >= keys.length -> IntegerSeal::Unsealed,
+                _ -> {
+                    let link: GoalLink = goals[index];
+                    let start: u64 = link.fingerprint_start;
+                    transition {
+                        link.psi_operation != operation || link.site.operation == 0 || link.start >= start -> IntegerSeal::Invalid,
+                        start > section.length || section.length - start < 32 -> IntegerSeal::Invalid,
+                        _ -> IntegerSeal::Sealed {
+                                fingerprint: |loading|::read_bytes32_from(@section[start..start + 32])
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seal_position(
+    keys: @[|prefix|::IdentitySlot],
+    owner: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> ProbeResult {
+    let position: ProbeResult = bucket(keys, owner, obligation, false, work);
+    let index: u64 = position.index;
+    transition {
+        position.exhausted || index >= keys.length -> position,
+        keys[index].start == owner && keys[index].end == obligation -> position,
+        _ -> ProbeResult { index: keys.length, exhausted: false }
+    }
+}
+
 public machine observe(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable SiteMatches,
@@ -562,7 +623,7 @@ public machine match_index(
         sites.owner == 0 || keys.length == 0 || sites.exhausted -> keys.length,
         _ -> {
             let owner: u64 = sites.owner;
-            let position: ProbeResult = bucket(keys, owner, obligation, false, @mutable sites.work);
+            let position: ProbeResult = seal_position(keys, owner, obligation, @mutable sites.work);
             let index: u64 = position.index;
             let word: u64 = index / 64;
             transition {
@@ -575,7 +636,7 @@ public machine match_index(
                     sites.exhausted = true;
                     keys.length
                 },
-                keys[index].start == owner && keys[index].end == obligation -> {
+                _ -> {
                     let bit: u64 = 1u64 << (index % 64);
                     let previous: u64 = sites.seen[word];
                     transition {
@@ -590,8 +651,7 @@ public machine match_index(
                         },
                         _ -> keys.length
                     }
-                },
-                _ -> keys.length
+                }
             }
         }
     }
