@@ -1,6 +1,7 @@
 // Positive and negative twin tests for Stage 04 `emit_native_pipeline`
 // (`BoundFramedMachineProgram` -> ELF64, PE64, and ad-hoc signed Mach-O images).
 
+use {target_vocabulary}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -4958,4 +4959,78 @@ public machine test_jump_patch_crosses_text_page(
         @mutable bufs.image_output[..]
     );
     require_ok(!missing.admitted && missing.image_byte_length == 0 && bufs.image_output[8190] == prior);
+}
+
+public machine test_aarch64_trapping_shift_image_words(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies ShiftImageTests::run
+    crashes? Trap
+{
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instructions[1].immediate_value = 3u64;
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_preg: 2u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        writes_flags: true,
+        trapping: |bound_ir|::TrappingInteger {
+            psi_operation: 17,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_SHIFT_LEFT,
+                carrier: |arithmetic|::SAT_I16
+            },
+            right_carrier: |arithmetic|::SAT_U8
+        },
+        ..
+    };
+    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    // Two constant loads, nine checked shift words, one return move and the four-word Linux exit.
+    require_ok(image.admitted && image.text_byte_length == 64u64);
+    require_ok(image.image_byte_length <= 65536u64 && image.text_file_offset <= image.image_byte_length);
+    require_ok(image.text_byte_length <= image.image_byte_length - image.text_file_offset);
+    // GNU aarch64-linux-gnu-as 2.44. Each branch skips exactly one BRK.
+    let expected: [u32; 9] = [
+        0x93403C0Eu32, // sxth x14, w0
+        0xD3401C2Fu32, // ubfx x15, x1, #0, #8
+        0xF10041FFu32, // cmp x15, #16
+        0x54000043u32, // b.lo .+8
+        0xD4200000u32, // brk #0
+        0x9ACF21C2u32, // lsl x2, x14, x15
+        0xEB22A05Fu32, // cmp x2, w2, sxth
+        0x54000040u32, // b.eq .+8
+        0xD4200000u32 // brk #0
+    ];
+    check_words(@bufs.image_output[..], image.text_file_offset + 8u64, @expected[..], 0u64);
+
+    machine check_words(
+        bytes: @[u8],
+        offset: u64,
+        words: @[u32],
+        index: u64
+    )
+        requires index <= words.length
+        terminates by words.length - index
+        crashes? Trap
+    {
+        transition index < words.length {
+            false -> {},
+            true -> {
+                require_ok(bytes.length >= 4u64 && offset <= bytes.length - 4u64);
+                let word: u32 = (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32);
+                require_ok(word == words[index]);
+                check_words(bytes, offset + 4u64, words, index + 1u64)
+            }
+        }
+    }
 }
