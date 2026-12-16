@@ -8,26 +8,8 @@ version.workspace = true
 name = "normalized_foreign_call_plan"
 path = "src/admit_foreign_call.rs"
 
-[features]
-test-support = [
-    "dep:layout-plans",
-    "dep:calling-conventions",
-    "dep:function-identity",
-    "dep:operation-evidence",
-    "dep:provider-stack-contribution",
-    "dep:target-vocabulary",
-    "dep:terminal-psi",
-]
-
 [dependencies]
-operation-evidence = { path = "../../operation-evidence", optional = true }
-layout-plans = { path = "../../../../psi/layouts/geometry", optional = true }
 register-model = { path = "../../../targets/register-model" }
 selected-instructions = { path = ".." }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 target = { path = "../../../targets/target" }
-calling-conventions = { path = "../../../targets/calling-conventions", optional = true }
-function-identity = { path = "../../function-identity", optional = true }
-provider-stack-contribution = { path = "../../../verification/provider-admission/same-stack", optional = true }
-target-vocabulary = { path = "../../target-operations/target-vocabulary", optional = true }
-terminal-psi = { path = "../../../../psi", optional = true }

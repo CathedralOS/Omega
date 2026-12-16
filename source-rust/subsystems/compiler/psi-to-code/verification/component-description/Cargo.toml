@@ -7,9 +7,6 @@ version.workspace = true
 [lib]
 path = "description.rs"
 
-[features]
-test-support = []
-
 [dependencies]
 wire = { path = "../../../../../foundation/wire" }
 service-surface = { path = "../../../psi/interfaces/service-surface" }

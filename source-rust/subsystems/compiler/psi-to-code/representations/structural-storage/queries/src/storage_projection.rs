@@ -5,8 +5,7 @@
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
-    ByteSequenceCarrier, ByteSequencePredicateSet, StructuralPathSegment,
-    StructuralTypeDeclaration, StructuralTypeShape,
+    ByteSequenceCarrier, ByteSequencePredicateSet, StructuralPathSegment, StructuralTypeDeclaration,
 };
 use terminal_semantics::borrowed_referent_matches;
 
@@ -286,10 +285,6 @@ mod tests {
         assert!(byte.matches(types.iter(), byte));
         assert!(!byte.matches(types.iter(), wide));
     }
-}
-pub fn shared_view_declaration(declaration: &StructuralTypeDeclaration) -> bool {
-    declaration.shape.is_borrowed_byte_view()
-        || matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

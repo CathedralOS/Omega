@@ -50,17 +50,6 @@ pub struct UnitParameterRecord {
 pub struct ParameterFunctionAbiRecord {
     pub call_plan: CallPlan,
     pub parameters: Vec<target_vocabulary::ScalarAbiValue>,
-    pub entry_register_spills: Vec<UnitEntryRegisterSpillRecord>, // Entry stores preserving incoming register values
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnitEntryRegisterSpillRecord {
-    pub source_value: ValueId,
-    pub parameter_index: usize,
-    pub register: MachineRegister,
-    pub byte_offset: u32,
-    pub code_offset: usize,
-    pub byte_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

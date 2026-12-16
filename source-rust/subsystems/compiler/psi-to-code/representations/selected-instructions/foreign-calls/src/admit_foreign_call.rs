@@ -24,9 +24,7 @@ with the individual instruction-set crates.
 `isa-aarch64` and `isa-x86_64` instantiate `Fixup` and `Template` with their
 architecture-specific fixup kind, state, and callback destination types, and
 call `admit` from their `selected_form_encoding` foreign-call encoders and
-validators. Under the `test-support` feature, `fixture` supplies the shared
-normalized-foreign-call test records, callback rosters, and end-to-end template
-validation sweeps used by both ISA crates.
+validators.
 */
 
 use register_model::{
@@ -39,9 +37,6 @@ use selected_instructions::{
 };
 use semantic_vocabulary::BoundaryMachineId;
 use target::NativeTarget;
-
-#[cfg(feature = "test-support")]
-pub mod fixture;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

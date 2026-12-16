@@ -23,5 +23,4 @@ layout-plans = { path = "../../../psi/layouts/geometry" }
 [dev-dependencies]
 register-model = { path = "../register-model", features = ["test-support"] }
 isa-conformance = { path = "../../tests/isa-conformance" }
-normalized-foreign-call-plan = { path = "../../representations/selected-instructions/foreign-calls", features = ["test-support"] }
 optimization-core = { path = "../../representations/optimization-records" }

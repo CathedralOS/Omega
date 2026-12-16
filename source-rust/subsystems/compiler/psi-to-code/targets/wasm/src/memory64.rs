@@ -4,23 +4,6 @@
 use crate::wasm::codec::module::{BlockType, Instruction, ValType};
 use crate::wasm::memory::arena::GLOBAL_HEAP_CURSOR;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Memory64Config {
-    pub is_memory64: bool,
-    pub initial_pages: u64,
-    pub maximum_pages: Option<u64>,
-}
-
-impl Memory64Config {
-    pub const fn addr_val_type(self) -> ValType {
-        if self.is_memory64 {
-            ValType::I64
-        } else {
-            ValType::I32
-        }
-    }
-}
-
 /// Converts a top-of-stack `i64` byte offset or length into the target's address
 /// type (`i64` on `wasm64`, `i32` on `wasm32`), trapping via `unreachable` on
 /// `wasm32` if the unsigned `u64` value exceeds `u32::MAX`.
