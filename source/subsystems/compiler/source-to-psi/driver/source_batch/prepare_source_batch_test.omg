@@ -367,6 +367,30 @@ public machine test_measure_fields_follow_their_source_page()
     check(prepared.refusal.related_symbol == bindings[0].root_syms[0] && prepared.refusal.span_end == 21);
 }
 
+// A lexicographic measure names projections rather than an expression
+// body. Typing retains its signature before preparation checks support.
+public machine test_lexicographic_measure_reaches_preparation()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "measure Counter::Order lexicographic { value }";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    let name: u32 = |side|::lookup_name_id(@symbols.names, "Counter::Order");
+    let owner: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MEASURE);
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    check(owner > 0 && (owner as u64) <= typed.sym_types.length && typed.sym_types[(owner - 1) as u64] == |types|::TYPE_U64);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE && prepared.refusal.related_symbol == owner);
+    check(prepared.refusal.span_start == 17 && prepared.refusal.span_end == 22);
+}
+
 public machine test_measure_body_diagnostics_precede_preparation()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap
@@ -374,7 +398,6 @@ public machine test_measure_body_diagnostics_precede_preparation()
     check_type("machine walk(xs: @[u8]) terminates by xs.Length {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("data Counter { value: u64; } machine walk(c: Counter) terminates by c.missing {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("data Counter { value: u64; } measure Bad(c: Counter) -> u64 { c.missing }", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
-    check_type("measure Counter::Order lexicographic { value }", |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
     check_type("const Wrong: bool = 1u64;", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     check_type("measure Counter::Rank(x: u64) -> u64 { x + 1u64 }", |types|::TYPE_REFUSAL_NONE);
 
