@@ -306,6 +306,23 @@ public data PublishedStructuralPlace [copy] {
     kind: |places|::StructuralPlaceWire;
 }
 
+// Interpret the wire fields here, where the place tag determines their roles.
+public machine is_operation_result(
+    place: PublishedStructuralPlace,
+    producer: u64,
+    storage: u64
+) -> bool {
+    place.kind.tag == |places|::PLACE_OPERATION_RESULT && place.kind.id_a == producer && place.kind.id_b == storage
+}
+
+public machine is_byte_literal(
+    place: PublishedStructuralPlace,
+    ordinal: u32,
+    storage: u64
+) -> bool {
+    place.kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && place.kind.ordinal_or_pos == ordinal && place.kind.id_a == storage
+}
+
 public data PublishedStructuralParam [copy] {
     place_id: u64;
     structural_type: u64;
@@ -6814,7 +6831,7 @@ machine validate_machine_effects_and_ranks(
             _ -> {
                 let place: PublishedStructuralPlace = input.structural_places[first];
                 transition place.place_id == result.place_id {
-                    true -> place.kind.tag == |places|::PLACE_OPERATION_RESULT && place.kind.id_a == producer && place.kind.id_b == result.structural_type,
+                    true -> is_operation_result(place, producer, result.structural_type),
                     false -> operation_result_home(input, result, producer, first + 1, count - 1)
                 }
             }
