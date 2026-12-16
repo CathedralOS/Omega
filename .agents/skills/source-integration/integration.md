@@ -229,3 +229,10 @@ literal Source::Path location relative to its declaring build.omg and
 check that the destination exists. Restore affected manifests from the
 tested revision as a batch, then repeat the path check. This only checks
 paths. The compiler still checks package names and imports.
+
+Also compare each focused manifest's dependency declarations against
+the tested revision. A path check cannot see a missing declaration.
+For example, a copied syntax resolver omitted the new service-reaches
+dependency even though every remaining location existed. Keep all current
+dependencies when narrowing registrations, including dependencies of
+transitive packages. Remove any test-only tags along with their groups.
