@@ -268,7 +268,7 @@ machine exercise(
                                     check(publication.publication.input.structural_field_count == 8);
                                 }
                             };
-                            let sites: @|requests|::Companions = @publication.publication.boundaries.requests;
+                            let sites: @|requests|::Companions = |frontend|::build_request_sites(@publication);
                             check(sites.entry_id == id as u64 && !sites.refused);
                             check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
                             match scenario {
@@ -301,13 +301,15 @@ machine exercise(
                             };
                             check(publication.publication.input.struct_op_result_count > 0);
                             check(publication.publication.input.boundary_machine_count == 0);
-                            check(publication.publication.boundaries.requests.entry_id == 0);
+                            let rejected: @|requests|::Companions = |frontend|::build_request_sites(@publication);
+                            check(rejected.entry_id == 0);
                             work.resolved.selection_receiver = original;
                         },
                         _ -> {}
                     };
                     check(|frontend|::publish_checked_build(id, first.root_syms[1], plan, 1, @work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::Refused);
-                    check(publication.publication.boundaries.requests.entry_id == 0);
+                    let cleared: @|requests|::Companions = |frontend|::build_request_sites(@publication);
+                    check(cleared.entry_id == 0);
                 },
                 false -> {}
             };

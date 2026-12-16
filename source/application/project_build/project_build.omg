@@ -632,7 +632,7 @@ machine check_selected(
                                         |frontend|::BuildPublication::Refused { status } -> BuildInputResult::PublicationRefused { status: status },
                                         |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
                                             BuildInputResult::Activation {
-                                                result: |activation|::start(artifact, written, fingerprint, machine_id, arguments, runtime)
+                                                result: |activation|::start(artifact, written, fingerprint, machine_id, publication, arguments, runtime)
                                             }
                                     }
                                 }

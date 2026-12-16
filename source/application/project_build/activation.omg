@@ -1,5 +1,7 @@
 // Reuse the interpreter workspace only after consuming the returned plan.
 use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/host/installed_requests.omg as installed;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {build_entry}/activation/returned_product.omg as product;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -13,6 +15,7 @@ use arguments/build_inputs.omg as capture;
 const INVOCATION_WORK: u64 = 100000;
 
 public data InterpreterWorkspace {
+    dependencies: |installed|::Session;
     identities: [|prefix|::IdentitySlot; 16384];
     metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
@@ -26,6 +29,7 @@ public machine start(
     written: u64,
     fingerprint: [u8; 32],
     machine_id: u32,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace
 ) -> |receiver|::Invocation
@@ -33,6 +37,7 @@ public machine start(
 {
     let count: u64 = arguments.cursor.count;
     let used: u64 = arguments.cursor.used;
+    |installed|::clear(@mutable workspace.dependencies);
     transition {
         written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication,
         count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
@@ -42,6 +47,8 @@ public machine start(
                 @artifact[..written],
                 fingerprint,
                 machine_id as u64,
+                |frontend|::build_request_sites(publication),
+                @mutable workspace.dependencies,
                 @arguments.spans[..count],
                 @arguments.bytes[..used],
                 INVOCATION_WORK,
