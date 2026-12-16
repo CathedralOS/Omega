@@ -407,6 +407,8 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.call_arg_count == 2);
     require_ok(call.call_arguments[0] == 1 && call.call_arguments[1] == 2);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[0] == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[1] == |abstract_ir|::SCALAR_TYPE_U8);
     require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 1);
     require_ok(bufs.bridge_workspace.input_program.operations[3].result_value_id == 3);
 
