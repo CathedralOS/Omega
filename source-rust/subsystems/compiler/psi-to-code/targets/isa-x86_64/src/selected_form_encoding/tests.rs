@@ -3501,6 +3501,22 @@ fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
         }
     }
 
+    // Only address projections can expand beyond one signed displacement.
+    // Reusing r12 forces the longest base encoding on every step.
+    let key = Key {
+        family: Family::AddressOffset,
+        variant: 0,
+    };
+    let operands = views(p, &["r12", "r12"]);
+    for (byte_offset, expected) in [(1 << 31, 13), (u32::MAX - 1, 16), (u32::MAX, 21)] {
+        let kind = Kind::AddressOffset { byte_offset };
+        let enc =
+            encode_x86_64_selected_memory_form(p, kind, key, &operands, i64::from(byte_offset))
+                .unwrap();
+        assert_eq!(enc.bytes().len(), expected);
+        check_size(key, enc.bytes().len(), &format!("{kind:?}"));
+    }
+
     // Ordinary loads, stores, indexed accesses, and byte loops across low and high GPRs.
     for (names, disp) in [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"][..], 0x1000)] {
         let ops = views(p, names);

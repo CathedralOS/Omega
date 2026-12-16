@@ -976,7 +976,9 @@ pub(super) fn declaration(
             vec![0],
             vec![1],
             MachineEncodedMemoryEffect::NoneV1,
-            crate::encoder_resolved(3, Some(8)),
+            // A u32 offset can need two disp32 LEAs and a final +1.
+            // An r12 base at each step adds a SIB byte to all three.
+            crate::encoder_resolved(3, Some(8 + 8 + 5)),
         ),
         Semantic::Load16Indexed | Semantic::Load32Indexed | Semantic::Load64Indexed => {
             let element_bytes = semantic.indexed_load_bytes().expect("indexed load width");
