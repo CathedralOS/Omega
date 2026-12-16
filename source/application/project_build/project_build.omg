@@ -43,7 +43,7 @@ use {system}/virtual_memory.omg as vm;
 
 public data SourceCheck [copy] {
     case Pending;
-    case Finished(outcome: |frontend|::ParseThroughCheckResult);
+    case Finished(outcome: |frontend|::ParseThroughCheckResult, position: |diagnostics|::Position);
 }
 
 public data Project {
@@ -272,8 +272,10 @@ public machine load(
                     );
                     match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
                         true -> {
+                            let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, @mutable project.workspace);
                             project.source_check = SourceCheck::Finished {
-                                outcome: |frontend|::check_parsed_text(source, @mutable project.workspace)
+                                outcome: checked,
+                                position: |diagnostics|::position(source, checked)
                             };
                         },
                         false -> {}
@@ -374,14 +376,20 @@ machine source_check_error(
 // checked call through its own specialization and retained symbol.
 machine report_check_failure(
     check: SourceCheck,
+    path: @[u8],
     workspace: @|frontend|::Stage06Workspace,
     fallback: @[u8]
 ) -> bool
     reaches |process|::StandardError
 {
     transition check {
-        SourceCheck::Finished { outcome } ->
+        SourceCheck::Finished { outcome, position } ->
             match outcome {
+                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } ->
+                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, path, position) {
+                        true -> false,
+                        false -> failure(fallback)
+                    },
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
                     match refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING {
                         true -> report_call(workspace, refusal, fallback),
@@ -942,6 +950,7 @@ machine report_empty_comparison(
 public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
+    manifest_path: @[u8],
     logical_path: @[u8],
     arguments: @|capture|::BuildArguments,
     directory: @|output|::Directory,
@@ -962,7 +971,7 @@ public machine plan_target(
     let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
     let check_error: @[u8] = match project.source_check {
         SourceCheck::Pending -> "omega: could not check the selected source",
-        SourceCheck::Finished { outcome } -> source_check_error(outcome)
+        SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
     };
     transition {
         plan.status != |planner|::PLAN_OK -> {
@@ -988,7 +997,7 @@ public machine plan_target(
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
         plan_request.check_only -> {
             transition {
-                check_error.length != 0 -> report_check_failure(project.source_check, @project.workspace, check_error),
+                check_error.length != 0 -> report_check_failure(project.source_check, manifest_path, @project.workspace, check_error),
                 project.workspace.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
                 slot.exists && !|executable|::check_default_application(@project.workspace, slot) -> failure("omega: unsupported program entry contract"),
                 _ -> true
@@ -1003,7 +1012,7 @@ public machine plan_target(
                 false -> {}
             };
             transition check_error.length != 0 {
-                true -> report_check_failure(project.source_check, @project.workspace, check_error),
+                true -> report_check_failure(project.source_check, manifest_path, @project.workspace, check_error),
                 false -> {
                     let published: bool = match {
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> {

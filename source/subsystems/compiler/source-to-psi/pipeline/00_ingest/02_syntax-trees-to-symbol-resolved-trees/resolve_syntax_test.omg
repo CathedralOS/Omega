@@ -248,6 +248,8 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
     );
     require_ok(bad_sym == |resolver|::SYMBOL_NONE);
     require_ok(resolved_bad.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+    require_ok(resolved_bad.refusal.missing_name != 0 && resolved_bad.refusal.missing_name <= resolved_bad.names.count);
+    require_ok(resolved_bad.refusal.lookup_scope == |resolver|::ROOT_SYMBOL);
     require_ok(resolved_bad.refusal.span_start == 12u64 && resolved_bad.refusal.span_end == 19u64);
 }
 
@@ -579,4 +581,5 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
     |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, definition, retry, @mutable resolved);
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
     require_ok(resolved.refusal.span_start == 6 && resolved.refusal.span_end == 13);
+    require_ok(resolved.refusal.missing_name != 0 && resolved.refusal.lookup_scope == retry);
 }

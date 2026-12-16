@@ -1,3 +1,6 @@
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {omega_source}/source.omg as src;
 // Render each complete diagnostic once so the path and reason share the same
 // literal escaping and byte limit as other project errors.
 use {cli_options}/compile.omg;
@@ -96,5 +99,127 @@ machine preparation_message(
                 false -> 0u64
             },
         _ -> 0u64
+    }
+}
+
+// Standalone source checking runs before target planning releases a
+// diagnostic. Resolve the position while the source bytes are still live.
+// Names and lexical scopes remain in the resolved symbol table.
+public data Position [copy] {
+    bytes: [u8; 42];
+    length: u64;
+}
+
+public machine position(
+    source: @[u8],
+    outcome: |frontend|::ParseThroughCheckResult
+) -> Position {
+    mutable location: Position;
+    match outcome {
+        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
+            match refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
+                true -> {
+                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
+    };
+    location
+}
+
+// Trait operations are state symbols. Nested lexical scopes belong to
+// the declaration whose signature the compiler was reading.
+machine declaration(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    remaining: u32
+) -> u64
+    terminates by remaining
+{
+    let slot: u64 = (scope as u64) -| 1;
+    transition {
+        remaining == 0 || scope == 0 || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |symbols|::MAX_SYMBOLS,
+        _ -> {
+            let kind: u8 = table.symbol_kind[slot];
+            transition {
+                kind == |symbols|::KIND_TRAIT || kind == |symbols|::KIND_DATA || kind == |symbols|::KIND_MACHINE -> slot,
+                _ -> declaration(table, table.symbol_parent[slot], remaining - 1)
+            }
+        }
+    }
+}
+
+public machine report_resolution(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    refusal: |symbols|::ResolveRefusal,
+    path: @[u8],
+    location: Position
+) -> bool
+    reaches |process|::StandardError
+{
+    let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
+    transition {
+        refusal.kind != |symbols|::REFUSAL_UNDECLARED_TYPE || owner >= |symbols|::MAX_SYMBOLS -> false,
+        location.length == 0 || location.length > location.bytes.length -> false,
+        _ -> {
+            let context: @[u8] = match table.symbol_kind[owner] {
+                |symbols|::KIND_TRAIT -> "trait",
+                |symbols|::KIND_DATA -> "data declaration",
+                _ -> "signature"
+            };
+            render(@table.names, refusal.missing_name, table.symbol_name[owner], context, path, @location.bytes[..location.length])
+        }
+    }
+}
+
+machine render(
+    pool: @|symbols|::NamePool,
+    unknown: u32,
+    owner: u32,
+    context: @[u8],
+    path: @[u8],
+    location: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
+    let missing: u64 = (unknown as u64) -| 1;
+    let scope: u64 = (owner as u64) -| 1;
+    transition {
+        unknown == 0 || unknown > pool.count || missing >= |symbols|::MAX_NAMES -> false,
+        owner == 0 || owner > pool.count || scope >= |symbols|::MAX_NAMES -> false,
+        _ -> {
+            let first: u64 = pool.starts[missing] as u64;
+            let last: u64 = first + (pool.lengths[missing] as u64);
+            let start: u64 = pool.starts[scope] as u64;
+            let end: u64 = start + (pool.lengths[scope] as u64);
+            transition {
+                first >= last || last > pool.bytes.length || start >= end || end > pool.bytes.length -> false,
+                _ -> {
+                    mutable message: [u8; 10240];
+                    let count: u64 = join_message(
+                        @mutable message[..],
+                        "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `",
+                        @pool.bytes[first..last],
+                        "` while reading the ",
+                        context,
+                        " of `"
+                    );
+                    let name: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], count, @pool.bytes[start..end]);
+                    let suffix: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], name.next_pos, "`");
+                    match count > 0 && name.ok && suffix.ok && suffix.next_pos <= message.length {
+                        false -> false,
+                        true -> {
+                            report_error(@message[..suffix.next_pos], false);
+                            |err|::ErrorConsole::write("    at ");
+                            |err|::ErrorConsole::write(path);
+                            |err|::ErrorConsole::write_line(location);
+                            true
+                        }
+                    }
+                }
+            }
+        }
     }
 }

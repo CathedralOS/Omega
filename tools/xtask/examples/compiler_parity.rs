@@ -36,6 +36,73 @@ fn main() {
         )
     }
 
+    fn compare_rejection(
+        dir: &Path,
+        compilers: &[PathBuf],
+        args: &[&str],
+        status: i32,
+        reason: &str,
+    ) -> usize {
+        let reference = run(dir, &compilers[0], args);
+        assert_eq!(
+            reference.status.code(),
+            Some(status),
+            "{args:?}: {reference:?}"
+        );
+        assert!(
+            message(&reference).contains(reason),
+            "{args:?}: {reference:?}"
+        );
+        let hosted = run(dir, &compilers[1], args);
+        if hosted == reference {
+            return 0;
+        }
+        eprintln!("{args:?} {reason:?} expected {reference:?}, got {hosted:?}");
+        1
+    }
+
+    fn resolution_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut total = 0;
+        let mut failures = 0;
+        for (declaration, owner) in [
+            (
+                "public boundary trait Reader { machine take(value: @Missing) reaches none; }",
+                "trait of `Reader`",
+            ),
+            (
+                "public trait Reader { machine take() -> Missing; }",
+                "trait of `Reader`",
+            ),
+            (
+                "public data Item { value: Missing; }",
+                "data declaration of `Item`",
+            ),
+            ("machine read(value: Missing) {}", "signature of `read`"),
+            ("machine read() -> Missing {}", "signature of `read`"),
+        ] {
+            fs::write(
+                dir.join("main.omg"),
+                format!("// unknown type\n{declaration}\nmachine main() {{}}\n"),
+            )
+            .unwrap();
+            for op in ["--check", "build"] {
+                total += 1;
+                failures += compare_rejection(
+                    dir,
+                    compilers,
+                    &[op, "main.omg"],
+                    1,
+                    &format!("`Missing` while reading the {owner}"),
+                );
+            }
+        }
+        println!(
+            "{}/{total} resolution diagnostics matched status, stdout and stderr",
+            total - failures
+        );
+        failures
+    }
+
     fn activation_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut total = 0;
         let mut failures = 0;
@@ -64,19 +131,14 @@ fn main() {
             )
             .unwrap();
             for (op, status) in [("--check", 1), ("build", 1), ("run", 200)] {
-                let args = [op, "build.omg"];
-                let reference = run(dir, &compilers[0], &args);
-                assert_eq!(reference.status.code(), Some(status), "{op}: {reference:?}");
-                assert!(
-                    message(&reference).contains(&format!("Build activation failed: {reason}")),
-                    "{op}: {reference:?}"
-                );
-                let hosted = run(dir, &compilers[1], &args);
                 total += 1;
-                if hosted != reference {
-                    failures += 1;
-                    eprintln!("{op} {body:?} expected {reference:?}, got {hosted:?}");
-                }
+                failures += compare_rejection(
+                    dir,
+                    compilers,
+                    &[op, "build.omg"],
+                    status,
+                    &format!("Build activation failed: {reason}"),
+                );
             }
         }
         println!(
@@ -301,6 +363,9 @@ fn main() {
     fs::create_dir(&root.0).unwrap();
     let mut failures = 0;
     if !saved {
+        let dir = root.0.join("resolution");
+        fs::create_dir(&dir).unwrap();
+        failures += resolution_diagnostics(&dir, &args);
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);
