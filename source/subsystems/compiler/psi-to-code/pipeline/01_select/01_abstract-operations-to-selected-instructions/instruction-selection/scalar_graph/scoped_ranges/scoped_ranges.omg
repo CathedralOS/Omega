@@ -138,32 +138,36 @@ public machine range_compare_decision(
     left: ClosedInterval,
     right: ClosedInterval
 ) -> ComparisonDecision {
-    match predicate {
-        ComparisonPredicate::Equal ->
-            match left.min_value == left.max_value && right.min_value == right.max_value && left.min_value == right.min_value {
-                true -> ComparisonDecision::AlwaysTrue,
-                false ->
-                    match left.max_value < right.min_value || right.max_value < left.min_value {
-                        true -> ComparisonDecision::AlwaysFalse,
-                        false -> ComparisonDecision::Unknown
-                    }
-            },
-        ComparisonPredicate::LessThan ->
-            match left.max_value < right.min_value {
-                true -> ComparisonDecision::AlwaysTrue,
-                false ->
-                    match left.min_value >= right.max_value {
-                        true -> ComparisonDecision::AlwaysFalse,
-                        false -> ComparisonDecision::Unknown
-                    }
-            },
-        ComparisonPredicate::LessOrEqual ->
-            match left.max_value <= right.min_value {
-                true -> ComparisonDecision::AlwaysTrue,
-                false ->
-                    match left.min_value > right.max_value {
-                        true -> ComparisonDecision::AlwaysFalse,
-                        false -> ComparisonDecision::Unknown
+    match left.min_value > left.max_value || right.min_value > right.max_value {
+        true -> ComparisonDecision::Unknown,
+        false ->
+            match predicate {
+                ComparisonPredicate::Equal ->
+                    match left.min_value == left.max_value && right.min_value == right.max_value && left.min_value == right.min_value {
+                        true -> ComparisonDecision::AlwaysTrue,
+                        false ->
+                            match left.max_value < right.min_value || right.max_value < left.min_value {
+                                true -> ComparisonDecision::AlwaysFalse,
+                                false -> ComparisonDecision::Unknown
+                            }
+                    },
+                ComparisonPredicate::LessThan ->
+                    match left.max_value < right.min_value {
+                        true -> ComparisonDecision::AlwaysTrue,
+                        false ->
+                            match left.min_value >= right.max_value {
+                                true -> ComparisonDecision::AlwaysFalse,
+                                false -> ComparisonDecision::Unknown
+                            }
+                    },
+                ComparisonPredicate::LessOrEqual ->
+                    match left.max_value <= right.min_value {
+                        true -> ComparisonDecision::AlwaysTrue,
+                        false ->
+                            match left.min_value > right.max_value {
+                                true -> ComparisonDecision::AlwaysFalse,
+                                false -> ComparisonDecision::Unknown
+                            }
                     }
             }
     }
@@ -177,71 +181,67 @@ public machine refine_comparison_pair(
 ) -> RefinedPair {
     let min_i64: i64 = -9223372036854775808i64;
     let max_i64: i64 = 9223372036854775807i64;
-    match predicate {
-        ComparisonPredicate::Equal ->
-            match expected_true {
-                true -> {
-                    let common: OptionalInterval = range_intersect(left, right);
-                    RefinedPair { left: common, right: common }
-                },
-                false -> {
-                    let next_left: OptionalInterval = refine_not_equal_side(left, right);
-                    let next_right: OptionalInterval = refine_not_equal_side(right, left);
-                    RefinedPair { left: next_left, right: next_right }
-                }
-            },
-        ComparisonPredicate::LessThan ->
-            match expected_true {
-                true -> {
-                    // left < right => left <= right.max - 1, right >= left.min + 1
-                    let new_left: OptionalInterval = match right.max_value > min_i64 {
-                        true -> range_intersect(left, ClosedInterval { min_value: min_i64, max_value: right.max_value - 1i64 }),
-                        false -> OptionalInterval {
-                                present: false,
-                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
-                            }
-                    };
-                    let new_right: OptionalInterval = match left.min_value < max_i64 {
-                        true -> range_intersect(right, ClosedInterval { min_value: left.min_value + 1i64, max_value: max_i64 }),
-                        false -> OptionalInterval {
-                                present: false,
-                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
-                            }
-                    };
-                    RefinedPair { left: new_left, right: new_right }
-                },
-                false -> {
-                    // !(left < right) => left >= right => left >= right.min, right <= left.max
-                    let new_left: OptionalInterval = range_intersect(left, ClosedInterval { min_value: right.min_value, max_value: max_i64 });
-                    let new_right: OptionalInterval = range_intersect(right, ClosedInterval { min_value: min_i64, max_value: left.max_value });
-                    RefinedPair { left: new_left, right: new_right }
-                }
-            },
-        ComparisonPredicate::LessOrEqual ->
-            match expected_true {
-                true -> {
-                    let new_left: OptionalInterval = range_intersect(left, ClosedInterval { min_value: min_i64, max_value: right.max_value });
-                    let new_right: OptionalInterval = range_intersect(right, ClosedInterval { min_value: left.min_value, max_value: max_i64 });
-                    RefinedPair { left: new_left, right: new_right }
-                },
-                false -> {
-                    // !(left <= right) => left > right => left >= right.min + 1, right <= left.max - 1
-                    let new_left: OptionalInterval = match right.min_value < max_i64 {
-                        true -> range_intersect(left, ClosedInterval { min_value: right.min_value + 1i64, max_value: max_i64 }),
-                        false -> OptionalInterval {
-                                present: false,
-                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
-                            }
-                    };
-                    let new_right: OptionalInterval = match left.max_value > min_i64 {
-                        true -> range_intersect(right, ClosedInterval { min_value: min_i64, max_value: left.max_value - 1i64 }),
-                        false -> OptionalInterval {
-                                present: false,
-                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
-                            }
-                    };
-                    RefinedPair { left: new_left, right: new_right }
-                }
+    let empty: OptionalInterval = OptionalInterval {
+        present: false,
+        interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+    match left.min_value > left.max_value || right.min_value > right.max_value {
+        true -> RefinedPair { left: empty, right: empty },
+        false ->
+            match predicate {
+                ComparisonPredicate::Equal ->
+                    match expected_true {
+                        true -> {
+                            let common: OptionalInterval = range_intersect(left, right);
+                            RefinedPair { left: common, right: common }
+                        },
+                        false -> {
+                            let next_left: OptionalInterval = refine_not_equal_side(left, right);
+                            let next_right: OptionalInterval = refine_not_equal_side(right, left);
+                            RefinedPair { left: next_left, right: next_right }
+                        }
+                    },
+                ComparisonPredicate::LessThan ->
+                    match expected_true {
+                        true -> {
+                            // left < right => left <= right.max - 1, right >= left.min + 1
+                            let new_left: OptionalInterval = match right.max_value > min_i64 {
+                                true -> range_intersect(left, ClosedInterval { min_value: min_i64, max_value: right.max_value - 1i64 }),
+                                false -> empty
+                            };
+                            let new_right: OptionalInterval = match left.min_value < max_i64 {
+                                true -> range_intersect(right, ClosedInterval { min_value: left.min_value + 1i64, max_value: max_i64 }),
+                                false -> empty
+                            };
+                            RefinedPair { left: new_left, right: new_right }
+                        },
+                        false -> {
+                            // !(left < right) => left >= right => left >= right.min, right <= left.max
+                            let new_left: OptionalInterval = range_intersect(left, ClosedInterval { min_value: right.min_value, max_value: max_i64 });
+                            let new_right: OptionalInterval = range_intersect(right, ClosedInterval { min_value: min_i64, max_value: left.max_value });
+                            RefinedPair { left: new_left, right: new_right }
+                        }
+                    },
+                ComparisonPredicate::LessOrEqual ->
+                    match expected_true {
+                        true -> {
+                            let new_left: OptionalInterval = range_intersect(left, ClosedInterval { min_value: min_i64, max_value: right.max_value });
+                            let new_right: OptionalInterval = range_intersect(right, ClosedInterval { min_value: left.min_value, max_value: max_i64 });
+                            RefinedPair { left: new_left, right: new_right }
+                        },
+                        false -> {
+                            // !(left <= right) => left > right => left >= right.min + 1, right <= left.max - 1
+                            let new_left: OptionalInterval = match right.min_value < max_i64 {
+                                true -> range_intersect(left, ClosedInterval { min_value: right.min_value + 1i64, max_value: max_i64 }),
+                                false -> empty
+                            };
+                            let new_right: OptionalInterval = match left.max_value > min_i64 {
+                                true -> range_intersect(right, ClosedInterval { min_value: min_i64, max_value: left.max_value - 1i64 }),
+                                false -> empty
+                            };
+                            RefinedPair { left: new_left, right: new_right }
+                        }
+                    }
             }
     }
 
@@ -329,7 +329,10 @@ public machine upsert_refinement(
     requires entry_count <= entries.length
     ensures result <= entries.length
 {
-    find_and_upsert(entries, entry_count, value_id, new_interval, 0u64)
+    match new_interval.min_value > new_interval.max_value {
+        true -> entry_count,
+        false -> find_and_upsert(entries, entry_count, value_id, new_interval, 0u64)
+    }
 
     machine shift_right(
         entries: @mutable [RefinementEntry],
