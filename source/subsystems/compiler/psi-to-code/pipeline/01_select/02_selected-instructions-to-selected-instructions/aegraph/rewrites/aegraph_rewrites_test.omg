@@ -1146,3 +1146,102 @@ public machine test_vector_parity_identities_and_mla_narrowing(
     require_true(c_narrow_mla.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_MUL_ADD_I16X8);
     require_true(bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.b == 1u64 && bufs.equivs[0u64].node.c == 2u64);
 }
+
+machine check_shifted_fold(
+    bufs: @mutable TestBufs,
+    operation: u8,
+    direction: u8,
+    amount: u8,
+    expected: u64
+)
+    crashes? Trap
+{
+    let result: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        14u64,
+        |cap|::enode_shifted_alu(operation, direction, 1u64, 2u64, amount),
+        |cap|::caps_aarch64(|cap|::known_flags_none()),
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 }
+    );
+    require_true(result.union_len == 0u64);
+    transition amount < 64u8 && operation < 5u8 && direction < 3u8 {
+        true -> {
+            require_true(result.equiv_len == 1u64 && bufs.equivs[0].class_id == 14u64 && bufs.equivs[0].node.kind == |cap|::ENODE_CONST && bufs.equivs[0].node.imm == expected);
+        },
+        false -> {
+            require_true(result.equiv_len == 0u64);
+        }
+    }
+}
+
+machine check_shifted_operations(
+    bufs: @mutable TestBufs,
+    direction: u8,
+    amount: u8,
+    shifted: u64
+)
+    crashes? Trap
+{
+    let left: u64 = bufs.const_val[1];
+    check_shifted_fold(bufs, 0, direction, amount, left +% shifted);
+    check_shifted_fold(bufs, 1, direction, amount, left -% shifted);
+    check_shifted_fold(bufs, 2, direction, amount, left & shifted);
+    check_shifted_fold(bufs, 3, direction, amount, left | shifted);
+    check_shifted_fold(bufs, 4, direction, amount, left ^ shifted);
+}
+
+machine check_shifted_amounts(
+    bufs: @mutable TestBufs,
+    amount: u8
+)
+    requires amount <= 64u8
+    terminates by 64u8 - amount
+    crashes? Trap
+{
+    transition amount < 64u8 {
+        true -> {
+            let right: u64 = bufs.const_val[2];
+            // Complement a negative operand before and after a logical shift to model sign extension.
+            let mask: u64 = 0xFFFFFFFFFFFFFFFFu64;
+            let signed: u64 = match right >= 0x8000000000000000u64 {
+                true -> mask ^ ((mask ^ right) >> amount),
+                false -> right >> amount
+            };
+            check_shifted_operations(bufs, 0, amount, right <<% amount);
+            check_shifted_operations(bufs, 1, amount, right >> amount);
+            check_shifted_operations(bufs, 2, amount, signed);
+            check_shifted_amounts(bufs, amount + 1u8)
+        },
+        false -> {
+            check_shifted_operations(bufs, 0, amount, 0);
+            check_shifted_operations(bufs, 1, amount, 0);
+            check_shifted_operations(bufs, 2, amount, 0);
+        }
+    }
+}
+
+public machine test_shifted_alu_constant_results(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    bufs.const_has[1] = true;
+    bufs.const_has[2] = true;
+    bufs.const_val[1] = 0xAC5A96F09E3271D3u64;
+    bufs.const_val[2] = 0x923456789ABCDEF1u64;
+    check_shifted_amounts(bufs, 0);
+    bufs.const_val[2] = 0x723456789ABCDEF1u64;
+    check_shifted_amounts(bufs, 0);
+    check_shifted_fold(bufs, 5, 0, 1, 0);
+    check_shifted_fold(bufs, 0, 3, 1, 0);
+}
