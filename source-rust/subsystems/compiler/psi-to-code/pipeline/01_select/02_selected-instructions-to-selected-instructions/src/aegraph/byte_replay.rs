@@ -573,6 +573,20 @@ struct Corpus {
 }
 
 impl Corpus {
+    #[cfg(feature = "dag-bytes")]
+    fn add_matrix_row(&mut self, completed: usize, position: usize, row: &str) -> usize {
+        let pending = self.visits.len() + self.uncaptured;
+        assert_eq!(
+            position,
+            completed + pending,
+            "missing or repeated matrix position"
+        );
+        self.add(row);
+        let length = self.visits.len() + self.uncaptured;
+        assert_eq!(length, pending + 1, "expected exactly one matrix visit");
+        length
+    }
+
     fn add(&mut self, row: &str) {
         let mut fields = row.splitn(4, ' ');
         let mode = fields.next().unwrap();
@@ -1014,39 +1028,108 @@ fn compare_production_traces() {
 
 #[cfg(feature = "dag-bytes")]
 #[test]
+fn matrix_batches_reject_gaps_and_repeated_positions() {
+    let row = "rewrite 12 6 0,0/,0,1 0,1 input~0@0|input~0@0";
+    let append = |position| {
+        let mut corpus = Corpus::default();
+        assert_eq!(corpus.add_matrix_row(257, 257, row), 1);
+        corpus.add_matrix_row(257, position, row)
+    };
+    assert_eq!(append(258), 2);
+    for position in [257, 259] {
+        assert!(std::panic::catch_unwind(|| append(position)).is_err());
+    }
+}
+
+// Strict local minima compose across disjoint batches. Distinct graph totals
+// do not, so keep the million-key gate on a single globally sorted corpus.
+#[cfg(feature = "dag-bytes")]
+fn matrix_batch_size(count: usize, requested: Option<usize>, enforce: bool, strict: bool) -> usize {
+    assert!((1..=super::byte_matrix::CASES).contains(&count));
+    if enforce {
+        assert_eq!(count, super::byte_matrix::CASES);
+    }
+    let size = requested.unwrap_or(count);
+    assert!(size > 0, "empty matrix batch");
+    if size < count {
+        assert!(
+            strict && !enforce,
+            "batching requires strict local minima without global graph counts"
+        );
+    }
+    size.min(count)
+}
+
+#[cfg(feature = "dag-bytes")]
+#[test]
+fn batches_cannot_replace_global_graph_counts_or_skip_minima() {
+    use super::byte_matrix::CASES;
+    assert_eq!(matrix_batch_size(CASES, None, true, true), CASES);
+    assert_eq!(matrix_batch_size(990, Some(257), false, true), 257);
+    for (count, size, enforce, strict) in [
+        (CASES, 257, true, true),
+        (990, 257, false, false),
+        (990, 0, false, true),
+        (990, 990, true, true),
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| matrix_batch_size(count, Some(size), enforce, strict))
+                .is_err()
+        );
+    }
+}
+
+#[cfg(feature = "dag-bytes")]
+#[test]
 fn generated_scalar_matrix() {
     use super::byte_matrix;
     use target::NativeTarget;
     let count =
         std::env::var("OMEGA_DAG_CASES").map_or(64, |value| value.parse::<usize>().unwrap());
     let enforce = std::env::var_os("OMEGA_DAG_ENFORCE").is_some();
+    let requested = std::env::var_os("OMEGA_DAG_BATCH_SIZE")
+        .map(|value| value.to_str().unwrap().parse().unwrap());
+    let strict = std::env::var_os("OMEGA_DAG_REQUIRE_MINIMA").is_some_and(|value| value == "1");
+    let batch_size = matrix_batch_size(count, requested, enforce, strict);
     for (target, arch, copy) in [
         (NativeTarget::linux_x64(), "x86_64", 3),
         (NativeTarget::linux_arm64(), "arm64", 4),
     ] {
         let mut corpus = Corpus::default();
         let start = std::time::Instant::now();
-        let (pairs, triples) = byte_matrix::generate(target, count, |row| corpus.add(&row));
-        assert_eq!(corpus.visits.len() + corpus.uncaptured, count);
+        let mut replay_time = std::time::Duration::ZERO;
+        let mut completed = 0;
+        let (pairs, triples) = byte_matrix::generate(target, count, |position, row| {
+            let pending = corpus.add_matrix_row(completed, position, &row);
+            let end = position + 1;
+            if pending == batch_size || end == count {
+                let replay_start = std::time::Instant::now();
+                assert_eq!(corpus.visits.len() + corpus.uncaptured, end - completed);
+                let alternatives = corpus.replay(arch, copy, enforce);
+                if enforce {
+                    assert!(
+                        alternatives >= 1_000_000,
+                        "too few distinct choice-bearing graphs"
+                    );
+                }
+                if batch_size < count {
+                    eprintln!("DAG matrix {arch} batch={completed}..{end}");
+                }
+                completed = end;
+                corpus = Corpus::default();
+                replay_time += replay_start.elapsed();
+            }
+        });
+        assert_eq!(completed, count, "incomplete matrix");
         eprintln!(
             "DAG matrix {arch} checked={count}/{} pairs={pairs} triples={triples} elapsed={:?}",
             byte_matrix::CASES,
-            start.elapsed()
+            start.elapsed() - replay_time
         );
-        let alternatives = corpus.replay(arch, copy, enforce);
-        if enforce {
-            assert!(
-                alternatives >= 1_000_000,
-                "too few distinct choice-bearing graphs"
-            );
-        }
         eprintln!(
             "DAG matrix {arch} replayed={count} elapsed={:?}",
             start.elapsed()
         );
-    }
-    if enforce {
-        assert_eq!(count, byte_matrix::CASES);
     }
 }
 
