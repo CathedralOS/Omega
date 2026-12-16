@@ -3689,8 +3689,10 @@ public machine test_boundary_parent_symbols_are_direct_and_distinct()
     let device: u64 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Device", |envelope|::STAGE02_NS_TYPE) as u64;
     require_ok(workspace.resolved.boundary_parent_count == 0 && device > 0 && device <= workspace.resolved.has_applied_boundary_parent.length
         && workspace.resolved.has_applied_boundary_parent[device - 1]);
-    let plain: @[u8] = "boundary trait Base {} boundary trait Device: Base {}";
+    // Keep the same declaration layout so Device reuses its symbol slot.
+    let plain: @[u8] = "boundary trait Generic<T> {} boundary trait Device {} boundary trait Child: Device {}";
     require_ok(|envelope|::parse_and_resolve_text(plain, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok((|envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Device", |envelope|::STAGE02_NS_TYPE) as u64) == device);
     require_ok(workspace.resolved.boundary_parent_count == 1 && device > 0 && device <= workspace.resolved.has_applied_boundary_parent.length
         && !workspace.resolved.has_applied_boundary_parent[device - 1]);
 }
