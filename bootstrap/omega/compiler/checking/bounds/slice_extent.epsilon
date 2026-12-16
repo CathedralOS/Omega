@@ -842,18 +842,82 @@ machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state
     }
     machine sum(index: i32, term: OmegaEquationTerm, need: i32) {
         transition term {
-            OmegaEquationTerm::Addition{a, b} -> parameters(index,
+            OmegaEquationTerm::Addition{a, b} -> parameters(index, a, b,
                 self.term_order_slot(a), self.term_order_offset(a),
                 self.term_order_slot(b), self.term_order_offset(b), need)
             _ -> next(index + 1)
         }
     }
-    machine parameters(index: i32, a: i32, a_off: i32, b: i32, b_off: i32, need: i32) {
+    machine parameters(index: i32, ta: i32, tb: i32, a: i32, a_off: i32, b: i32, b_off: i32, need: i32) {
         transition (a >= 0) && (b >= 0) && (
             (self.sum_order_pair(source, state, before, x, x_off, y, y_off, a, a_off, b, b_off, need) == 1) ||
             (self.sum_order_pair(source, state, before, x, x_off, y, y_off, b, b_off, a, a_off, need) == 1)) {
             true -> return 1
+            _ -> const_left(index, ta, tb, a, a_off, b, b_off, need)
+        }
+    }
+    machine const_left(index: i32, ta: i32, tb: i32, a: i32, a_off: i32, b: i32, b_off: i32, need: i32) {
+        transition b >= 0 {
+            true -> const_left_term(index, self.equation_terms[ta], tb, a, a_off, b, b_off, need)
+            _ -> const_right(index, tb, a, a_off, need)
+        }
+    }
+    machine const_left_term(index: i32, term_a: OmegaEquationTerm, tb: i32, a: i32, a_off: i32, b: i32, b_off: i32, need: i32) {
+        transition term_a {
+            OmegaEquationTerm::Constant{value} -> const_left_check(index, tb, a, a_off, b, b_off, value, need)
+            _ -> const_right(index, tb, a, a_off, need)
+        }
+    }
+    machine const_left_check(index: i32, tb: i32, a: i32, a_off: i32, b: i32, b_off: i32, limit: i32, need: i32) {
+        transition (limit >= 0) &&
+            (self.sum_order_slot_const(source, state, before, x, x_off, y, y_off, b, b_off, limit, width, need) == 1) {
+            true -> return 1
+            _ -> const_right(index, tb, a, a_off, need)
+        }
+    }
+    machine const_right(index: i32, tb: i32, a: i32, a_off: i32, need: i32) {
+        transition a >= 0 {
+            true -> const_right_term(index, self.equation_terms[tb], a, a_off, need)
             _ -> next(index + 1)
+        }
+    }
+    machine const_right_term(index: i32, term_b: OmegaEquationTerm, a: i32, a_off: i32, need: i32) {
+        transition term_b {
+            OmegaEquationTerm::Constant{value} -> const_right_check(index, a, a_off, value, need)
+            _ -> next(index + 1)
+        }
+    }
+    machine const_right_check(index: i32, a: i32, a_off: i32, limit: i32, need: i32) {
+        transition (limit >= 0) &&
+            (self.sum_order_slot_const(source, state, before, x, x_off, y, y_off, a, a_off, limit, width, need) == 1) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::sum_order_slot_const(@mutable self, source: @[u8], state: i32, before: i32,
+    x: i32, x_off: i32, y: i32, y_off: i32, slot: i32, slot_off: i32, limit: i32, width: i32, need: i32) -> i32 {
+    transition self.preserve_entry_place(state, before, slot, slot_off) {
+        1 -> check(x, x_off, y, y_off, 1)
+        _ -> return 0
+    }
+    machine check(s_cell: i32, s_off: i32, c_cell: i32, c_off: i32, retry: i32) {
+        let guard: i32 = self.value_guard.condition;
+        let truth: i32 = self.value_guard.truth;
+        transition (self.parameter_order(source, state, before, s_cell, s_off, slot, slot_off, guard, truth, 0) == 1) &&
+            (self.prove_place_bound(source, state, before, c_cell, c_off, -1, width, 0, limit, guard, truth) == 1) &&
+            ((need <= 0) ||
+             (self.parameter_order(source, state, before, s_cell, s_off, slot, slot_off, guard, truth, 1) == 1) ||
+             ((limit > 0) && (self.prove_place_bound(source, state, before, c_cell, c_off, -1, width, 0, limit - 1, guard, truth) == 1))) {
+            true -> return 1
+            _ -> swapped(retry)
+        }
+    }
+    machine swapped(retry: i32) {
+        transition retry {
+            1 -> check(y, y_off, x, x_off, 0)
+            _ -> return 0
         }
     }
 }
