@@ -189,6 +189,111 @@ machine float_const_order_interval(
     }
 }
 
+machine valid_layout_query_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    queried_ty: u32
+) -> bool {
+    let kind: u8 = |tside|::type_kind(@typed.pool, queried_ty);
+    queried_ty != |tside|::TYPE_NONE && (queried_ty as u64) <= (typed.pool.count as u64) && kind != 0u8 && kind != |tside|::TY_KIND_UNTYPED_INT
+        && kind != |tside|::TY_KIND_UNTYPED_FLOAT && kind != |tside|::TY_KIND_GENERIC_PARAM && kind != |tside|::TY_KIND_MATHEMATICAL_SORT && kind != |tside|::TY_KIND_MATHEMATICAL_INTEGER
+}
+
+machine layout_query_interval(
+    op: u8,
+    queried_ty: u32
+) -> |cverdict|::Interval {
+    let min_val: u64 = match op == |lpir|::OP_ALIGN_OF {
+        true -> 1u64,
+        false -> 0u64
+    };
+    match {
+        queried_ty == |tside|::TYPE_UNIT -> |cverdict|::unsigned_interval(min_val, min_val),
+        queried_ty == |tside|::TYPE_BOOL || queried_ty == |tside|::TYPE_U8 || queried_ty == |tside|::TYPE_I8 -> |cverdict|::unsigned_interval(1u64, 1u64),
+        queried_ty == |tside|::TYPE_U16 || queried_ty == |tside|::TYPE_I16 -> |cverdict|::unsigned_interval(2u64, 2u64),
+        queried_ty == |tside|::TYPE_U32 || queried_ty == |tside|::TYPE_I32 || queried_ty == |tside|::TYPE_F32 -> |cverdict|::unsigned_interval(4u64, 4u64),
+        queried_ty == |tside|::TYPE_U64 || queried_ty == |tside|::TYPE_I64 || queried_ty == |tside|::TYPE_F64 -> |cverdict|::unsigned_interval(8u64, 8u64),
+        _ -> |cverdict|::unsigned_interval(min_val, 18446744073709551615u64)
+    }
+}
+
+machine resolve_indirect_signature(
+    typed: @|tside|::TypedSyntaxSideTable,
+    callee_ty: u32
+) -> u32 {
+    let kind: u8 = |tside|::type_kind(@typed.pool, callee_ty);
+    transition {
+        kind == |tside|::TY_KIND_MACHINE -> callee_ty,
+        kind == |tside|::TY_KIND_DATA -> {
+            let sym: u64 = |tside|::type_data_a(@typed.pool, callee_ty) as u64;
+            transition sym > 0u64 && sym <= typed.sym_types.length {
+                true -> {
+                    let aliased: u32 = typed.sym_types[sym - 1u64];
+                    match |tside|::type_kind(@typed.pool, aliased) == |tside|::TY_KIND_MACHINE {
+                        true -> aliased,
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                false -> |tside|::TYPE_NONE
+            }
+        },
+        _ -> |tside|::TYPE_NONE
+    }
+}
+
+machine indirect_args_match(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    param_start: u64,
+    arg_start: u64,
+    offset: u64,
+    count: u64
+) -> bool
+    requires offset <= count
+    terminates by count - offset
+{
+    transition offset == count {
+        true -> true,
+        false -> {
+            let p_idx: u64 = param_start +| offset;
+            let a_idx: u64 = arg_start +| offset;
+            transition p_idx < (typed.pool.args_count as u64) && p_idx < typed.pool.args.length && a_idx < (program.arg_count as u64) && a_idx < program.args.length {
+                false -> false,
+                true -> {
+                    let actual_id: u64 = program.args[a_idx] as u64;
+                    let actual_slot: u64 = actual_id -| 1u64;
+                    transition actual_id > 0u64 && actual_slot < |lpir|::MAX_LOWERED_INSTS {
+                        false -> false,
+                        true -> {
+                            let formal_ty: u32 = typed.pool.args[p_idx];
+                            let actual_ty: u32 = program.insts[actual_slot].type_id;
+                            transition |tside|::types_compatible(@typed.pool, formal_ty, actual_ty) {
+                                false -> false,
+                                true -> indirect_args_match(program, typed, param_start, arg_start, offset + 1u64, count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine valid_atomic_op_shape(
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let op_kind: u32 = inst.arg_a;
+    let count: u64 = inst.imm_u64;
+    match {
+        op_kind == |lpir|::ATOMIC_OP_LOAD -> (count == 1u64 || count == 2u64) && inst.type_id != |tside|::TYPE_NONE && inst.type_id != |tside|::TYPE_UNIT,
+        op_kind == |lpir|::ATOMIC_OP_STORE -> (count == 2u64 || count == 3u64) && inst.type_id == |tside|::TYPE_UNIT,
+        op_kind == |lpir|::ATOMIC_OP_SWAP || (op_kind >= |lpir|::ATOMIC_OP_FETCH_ADD && op_kind <= |lpir|::ATOMIC_OP_FETCH_XOR) ->
+            (count == 2u64 || count == 3u64) && inst.type_id != |tside|::TYPE_NONE && inst.type_id != |tside|::TYPE_UNIT,
+        op_kind == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE || op_kind == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE ->
+            count >= 3u64 && count <= 5u64 && inst.type_id != |tside|::TYPE_NONE && inst.type_id != |tside|::TYPE_UNIT,
+        _ -> false
+    }
+}
+
 machine int_type_bit_width(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
@@ -1154,18 +1259,19 @@ machine check_arg_list(
 )
     requires block < MAX_MACHINE_BLOCKS
 {
-    let call: bool = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL;
-    let first: u64 = match call {
+    let uses_arg_b: bool = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_AUTHORED_ASSEMBLY
+        || inst.op == |lpir|::OP_ATOMIC_OP;
+    let first: u64 = match uses_arg_b {
         true -> inst.arg_b as u64,
         false -> inst.arg_a as u64
     };
-    let count: u64 = match call {
+    let count: u64 = match uses_arg_b {
         true -> inst.imm_u64,
         false -> inst.arg_b as u64
     };
     // An array takes each element by value. Use the exact position in
     // the argument table, just as for an owned call operand.
-    let consumes: bool = call || inst.op == |lpir|::OP_ARRAY_INIT;
+    let consumes: bool = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ARRAY_INIT;
     transition first <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - first && first + count <= (program.arg_count as u64) {
         true -> check(program, typed, first, count, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, first as u32)
@@ -4669,6 +4775,60 @@ machine check_instruction(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
+        op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF -> {
+            match inst.type_id == |tside|::TYPE_U64 && inst.arg_b == 0u32 && inst.imm_u64 == 0u64 && valid_layout_query_type(typed, inst.arg_a) {
+                true -> |cverdict|::set_value_range(verdict, inst_id, layout_query_interval(op, inst.arg_a)),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
+            };
+        },
+        op == |lpir|::OP_ATOMIC_OP -> {
+            match valid_atomic_op_shape(inst) && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
+                true -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
+            };
+        },
+        op == |lpir|::OP_AUTHORED_ASSEMBLY -> {
+            match inst.type_id == |tside|::TYPE_UNIT && inst.arg_a != 0u32 && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
+                true -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
+            };
+        },
+        op == |lpir|::OP_INDIRECT_CALL -> {
+            check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
+                false -> {
+                    match |cverdict|::is_ok(verdict) {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
+                        false -> {}
+                    };
+                },
+                true -> {
+                    let callee_ty: u32 = program.insts[(inst.arg_a - 1u32) as u64].type_id;
+                    let sig_ty: u32 = resolve_indirect_signature(typed, callee_ty);
+                    let param_start: u64 = |tside|::type_data_a(@typed.pool, sig_ty) as u64;
+                    let param_count: u64 = |tside|::type_data_b(@typed.pool, sig_ty) as u64;
+                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, sig_ty);
+                    match sig_ty != |tside|::TYPE_NONE && inst.imm_u64 == param_count && |tside|::types_compatible(@typed.pool, ret_ty, inst.type_id) {
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
+                        true -> {
+                            check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+                            match |cverdict|::is_ok(verdict) && !indirect_args_match(program, typed, param_start, inst.arg_b as u64, 0u64, param_count) {
+                                true ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        inst.arg_a
+                                    ),
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+        },
         op == |lpir|::OP_CALL -> {
             let callee_id: u32 = |lpir|::find_machine_by_spec(program, inst.arg_a);
             match callee_id == |lpir|::MACHINE_NONE || ((callee_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_MACHINES {
@@ -5296,8 +5456,8 @@ machine check_block(
         transition offset < icount && |cverdict|::is_ok(verdict) {
             true -> {
                 let op: u8 = program.insts[ibase + offset].op;
-                match op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_BORROW || op == |lpir|::OP_COLLECTION_WINDOW
-                        || op == |lpir|::OP_STORE_LOCAL {
+                match op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_INDIRECT_CALL || op == |lpir|::OP_AUTHORED_ASSEMBLY
+                        || op == |lpir|::OP_ATOMIC_OP || op == |lpir|::OP_BORROW || op == |lpir|::OP_COLLECTION_WINDOW || op == |lpir|::OP_STORE_LOCAL {
                     true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
                     false -> {}
                 };
