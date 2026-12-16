@@ -1,4 +1,6 @@
 use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {omega_interpreter}/engine.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/tags.omg;
@@ -16,6 +18,8 @@ use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use {build_evaluation_activation}/project_and_providers.omg as project;
 use activation/receiver_inputs_test.omg as fixtures;
 
 public trait InstalledRequestTests {
@@ -310,6 +314,139 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
                 crash Trap;
             }
         }
+    }
+}
+
+public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launcher(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    sites(@mutable buffers.companion);
+    mutable query: |queries|::Query;
+    query.occurrence = 1;
+    query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
+    query.result_type = 12;
+    query.selecting_machine.source_id = 3;
+    query.selecting_machine.span.start = 15;
+    query.selecting_machine.span.end = 20;
+    query.operand.source_span.source_id = 3;
+    query.operand.source_span.span.start = 41;
+    query.operand.source_span.span.end = 67;
+    query.operand.subject.name = |symbols|::intern_name(@mutable buffers.companion.service_names, "|app|::Pair::second");
+    buffers.companion.calls[1].request = |source|::Request::ProductQuery { query: query };
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 3 && buffers.session.host.site_count == 2);
+    |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Git);
+    buffers.session.host.receiver_type = 8;
+    buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
+    buffers.vm.waiting.serial = 13;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        aggregate: true,
+        serial: 13,
+        receiver_root: 2,
+        site: buffers.session.calls[1],
+        result_type: 12,
+        result_place: 1,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        ..
+    };
+    let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
+    |fixtures|::check(|selected|::start(
+        @buffers.companion,
+        @mutable buffers.session.host,
+        first,
+        @buffers.vm.waiting.summary,
+        @buffers.tables,
+        "",
+        @buffers.identities[..]
+    ));
+    buffers.vm.waiting.call.receiver_root = 3;
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.call.receiver_root = 2;
+    let paused: |engine|::RecordStart = |selected|::drive(
+        @buffers.companion,
+        @mutable buffers.session.host,
+        "",
+        @buffers.session.calls[..3],
+        first,
+        @buffers.tables,
+        @mutable buffers.vm
+    );
+    |fixtures|::check(paused in |engine|::RecordStart::Requested);
+    |fixtures|::check(buffers.vm.waiting.call.available && buffers.session.host.last_serial == 0 && !buffers.session.host.roots.returned);
+    // Simulate the declaration adapter admitting this serial after the pause.
+    buffers.session.host.last_serial = 13;
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.serial = 14;
+    buffers.vm.waiting.call.serial = 14;
+    |fixtures|::check(|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.call.site = buffers.session.calls[2];
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    // A caller cannot submit the same interpreter event as its own reply.
+    buffers.vm.waiting.call.site = buffers.session.calls[1];
+    buffers.vm.waiting.call.serial = 13;
+    buffers.vm.waiting.serial = 13;
+    buffers.session.query_serial = 13;
+    let activation: u64 = buffers.session.last_activation;
+    let replay: |receiver|::Invocation = |receiver|::after_query(
+        "",
+        @buffers.companion,
+        @mutable buffers.session,
+        activation,
+        13,
+        paused,
+        @buffers.identities[..],
+        @buffers.tables,
+        @mutable buffers.vm,
+        @mutable buffers.product_text[..]
+    );
+    |fixtures|::check(replay in |receiver|::Invocation::InvalidPublication);
+    |fixtures|::check(!buffers.vm.waiting.call.available && buffers.session.query_serial == 0);
+    |fixtures|::check(!buffers.session.host.roots.active && buffers.session.call_count == 0);
+}
+
+public machine test_a_described_product_must_survive_later_pauses_and_the_final_return(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    |installed|::clear(@mutable buffers.session);
+    let package: u8 = |project|::PRODUCT_VARIANT_PACKAGE;
+    let app: u8 = |project|::PRODUCT_VARIANT_APPLICATION;
+    let first: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 9, serial: 3, variant: package, length: 4 };
+    let repeat: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 9, serial: 5, variant: package, length: 4 };
+    let changed: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 9, serial: 5, variant: app, length: 4 };
+    let returned: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 8,
+        root_id: 2,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: package, length: 4 },
+        tests_disabled: false
+    };
+    |fixtures|::check(keep(buffers, first, "math") in |receiver|::Invocation::Query);
+    |fixtures|::check(keep(buffers, repeat, "math") in |receiver|::Invocation::Query);
+    buffers.vm.waiting.call.available = true;
+    |fixtures|::check(keep(buffers, changed, "math") in |receiver|::Invocation::ChangedQueryProduct);
+    |fixtures|::check(!buffers.vm.waiting.call.available && buffers.session.query_length == 0);
+    |fixtures|::check(keep(buffers, first, "math") in |receiver|::Invocation::Query);
+    |fixtures|::check(keep(buffers, returned, "maze") in |receiver|::Invocation::ChangedQueryProduct);
+    |fixtures|::check(buffers.session.query_length == 0);
+    |fixtures|::check(keep(buffers, first, "maze") in |receiver|::Invocation::Query);
+    |fixtures|::check(keep(buffers, returned, "maze") in |receiver|::Invocation::Completed);
+
+    machine keep(
+        state: @mutable |fixtures|::Buffers,
+        step: |receiver|::Invocation,
+        name: @[u8]
+    ) -> |receiver|::Invocation {
+        |receiver|::retain(@mutable state.session, step, name, @mutable state.vm)
     }
 }
 

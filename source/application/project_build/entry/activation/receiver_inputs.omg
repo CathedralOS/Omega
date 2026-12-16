@@ -17,6 +17,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
 use activation/returned_product.omg as product;
 use activation/returned_tests.omg as tests;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -30,6 +31,9 @@ public data Invocation [copy] {
     case Capacity;
     case Stopped(event: |engine|::RunEvent);
     case ZeroProofLimit;
+    case MissingQueryProduct;
+    case ChangedQueryProduct(returned: bool);
+    case Query(activation: u64, serial: u64, variant: u8, length: u64);
     case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination, tests_disabled: bool);
 }
 
@@ -217,11 +221,7 @@ public machine invoke_compiled_build(
                 vm,
                 product_text
             );
-            match result {
-                Invocation::Completed { .. } -> {},
-                _ -> |installed|::clear(session)
-            };
-            result
+            retain(session, result, @product_text[..], vm)
         }
     }
 }
@@ -322,26 +322,8 @@ machine launch(
                                                 vm
                                             )
                                     };
-                                    let result: |engine|::RecordInvocation = |selections|::finish(
-                                        companion,
-                                        @mutable session.host,
-                                        artifact,
-                                        @session.calls[..request_count],
-                                        ready,
-                                        tables,
-                                        vm
-                                    );
-                                    finish(
-                                        vm,
-                                        receiver,
-                                        result,
-                                        initial.proof_path,
-                                        |tests|::select(semantic, @identities[..names], @tables.structural_types[..types], receiver),
-                                        semantic,
-                                        @identities[..names],
-                                        @tables.structural_types[..types],
-                                        product_text
-                                    )
+                                    session.proof_path = initial.proof_path;
+                                    advance(artifact, companion, session, ready, summary, identities, tables, vm, product_text)
                                 }
                             }
                         },
@@ -352,4 +334,170 @@ machine launch(
         },
         _ -> Invocation::InvalidPublication
     }
+}
+
+// The first pause and every subsequent resume use the same return checks.
+// The proof path belongs to the initial receiver, even across helper calls.
+machine advance(
+    artifact: @[u8],
+    companion: @|source|::Companions,
+    session: @mutable |installed|::Session,
+    step: |engine|::RecordStart,
+    summary: |inspection|::ModuleSummary,
+    identities: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    product_text: @mutable [u8]
+) -> Invocation
+    terminates?
+{
+    let count: u64 = session.call_count;
+    let start: u64 = summary.sections.semantic_start;
+    let length: u64 = summary.sections.semantic_len;
+    let names: u64 = summary.identity_count;
+    let types: u64 = summary.counts.structural_type_count;
+    let receiver: u64 = session.host.receiver_type;
+    transition {
+        start > artifact.length || length > artifact.length - start || names > identities.length || types > tables.structural_types.length ->
+            Invocation::InvalidPublication,
+        count > session.calls.length || receiver == 0 -> Invocation::InvalidReceiver,
+        _ -> {
+            let semantic: @[u8] = @artifact[start..start + length];
+            let result: |engine|::RecordStart = |selections|::drive(companion, @mutable session.host, artifact, @session.calls[..count], step, tables, vm);
+            transition result {
+                |engine|::RecordStart::Finished { invocation } ->
+                    finish(
+                        vm,
+                        receiver,
+                        invocation,
+                        session.proof_path,
+                        |tests|::select(semantic, @identities[..names], @tables.structural_types[..types], receiver),
+                        semantic,
+                        @identities[..names],
+                        @tables.structural_types[..types],
+                        product_text
+                    ),
+                |engine|::RecordStart::Requested { call } -> {
+                    let selected: |product|::Destination = |product|::read(
+                        semantic,
+                        @identities[..names],
+                        @tables.structural_types[..types],
+                        vm,
+                        receiver,
+                        call.receiver_root,
+                        product_text
+                    );
+                    transition selected {
+                        |product|::Destination::Named { variant, length as used } -> {
+                            session.query_serial = call.serial;
+                            Invocation::Query {
+                                activation: session.last_activation,
+                                serial: call.serial,
+                                variant: variant,
+                                length: used
+                            }
+                        },
+                        _ -> {
+                            vm.waiting.call.available = false;
+                            Invocation::MissingQueryProduct
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The name and role that issued the first description survive intervening
+// service calls. The receiver can change between any two interpreter stops.
+machine same_product(
+    session: @|installed|::Session,
+    variant: u8,
+    length: u64,
+    text: @[u8]
+) -> bool {
+    transition {
+        length == 0 || length != session.query_length || length > text.length || variant != session.query_variant -> false,
+        _ -> |views|::view_bytes_equal(@session.query_name[..], |views|::FieldSpan { offset: 0, length: length }, @text[..length])
+    }
+}
+
+machine retain(
+    session: @mutable |installed|::Session,
+    result: Invocation,
+    text: @[u8],
+    vm: @mutable |storage|::InterpreterState
+) -> Invocation {
+    let outcome: Invocation = match result {
+        Invocation::Query { variant, length,.. } -> {
+            transition {
+                session.query_length != 0 && !same_product(session, variant, length, text) -> Invocation::ChangedQueryProduct { returned: false },
+                session.query_length != 0 -> result,
+                length == 0 || length > text.length || length > session.query_name.length -> Invocation::Capacity,
+                !|bytes|::write_bytes(@mutable session.query_name[..], 0, @text[..length]).ok -> Invocation::Capacity,
+                _ -> {
+                    session.query_variant = variant;
+                    session.query_length = length;
+                    result
+                }
+            }
+        },
+        Invocation::Completed { destination,.. } -> {
+            let same: bool = match destination {
+                |product|::Destination::Named { variant, length } -> same_product(session, variant, length, text),
+                _ -> false
+            };
+            match session.query_length == 0 || same {
+                true -> result,
+                false -> Invocation::ChangedQueryProduct { returned: true }
+            }
+        },
+        _ -> result
+    };
+    match outcome {
+        Invocation::Completed { .. } -> {},
+        Invocation::Query { .. } -> {},
+        _ -> {
+            vm.waiting.call.available = false;
+            |installed|::clear(session);
+        }
+    };
+    outcome
+}
+
+// The query adapter consumes the pending call through resume_record_with_fields.
+// It can return a new pause immediately, including the same source site.
+public machine after_query(
+    artifact: @[u8],
+    companion: @|source|::Companions,
+    session: @mutable |installed|::Session,
+    activation: u64,
+    serial: u64,
+    next: |engine|::RecordStart,
+    identities: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    product_text: @mutable [u8]
+) -> Invocation
+    terminates?
+{
+    let consumed: bool = match next {
+        |engine|::RecordStart::Requested { call } -> vm.waiting.call.available && call.serial == vm.waiting.serial && call.serial > serial,
+        |engine|::RecordStart::Finished { .. } -> !vm.waiting.call.available && vm.waiting.serial == serial
+    };
+    let summary: |inspection|::ModuleSummary = vm.waiting.summary;
+    let valid: bool = serial != 0 && serial == session.query_serial && serial == session.host.last_serial && activation != 0 && activation == session.last_activation
+        && activation == session.host.registrations.owner.activation_id && session.host.roots.active && |closed|::digest32_eq(
+        @companion.fingerprint,
+        @summary.identity.program_fingerprint
+    );
+    session.query_serial = 0;
+    let outcome: Invocation = match valid && consumed {
+        false -> {
+            vm.waiting.call.available = false;
+            Invocation::InvalidPublication
+        },
+        true -> advance(artifact, companion, session, next, summary, identities, tables, vm, product_text)
+    };
+    retain(session, outcome, @product_text[..], vm)
 }

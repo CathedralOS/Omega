@@ -67,6 +67,13 @@ public machine diagnostic(
     result: |receiver|::Invocation
 ) -> @[u8] {
     match result {
+        |receiver|::Invocation::MissingQueryProduct -> "Build query requires a selected named Product",
+        |receiver|::Invocation::ChangedQueryProduct { returned } ->
+            match returned {
+                true -> "returned Build product differs from the product that issued a declaration description",
+                false -> "Build changed the product that issued an earlier declaration description"
+            },
+        |receiver|::Invocation::Query { .. } -> "Build query requires an admitted Product declaration",
         |receiver|::Invocation::InvalidPublication -> "invalid checked Build publication",
         |receiver|::Invocation::InvalidReceiver -> "invalid Build receiver or proof policy",
         |receiver|::Invocation::MissingArguments -> "Build receiver has no arguments field",
