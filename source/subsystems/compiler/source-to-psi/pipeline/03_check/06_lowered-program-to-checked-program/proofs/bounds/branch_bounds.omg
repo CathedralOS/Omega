@@ -19,6 +19,8 @@ public data Branch [copy] {
     variant: u64;
     left: Operand;
     right: Operand;
+    left_collection: u32;
+    right_collection: u32;
 }
 
 public machine carrier(
@@ -74,14 +76,27 @@ public machine stable_local(
     program: @|ir|::LoweredProgram,
     id: u32
 ) -> u32 {
+    let local: u32 = loaded_local(program, id);
+    let slot: u64 = local as u64;
+    match slot > 0 && slot <= program.locals.length && !program.locals[slot - 1].is_mutable {
+        true -> local,
+        false -> 0
+    }
+}
+
+// Identifies the storage read by one load. Reusing a mutable local also
+// requires a proof that its observed path was unchanged between loads.
+public machine loaded_local(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> u32 {
     let index: u64 = id as u64;
     transition index > 0 && index <= (program.inst_count as u64) && index <= program.insts.length {
         false -> 0,
         true -> {
             let inst: |ir|::LoweredInst = program.insts[index - 1];
             let local: u64 = inst.arg_a as u64;
-            match inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= (program.local_count as u64) && local <= program.locals.length && !program.locals[local - 1].is_mutable
-                    && program.locals[local - 1].type_id == inst.type_id {
+            match inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= (program.local_count as u64) && local <= program.locals.length && program.locals[local - 1].type_id == inst.type_id {
                 true -> inst.arg_a,
                 false -> 0
             }
@@ -130,6 +145,17 @@ machine against_literal(
                 false -> BooleanOperand { .. }
             }
         }
+    }
+}
+
+machine measured_collection(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let id: u64 = value as u64;
+    match id > 0 && id <= program.inst_count as u64 && id <= program.insts.length && program.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH {
+        true -> program.insts[id - 1].arg_a,
+        false -> 0
     }
 }
 
@@ -182,6 +208,8 @@ machine comparison(
                         op: op,
                         left: operand(program, typed, verdict, test.arg_a),
                         right: operand(program, typed, verdict, test.arg_b),
+                        left_collection: measured_collection(program, test.arg_a),
+                        right_collection: measured_collection(program, test.arg_b),
                         ..
                     },
                 _ -> Branch { .. }
@@ -464,9 +492,21 @@ public machine narrow(
     let left: bool = (branch.left.local as u64) == local;
     let right: bool = (branch.right.local as u64) == local;
     let positive: bool = destination == branch.positive;
+    match positive || destination == branch.negative {
+        true -> narrow_operand(branch, positive, left, right, prior),
+        false -> prior
+    }
+}
+
+public machine narrow_operand(
+    branch: Branch,
+    positive: bool,
+    left: bool,
+    right: bool,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
     transition {
         !branch.left.range.known || !branch.right.range.known || left == right -> prior,
-        !positive && destination != branch.negative -> prior,
         _ -> {
             let value: |checks|::Interval = match left {
                 true -> branch.left.range,

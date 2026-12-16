@@ -1719,6 +1719,128 @@ public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
     check(!|checking|::is_admitted(@checked));
 }
 
+public trait ProjectedLengthTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_projected_length(
+    source: @[u8],
+    allowed: bool
+)
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, @mutable work);
+    match allowed {
+        true -> check(result in |envelope|::ParseThroughCheckResult::Complete),
+        false -> {
+            check(result in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+        }
+    };
+}
+
+public machine test_guarded_shared_field()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @R) -> bool { transition b.x.length > 0 { true -> b.x[0].length == 0, false -> false } }",
+        true
+    );
+}
+
+public machine test_guard_before_mutating_call()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine replace(b: @mutable R) { b.x = b.y; } machine ok(b: @mutable R) -> bool { transition b.x.length > 0 { true -> { replace(b); b.x[0].length == 0 }, false -> false } }",
+        false
+    );
+}
+
+public machine test_length_guard_applies_to_the_same_field()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { b.x.length == 1 && b.x[0].length == 0 }",
+        true
+    );
+}
+
+public machine test_length_guard_handles_the_reversed_false_edge()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition 1 > b.x.length { true -> false, false -> b.x[0].length == 0 } }",
+        true
+    );
+}
+
+public machine test_nested_read_needs_both_guarded_lengths()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { b.x.length > 0 && b.x[0].length > 0 && b.x[0][0] == 45u8 }",
+        true
+    );
+}
+
+public machine test_length_guard_does_not_cover_a_sibling()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition b.x.length == 1 { true -> b.y[0].length == 0, false -> false } }",
+        false
+    );
+}
+
+public machine test_length_guard_does_not_cover_a_different_element()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { b.x.length == 2 && b.x[1].length != 0 && b.x[0][0] == 45u8 }",
+        false
+    );
+}
+
+public machine test_merged_paths_lose_the_length_guard()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { match b.x.length > 0 { true -> {}, false -> {} }; b.x[0].length == 0 }",
+        false
+    );
+}
+
+public machine test_replacing_the_field_invalidates_its_length()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition b.x.length > 0 { true -> { b.x = b.y; b.x[0].length == 0 }, false -> false } }",
+        false
+    );
+}
+
+public machine test_writing_a_sibling_preserves_the_length()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition b.x.length > 0 { true -> { b.y = b.x; b.x[0].length == 0 }, false -> false } }",
+        true
+    );
+}
+
 public machine test_collection_lengths_are_not_field_projections()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
