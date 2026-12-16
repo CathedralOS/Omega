@@ -1761,23 +1761,35 @@ pub(crate) fn resolve_type_reference(
                 .type_references
                 .constraints(constraints)
                 .to_vec();
+            let single = constraints.len() == 1;
             for domain_constraint in constraints {
                 let domain_text = domain_constraint.name.as_str(&program.ast).to_owned();
                 let segments: Vec<&str> = domain_text.split("::").collect();
-                if let QualifiedNameLookup::NotFound = symbols.resolve_qualified_path(
+                match symbols.resolve_qualified_path(
                     &program.side_table,
                     scope,
                     source_id,
                     &segments,
                     NS_DOMAIN | NS_TYPE,
                 ) {
-                    SideTableSymbolIndex::record_refusal(
+                    // The base keeps its own type symbol. The constrained
+                    // occurrence names the domain, just like an entry cast.
+                    QualifiedNameLookup::Resolved { symbol, .. }
+                        if single
+                            && symbols
+                                .record(symbol)
+                                .is_some_and(|row| row.kind == SideTableSymbolKind::Domain) =>
+                    {
+                        program.bind_type_symbol(handle, symbol);
+                    }
+                    QualifiedNameLookup::NotFound => SideTableSymbolIndex::record_refusal(
                         &mut program.side_table,
                         ResolveRefusalKind::UndeclaredType,
                         domain_constraint.name.source_span(),
                         None,
                         None,
-                    );
+                    ),
+                    _ => {}
                 }
                 let args = program
                     .ast

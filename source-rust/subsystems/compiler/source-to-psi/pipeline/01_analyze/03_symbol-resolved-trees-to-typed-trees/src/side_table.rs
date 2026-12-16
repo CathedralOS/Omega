@@ -281,6 +281,7 @@ struct LocalBindingEntry {
     symbol_id: Option<SymbolId>,
     name_text: String,
     type_id: TypeId,
+    domain: Option<SymbolId>,
     is_parameter: bool,
 }
 
@@ -3542,6 +3543,7 @@ impl<'input> SideTableTyper<'input> {
                                     symbol_id: None,
                                     name_text: param.name.as_str(self.ast).to_owned(),
                                     type_id: param_ty,
+                                    domain: None,
                                     is_parameter: true,
                                 });
                             }
@@ -3569,6 +3571,7 @@ impl<'input> SideTableTyper<'input> {
                             symbol_id: None,
                             name_text: "self".to_owned(),
                             type_id: target_ty,
+                            domain: None,
                             is_parameter: true,
                         });
                     }
@@ -3587,6 +3590,7 @@ impl<'input> SideTableTyper<'input> {
                             symbol_id: None,
                             name_text: param.name.as_str(self.ast).to_owned(),
                             type_id: param_ty,
+                            domain: None,
                             is_parameter: true,
                         });
                     } else if let Some(owner_ident) =
@@ -3605,6 +3609,7 @@ impl<'input> SideTableTyper<'input> {
                                 symbol_id: None,
                                 name_text: field_name,
                                 type_id: field_type,
+                                domain: None,
                                 is_parameter: true,
                             });
                         }
@@ -3718,6 +3723,7 @@ impl<'input> SideTableTyper<'input> {
                     symbol_id: None,
                     name_text: param.name.as_str(self.ast).to_owned(),
                     type_id: param_ty,
+                    domain: self.binding_domain(param.type_reference),
                     is_parameter: true,
                 });
             }
@@ -3929,6 +3935,7 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         TypeId::UNIT
                     },
+                    domain: None,
                     is_parameter: false,
                 });
             }
@@ -3937,6 +3944,7 @@ impl<'input> SideTableTyper<'input> {
                     symbol_id: None,
                     name_text: "result".to_owned(),
                     type_id: return_type,
+                    domain: None,
                     is_parameter: false,
                 });
             }
@@ -4034,6 +4042,7 @@ impl<'input> SideTableTyper<'input> {
                 symbol_id: None,
                 name_text: param_name,
                 type_id: parameter_type,
+                domain: self.binding_domain(parameter.type_reference),
                 is_parameter: true,
             });
         }
@@ -4069,18 +4078,78 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
-    fn lookup_local_type(&self, symbol: Option<SymbolId>, name_text: &str) -> Option<TypeId> {
-        for binding in self.local_bindings.iter().rev() {
-            if let Some(target_symbol) = symbol
-                && binding.symbol_id == Some(target_symbol)
-            {
-                return Some(binding.type_id);
-            }
-            if !name_text.is_empty() && binding.name_text == name_text {
-                return Some(binding.type_id);
-            }
+    fn lookup_local(
+        &self,
+        symbol: Option<SymbolId>,
+        name_text: &str,
+    ) -> Option<&LocalBindingEntry> {
+        self.local_bindings.iter().rev().find(|binding| {
+            (symbol.is_some() && binding.symbol_id == symbol)
+                || (!name_text.is_empty() && binding.name_text == name_text)
+        })
+    }
+
+    fn binding_domain(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {
+        if reference.is_valid()
+            && matches!(
+                self.ast.type_references.type_reference(reference),
+                TypeReferenceNode::Constrained { .. }
+            )
+        {
+            self.resolved.type_symbol(self.dense_index, reference)
+        } else {
+            None
         }
-        None
+    }
+
+    fn named_binding(&self, value: ExpressionHandle) -> Option<&LocalBindingEntry> {
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = self.ast.expressions.expression(value)
+        else {
+            return None;
+        };
+        let [name] = self.ast.expressions.identifier_path_members(*members) else {
+            return None;
+        };
+        self.lookup_local(
+            self.resolved.expression_symbol(self.dense_index, value),
+            name.as_str(self.ast),
+        )
+    }
+
+    // Match Stage 03 supplied_domain. A membership test produces a bool,
+    // while a domain removal or carrier cast strips the operand's domain.
+    fn supplied_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
+        use language_core::cast_form::{CastEntryKind, CastForm};
+
+        match self.ast.expressions.expression(value) {
+            ExpressionNode::Cast(cast) if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Add) => {
+                self.resolved.expression_symbol(self.dense_index, value)
+            }
+            _ => self.named_binding(value)?.domain,
+        }
+    }
+
+    fn check_binding_domain(
+        &mut self,
+        carrier: TypeId,
+        expected: Option<SymbolId>,
+        value: ExpressionHandle,
+    ) {
+        if matches!(
+            self.typed.type_pool.kind(carrier),
+            Some(TypeKind::Int | TypeKind::Bool | TypeKind::Float)
+        ) && self.supplied_domain(value) != expected
+        {
+            self.record_refusal(
+                TypeRefusalKind::DomainConstraint,
+                self.ast.expressions.source_span(value),
+                Some(carrier),
+                Some(carrier),
+            );
+        }
     }
 
     fn type_statement(&mut self, handle: StatementHandle, return_type: TypeId) {
@@ -4113,6 +4182,15 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(statement_slot) = self.dense_index.statement_slot(handle) {
                         let _ = self.typed.bind_local_type(statement_slot, local_type);
                     }
+                    let domain = if local.type_reference.is_valid() {
+                        let expected = self.binding_domain(local.type_reference);
+                        if initializer_type.is_some() {
+                            self.check_binding_domain(local_type, expected, local.initial_value);
+                        }
+                        expected
+                    } else {
+                        self.supplied_domain(local.initial_value)
+                    };
                     let local_symbol = self.resolved.local_symbol(self.dense_index, handle);
                     if let Some(symbol) = local_symbol {
                         self.bind_symbol_type(symbol, local_type);
@@ -4121,6 +4199,7 @@ impl<'input> SideTableTyper<'input> {
                         symbol_id: local_symbol,
                         name_text: local.name.as_str(self.ast).to_owned(),
                         type_id: local_type,
+                        domain,
                         is_parameter: false,
                     });
                     if !local.pattern_fields.is_empty() {
@@ -4135,7 +4214,12 @@ impl<'input> SideTableTyper<'input> {
                     let _ = self.type_expression(assignment.value, None);
                 } else {
                     let target_type = self.type_expression(assignment.target, None);
-                    let _ = self.type_expression_with_expected(assignment.value, target_type);
+                    if let Some(carrier) =
+                        self.type_expression_with_expected(assignment.value, target_type)
+                        && let Some(binding) = self.named_binding(assignment.target)
+                    {
+                        self.check_binding_domain(carrier, binding.domain, assignment.value);
+                    }
                 }
             }
             StatementNode::Call(call) => {
@@ -4394,6 +4478,7 @@ impl<'input> SideTableTyper<'input> {
                 symbol_id: sym,
                 name_text: ident.as_str(self.ast).to_owned(),
                 type_id: bound_ty,
+                domain: None,
                 is_parameter: false,
             });
         }
@@ -4417,6 +4502,7 @@ impl<'input> SideTableTyper<'input> {
                             symbol_id: None,
                             name_text: bound_ident.as_str(self.ast).to_owned(),
                             type_id: TypeId::UNIT,
+                            domain: None,
                             is_parameter: false,
                         });
                     }
@@ -4485,6 +4571,7 @@ impl<'input> SideTableTyper<'input> {
                         symbol_id: None,
                         name_text: bound_ident.as_str(self.ast).to_owned(),
                         type_id: field_type.unwrap_or(TypeId::UNIT),
+                        domain: None,
                         is_parameter: false,
                     });
                 }
@@ -5046,7 +5133,10 @@ impl<'input> SideTableTyper<'input> {
                         return Some(sig);
                     }
                 }
-                if let Some(local_type) = self.lookup_local_type(resolved_symbol, name_text) {
+                if let Some(local_type) = self
+                    .lookup_local(resolved_symbol, name_text)
+                    .map(|entry| entry.type_id)
+                {
                     Some(local_type)
                 } else if let Some(symbol) = resolved_symbol {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
@@ -6489,7 +6579,8 @@ impl<'input> SideTableTyper<'input> {
         let mut trait_call_bindings: Vec<(u32, TypeId)> = Vec::new();
         let mut trait_method_generic_owner: Option<u32> = None;
         let callee_type = if let Some(symbol) = target_symbol {
-            self.lookup_local_type(Some(symbol), callee_name)
+            self.lookup_local(Some(symbol), callee_name)
+                .map(|entry| entry.type_id)
                 .or_else(|| {
                     // Unqualified sibling state transition targets (e.g. `open(pcm, frames)` inside
                     // a machine body) shadow top-level or imported machines of the same name.
