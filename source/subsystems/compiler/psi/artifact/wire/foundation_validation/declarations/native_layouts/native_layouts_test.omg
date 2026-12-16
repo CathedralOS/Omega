@@ -114,6 +114,25 @@ public machine test_record_target_facts_and_placements()
         @reals_bad_facts[..]
     ) == |nl|::ERR_TARGET_FACTS);
 
+    // Invalid storage_kind fails closed in both absent-policy and planned branches.
+    let no_reals: [|nl|::RealizationSpec; 0] = [];
+    let authored_real: [|nl|::RealizationSpec; 1] = [|nl|::RealizationSpec { has_target: false, target_hash: 0u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 4u64, case_tag_alignment: 4u64, little_endian: true, has_report_size: true, report_size: 16u64, report_align: 8u64 }];
+    require_true(|nl|::validate_native_layout_record(true, @fids[..], @fids[..], true, true, 99u32, true, 0u64, 0u64, @sem_targets[..], @no_reals[..]) == |nl|::ERR_NATURAL_CARRIES_POLICY);
+    require_true(|nl|::validate_native_layout_record(
+        true,
+        @fids[..],
+        @fids[..],
+        true,
+        false,
+        |nl|::STORAGE_AUTHORED,
+        true,
+        16u64,
+        8u64,
+        @sem_targets[..],
+        @authored_real[..]
+    ) == |nl|::ERR_OK);
+    require_true(|nl|::validate_native_layout_record(true, @fids[..], @fids[..], true, false, 99u32, true, 16u64, 8u64, @sem_targets[..], @authored_real[..]) == |nl|::ERR_PLANNED_NO_AUTHORED);
+
     let pl_ok: [|nl|::PlacementEntry; 1] = [|nl|::PlacementEntry { sort_key: 0u64, is_whole_at: true, offset: 16u64 }];
     let pl_oob: [|nl|::PlacementEntry; 1] = [|nl|::PlacementEntry { sort_key: 0u64, is_whole_at: true, offset: 24u64 }];
     let pl_bits_ok: [|nl|::PlacementEntry; 2] = [

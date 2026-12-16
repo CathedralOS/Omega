@@ -90,7 +90,8 @@ public machine validate_byte_descriptor_source(
     selected_carrier_kind: u32,
     borrowed_only: bool
 ) -> DescriptorResolution {
-    match source_access == ACCESS_WRITE_ONLY_BORROW {
+    let readable_access: bool = source_access == ACCESS_OWNED || source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
+    match !readable_access {
         true -> DescriptorResolution {
                 code: ERR_DESC_READABLE,
                 root_type: 0u64,
@@ -164,8 +165,8 @@ public machine validate_structural_byte_sequence_field_store(
                     match !spec.has_arrival_param {
                         true -> ERR_SEQ_STORE_DEST_ARRIVAL,
                         false ->
-                            match (spec.arrival_access != ACCESS_MUTABLE_BORROW && spec.arrival_access != ACCESS_WRITE_ONLY_BORROW) || spec.arrival_multiplicity == MULT_LINEAR
-                                    || spec.arrival_has_quals {
+                            match (spec.arrival_access != ACCESS_MUTABLE_BORROW && spec.arrival_access != ACCESS_WRITE_ONLY_BORROW) || (spec.arrival_multiplicity != MULT_UNRESTRICTED
+                                    && spec.arrival_multiplicity != MULT_AFFINE) || spec.arrival_has_quals {
                                 true -> ERR_SEQ_STORE_DEST_CUSTODY,
                                 false -> ERR_OK
                             }
@@ -258,7 +259,8 @@ public machine validate_byte_sequence_subslice(
     has_result_access: bool,
     reborrow_matches: bool
 ) -> u32 {
-    match !has_structural_result || result_multiplicity == MULT_LINEAR || !result_clean_and_fresh || !result_is_borrowed_view {
+    let mult_ok: bool = result_multiplicity == MULT_UNRESTRICTED || result_multiplicity == MULT_AFFINE;
+    match !has_structural_result || !mult_ok || !result_clean_and_fresh || !result_is_borrowed_view {
         true -> ERR_SUBSLICE_RESULT,
         false -> {
             let resolved: DescriptorResolution = validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, true);

@@ -317,7 +317,7 @@ public machine validate_establish_scalar_case(
     match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let surface_ok: bool = multiplicity != MULT_LINEAR && claims_empty && all_proj_inactive_sibling(projs, active_case, 0u64);
+            let surface_ok: bool = multiplicity <= MULT_AFFINE && claims_empty && all_proj_inactive_sibling(projs, active_case, 0u64);
             match surface_ok {
                 false -> ERR_SCALAR_CASE_SURFACE,
                 true ->
@@ -659,7 +659,7 @@ public machine validate_establish_zeroed_structural(
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             // Cheap-first custody & multiplicity checks before projected qualification check.
-            let ok: bool = multiplicity != MULT_LINEAR && claims_empty && estab_empty && is_op_result_home && zeroed_proj_hold && zeroed_shape_ok;
+            let ok: bool = multiplicity <= MULT_AFFINE && claims_empty && estab_empty && is_op_result_home && zeroed_proj_hold && zeroed_shape_ok;
             match ok {
                 false -> ERR_ZEROED_SHAPE,
                 true -> OK
@@ -882,7 +882,7 @@ public machine validate_native_code_layout(
     match spec.has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let custody_ok: bool = spec.machine_known && spec.multiplicity != MULT_LINEAR && spec.custody_empty;
+            let custody_ok: bool = spec.machine_known && spec.multiplicity <= MULT_AFFINE && spec.custody_empty;
             match custody_ok {
                 false -> ERR_NATIVE_CODE_CUSTODY,
                 true ->

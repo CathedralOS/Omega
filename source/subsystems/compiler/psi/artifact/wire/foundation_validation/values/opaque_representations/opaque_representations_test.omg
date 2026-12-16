@@ -60,6 +60,11 @@ public machine test_opaque_relations_and_inert_lifecycle()
     let rels_bad_disp: [|orp|::OpaqueRelationSpec; 1] = [|orp|::OpaqueRelationSpec { opaque_id: 1u64, carrier_id: 10u64, has_opaque: true, has_carrier: true, opaque_identity_matches: true, carrier_identity_matches: true, identities_nonempty: true, copy_disposition: |orp|::DISP_CHECKED_SEMANTIC_COPY, opaque_multiplicity: |orp|::MULT_AFFINE, same_scalar_restriction: true, same_shape: true, opaque_has_native_layout: false, carrier_has_native_layout: false, native_layout_matches: true }];
     require_true(|orp|::validate_opaque_relations(@rels_ok[..]) == |orp|::ERR_OK);
     require_true(|orp|::validate_opaque_relations(@rels_bad_disp[..]) == |orp|::ERR_COPY_DISPOSITION);
+    // Out-of-range disposition and multiplicity tags must fail closed even when both look non-unrestricted.
+    mutable rel_bad_tags: [|orp|::OpaqueRelationSpec; 1] = rels_bad_disp;
+    rel_bad_tags[0u64].copy_disposition = 99u32;
+    rel_bad_tags[0u64].opaque_multiplicity = 99u32;
+    require_true(|orp|::validate_opaque_relations(@rel_bad_tags[..]) == |orp|::ERR_COPY_DISPOSITION);
 
     let sorted_opaques: [u64; 2] = [1u64, 2u64];
     let carrier_ok: |orp|::CarrierLifecycleSpec = |orp|::CarrierLifecycleSpec {
@@ -82,6 +87,10 @@ public machine test_opaque_relations_and_inert_lifecycle()
     };
     require_true(|orp|::is_inert_carrier(carrier_ok, |orp|::DISP_CHECKED_SEMANTIC_COPY, @sorted_opaques[..]));
     require_true(!|orp|::is_inert_carrier(carrier_nested_opaque, |orp|::DISP_PLACEMENT_ONLY, @sorted_opaques[..]));
+    mutable carrier_bad_mult: |orp|::CarrierLifecycleSpec = carrier_ok;
+    carrier_bad_mult.multiplicity = 99u32;
+    require_true(!|orp|::is_inert_carrier(carrier_bad_mult, |orp|::DISP_PLACEMENT_ONLY, @sorted_opaques[..]));
+    require_true(!|orp|::is_inert_carrier(carrier_ok, 99u32, @sorted_opaques[..]));
 }
 
 public machine test_zero_clone_field_coordinate_placements()

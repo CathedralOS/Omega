@@ -98,6 +98,10 @@ public machine test_packed_arrays_cases_and_claims()
         ),
         |vf|::ERR_SCALAR_CASE_SURFACE
     );
+    assert_eq_u32(
+        |vf|::validate_establish_scalar_case(true, 2u64, 99u8, true, @projs_inactive[..], true, true, true, true, @empty_decls[..], @empty_inits[..]),
+        |vf|::ERR_SCALAR_CASE_SURFACE
+    );
 
     // Constructor claims: empty fast path, valid disjoint, and conflict.
     let empty_claims: [|vf|::ConstructorClaimItem; 0] = [];
@@ -171,6 +175,7 @@ public machine test_records_locals_arrays_and_native_code_layout()
     // Locals & byte sequence operations.
     assert_eq_u32(|vf|::validate_establish_byte_sequence_literal(true, true, true, true), |vf|::OK);
     assert_eq_u32(|vf|::validate_establish_zeroed_structural(true, |vf|::MULT_AFFINE, true, true, true, true, true), |vf|::OK);
+    assert_eq_u32(|vf|::validate_establish_zeroed_structural(true, 99u8, true, true, true, true, true), |vf|::ERR_ZEROED_SHAPE);
     assert_eq_u32(|vf|::validate_establish_structural_local(true, true, true), |vf|::OK);
     assert_eq_u32(|vf|::validate_establish_trivial_affine_local(true, true, false, true, true), |vf|::OK);
     assert_eq_u32(
@@ -242,4 +247,7 @@ public machine test_records_locals_arrays_and_native_code_layout()
         region_field1_is_u64: true
     };
     assert_eq_u32(|vf|::validate_native_code_layout(ncl_ok), |vf|::OK);
+    mutable ncl_bad_mult: |vf|::NativeCodeLayoutSpec = ncl_ok;
+    ncl_bad_mult.multiplicity = 99u8;
+    assert_eq_u32(|vf|::validate_native_code_layout(ncl_bad_mult), |vf|::ERR_NATIVE_CODE_CUSTODY);
 }
