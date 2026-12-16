@@ -263,11 +263,31 @@ pub struct SideTableCompiledProduct {
     pub provider_work: Vec<(String, SideTableProviderWork)>,
     pub runtime_declarations: crate::RuntimePermissionDeclarations,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
+    pub unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,
     pub summary: checked_program_to_psi::AcceptedTerminalSummary,
     pub publication: crate::driver::judge_lowered_source::SourcePublication,
     pub psi: crate::PublishedPsi,
     pub advisories: Vec<Diagnostic>,
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
+}
+
+impl SideTableCompiledProduct {
+    /// Returns `true` when any lowered machine in `self.psi` contains an
+    /// `Unsafe` native-borrow operation that requires `SourceBuild` custody
+    /// during native emission.
+    pub fn has_native_borrow_unsafe_operations(&self) -> bool {
+        let module = self.psi.semantic_module();
+        module.machines.iter().any(|machine| {
+            machine.operations().any(|operation| {
+                !matches!(
+                    terminal_semantics::storage::native_borrows::required_authority(
+                        module, operation
+                    ),
+                    Ok(None)
+                )
+            })
+        })
+    }
 }
 
 fn publish_side_table_behavior_exclusion(
@@ -556,6 +576,25 @@ pub fn compile_product_via_side_tables(
     )
     .with_source_map(Arc::clone(&source.parsed.files));
 
+    let unsafe_services = summary.unsafe_services()?;
+    let enabled_unsafe = source
+        .product
+        .reach_policy
+        .enabled_unsafe_for(source.product.subject);
+    for (_, atom) in unsafe_services.iter() {
+        if let Some(required_atom) = atom
+            && !enabled_unsafe.contains(*required_atom)
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "side-table Product uses unsafe atom `{}` without Build admission",
+                    required_atom.name()
+                ))
+                .with_refusal_kind(DriverRefusalKind::CompilerOrchestrationFailed),
+            ]);
+        }
+    }
+
     stats.record_baseline(started.elapsed());
     let publication =
         judge_lowered_source::SourcePublication::from_side_table(accepted_advisories, stats);
@@ -565,6 +604,7 @@ pub fn compile_product_via_side_tables(
         provider_work,
         runtime_declarations,
         behavior_exclusions,
+        unsafe_services,
         summary,
         publication,
         psi,
