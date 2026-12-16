@@ -469,6 +469,25 @@ public machine load_application_entry(
 
 // Only a selected source batch can supply a used file import. Its aliases
 // can be sparse and can include other files with the same local ordinal.
+// Builtin `{omega}/language/core/numeric/numeric_policy.omg` policy casts
+// are handled directly by Stages 03-07 without a multi-file batch.
+machine is_builtin_numeric_policy_import(
+    roots: @|parser|::ParsedRootItems,
+    ordinal: u64
+) -> bool {
+    transition ordinal < roots.import_count && ordinal < roots.imports.length {
+        false -> false,
+        true -> {
+            let root: |syntax_ids|::Identifier = roots.imports[ordinal].root;
+            let alias: |syntax_ids|::Identifier = roots.imports[ordinal].alias;
+            let rspan: |rel|::SyntaxSpan = root.source_span.span;
+            let aspan: |rel|::SyntaxSpan = alias.source_span.span;
+            root.kind == |syntax_ids|::IDENT_KIND_SOURCE_BACKED && alias.kind == |syntax_ids|::IDENT_KIND_SOURCE_BACKED && rspan.end > rspan.start
+                && rspan.end - rspan.start == 5u64 && aspan.end > aspan.start && aspan.end - aspan.start == 14u64 && roots.imports[ordinal].components.count == 4u32
+        }
+    }
+}
+
 machine selected_import(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -477,6 +496,7 @@ machine selected_import(
     transition {
         ordinal >= roots.import_count || ordinal >= roots.imports.length -> false,
         roots.imports[ordinal].qualifiers.count == 0 -> true,
+        !resolved.has_file_selection && is_builtin_numeric_policy_import(roots, ordinal) -> true,
         !resolved.has_file_selection || resolved.file_alias_count > resolved.file_aliases.length || roots.tables.text.count != 1 -> false,
         _ -> {
             let generation: u32 = roots.tables.text.sources[0].generation;
@@ -539,6 +559,8 @@ machine direct_application(
                 |parser|::Root::Domain { declaration } -> supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
                 |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
+                |parser|::Root::Trait { .. } -> true,
+                |parser|::Root::Conformance { declaration } -> supported_conformance(roots, declaration),
                 |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
                 _ -> false
             };
@@ -586,6 +608,76 @@ machine supported_helpers(
             transition helper.is_public || !supported_machine(roots, helper) {
                 true -> false,
                 false -> supported_helpers(roots, index + 1)
+            }
+        }
+    }
+}
+
+// Keep abort-crashing conformance methods refused until conformance crash
+// ceiling refinement is verified against the declaring boundary trait.
+machine has_abort_crash_clause(
+    page: @|machine_decl|::ClausePage,
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> false,
+        first == 0 || first > page.used as u64 || first > page.items.length -> true,
+        _ -> {
+            let clause: |machine_decl|::OperationalClause = page.items[first - 1];
+            let is_abort: bool = match clause.kind {
+                |machine_decl|::ClauseKind::Crashes { cause,.. } -> cause == |lpir|::CRASH_ABORT,
+                _ -> false
+            };
+            transition is_abort {
+                true -> true,
+                false -> has_abort_crash_clause(page, first + 1, count - 1)
+            }
+        }
+    }
+}
+
+machine supported_conformance(
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::ConformanceItem
+) -> bool {
+    let first: u64 = declaration.members.start.arena_index as u64;
+    let count: u64 = declaration.members.count as u64;
+    transition {
+        count == 0 -> true,
+        first == 0 || first > roots.conformances.used as u64 || first > roots.conformances.items.length || count > roots.conformances.items.length - (first - 1) ->
+            false,
+        _ -> walk(roots, first - 1, 0, count)
+    }
+
+    machine walk(
+        roots: @|parser|::ParsedRootItems,
+        base: u64,
+        offset: u64,
+        count: u64
+    ) -> bool
+        requires offset <= count && base <= roots.conformances.items.length && count <= roots.conformances.items.length - base
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let member: |machine_decl|::ConformanceMember = roots.conformances.items[base + offset];
+                let ok: bool = match member {
+                    |machine_decl|::ConformanceMember::Selection { .. } -> true,
+                    |machine_decl|::ConformanceMember::Machine { declaration as method,.. } ->
+                        supported_machine(roots, method) && !has_abort_crash_clause(
+                            @roots.clauses,
+                            method.clauses.start.arena_index as u64,
+                            method.clauses.count as u64
+                        )
+                };
+                transition ok {
+                    true -> walk(roots, base, offset + 1, count),
+                    false -> false
+                }
             }
         }
     }
