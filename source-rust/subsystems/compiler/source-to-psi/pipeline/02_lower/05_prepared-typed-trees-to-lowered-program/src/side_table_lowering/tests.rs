@@ -4171,3 +4171,69 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
         "block with trailing tail value after `crash Trap;` must be refused fail-closed"
     );
 }
+
+#[test]
+fn lowers_string_literal_into_fixed_byte_array_storage() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u8_type = make_named_type(&mut syntax, "u8");
+    let array_type = syntax.type_references.insert_fixed_array(u8_type, 3usize);
+    let str_lit =
+        syntax
+            .expressions
+            .insert(ExpressionNode::String(source_text::SourceBytes::from(
+                b"abc".as_slice(),
+            )));
+    let tail_stmt = syntax.statements.insert(StatementNode::Expression(str_lit));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("entry", 1),
+        return_type: array_type,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("make_bytes", 1),
+        is_public: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, sym);
+    let fixed_u8_3 = typed
+        .type_pool
+        .intern_array(
+            TypeId::U8,
+            typed_trees::side_table::FixedArrayExtent::Literal(3),
+        )
+        .expect("intern [u8; 3]");
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u8_type).unwrap(),
+        TypeId::U8,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(array_type).unwrap(),
+        fixed_u8_3,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(str_lit).unwrap(), fixed_u8_3);
+    prepared.register_monomorphic_specialization(
+        sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("string literal targeting `[u8; 3]` must lower cleanly as FixedArray");
+    assert_eq!(elaboration.module.machines.len(), 1);
+}

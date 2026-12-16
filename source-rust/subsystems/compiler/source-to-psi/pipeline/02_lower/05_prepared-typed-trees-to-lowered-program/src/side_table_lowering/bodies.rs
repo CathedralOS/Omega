@@ -599,6 +599,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Statement("unit local binding not supported"),
                         )
                     })?;
+                let value_type = if let Some(policy) =
+                    self.context.policy_for_type_reference(local.type_reference)
+                {
+                    value_type
+                        .qualified(crate::body::Qualification::of_policy(policy))
+                        .unwrap_or(value_type)
+                } else {
+                    value_type
+                };
                 let local_symbol = self
                     .context
                     .resolved
@@ -654,10 +663,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             value: init_expr,
                             home: None,
                         });
-                    } else if local.is_mutable
-                        && needs_home
-                        && let ValueType::Scalar(scalar, _) = value_type
-                    {
+                    } else if needs_home && let ValueType::Scalar(scalar, _) = value_type {
                         self.scope.mark_homed(slot);
                         let home = Some(format!("{scalar:?}"));
                         let source = SourceOrigin::of(local.name.source_span());
@@ -1398,6 +1404,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::String(bytes) => {
+                if let Some(ValueType::Record(record_id, _, _)) = result_type
+                    && self
+                        .context
+                        .records
+                        .get(record_id)
+                        .is_some_and(|rec| matches!(rec.shape, StorageShape::FixedArray { .. }))
+                {
+                    let u8_int = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
+                    let u8_val_ty = ValueType::plain(ScalarType::Integer(u8_int));
+                    let elements = bytes
+                        .iter()
+                        .map(|&byte| {
+                            let int_val = IntegerValue::Unsigned(u128::from(byte));
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Integer(int_val),
+                                result: Some(u8_val_ty),
+                                source,
+                            }
+                        })
+                        .collect();
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Array { elements },
+                        result: result_type,
+                        source,
+                    });
+                }
                 let effective_result = match result_type {
                     Some(ty) => Some(ty),
                     None => self.context.lower_type(
@@ -2311,13 +2345,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let target_name = call.target.as_str(self.context.syntax).to_owned();
                 let call_path = extract_call_path(self.context, call.receiver, &target_name);
                 let call_span = self.context.syntax.expressions.source_span(handle);
+                let effective_target_name = if call.target_is_static && call.receiver.is_valid() {
+                    if let ExpressionNode::Name { members, .. } =
+                        self.context.syntax.expressions.expression(call.receiver)
+                        && let Some(recv_last) = self
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(*members)
+                            .last()
+                    {
+                        let recv_str = recv_last.as_str(self.context.syntax);
+                        let recv_leaf = recv_str
+                            .rsplit_once("|::")
+                            .map(|(_, rest)| rest)
+                            .unwrap_or(recv_str);
+                        format!("{recv_leaf}::{target_name}")
+                    } else {
+                        target_name.clone()
+                    }
+                } else {
+                    target_name.clone()
+                };
 
                 let callee = if let Some(resolved_target) = self.context.resolve_call_target(
                     self.source,
                     self.active_spec,
                     handle,
                     call.callee,
-                    &target_name,
+                    &effective_target_name,
                 ) {
                     match resolved_target {
                         ResolvedSideTableCall::Machine(machine_id) => {

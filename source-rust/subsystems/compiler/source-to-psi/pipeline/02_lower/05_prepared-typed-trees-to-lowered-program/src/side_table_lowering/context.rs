@@ -125,6 +125,8 @@ pub(crate) struct SideTableContext<'a> {
     type_to_record: Vec<Option<StructuralTypeId>>,
     /// Small flat cache of `StorageShape::PrimitiveScalar` element types for arrays/slices.
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
+    /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
+    shared_byte_view_record: Option<StructuralTypeId>,
     /// Flat lookup from `(MachineSource, Option<SpecId>, state_name)` to state `MachineId`.
     state_machines: Vec<(MachineSource, Option<SpecId>, String, MachineId)>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
@@ -186,6 +188,7 @@ impl<'a> SideTableContext<'a> {
             symbol_to_conformance_member: vec![None; initial_symbol_capacity],
             type_to_record: vec![None; initial_type_capacity],
             scalar_element_records: Vec::new(),
+            shared_byte_view_record: None,
             state_machines: Vec::new(),
             domain_items: Vec::new(),
             const_items: Vec::new(),
@@ -371,6 +374,39 @@ impl<'a> SideTableContext<'a> {
         self.name_to_machine
             .iter()
             .find_map(|(entry_name, machine_id)| (entry_name == name).then_some(*machine_id))
+    }
+
+    fn resolve_static_callback_param(
+        &self,
+        current_source: MachineSource,
+        active_spec: Option<SpecId>,
+        param_name: &str,
+    ) -> Option<MachineId> {
+        let spec_id = active_spec?;
+        let machine_decl = self.machine_decl(current_source)?;
+        let spec_args = self.prepared.specialization_type_args(spec_id);
+        let type_params = self
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        let ordinal = type_params
+            .iter()
+            .position(|param| param.name.as_str(self.syntax) == param_name)?;
+        let raw_arg = *spec_args.get(ordinal)?;
+        if (raw_arg & 0x4000_0000) == 0 {
+            return None;
+        }
+        self.name_to_machine
+            .iter()
+            .find_map(|(entry_name, machine_id)| {
+                let mut hash: u32 = 2_166_136_261;
+                for byte in entry_name.as_bytes() {
+                    hash ^= u32::from(*byte);
+                    hash = hash.wrapping_mul(16_777_619);
+                }
+                let tag = (hash & 0x3fff_ffff) | 0x4000_0000;
+                (tag == raw_arg).then_some(*machine_id)
+            })
     }
 
     pub(crate) fn register_boundary(
@@ -961,6 +997,11 @@ impl<'a> SideTableContext<'a> {
         // Check sibling state in the same machine (for state-machine loops), then
         // conformance methods, then top-level/nested machine names.
         if !target_name.is_empty() {
+            if let Some(callback_machine) =
+                self.resolve_static_callback_param(current_source, active_spec, target_name)
+            {
+                return Some(callback_machine);
+            }
             if let Some(state_machine_id) =
                 self.state_machine_for(current_source, active_spec, target_name)
             {
@@ -998,6 +1039,11 @@ impl<'a> SideTableContext<'a> {
             }
             if let Some(last_ident) = path.last() {
                 let name = last_ident.as_str(self.syntax);
+                if let Some(callback_machine) =
+                    self.resolve_static_callback_param(current_source, active_spec, name)
+                {
+                    return Some(callback_machine);
+                }
                 if let Some(state_machine_id) =
                     self.state_machine_for(current_source, active_spec, name)
                 {
@@ -1039,6 +1085,27 @@ impl<'a> SideTableContext<'a> {
         }
         let slot = self.dense_index.type_reference_slot(type_reference)?;
         self.typed.type_reference_type(slot)
+    }
+
+    /// Extracts an authored arithmetic policy (`Wrapping`, `Saturating`, `Truncating`)
+    /// from a `TypeReferenceNode::Constrained` annotation (e.g. `u64 in |numeric_policy|::Wrapping`).
+    pub(crate) fn policy_for_type_reference(
+        &self,
+        type_reference: TypeReferenceHandle,
+    ) -> Option<crate::body::Policy> {
+        if !type_reference.is_valid() {
+            return None;
+        }
+        let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+            self.syntax.type_references.type_reference(type_reference)
+        else {
+            return None;
+        };
+        self.syntax
+            .type_references
+            .constraints(*constraints)
+            .iter()
+            .find_map(|constraint| policy_for_domain_name(constraint.name.as_str(self.syntax)))
     }
 
     /// Lowers a canonical `TypeId` from `TypedSideTable::type_pool` to a Stage 05 `Option<ValueType>`
@@ -1231,23 +1298,29 @@ impl<'a> SideTableContext<'a> {
                 if let Some(existing_id) = self.record_for_type(type_id) {
                     return Ok(Some(ValueType::record(existing_id)));
                 }
-                let record_id = self.records.push(RecordType {
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    cleanup: None,
-                    identity: "str".to_owned(),
-                    shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                        access: Some(StructuralAccess::SharedBorrow),
-                    }),
-                    requires: Vec::new(),
-                    authored_layout: None,
-                    has_erased_lifetimes: false,
-                    erased: Vec::new(),
-                });
-                self.record_metadata.push(LoweredRecordMetadata {
-                    field_names: Vec::new(),
-                    case_names: Vec::new(),
-                    case_field_names: Vec::new(),
-                });
+                let record_id = if let Some(shared_id) = self.shared_byte_view_record {
+                    shared_id
+                } else {
+                    let id = self.records.push(RecordType {
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        cleanup: None,
+                        identity: "str".to_owned(),
+                        shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                            access: Some(StructuralAccess::SharedBorrow),
+                        }),
+                        requires: Vec::new(),
+                        authored_layout: None,
+                        has_erased_lifetimes: false,
+                        erased: Vec::new(),
+                    });
+                    self.record_metadata.push(LoweredRecordMetadata {
+                        field_names: Vec::new(),
+                        case_names: Vec::new(),
+                        case_field_names: Vec::new(),
+                    });
+                    self.shared_byte_view_record = Some(id);
+                    id
+                };
                 self.bind_type_record(type_id, record_id);
                 Ok(Some(ValueType::record(record_id)))
             }
@@ -1588,6 +1661,33 @@ impl<'a> SideTableContext<'a> {
                     && int_type.sign() == IntegerSign::Unsigned
                     && int_type.bits() == Some(8)
         );
+        if is_plain_u8 && access == Some(StructuralAccess::SharedBorrow) {
+            let record_id = if let Some(shared_id) = self.shared_byte_view_record {
+                shared_id
+            } else {
+                let id = self.records.push(RecordType {
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    cleanup: None,
+                    identity: "str".to_owned(),
+                    shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::SharedBorrow),
+                    }),
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                });
+                self.record_metadata.push(LoweredRecordMetadata {
+                    field_names: Vec::new(),
+                    case_names: Vec::new(),
+                    case_field_names: Vec::new(),
+                });
+                self.shared_byte_view_record = Some(id);
+                id
+            };
+            self.bind_type_record(cache_type_id, record_id);
+            return Ok(Some(ValueType::record(record_id)));
+        }
         let shape = if is_plain_u8 {
             StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access })
         } else {
