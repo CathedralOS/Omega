@@ -1790,8 +1790,22 @@ machine eval_structural_path(
     vm: @|st|::InterpreterState,
     start_type: u64
 ) -> PathRead {
+    eval_operand_path(reader, semantic, stypes, vm, start_type, false)
+}
+
+// StoreStructuralField requires a whole operand. A selector such as
+// Referent can disappear on evaluation, and the place itself may already
+// denote a projected home. Check the encoded path before composing either.
+machine eval_operand_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    start_type: u64,
+    whole: bool
+) -> PathRead {
     let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-    match cnt.status != |codec|::CODEC_OK || cnt.value as u64 > |st|::MAX_PATH_DEPTH {
+    match cnt.status != |codec|::CODEC_OK || cnt.value as u64 > |st|::MAX_PATH_DEPTH || (whole && cnt.value != 0) {
         true ->
             PathRead {
                 status: match cnt.status == |codec|::CODEC_OK {
@@ -1933,7 +1947,7 @@ machine eval_structural_argument(
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState
 ) -> StructArgRead {
-    eval_structural_argument_with_access(reader, semantic, stypes, vm, 0u8)
+    eval_structural_argument_with_access(reader, semantic, stypes, vm, 0u8, false)
 }
 
 // Borrowing cannot confer access the caller did not receive. A mutable
@@ -1952,7 +1966,8 @@ machine eval_structural_argument_with_access(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
-    required_access: u8
+    required_access: u8,
+    whole: bool
 ) -> StructArgRead {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
@@ -1974,7 +1989,7 @@ machine eval_structural_argument_with_access(
                         binding: |st|::empty_place()
                     },
                 true -> {
-                    let pr: PathRead = eval_structural_path(reader, semantic, stypes, vm, base.binding.type_id);
+                    let pr: PathRead = eval_operand_path(reader, semantic, stypes, vm, base.binding.type_id, whole);
                     match pr.status != |codec|::CODEC_OK {
                         true -> StructArgRead { status: pr.status, binding: |st|::empty_place() },
                         false -> {
@@ -3335,9 +3350,9 @@ machine exec_op_payload(
         // 77: MoveStructuralField
         77u8 -> exec_move_struct_field(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 78, 118, 157: StoreStructuralField
-        78u8 -> exec_store_struct_field(r, semantic, stypes, vm, false),
-        118u8 -> exec_store_struct_field(r, semantic, stypes, vm, true),
-        157u8 -> exec_store_struct_field(r, semantic, stypes, vm, true),
+        78u8 -> exec_store_struct_field(r, semantic, stypes, vm, has_sres || has_pres, false),
+        118u8 -> exec_store_struct_field(r, semantic, stypes, vm, has_sres || has_pres, true),
+        157u8 -> exec_store_struct_field(r, semantic, stypes, vm, has_sres || has_pres, true),
         // 79, 98: EstablishElementView / EstablishMutableElementView
         79u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_SHARED_BORROW),
         98u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_MUTABLE_BORROW),
@@ -4529,7 +4544,7 @@ machine exec_elem_view_write(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState
 ) -> OpOutcome {
-    let dest_arg: StructArgRead = eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_MUTABLE_BORROW);
+    let dest_arg: StructArgRead = eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_MUTABLE_BORROW, false);
     let elem_path: PathRead = match dest_arg.status == |codec|::CODEC_OK {
         true -> eval_structural_path(r, semantic, stypes, vm, dest_arg.binding.type_id),
         false -> PathRead {
@@ -5196,6 +5211,7 @@ machine exec_store_struct_field(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
+    has_result: bool,
     replace: bool
 ) -> OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
@@ -5212,9 +5228,12 @@ machine exec_store_struct_field(
         true -> |wire|::read_u64(r, semantic),
         false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
     };
-    let sa: StructArgRead = match fid.status == |codec|::CODEC_OK {
-        true -> eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_OWNED),
-        false -> StructArgRead { status: fid.status, binding: |st|::empty_place() }
+    let sa: StructArgRead = match !has_result && fid.status == |codec|::CODEC_OK {
+        true -> eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_OWNED, true),
+        false -> StructArgRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                binding: |st|::empty_place()
+            }
     };
     transition sa.status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> yield_op(RunEvent::Malformed { code: 88u8 }),
@@ -5583,7 +5602,7 @@ machine exec_establish_elem_view(
 ) -> OpOutcome {
     let dest_place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let sa: StructArgRead = match dest_place.status == |codec|::CODEC_OK {
-        true -> eval_structural_argument_with_access(r, semantic, stypes, vm, access),
+        true -> eval_structural_argument_with_access(r, semantic, stypes, vm, access, false),
         false -> StructArgRead { status: dest_place.status, binding: |st|::empty_place() }
     };
     let elem_ty: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
