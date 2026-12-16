@@ -122,7 +122,15 @@ const ARM64_OPC_CSNEG_X: u32 = 3665822720u32; // 0xDA80_0400 (CSNEG Xd, Xn, Xm, 
 const ARM64_OPC_ADD_X_EXT: u32 = 2334130176u32; // 0x8B20_0000 (ADD Xd, Xn, Wm, <extend> {#imm3})
 const ARM64_OPC_SUB_X_EXT: u32 = 3407872000u32; // 0xCB20_0000 (SUB Xd, Xn, Wm, <extend> {#imm3})
 
+public const EMIT_BATCH_PENDING: u32 = 410u32;
+
 public data EmitScratch {
+    pending_functions: u64;
+    pending_total: u64;
+    pending_profile: u8;
+    pending_entry: u64;
+    pending_length: u64;
+    pending_encoded: u64;
     instruction_scratch: [u8; 64];
     sha_state: |sha256|::Sha256;
     signature_scratch: [u8; 1024];
@@ -6685,6 +6693,23 @@ public machine emit_bound_program_to_image(
     emit_with_text(@mutable workspace.text_bytes[..], bound, selected_profile, @mutable workspace.state, image_output)
 }
 
+// Keep relocation sites and text private until every function has an offset.
+// A continuation is valid only immediately after its preceding batch.
+public machine emit_batch(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable EmitPipelineWorkspace,
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
+) -> EmittedNativeImage {
+    transition {
+        first == 0 && total == bound.function_count -> emit_bound_program_to_image(bound, selected_profile, workspace, image_output),
+        selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile),
+        _ -> emit_hosted_image(@mutable workspace.text_bytes[..], bound, selected_profile, @mutable workspace.state, image_output, first, total)
+    }
+}
+
 public machine emit_with_text(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -6694,8 +6719,9 @@ public machine emit_with_text(
 ) -> EmittedNativeImage {
     transition {
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && text_store.length > REL32_SPAN ->
-            emit_hosted_image(@mutable text_store[..REL32_SPAN], bound, selected_profile, workspace, image_output),
-        selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP -> emit_hosted_image(text_store, bound, selected_profile, workspace, image_output),
+            emit_hosted_image(@mutable text_store[..REL32_SPAN], bound, selected_profile, workspace, image_output, 0, bound.function_count),
+        selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+            emit_hosted_image(text_store, bound, selected_profile, workspace, image_output, 0, bound.function_count),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
@@ -6724,72 +6750,105 @@ machine emit_hosted_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
     workspace: @mutable EmitScratch,
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
 ) -> EmittedNativeImage {
-    transition !bound.admitted {
-        true -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
-        false -> {
-            let profile_ok: bool = |target_profile_mod|::profile_is_valid(selected_profile) && |target_profile_mod|::profile_has_native_realization(selected_profile);
-            transition !profile_ok {
-                true -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+    let pending: u64 = workspace.pending_functions;
+    workspace.pending_functions = 0;
+    transition {
+        total > |bound_ir|::MAX_BOUND_FUNCTIONS || first > total || bound.function_count > total - first ->
+            failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
+        first != 0 && (first != pending || total != workspace.pending_total || selected_profile != workspace.pending_profile || bound.entry_machine_id != workspace.pending_entry || workspace.pending_length > text_store.length) ->
+            failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
+        _ -> {
+            transition !bound.admitted {
+                true -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
                 false -> {
-                    let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
-                        selected_profile,
-                        |target_profile_mod|::target_linux_x64()
-                    );
-                    let arch_ok: bool = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                        true -> native_target.architecture == |target_profile_mod|::ARCH_X86_64,
-                        false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
-                    };
-                    transition !arch_ok {
-                        true -> failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+                    let profile_ok: bool = |target_profile_mod|::profile_is_valid(selected_profile) && |target_profile_mod|::profile_has_native_realization(selected_profile);
+                    transition !profile_ok {
+                        true -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
                         false -> {
-                            transition bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS
-                                    || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-                                true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
+                            let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
+                                selected_profile,
+                                |target_profile_mod|::target_linux_x64()
+                            );
+                            let arch_ok: bool = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                true -> native_target.architecture == |target_profile_mod|::ARCH_X86_64,
+                                false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
+                            };
+                            transition !arch_ok {
+                                true -> failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
                                 false -> {
-                                    workspace.call_patch_count = 0u64;
-                                    let init_cursor: EncodeCursor = EncodeCursor {
-                                        status: EMIT_OK,
-                                        site: 0u64,
-                                        text_len: 0u64,
-                                        encoded_count: 0u64
-                                    };
-                                    let after_fns: EncodeCursor = encode_all_functions(
-                                        text_store,
-                                        bound,
-                                        selected_profile,
-                                        0u64,
-                                        bound.function_count,
-                                        init_cursor,
-                                        workspace
-                                    );
-                                    transition after_fns.status != EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
-                                        true ->
-                                            failed_emit(
-                                                match after_fns.status == EMIT_OK {
-                                                    true -> EMIT_REFUSAL_CODE_ENCODING,
-                                                    false -> after_fns.status
-                                                },
-                                                after_fns.site,
-                                                selected_profile
-                                            ),
+                                    transition bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS
+                                            || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+                                        true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
                                         false -> {
-                                            let calls_ok: bool = apply_call_patches(@mutable text_store[..after_fns.text_len], workspace, bound.function_count);
-                                            let entry_offset: u64 = find_function_text_offset(workspace, bound.function_count, bound.entry_machine_id);
-                                            transition !calls_ok || entry_offset >= after_fns.text_len {
-                                                true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
-                                                false ->
-                                                    emit_container(
-                                                        text_store,
-                                                        selected_profile,
-                                                        native_target,
-                                                        after_fns.encoded_count,
-                                                        after_fns.text_len,
-                                                        entry_offset,
-                                                        workspace,
-                                                        image_output
-                                                    )
+                                            match first == 0 {
+                                                true -> {
+                                                    workspace.call_patch_count = 0;
+                                                    workspace.pending_length = 0;
+                                                    workspace.pending_encoded = 0;
+                                                },
+                                                false -> {}
+                                            };
+                                            let init_cursor: EncodeCursor = EncodeCursor {
+                                                status: EMIT_OK,
+                                                site: 0u64,
+                                                text_len: workspace.pending_length,
+                                                encoded_count: workspace.pending_encoded
+                                            };
+                                            let after_fns: EncodeCursor = encode_all_functions(
+                                                text_store,
+                                                bound,
+                                                selected_profile,
+                                                0u64,
+                                                bound.function_count,
+                                                first,
+                                                init_cursor,
+                                                workspace
+                                            );
+                                            transition after_fns.status != EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
+                                                true ->
+                                                    failed_emit(
+                                                        match after_fns.status == EMIT_OK {
+                                                            true -> EMIT_REFUSAL_CODE_ENCODING,
+                                                            false -> after_fns.status
+                                                        },
+                                                        after_fns.site,
+                                                        selected_profile
+                                                    ),
+                                                false -> {
+                                                    transition bound.function_count < total - first {
+                                                        true -> {
+                                                            workspace.pending_functions = first + bound.function_count;
+                                                            workspace.pending_total = total;
+                                                            workspace.pending_profile = selected_profile;
+                                                            workspace.pending_entry = bound.entry_machine_id;
+                                                            workspace.pending_length = after_fns.text_len;
+                                                            workspace.pending_encoded = after_fns.encoded_count;
+                                                            failed_emit(EMIT_BATCH_PENDING, first, selected_profile)
+                                                        },
+                                                        false -> {
+                                                            let calls_ok: bool = apply_call_patches(@mutable text_store[..after_fns.text_len], workspace, total);
+                                                            let entry_offset: u64 = find_function_text_offset(workspace, total, bound.entry_machine_id);
+                                                            transition !calls_ok || entry_offset >= after_fns.text_len {
+                                                                true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
+                                                                false ->
+                                                                    emit_container(
+                                                                        text_store,
+                                                                        selected_profile,
+                                                                        native_target,
+                                                                        after_fns.encoded_count,
+                                                                        after_fns.text_len,
+                                                                        entry_offset,
+                                                                        workspace,
+                                                                        image_output
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -6801,17 +6860,17 @@ machine emit_hosted_image(
             }
         }
     }
-
     machine encode_all_functions(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         profile: u8,
         fn_index: u64,
         fn_count: u64,
+        base: u64,
         cursor: EncodeCursor,
         ws: @mutable EmitScratch
     ) -> EncodeCursor
-        requires fn_index <= fn_count && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires fn_index <= fn_count && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS && base <= |bound_ir|::MAX_BOUND_FUNCTIONS - fn_count
         terminates by fn_count - fn_index
     {
         transition fn_index >= fn_count || cursor.status != EMIT_OK {
@@ -6829,8 +6888,8 @@ machine emit_hosted_image(
                             encoded_count: cursor.encoded_count
                         },
                     false -> {
-                        ws.function_ids[fn_index] = func.machine_id;
-                        ws.function_offsets[fn_index] = cursor.text_len;
+                        ws.function_ids[base + fn_index] = func.machine_id;
+                        ws.function_offsets[base + fn_index] = cursor.text_len;
                         ws.patch_count = 0u64;
                         ws.block_base = bstart;
                         ws.dense_prefix = true;
@@ -6926,7 +6985,7 @@ machine emit_hosted_image(
                                                             text_len: 0u64,
                                                             encoded_count: after_blocks.encoded_count
                                                         },
-                                                    false -> encode_all_functions(text_store, prog, profile, fn_index + 1u64, fn_count, after_blocks, ws)
+                                                    false -> encode_all_functions(text_store, prog, profile, fn_index + 1u64, fn_count, base, after_blocks, ws)
                                                 }
                                             }
                                         }

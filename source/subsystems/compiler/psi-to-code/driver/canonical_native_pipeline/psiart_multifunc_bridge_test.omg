@@ -8,6 +8,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
+use dense_values.omg as dense;
 use psiart_to_canonical_native.omg as psiart_bridge;
 
 public data PsiartMultifuncTestBufs {
@@ -55,8 +56,8 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
     crashes? Trap
 {
     // Publish a 2-machine sealed PSIART v4 artifact:
-    //   machine 1 (root::main): v1 = call machine 2(); v2 = 1u64; v3 = v1 +% v2; return v3
-    //   machine 2 (root::helper): v4 = 41u64; return v4
+    // Sparse values collide in the register index and repeat across functions.
+    // The operation IDs, block IDs and machine call target stay unchanged.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
@@ -66,7 +67,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
     // Ops for machine 1 (0..3) and machine 2 (3..4)
     bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 3146u64, scalar_type: word_ty },
         kind: |scalar_body|::SCALAR_CALL,
         constant: 0u64,
         callee: 2u64,
@@ -78,7 +79,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
     };
     bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 3402u64, scalar_type: word_ty },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 1u64,
         left: 0u64,
@@ -87,16 +88,16 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
     };
     bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 18446744073709551615u64, scalar_type: word_ty },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
-        left: 1u64,
-        right: 2u64,
+        left: 3146u64,
+        right: 3402u64,
         ..
     };
     bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 3146u64, scalar_type: word_ty },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 41u64,
         left: 0u64,
@@ -111,7 +112,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 3u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 18446744073709551615u64 }
     };
     bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -119,7 +120,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         param_count: 0u64,
         first_op: 3u64,
         op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 1u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3146u64 }
     };
     bufs.publish_input.blocks.count = 2u64;
 
@@ -173,7 +174,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 18446744073709551615u64, scalar_type: word_ty },
         ..
     };
     bufs.publish_input.machines[1] = |canonical_publish|::PublishedMachineSpec {
@@ -192,7 +193,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         first_block: 1u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 3146u64, scalar_type: word_ty },
         ..
     };
     bufs.publish_input.machine_count = 2u64;
@@ -275,6 +276,18 @@ public machine test_native_direct_calls_across_eighteen_machines(
     );
     require_ok(image.admitted && image.failed_stage == |driver|::STAGE_NONE && image.machine_count == 18);
     require_ok(image.object_format == |target_profile_mod|::FMT_ELF && image.text_byte_length > 0);
+    let summary: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
+    require_ok(summary.admitted && summary.function_count == 18 && summary.allocated_vreg_count == image.allocated_vreg_count);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == 17);
+    // The sixteenth call crosses the batch boundary. Check the signed rel32
+    // from the published ELF text against the seventeenth function's offset.
+    let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_offsets[15];
+    let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.function_offsets[16];
+    require_ok(patch <= 65532 && image.text_file_offset <= 65532 - patch);
+    let at: u64 = image.text_file_offset + patch;
+    require_ok(at <= 65532);
+    let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
+    require_ok(target == patch +% 4 +% delta);
 
     machine add_machine(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
@@ -3629,4 +3642,46 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_via_csel_five_stage_native
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 22u64);
+}
+
+public machine test_dense_value_capacity_and_invalid_references(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    mutable params: [|scalar_body|::ScalarValue; 128];
+    mutable ops: [|scalar_body|::ScalarOperation; 1];
+    mutable args: [u64; 1];
+    seed(@mutable params[..], 0);
+    args[0] = 3146 + 126 * 256;
+    let fit: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..127], @mutable ops[..0], @mutable args[..]);
+    require_ok(fit.ok && fit.next_temp == 128 && args[0] == 127);
+    seed(@mutable params[..], 0);
+    let full: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..], @mutable ops[..0], @mutable args[..0]);
+    require_ok(!full.ok);
+    params[0].id = 3146;
+    params[1].id = 3146;
+    let duplicate: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..2], @mutable ops[..0], @mutable args[..0]);
+    require_ok(!duplicate.ok);
+    params[0].id = 3146;
+    args[0] = 3402;
+    let missing: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..1], @mutable ops[..0], @mutable args[..]);
+    require_ok(!missing.ok);
+
+    machine seed(
+        rows: @mutable [|scalar_body|::ScalarValue],
+        i: u64
+    )
+        requires i <= rows.length && rows.length <= 128
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true -> {
+                rows[i].id = 3146 + i * 256;
+                seed(rows, i + 1)
+            },
+            false -> {}
+        }
+    }
 }

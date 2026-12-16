@@ -7,6 +7,7 @@
 // runs cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
 
 use saved_program/input.omg as saved;
+use read_file.omg as pages;
 use {cli_inspection}/metrics.omg as report_metrics;
 use {cli_inspection}/diagnostics.omg as diag_policy;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -30,7 +31,6 @@ use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
 
-public const MAX_ARTIFACT_INPUT_BYTES: u64 = 8388608u64;
 const REPORT_BUF_BYTES: u64 = 8388608u64;
 const OBS_BUF_BYTES: u64 = 524288u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
@@ -44,7 +44,6 @@ public data ProfileRequest [copy] {
 public domain InspectScratch::InspectMemory;
 
 public data InspectScratch {
-    artifact_bytes: [u8; 8388608];
     identities: [|prefix|::IdentitySlot; 16384];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
@@ -165,6 +164,7 @@ machine profile_status_message(
 }
 
 machine handle_profile_action(
+    artifact: @[u8],
     sem_start: u64,
     sem_len: u64,
     summary: @|mi|::ModuleSummary,
@@ -176,7 +176,7 @@ machine handle_profile_action(
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires sem_start <= MAX_ARTIFACT_INPUT_BYTES, sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start
+    requires sem_start <= artifact.length, sem_len <= artifact.length - sem_start
 {
     match profile {
         ProfileRequest::None -> true,
@@ -191,7 +191,7 @@ machine handle_profile_action(
                         },
                         true -> {
                             let res: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
-                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                                @artifact[sem_start..sem_start + sem_len],
                                 @scratch.identities[..],
                                 summary,
                                 @scratch.tables,
@@ -271,7 +271,7 @@ machine handle_profile_action(
                                         },
                                         true -> {
                                             let status: u8 = |mobs|::verify_module_observation_profile(
-                                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                                                @artifact[sem_start..sem_start + sem_len],
                                                 @scratch.identities[..],
                                                 summary,
                                                 @scratch.tables,
@@ -333,104 +333,106 @@ machine inspect_in_scratch(
     profile: ProfileRequest,
     scratch: @mutable InspectScratch
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
-    match blocks? |saved|::read_artifact(path, @mutable scratch.artifact_bytes[..], has_max_bytes, max_bytes) {
-        |saved|::Result::Failed { reason } -> {
+    transition blocks? |saved|::snapshot(path, has_max_bytes, max_bytes) {
+        |saved|::Snapshot::Failed { reason } -> {
             |err|::ErrorConsole::write("cannot read Psi artifact: ");
             |saved|::report(reason);
             false
         },
-        |saved|::Result::Ok { length } -> {
-            transition |report_metrics|::artifact_bytes_within_limit(length, length, has_max_bytes, max_bytes) && |report_metrics|::artifact_bytes_within_limit(
+        |saved|::Snapshot::Ready { buffer, length } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+            let ok: bool = match length <= storage.length {
+                true -> blocks? inspect_bytes(@storage[..length], has_max_bytes, max_bytes, profile, scratch),
+                false -> false
+            };
+            |pages|::release(move buffer);
+            ok
+        }
+    }
+}
+
+machine inspect_bytes(
+    artifact: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    profile: ProfileRequest,
+    scratch: @mutable InspectScratch
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let length: u64 = artifact.length;
+    let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    let limits: |closed|::PsiLoadLimits = match has_max_bytes {
+        true -> |closed|::PsiLoadLimits {
+                has_max_input_bytes: true,
+                max_input_bytes: max_bytes,
+                work_units: base_limits.work_units
+            },
+        false -> base_limits
+    };
+    // Declaration decoding finishes before profile verification or report formatting reuses `report_buf`.
+    match |mi|::read(
+            @artifact[0u64..length],
+            limits,
+            @mutable scratch.identities[..],
+            @mutable scratch.report_buf[..],
+            @mutable scratch.metadata,
+            @mutable scratch.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let sem_start: u64 = summary.sections.semantic_start;
+            let sem_len: u64 = summary.sections.semantic_len;
+            transition |diag_policy|::validate_semantic_section_bounds(
+                    summary.matched_seal_count,
+                    summary.seal_count,
+                    sem_start,
+                    sem_len,
                     length,
-                    length,
-                    true,
-                    MAX_ARTIFACT_INPUT_BYTES
-                ) && length <= MAX_ARTIFACT_INPUT_BYTES {
+                    artifact.length
+                ) && sem_start <= artifact.length && sem_len <= artifact.length - sem_start {
                 false -> {
-                    |err|::ErrorConsole::write_line("cannot read Psi artifact: input exceeds buffer capacity");
+                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
                     false
                 },
                 true -> {
-                    let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-                    let limits: |closed|::PsiLoadLimits = match has_max_bytes {
-                        true -> |closed|::PsiLoadLimits {
-                                has_max_input_bytes: true,
-                                max_input_bytes: max_bytes,
-                                work_units: base_limits.work_units
-                            },
-                        false -> base_limits
-                    };
-                    // Declaration decoding finishes before profile verification or report formatting reuses `report_buf`.
-                    match |mi|::read(
-                            @scratch.artifact_bytes[0u64..length],
-                            limits,
-                            @mutable scratch.identities[..],
-                            @mutable scratch.report_buf[..],
-                            @mutable scratch.metadata,
-                            @mutable scratch.tables
-                        ) {
-                        |mi|::ModuleInspection::Module { summary } -> {
-                            let sem_start: u64 = summary.sections.semantic_start;
-                            let sem_len: u64 = summary.sections.semantic_len;
-                            transition |diag_policy|::validate_semantic_section_bounds(
-                                    summary.matched_seal_count,
-                                    summary.seal_count,
-                                    sem_start,
-                                    sem_len,
-                                    length,
-                                    MAX_ARTIFACT_INPUT_BYTES
-                                ) && sem_start <= MAX_ARTIFACT_INPUT_BYTES && sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start {
+                    let profile_ok: bool = blocks? handle_profile_action(artifact, sem_start, sem_len, @summary, has_max_bytes, max_bytes, profile, scratch);
+                    transition profile_ok {
+                        false -> false,
+                        true -> {
+                            let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
+                                @artifact[sem_start..sem_start + sem_len],
+                                @scratch.identities[..],
+                                @summary,
+                                @scratch.tables,
+                                "artifact",
+                                @mutable scratch.report_buf[..]
+                            );
+                            transition rep.ok && rep.written <= REPORT_BUF_BYTES {
                                 false -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
+                                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: report formatting failed or exceeded buffer");
                                     false
                                 },
                                 true -> {
-                                    let profile_ok: bool = blocks? handle_profile_action(
-                                        sem_start,
-                                        sem_len,
-                                        @summary,
-                                        has_max_bytes,
-                                        max_bytes,
-                                        profile,
-                                        scratch
-                                    );
-                                    transition profile_ok {
-                                        false -> false,
-                                        true -> {
-                                            let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
-                                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
-                                                @scratch.identities[..],
-                                                @summary,
-                                                @scratch.tables,
-                                                "artifact",
-                                                @mutable scratch.report_buf[..]
-                                            );
-                                            transition rep.ok && rep.written <= REPORT_BUF_BYTES {
-                                                false -> {
-                                                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: report formatting failed or exceeded buffer");
-                                                    false
-                                                },
-                                                true -> {
-                                                    write_stdout_chunks(@scratch.report_buf[0u64..rep.written], 0u64);
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    }
+                                    write_stdout_chunks(@scratch.report_buf[0u64..rep.written], 0u64);
+                                    true
                                 }
                             }
-                        },
-                        refusal -> {
-                            |inspection_error|::report(refusal);
-                            false
                         }
                     }
                 }
             }
+        },
+        refusal -> {
+            |inspection_error|::report(refusal);
+            false
         }
     }
 }
@@ -442,9 +444,11 @@ machine inspect_in_scratch_slots(
     profile: ProfileRequest,
     slots: @mutable [InspectScratch]
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     transition slots.length > 0u64 {
         false -> {

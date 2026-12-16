@@ -75,7 +75,8 @@ public machine allocate(
 machine fill(
     file: |fs|::File,
     output: @mutable [u8],
-    pos: u64
+    pos: u64,
+    stop: u64
 ) -> |fs|::IoResult
     reaches |auth|::FilesystemContentRead
     blocks?
@@ -83,21 +84,28 @@ machine fill(
 {
     transition {
         pos > output.length -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
-        pos == output.length -> |fs|::IoResult::Ok { count: pos },
+        pos == output.length || pos >= stop -> |fs|::IoResult::Ok { count: pos },
         _ -> {
-            let left: u64 = output.length - pos;
+            let available: u64 = match output.length <= stop {
+                true -> output.length - pos,
+                false -> stop - pos
+            };
+            let left: u64 = match available <= 65536 {
+                true -> available,
+                false -> 65536
+            };
             let next: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable output[pos..output.length], left);
             transition next {
                 |fs|::IoResult::Error { kind } -> {
                     transition kind {
-                        |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, pos),
+                        |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, pos, stop),
                         _ -> |fs|::IoResult::Error { kind: kind }
                     }
                 },
                 |fs|::IoResult::Ok { count } -> {
                     transition {
                         count == 0 -> |fs|::IoResult::Ok { count: pos },
-                        count <= left -> blocks? fill(file, output, pos + count),
+                        count <= left && count <= output.length - pos -> blocks? fill(file, output, pos + count, stop),
                         _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
                     }
                 }
@@ -120,10 +128,12 @@ machine transfer(
     }
 }
 
-machine read_to_end(
+// stop includes the single byte used to distinguish exact fit from excess.
+public machine read_to_end(
     file: |fs|::File,
     owned: Buffer,
-    start: u64
+    start: u64,
+    stop: u64
 ) -> Result
     reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
     blocks?
@@ -133,7 +143,7 @@ machine read_to_end(
 {
     mutable buffer: Buffer = move owned;
     let capacity: u64 = buffer.storage.count;
-    let got: |fs|::IoResult = blocks? fill(file, |run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.storage), start);
+    let got: |fs|::IoResult = blocks? fill(file, |run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.storage), start, stop);
     transition got {
         |fs|::IoResult::Error { kind } -> {
             release(move buffer);
@@ -141,7 +151,7 @@ machine read_to_end(
         },
         |fs|::IoResult::Ok { count } -> {
             transition {
-                count < capacity -> Result::Loaded { buffer: move buffer, length: count },
+                count < capacity || count == stop -> Result::Loaded { buffer: move buffer, length: count },
                 count > 0 && count <= 9223372036854775807u64 -> {
                     transition allocate(count * 2) {
                         Allocation::Ready { buffer as fresh } -> {
@@ -149,7 +159,7 @@ machine read_to_end(
                             let copied: bool = transfer(|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage), @buffer);
                             release(move buffer);
                             transition copied {
-                                true -> blocks? read_to_end(file, move larger, count),
+                                true -> blocks? read_to_end(file, move larger, count, stop),
                                 false -> {
                                     release(move larger);
                                     Result::OutOfMemory
@@ -181,7 +191,7 @@ machine read_open(
     crashes? Abort
 {
     transition allocate(8192) {
-        Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0),
+        Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0, 18446744073709551615u64),
         Allocation::Failed -> Result::OutOfMemory
     }
 }

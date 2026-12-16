@@ -1,3 +1,5 @@
+use saved_program/input.omg as snapshot;
+use read_file.omg as pages;
 use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
 use commands/compile/saved_psi.omg as saved;
@@ -302,20 +304,57 @@ machine prepare_targets(
     crashes? Trap
     crashes? Abort
 {
+    transition {
+        !request.input.saved -> blocks? prepare_snapshot("", entry, directory, targets, request, inputs, slots),
+        !request.input.trusted -> {
+            |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
+            false
+        },
+        _ -> {
+            transition blocks? |snapshot|::snapshot(entry, request.input.limited, request.input.limit) {
+                |snapshot|::Snapshot::Failed { reason } -> {
+                    |err|::ErrorConsole::write("error: cannot read Psi artifact ");
+                    |err|::ErrorConsole::write(entry);
+                    |err|::ErrorConsole::write(": ");
+                    |snapshot|::report(reason);
+                    false
+                },
+                |snapshot|::Snapshot::Ready { buffer, length } -> {
+                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                    let ok: bool = match length <= storage.length {
+                        true -> blocks? prepare_snapshot(@storage[..length], entry, directory, targets, request, inputs, slots),
+                        false -> false
+                    };
+                    |pages|::release(move buffer);
+                    ok
+                }
+            }
+        }
+    }
+}
+
+machine prepare_snapshot(
+    artifact: @[u8],
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    slots: @mutable [|build|::Project]
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
     let host_id: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
     let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
     mutable dirs: |output|::Directories = |output|::Directories { .. };
     mutable path: [u8; 8192];
-    let ready: bool = match slots.length > 0 && request.input.saved {
-        true -> {
-            let slot: @mutable |build|::Project = @mutable slots[0];
-            blocks? |saved|::load(entry, request.input, @mutable slot.portable, @mutable slot.emission)
-        },
-        false -> true
-    };
     transition {
-        !ready -> false,
+        slots.length > 0 && request.input.saved && !|saved|::check(artifact, request.input, @mutable slots[0].emission) -> false,
         slots.length > 0 && parts.parent_end <= entry.length -> {
             blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable dirs);
             transition dirs.count > 0 && dirs.count <= dirs.rows.length {
@@ -330,7 +369,7 @@ machine prepare_targets(
                     };
                     let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
                     let ok: bool = match blocks? |inventory|::admit(inputs, result, @path[..]) {
-                        true -> blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request, inputs, @mutable slots[0]),
+                        true -> blocks? compile_batch(artifact, rows, dirs.batch, result, entry, @path[..], request, inputs, @mutable slots[0]),
                         false -> false
                     };
                     blocks? |output|::release(rows, 0);
@@ -346,6 +385,7 @@ machine prepare_targets(
 }
 
 machine compile_batch(
+    artifact: @[u8],
     rows: @[|output|::Directory],
     batch: bool,
     result: |staged|::Preparation,
@@ -377,7 +417,7 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(rows, batch, result, entry, path, request, @inputs.arguments, project, @mutable failed, 0, 0);
+            let count: u64 = blocks? plan_targets(artifact, rows, batch, result, entry, path, request, @inputs.arguments, project, @mutable failed, 0, 0);
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
@@ -428,6 +468,7 @@ machine report_names(
 }
 
 machine plan_targets(
+    artifact: @[u8],
     rows: @[|output|::Directory],
     batch: bool,
     result: |staged|::Preparation,
@@ -466,7 +507,7 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch),
+                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch, artifact, request.input.identity),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end as _, name_start, end } ->
@@ -490,8 +531,8 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures),
-                false -> blocks? plan_targets(rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures + 1)
+                true -> blocks? plan_targets(artifact, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures),
+                false -> blocks? plan_targets(artifact, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures + 1)
             }
         }
     }
