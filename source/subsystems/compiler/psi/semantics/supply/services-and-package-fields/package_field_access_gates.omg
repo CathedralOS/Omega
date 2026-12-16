@@ -146,10 +146,10 @@ machine witness_bit(
 }
 
 machine is_contract_missing(
-    contracts: @[CallableContractRow; 16],
+    contracts: @[CallableContractRow],
     target_id: u64
 ) -> bool {
-    transition (target_id < 16u64) {
+    transition (target_id < contracts.length) {
         true -> {
             !contracts[target_id].present
         },
@@ -158,18 +158,18 @@ machine is_contract_missing(
 }
 
 machine aggregate_children(
-    fields: @[FieldDecl; 32],
+    fields: @[FieldDecl],
     start: u64,
     length: u64,
     index: u64,
     children: u64
 ) -> u64
-    requires index <= 32u64
-    terminates by 32u64 - index
+    requires index <= fields.length
+    terminates by fields.length - index
 {
     transition {
-        index >= 32u64 || index == length || start > 32u64 -> children,
-        index >= 32u64 - start -> children,
+        index >= fields.length || index == length || start > fields.length -> children,
+        index >= fields.length - start -> children,
         _ -> {
             let field: FieldDecl = fields[start + index];
             let next: u64 = children | witness_bit(field.field_kind, field.target_id);
@@ -179,9 +179,9 @@ machine aggregate_children(
 }
 
 public machine uses_any_witness(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
+    types: @[TypeRow],
+    fields: @[FieldDecl],
+    contracts: @[CallableContractRow],
     field_kind: u64,
     target_id: u64,
     witness_mask: u64
@@ -192,9 +192,9 @@ public machine uses_any_witness(
     // Every iteration retires one previously unseen slot, including
     // absent rows. No cycle can enqueue a retired slot again.
     machine search(
-        types: @[TypeRow; 32],
-        fields: @[FieldDecl; 32],
-        contracts: @[CallableContractRow; 16],
+        types: @[TypeRow],
+        fields: @[FieldDecl],
+        contracts: @[CallableContractRow],
         witnesses: u64,
         pending: u64,
         seen: u64,
@@ -210,21 +210,36 @@ public machine uses_any_witness(
                 let visited: u64 = seen | bit_of(slot);
                 transition {
                     slot < 32u64 -> {
-                        let row: TypeRow = types[slot];
-                        let bad_aggregate_span: bool = row.present && row.shape == SHAPE_AGGREGATE && (row.field_start > 32u64 || row.field_len > 32u64 - row.field_start);
-                        transition bad_aggregate_span || (row.present && (row.nominal_witness_mask & witnesses) != 0u64) {
-                            true -> true,
-                            _ -> {
-                                let children: u64 = type_children(row, fields);
-                                let next: u64 = without_seen(pending | children, visited);
+                        transition slot < types.length {
+                            false -> {
+                                let next: u64 = without_seen(pending, visited);
                                 search(types, fields, contracts, witnesses, next, visited, remaining - 1u64)
+                            },
+                            true -> {
+                                let row: TypeRow = types[slot];
+                                let bad_aggregate_span: bool = row.present && row.shape == SHAPE_AGGREGATE && (row.field_start > fields.length
+                                    || row.field_len > fields.length - row.field_start);
+                                transition bad_aggregate_span || (row.present && (row.nominal_witness_mask & witnesses) != 0u64) {
+                                    true -> true,
+                                    _ -> {
+                                        let children: u64 = type_children(row, fields);
+                                        let next: u64 = without_seen(pending | children, visited);
+                                        search(types, fields, contracts, witnesses, next, visited, remaining - 1u64)
+                                    }
+                                }
                             }
                         }
                     },
                     slot < 48u64 -> {
-                        let contract: CallableContractRow = contracts[slot - 32u64];
-                        let children: u64 = match contract.present {
-                            true -> contract.structural_type_mask & TYPE_MASK,
+                        let cidx: u64 = slot - 32u64;
+                        let children: u64 = match cidx < contracts.length {
+                            true -> {
+                                let contract: CallableContractRow = contracts[cidx];
+                                match contract.present {
+                                    true -> contract.structural_type_mask & TYPE_MASK,
+                                    false -> 0u64
+                                }
+                            },
                             false -> 0u64
                         };
                         let next: u64 = without_seen(pending | children, visited);
@@ -238,7 +253,7 @@ public machine uses_any_witness(
 
     machine type_children(
         row: TypeRow,
-        fields: @[FieldDecl; 32]
+        fields: @[FieldDecl]
     ) -> u64 {
         transition {
             !row.present -> 0u64,
@@ -257,13 +272,13 @@ public machine uses_any_witness(
 }
 
 public machine field_needs_opening(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
+    types: @[TypeRow],
+    fields: @[FieldDecl],
+    contracts: @[CallableContractRow],
     record_id: u64,
     field: FieldDecl
 ) -> bool {
-    transition (record_id < 32u64) {
+    transition (record_id < types.length) {
         false -> {
             false
         },
@@ -293,7 +308,7 @@ public machine field_needs_opening(
                                     transition (field.field_kind == FIELD_KIND_STRUCTURAL) {
                                         false -> true,
                                         true -> {
-                                            transition (field.target_id < 32u64) {
+                                            transition (field.target_id < types.length) {
                                                 false -> {
                                                     true
                                                 },
@@ -337,18 +352,18 @@ public machine field_needs_opening(
 }
 
 machine find_field_by_identity(
-    fields: @[FieldDecl; 32],
+    fields: @[FieldDecl],
     start: u64,
     length: u64,
     identity: u64,
     index: u64
 ) -> u64
-    requires index <= 32u64
-    terminates by 32u64 - index
+    requires index <= fields.length
+    terminates by fields.length - index
 {
     transition {
-        index >= length || start > 32u64 -> NO_ID,
-        index >= 32u64 - start -> NO_ID,
+        index >= fields.length || index >= length || start > fields.length -> NO_ID,
+        index >= fields.length - start -> NO_ID,
         fields[start + index].identity == identity -> {
             start + index
         },
@@ -357,21 +372,21 @@ machine find_field_by_identity(
 }
 
 machine find_field_by_id(
-    fields: @[FieldDecl; 32],
+    fields: @[FieldDecl],
     start: u64,
     len: u64,
     field_id: u64,
     step: u64
 ) -> u64
-    requires step <= 32u64
-    terminates by 32u64 - step
+    requires step <= fields.length
+    terminates by fields.length - step
 {
-    transition (step < len && start <= 32u64 && step < 32u64) {
+    transition (step < len && start <= fields.length && step < fields.length) {
         false -> {
             NO_ID
         },
         true -> {
-            transition (step < 32u64 - start) {
+            transition (step < fields.length - start) {
                 false -> {
                     NO_ID
                 },
@@ -431,17 +446,17 @@ machine unique_field(
 }
 
 public machine hidden_reference_field(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
+    types: @[TypeRow],
+    fields: @[FieldDecl],
+    contracts: @[CallableContractRow],
     root: u64,
-    path: @[PathStep; 16],
+    path: @[PathStep],
     path_start: u64,
     path_len: u64
 ) -> HiddenRefMatch {
     transition {
-        path_len == 0u64 || path_start > 16u64 -> no_hidden_ref(),
-        path_len > 16u64 - path_start -> no_hidden_ref(),
+        path_len == 0u64 || path_start > path.length -> no_hidden_ref(),
+        path_len > path.length - path_start -> no_hidden_ref(),
         _ -> {
             let empty: LoanOwner = LoanOwner { record: 0u64, field_id: 0u64, tail_start: 0u64 };
             scan(types, fields, contracts, root, path, path_start, path_start + path_len, empty)
@@ -449,20 +464,20 @@ public machine hidden_reference_field(
     }
 
     machine scan(
-        types: @[TypeRow; 32],
-        fields: @[FieldDecl; 32],
-        contracts: @[CallableContractRow; 16],
+        types: @[TypeRow],
+        fields: @[FieldDecl],
+        contracts: @[CallableContractRow],
         current: u64,
-        path: @[PathStep; 16],
+        path: @[PathStep],
         index: u64,
         end: u64,
         owner: LoanOwner
     ) -> HiddenRefMatch
-        requires index <= end && end <= 16u64
+        requires index <= end && end <= path.length
         terminates by end - index
     {
         transition {
-            current >= 32u64 || !types[current].present -> no_hidden_ref(),
+            current >= types.length || !types[current].present -> no_hidden_ref(),
             index == end -> finish(types, types[current], owner),
             _ -> {
                 let row: TypeRow = types[current];
@@ -471,13 +486,13 @@ public machine hidden_reference_field(
                     row.shape == SHAPE_FIXED_ARRAY && (segment.kind == SEG_FIXED_INDEX || segment.kind == SEG_RUNTIME_INDEX) ->
                         scan(types, fields, contracts, row.referent_or_element, path, index + 1u64, end, owner),
                     segment.kind != SEG_FIELD || row.shape != SHAPE_AGGREGATE -> no_hidden_ref(),
-                    row.field_start > 32u64 -> no_hidden_ref(),
-                    row.field_len > 32u64 - row.field_start -> no_hidden_ref(),
+                    row.field_start > fields.length -> no_hidden_ref(),
+                    row.field_len > fields.length - row.field_start -> no_hidden_ref(),
                     _ -> {
                         let selected: u64 = find_field_by_identity(fields, row.field_start, row.field_len, segment.id, 0u64);
                         let members: @[FieldDecl] = @fields[row.field_start..row.field_start + row.field_len];
                         transition {
-                            selected >= 32u64 || selected < row.field_start -> no_hidden_ref(),
+                            selected >= fields.length || selected < row.field_start -> no_hidden_ref(),
                             selected - row.field_start >= members.length -> no_hidden_ref(),
                             fields[selected].erased || fields[selected].field_kind != FIELD_KIND_STRUCTURAL -> no_hidden_ref(),
                             !unique_field(members, selected - row.field_start, 0u64) -> no_hidden_ref(),
@@ -501,12 +516,12 @@ public machine hidden_reference_field(
     }
 
     machine finish(
-        types: @[TypeRow; 32],
+        types: @[TypeRow],
         tip: TypeRow,
         owner: LoanOwner
     ) -> HiddenRefMatch {
         transition {
-            owner.tail_start == 0u64 || owner.record >= 32u64 -> no_hidden_ref(),
+            owner.tail_start == 0u64 || owner.record >= types.length -> no_hidden_ref(),
             tip.shape != SHAPE_REFERENCE -> no_hidden_ref(),
             !mask_has(types[owner.record].schema_witness_mask, tip.referent_or_element) -> no_hidden_ref(),
             _ ->
@@ -525,11 +540,11 @@ public machine hidden_reference_field(
 // Follow the current owner once per step. A protected field counts even
 // when the remaining path is invalid or the field has no structural child.
 public machine enters_package(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
+    types: @[TypeRow],
+    fields: @[FieldDecl],
+    contracts: @[CallableContractRow],
     root: u64,
-    path: @[PathStep; 16],
+    path: @[PathStep],
     path_start: u64,
     path_len: u64,
     has_trailing_field: bool,
@@ -541,11 +556,11 @@ public machine enters_package(
 // Canonical paths select declared IDs and allow only fixed indices.
 // Runtime paths select identities. Both use a declared ID after the path.
 machine check_owner(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
+    types: @[TypeRow],
+    fields: @[FieldDecl],
+    contracts: @[CallableContractRow],
     owner: u64,
-    path: @[PathStep; 16],
+    path: @[PathStep],
     start: u64,
     length: u64,
     has_trailing_field: bool,
@@ -553,21 +568,21 @@ machine check_owner(
     canonical: bool,
     index: u64
 ) -> bool
-    requires index <= 16u64
-    terminates by 16u64 - index
+    requires index <= path.length
+    terminates by path.length - index
 {
     transition {
-        start > 16u64 || length > 16u64 - start -> true,
-        owner >= 32u64 || !types[owner].present -> false,
+        start > path.length || length > path.length - start -> true,
+        owner >= types.length || !types[owner].present -> false,
         index == length && (!has_trailing_field || (canonical && trailing_field_id == NO_ID)) -> false,
         _ -> {
             let row: TypeRow = types[owner];
             transition {
                 index == length -> {
                     let selected: u64 = find_field_by_id(fields, row.field_start, row.field_len, trailing_field_id, 0u64);
-                    selected < 32u64 && field_needs_opening(types, fields, contracts, owner, fields[selected])
+                    selected < fields.length && field_needs_opening(types, fields, contracts, owner, fields[selected])
                 },
-                index >= 16u64 || index >= 16u64 - start -> true,
+                index >= path.length || index >= path.length - start -> true,
                 _ -> {
                     let segment: PathStep = path[start + index];
                     transition {
@@ -577,7 +592,7 @@ machine check_owner(
                                 false -> find_field_by_identity(fields, row.field_start, row.field_len, segment.id, 0u64)
                             };
                             transition {
-                                selected >= 32u64 -> false,
+                                selected >= fields.length -> false,
                                 (!canonical || segment.id != NO_ID) && field_needs_opening(types, fields, contracts, owner, fields[selected]) -> true,
                                 fields[selected].field_kind != FIELD_KIND_STRUCTURAL -> false,
                                 _ ->
@@ -619,21 +634,21 @@ machine check_owner(
 }
 
 machine check_uses_loop(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
-    paths: @[PathStep; 16],
-    uses: @[StorageUseRow; 16],
+    types: @[TypeRow],
+    fields: @[FieldDecl],
+    contracts: @[CallableContractRow],
+    paths: @[PathStep],
+    uses: @[StorageUseRow],
     use_len: u64,
     event_kind: u64,
     has_checked_stored_field: bool,
     index: u64
 ) -> u64
-    requires use_len <= 16u64 && index <= 16u64
-    terminates by 16u64 - index
+    requires use_len <= uses.length && index <= uses.length
+    terminates by uses.length - index
 {
     transition {
-        index >= use_len || index >= 16u64 -> CHECK_OK,
+        index >= use_len || index >= uses.length -> CHECK_OK,
         _ -> {
             let operand: StorageUseRow = uses[index];
             transition operand.kind > USE_OBSERVED_FIELD {
@@ -668,11 +683,11 @@ machine check_uses_loop(
 }
 
 public machine check_field_accesses(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
-    paths: @[PathStep; 16],
-    uses: @[StorageUseRow; 16],
+    types: @[TypeRow],
+    fields: @[FieldDecl],
+    contracts: @[CallableContractRow],
+    paths: @[PathStep],
+    uses: @[StorageUseRow],
     use_len: u64,
     is_release_reference: bool,
     release_root_type: u64,
@@ -682,7 +697,7 @@ public machine check_field_accesses(
     has_checked_stored_field: bool
 ) -> u64 {
     transition {
-        use_len > 16u64 -> CHECK_ERR_UNOPENED_CANONICAL,
+        use_len > uses.length -> CHECK_ERR_UNOPENED_CANONICAL,
         is_release_reference && hidden_reference_field(types, fields, contracts, release_root_type, paths, release_path_start, release_path_len).found ->
             CHECK_OK,
         _ -> check_uses_loop(types, fields, contracts, paths, uses, use_len, event_kind, has_checked_stored_field, 0u64)
