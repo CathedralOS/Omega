@@ -2021,6 +2021,9 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     require_ok(|interfaces|::policy_schema(@bufs.input.interfaces, 3, 1) == 1);
     bufs.input.interfaces.schemas[0].policy.end = 4;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.interfaces.schemas[0].policy.selected = 4;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.interfaces.schemas[0].policy.selected = 2;
     bufs.input.interfaces.schemas[0].policy.end = 3;
     bufs.input.interfaces.schemas[0].policy.base = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);

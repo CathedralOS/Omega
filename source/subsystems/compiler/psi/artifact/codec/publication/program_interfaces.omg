@@ -101,6 +101,24 @@ public machine valid_policy(
     }
 }
 
+// Check again at publication, even if no machine carries the selected
+// ID. An out-of-range selection must not assign custody to a valid helper.
+public machine valid_program(
+    interfaces: @ProgramInterfaces,
+    index: u64,
+    program: PolicyProgram,
+    limit: u64
+) -> bool {
+    transition {
+        program.selected == 0 -> program.base == 0 && program.end == 0,
+        program.base >= program.selected || program.selected > program.end || program.end > limit -> false,
+        index >= interfaces.schemas.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
+        interfaces.entries[index].machine_id == 0 || interfaces.entries[index].machine_id > program.base -> false,
+        index > 0 && (interfaces.schemas[index - 1].policy.selected == 0 || interfaces.schemas[index - 1].policy.end > program.base) -> false,
+        _ -> true
+    }
+}
+
 // An installed target contributes one policy instance in schema order.
 // Its two signatures are references into the shared ABI catalog. The
 // checked machine and its proof declaration have the same module ordinal.
@@ -113,13 +131,12 @@ public machine bind_policy(
 ) -> bool {
     let machine_id: u64 = program.selected;
     transition {
-        entry == 0 || entry > program.base || machine_id <= program.base || machine_id > program.end || program.end > 128 -> false,
+        machine_id == 0 || !valid_program(interfaces, index, program, 128) -> false,
         interfaces.schema_count > interfaces.schemas.length || index >= interfaces.schema_count -> false,
         interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count -> false,
         interfaces.entries[index].schema_index != index || interfaces.entries[index].machine_id != entry -> false,
         index != interfaces.calling.request_count || index != interfaces.calling.instance_count -> false,
         index >= interfaces.calling.requests.length || index >= interfaces.calling.instances.length -> false,
-        index > 0 && interfaces.schemas[index - 1].policy.end > program.base -> false,
         _ -> {
             let schema: ServiceSchema = interfaces.schemas[index];
             let first: u64 = index * 2;

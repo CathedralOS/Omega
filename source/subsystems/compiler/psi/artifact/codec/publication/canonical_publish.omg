@@ -4174,10 +4174,6 @@ machine intern_policy(
             let schema: |interfaces|::ServiceSchema = input.interfaces.schemas[ordinal];
             let instance: |policies|::Instance = input.interfaces.calling.instances[ordinal];
             transition {
-                schema.policy.base >= schema.policy.selected || schema.policy.selected > schema.policy.end || schema.policy.end > input.machine_count -> false,
-                ordinal >= input.interfaces.entry_count || ordinal >= input.interfaces.entries.length || input.interfaces.entries[ordinal].machine_id > schema.policy.base ->
-                    false,
-                ordinal > 0 && input.interfaces.schemas[ordinal - 1].policy.end > schema.policy.base -> false,
                 schema.policy.selected != index + 1 || !|interfaces|::valid_policy(@input.interfaces, input.name_len, ordinal) -> false,
                 instance.machine_id != schema.policy.selected || instance.declaration as u64 != schema.policy.selected -> false,
                 instance.application.start != schema.application.start || instance.application.len != schema.application.len -> false,
@@ -4372,6 +4368,7 @@ machine intern_schemas(
             let dl: u64 = row.declaration.len;
             let al: u64 = row.application.len;
             transition {
+                !|interfaces|::valid_program(@input.interfaces, index, row.policy, input.machine_count) -> false,
                 d > input.name_len || dl > input.name_len - d || a > input.name_len || al > input.name_len - a -> false,
                 _ -> {
                     let declaration: u32 = intern_identity(scratch, @input.name_pool[d..d + dl]);
