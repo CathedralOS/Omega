@@ -1410,6 +1410,26 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
     };
 }
 
+public machine test_guarded_byte_slice_index_uses_the_measured_receiver()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable output: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "machine pick(text: @[u8], i: u64) -> u8 { transition i < text.length { true -> text[i], false -> 0u8 } } machine main() crashes? Trap { transition pick(\"AZ\", 1) == 90u8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(output.publication.input.evidence_seal_count == 1 && output.publication.input.evidence_seals[0].machine_id == 1);
+    let weak: @[u8] = "machine pick(text: @[u8], i: u64) -> u8 { transition i <= text.length { true -> text[i], false -> 0u8 } }";
+    require_ok(|envelope|::parse_through_check_text(weak, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    let other: @[u8] = "machine pick(text: @[u8], i: u64, more: @[u8]) -> u8 { transition i < more.length { true -> text[i], false -> 0u8 } }";
+    require_ok(|envelope|::parse_through_check_text(other, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
 public machine test_guarded_record_slice_index_keeps_both_operands()
     satisfies ResolvePipelineTests::run
     crashes? Trap

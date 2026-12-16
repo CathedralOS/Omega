@@ -61,7 +61,8 @@ public machine prove_element(
     obligation: u64,
     length: u64,
     minimum: u64,
-    selector: |integer|::OperandFact
+    selector: |integer|::OperandFact,
+    guarded_length: u64
 ) -> bool {
     let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
     let extent: |integer|::OperandFact = |integer|::OperandFact {
@@ -70,7 +71,7 @@ public machine prove_element(
         hi_mag: 18446744073709551615,
         ..
     };
-    minimum > 0 && push(input, machine_id, goal, selector, extent)
+    (minimum > 0 || guarded_length != 0) && push_read(input, machine_id, goal, selector, extent, guarded_length)
 }
 
 // Both operands are u64 values in the measured-index goal. The facts
