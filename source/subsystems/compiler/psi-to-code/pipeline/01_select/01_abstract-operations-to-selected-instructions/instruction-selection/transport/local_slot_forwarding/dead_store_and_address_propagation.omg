@@ -636,10 +636,10 @@ public machine eliminate_dead_stores_in_block(
                                 let after_kill: u64 = retain_written_if_src(written, written_count, inst.has_src_slot, inst.src_slot_index);
                                 let dst_s: u64 = inst.slot_index as u64;
                                 let dst_pre_escape: bool = is_entry_pre_escape_block && dst_s < entry_first_escape.length && i_pos < entry_first_escape[dst_s];
-                                let can_push_copy: bool = inst.has_slot && !(inst.has_src_slot && inst.src_slot_index == inst.slot_index) && !flag_at(
+                                let can_push_copy: bool = inst.has_slot && !(inst.has_src_slot && inst.src_slot_index == inst.slot_index) && !flag_at_conservative(
                                     never_elide,
                                     dst_s
-                                ) && flag_at(addr_clean, dst_s) && (!flag_at(escaped, dst_s) || dst_pre_escape) && inst.start_offset < inst.end_offset;
+                                ) && flag_at(addr_clean, dst_s) && (!flag_at_conservative(escaped, dst_s) || dst_pre_escape) && inst.start_offset < inst.end_offset;
                                 let next_written: u64 = maybe_push_written(
                                     written,
                                     after_kill,
@@ -732,9 +732,9 @@ public machine eliminate_dead_stores_in_block(
                                                 ),
                                             true -> {
                                                 let s_idx: u64 = inst.slot_index as u64;
-                                                let non_escaping: bool = !flag_at(escaped, s_idx);
-                                                let entry_pre: bool = !flag_at(never_elide, s_idx) && flag_at(addr_clean, s_idx) && is_entry_pre_escape_block
-                                                    && s_idx < entry_first_escape.length && i_pos < entry_first_escape[s_idx];
+                                                let non_escaping: bool = !flag_at_conservative(escaped, s_idx);
+                                                let entry_pre: bool = !flag_at_conservative(never_elide, s_idx) && flag_at(addr_clean, s_idx)
+                                                    && is_entry_pre_escape_block && s_idx < entry_first_escape.length && i_pos < entry_first_escape[s_idx];
                                                 transition (non_escaping || entry_pre) {
                                                     false ->
                                                         step(
@@ -774,12 +774,12 @@ public machine eliminate_dead_stores_in_block(
                                                         );
                                                         let is_zero_bytes: bool = inst.kind == DSE_INST_ZERO_BYTES;
                                                         let clobbers_ok: bool = !inst.has_clobbers || is_zero_bytes;
-                                                        let can_delete: bool = (dead_unread || dead_overwritten) && clobbers_ok && !inst.has_implicits
-                                                            && !flag_at(has_protected_origin, inst.inst_id as u64) && !inst.is_foreign_call_op
-                                                            && !inst.has_provenance_edges && (can_merge_prov || !inst.has_nonempty_provenance);
+                                                        let id_slot: u64 = inst.inst_id as u64;
+                                                        let can_delete: bool = id_slot < deleted_out.length && (dead_unread || dead_overwritten)
+                                                            && clobbers_ok && !inst.has_implicits && !flag_at_conservative(has_protected_origin, id_slot)
+                                                            && !inst.is_foreign_call_op && !inst.has_provenance_edges && (can_merge_prov || !inst.has_nonempty_provenance);
                                                         match can_delete {
                                                             true -> {
-                                                                let id_slot: u64 = inst.inst_id as u64;
                                                                 match id_slot < deleted_out.length {
                                                                     true -> {
                                                                         deleted_out[id_slot] = true;
@@ -902,7 +902,7 @@ public machine has_other_live_origin_fast(
 ) -> bool {
     let slot: u64 = inst_id as u64;
     match slot < attachments.length {
-        false -> false,
+        false -> true,
         true -> {
             let cur: OriginAttachment = attachments[slot];
             match cur.kind == ORIGIN_ATTACH_NONE {
@@ -911,7 +911,7 @@ public machine has_other_live_origin_fast(
                     match cur.kind == ORIGIN_ATTACH_SINGLE {
                         true -> {
                             let only_slot: u64 = cur.only_vreg as u64;
-                            cur.only_vreg != def_vreg && only_slot < live_uses.length && live_uses[only_slot] > 0u32
+                            cur.only_vreg != def_vreg && (only_slot >= live_uses.length || live_uses[only_slot] > 0u32)
                         },
                         false -> true
                     }
@@ -974,14 +974,12 @@ public machine cleanup_dead_pure_producers_in_block(
                 let is_pure_producer: bool = inst.kind == DSE_INST_PURE_PRODUCER_1OP || inst.kind == DSE_INST_PURE_PRODUCER_2OP;
                 let def_slot: u64 = inst.def_vreg as u64;
                 let zero_uses: bool = def_slot < live_uses.length && live_uses[def_slot] == 0u32;
-                let eligible: bool = !already_deleted && !inst.is_foreign_call_op && is_pure_producer && zero_uses && flag_at(is_ssa_vreg, def_slot)
-                    && !flag_at(is_entry_fixed_vreg, def_slot) && !flag_at(edge_transported, def_slot) && !inst.has_clobbers && !inst.has_implicits
-                    && !inst.has_mem_accesses && !inst.has_provenance_edges && (can_merge_prov || !inst.has_nonempty_provenance) && !has_other_live_origin_fast(
-                    origin_attachments,
-                    inst.inst_id,
-                    inst.def_vreg,
-                    @live_uses[..]
-                );
+                let eligible: bool = id_slot < deleted.length && !already_deleted && !inst.is_foreign_call_op && is_pure_producer && zero_uses
+                    && flag_at(is_ssa_vreg, def_slot) && !flag_at_conservative(is_entry_fixed_vreg, def_slot) && !flag_at_conservative(
+                    edge_transported,
+                    def_slot
+                ) && !inst.has_clobbers && !inst.has_implicits && !inst.has_mem_accesses && !inst.has_provenance_edges && (can_merge_prov || !inst.has_nonempty_provenance)
+                    && !has_other_live_origin_fast(origin_attachments, inst.inst_id, inst.def_vreg, @live_uses[..]);
                 match eligible {
                     false ->
                         step(
@@ -998,12 +996,7 @@ public machine cleanup_dead_pure_producers_in_block(
                             cleaned_count
                         ),
                     true -> {
-                        match id_slot < deleted.length {
-                            true -> {
-                                deleted[id_slot] = true;
-                            },
-                            false -> {}
-                        };
+                        deleted[id_slot] = true;
                         match inst.kind == DSE_INST_PURE_PRODUCER_2OP && inst.op0_is_use {
                             true -> decrement_use(live_uses, inst.op0_vreg),
                             false -> {}

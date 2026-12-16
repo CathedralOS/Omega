@@ -95,7 +95,7 @@ public machine propagate_known_zero_ext_widths(
                     true -> {
                         let src_w: u8 = widths[src_idx];
                         let dst_w: u8 = widths[dst_idx];
-                        match src_w < dst_w {
+                        match src_w > 0u8 && src_w < dst_w {
                             true -> {
                                 widths[dst_idx] = src_w;
                                 sweep_edges(edges, widths, edge_index + 1u64, true)
@@ -613,6 +613,8 @@ public machine build_non_escaping_slot_read_csr(
 }
 
 // Mirrors the non-escaping slot-read overlap check in `eliminate_dead_local_slot_stores`.
+// Fails closed (`true`) when `slot_index` or CSR bounds are malformed so DSE never
+// deletes a store whose read coverage could not be verified.
 public machine has_overlapping_slot_read_csr(
     offsets: @[u64],
     read_ranges: @[ClippedInterval],
@@ -620,13 +622,13 @@ public machine has_overlapping_slot_read_csr(
     write_start: u32,
     write_end: u32
 ) -> bool {
-    match slot_index < offsets.length && slot_index + 1u64 < offsets.length {
-        false -> false,
+    match write_start < write_end && slot_index < offsets.length && slot_index + 1u64 < offsets.length {
+        false -> true,
         true -> {
             let start_idx: u64 = offsets[slot_index];
             let end_idx: u64 = offsets[slot_index + 1u64];
             match start_idx <= end_idx && end_idx <= read_ranges.length {
-                false -> false,
+                false -> true,
                 true -> scan_range(read_ranges, start_idx, end_idx, write_start, write_end)
             }
         }
@@ -646,7 +648,7 @@ public machine has_overlapping_slot_read_csr(
             false -> false,
             true -> {
                 let r: ClippedInterval = read_ranges[cursor];
-                match r.start_offset < write_end && write_start < r.end_offset {
+                match r.start_offset < r.end_offset && r.start_offset < write_end && write_start < r.end_offset {
                     true -> true,
                     false -> scan_range(read_ranges, cursor + 1u64, end_idx, write_start, write_end)
                 }

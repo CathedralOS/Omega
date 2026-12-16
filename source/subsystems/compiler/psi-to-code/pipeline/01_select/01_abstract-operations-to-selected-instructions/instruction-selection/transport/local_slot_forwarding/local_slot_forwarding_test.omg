@@ -436,3 +436,112 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
     require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 1u64, 0u32, 8u32));
     require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 2u64, 0u32, 8u32));
 }
+
+public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    // 1. CSR overlap fails closed on OOB slot_index, inverted/OOB offsets, and empty write range.
+    let good_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let bad_inverted_offsets: [u64; 2] = [2u64, 1u64];
+    let bad_oob_offsets: [u64; 2] = [0u64, 5u64];
+    let one_range: [|lsf|::ClippedInterval; 1] = [|lsf|::ClippedInterval { start_offset: 0u32, end_offset: 4u32 }];
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 0u32, 8u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 2u64, 0u32, 8u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@bad_inverted_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@bad_oob_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 8u32, 8u32));
+
+    // 2. Zero width does not corrupt destination width; positive narrower width still narrows.
+    mutable widths: [u8; 3] = [0u8, 4u8, 1u8];
+    let edges: [|lsf|::CopyEdge; 2] = [
+        |lsf|::CopyEdge { source_register: 0u32, destination_register: 1u32 },
+        |lsf|::CopyEdge { source_register: 2u32, destination_register: 1u32 }
+    ];
+    _ = |lsf|::propagate_known_zero_ext_widths(@edges[..], @mutable widths[..], 4u64);
+    require_true(widths[1u64] == 1u8);
+
+    // 3. DSE refuses to delete store with OOB slot_index, OOB protected-origin table, or OOB deleted_out.
+    mutable st_oob_slot: |dse|::DseInstruction = blank_dse_inst(0u32, |dse|::DSE_INST_LOCAL_STORE);
+    st_oob_slot.has_slot = true;
+    st_oob_slot.slot_index = 5u32;
+    st_oob_slot.start_offset = 0u32;
+    st_oob_slot.end_offset = 8u32;
+    let insts_oob_slot: [|dse|::DseInstruction; 1] = [st_oob_slot];
+    let entry_fe: [u64; 1] = [1u64];
+    let escaped_1: [bool; 1] = [false];
+    let never_elide_1: [bool; 1] = [false];
+    let addr_clean_1: [bool; 1] = [true];
+    let no_reads: [|dse|::ReadByteRange; 1] = [|dse|::ReadByteRange { slot_index: 99u32, start_offset: 0u32, end_offset: 0u32 }];
+    let protected_1: [bool; 1] = [false];
+    let blank_w: |lsf|::WrittenByteRange = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: 0u32, end_offset: 0u32 };
+    mutable w_scratch: [|lsf|::WrittenByteRange; 4] = [blank_w, blank_w, blank_w, blank_w];
+    mutable deleted_1: [bool; 1] = [false];
+    let res_oob_slot: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block(
+        @insts_oob_slot[..],
+        1u64,
+        true,
+        false,
+        false,
+        @entry_fe[..],
+        @escaped_1[..],
+        @never_elide_1[..],
+        @addr_clean_1[..],
+        @no_reads[..],
+        @protected_1[..],
+        @mutable w_scratch[..],
+        @mutable deleted_1[..]
+    );
+    require_true(res_oob_slot.deleted_stores == 0u64 && !deleted_1[0u64]);
+
+    mutable st_oob_id: |dse|::DseInstruction = blank_dse_inst(2u32, |dse|::DSE_INST_LOCAL_STORE);
+    st_oob_id.has_slot = true;
+    st_oob_id.slot_index = 0u32;
+    st_oob_id.start_offset = 0u32;
+    st_oob_id.end_offset = 8u32;
+    let insts_oob_id: [|dse|::DseInstruction; 1] = [st_oob_id];
+    let res_oob_id: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block(
+        @insts_oob_id[..],
+        1u64,
+        true,
+        false,
+        false,
+        @entry_fe[..],
+        @escaped_1[..],
+        @never_elide_1[..],
+        @addr_clean_1[..],
+        @no_reads[..],
+        @protected_1[..],
+        @mutable w_scratch[..],
+        @mutable deleted_1[..]
+    );
+    require_true(res_oob_id.deleted_stores == 0u64);
+
+    // 4. has_other_live_origin_fast and pure-producer cleanup fail closed on OOB tables.
+    let blank_att: |dse|::OriginAttachment = |dse|::blank_origin_attachment();
+    mutable att_1: [|dse|::OriginAttachment; 1] = [blank_att];
+    |dse|::record_origin_attachment(@mutable att_1[..], 0u32, 9u32);
+    mutable uses_2: [u32; 2] = [0u32, 0u32];
+    require_true(|dse|::has_other_live_origin_fast(@att_1[..], 5u32, 0u32, @uses_2[..]));
+    require_true(|dse|::has_other_live_origin_fast(@att_1[..], 0u32, 0u32, @uses_2[..]));
+
+    mutable prod_oob_fixed: |dse|::DseInstruction = blank_dse_inst(0u32, |dse|::DSE_INST_PURE_PRODUCER_1OP);
+    prod_oob_fixed.def_vreg = 1u32;
+    let prods: [|dse|::DseInstruction; 1] = [prod_oob_fixed];
+    let is_ssa_2: [bool; 2] = [true, true];
+    let is_fixed_1: [bool; 1] = [false];
+    let edge_t_2: [bool; 2] = [false, false];
+    let att_clean: [|dse|::OriginAttachment; 1] = [blank_att];
+    let cleaned_oob: u64 = |dse|::cleanup_dead_pure_producers_in_block(
+        @prods[..],
+        1u64,
+        true,
+        @is_ssa_2[..],
+        @is_fixed_1[..],
+        @edge_t_2[..],
+        @att_clean[..],
+        @mutable uses_2[..],
+        @mutable deleted_1[..]
+    );
+    require_true(cleaned_oob == 0u64 && !deleted_1[0u64]);
+}
