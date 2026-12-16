@@ -30,6 +30,7 @@ use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {psi_publication_records}/published_entry.omg as pub_entry;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
+use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/establish_reference.omg as eref;
 use {psi_artifact_wire}/layout_catalog.omg as layout;
@@ -445,6 +446,9 @@ public data PublishedMachineSpec [copy] {
     result: |scalar|::ScalarValue;
     first_service_reach: u64;
     service_reach_count: u64;
+    // Both rows index machine_service_ids. Only reach closes over parents.
+    first_synchronous_entry: u64;
+    synchronous_entry_count: u64;
     may_suspend: bool;
     may_block: bool;
     first_ranked_component: u64;
@@ -2105,6 +2109,7 @@ machine write_u64_slice(
     out: @mutable [u8],
     offset: u64,
     values: @[u64],
+    service_invocations: bool,
     idx: u64
 ) -> |codec_bytes|::WriteResult
     requires idx <= values.length
@@ -2113,9 +2118,17 @@ machine write_u64_slice(
     transition idx == values.length {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let step: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, values[idx]);
+            // Only callable envelopes tag the invocation kind. Contracts use plain IDs.
+            let tag: |codec_bytes|::WriteResult = match service_invocations {
+                true -> |codec_bytes|::write_byte(out, offset, |callable_contract|::CALLABLE_INVOCATION_SERVICE),
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: offset }
+            };
+            let step: |codec_bytes|::WriteResult = match tag.ok {
+                true -> |codec_bytes|::write_u64(out, tag.next_pos, values[idx]),
+                false -> tag
+            };
             transition step.ok {
-                true -> write_u64_slice(out, step.next_pos, values, idx + 1u64),
+                true -> write_u64_slice(out, step.next_pos, values, service_invocations, idx + 1u64),
                 _ -> step
             }
         }
@@ -2127,12 +2140,21 @@ machine write_u64_list(
     offset: u64,
     values: @[u64]
 ) -> |codec_bytes|::WriteResult {
+    write_id_list(out, offset, values, false)
+}
+
+machine write_id_list(
+    out: @mutable [u8],
+    offset: u64,
+    values: @[u64],
+    service_invocations: bool
+) -> |codec_bytes|::WriteResult {
     match values.length > 4294967295u64 {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         false -> {
             let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, values.length as u32);
             match w0.ok {
-                true -> write_u64_slice(out, w0.next_pos, values, 0u64),
+                true -> write_u64_slice(out, w0.next_pos, values, service_invocations, 0u64),
                 false -> w0
             }
         }
@@ -2142,11 +2164,10 @@ machine write_u64_list(
 machine collect_sorted_machine_service_idents(
     input: @CanonicalPublishInput,
     scratch: @CanonicalPublishScratch,
-    spec: PublishedMachineSpec,
+    fsr: u64,
+    src: u64,
     out_ids: @mutable [u32; 32]
 ) -> bool {
-    let fsr: u64 = spec.first_service_reach;
-    let src: u64 = spec.service_reach_count;
     match input.service_count <= CANONICAL_MAX_SERVICES && input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count
             && src <= input.machine_service_id_count - fsr && src <= CANONICAL_MAX_SERVICES {
         false -> false,
@@ -7057,13 +7078,21 @@ machine validate_machine_effects_and_ranks(
                 let spec: PublishedMachineSpec = input.machines[m_idx];
                 let ranges_ok: bool = spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && spec.block_count <= 512u64
                     && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
-                    && spec.service_reach_count <= CANONICAL_MAX_SERVICES && spec.first_ranked_component <= input.ranked_component_count && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
+                    && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
+                    && spec.synchronous_entry_count <= CANONICAL_MAX_SERVICES && spec.service_reach_count <= CANONICAL_MAX_SERVICES && spec.first_ranked_component <= input.ranked_component_count
+                    && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
                 transition ranges_ok {
                     false -> false,
                     _ -> {
                         let struct_ok: bool = validate_machine_structural_spec(input, scratch, m_idx, spec);
                         let reach_ok: bool = validate_machine_service_ids(input, spec.first_service_reach, spec.service_reach_count, 0u64, 0u64)
-                            && validate_machine_service_closure(input, spec.first_service_reach, spec.service_reach_count, 0u64);
+                            && validate_machine_service_closure(input, spec.first_service_reach, spec.service_reach_count, 0u64) && validate_machine_service_ids(
+                            input,
+                            spec.first_synchronous_entry,
+                            spec.synchronous_entry_count,
+                            0u64,
+                            0u64
+                        );
                         let flow: |scalar|::ControlFlow = classify_machine_cfg(input, spec);
                         let rank_ok: bool = match spec.ranked_component_count == 0u64 {
                             true -> (spec.block_ext_count == 0u32 || flow.valid) && !(flow.valid && flow.cyclic && spec.promises.termination),
@@ -7473,25 +7502,8 @@ machine compute_contract_digest(
             |digest|::dde_bool(@mutable enc, promises.authored_reaches);
             |digest|::dde_bool(@mutable enc, promises.authored_invokes);
             |digest|::dde_bool(@mutable enc, true); // declared_crash_routes is always present
-            let reach_ok: bool = match spec.service_reach_count == 0u64 {
-                true -> true,
-                false -> {
-                    mutable sorted_svcs: [u32; 32];
-                    match spec.service_reach_count <= CANONICAL_MAX_SERVICES && collect_sorted_machine_service_idents(
-                            input,
-                            scratch,
-                            spec,
-                            @mutable sorted_svcs
-                        ) {
-                        false -> false,
-                        true -> {
-                            |digest|::dde_len(@mutable enc, spec.service_reach_count);
-                            commit_service_idents(scratch, @sorted_svcs, spec.service_reach_count, 0u64, @mutable enc)
-                        }
-                    }
-                }
-            };
-            match reach_ok {
+            let reach_ok: bool = commit_service_row(input, scratch, spec.first_service_reach, spec.service_reach_count, false, @mutable enc);
+            match reach_ok && commit_service_row(input, scratch, spec.first_synchronous_entry, spec.synchronous_entry_count, true, @mutable enc) {
                 false -> {
                     mutable invalid: [u8; 32];
                     clear_digest(@mutable invalid, 0);
@@ -7522,6 +7534,34 @@ machine compute_contract_digest(
             mutable invalid: [u8; 32];
             clear_digest(@mutable invalid, 0);
             invalid
+        }
+    }
+
+    // declaration_contract_commitment hashes only nonempty rows, by sorted
+    // portable identity. The entries tuple starts with a Rust str discriminator.
+    machine commit_service_row(
+        input: @CanonicalPublishInput,
+        scratch: @CanonicalPublishScratch,
+        first: u64,
+        count: u64,
+        synchronous: bool,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool {
+        mutable ids: [u32; 32];
+        transition {
+            count == 0 -> true,
+            count > CANONICAL_MAX_SERVICES || !collect_sorted_machine_service_idents(input, scratch, first, count, @mutable ids) -> false,
+            _ -> {
+                match synchronous {
+                    true -> {
+                        |digest|::dde_raw(enc, "synchronous entries");
+                        |digest|::dde_byte(enc, 255);
+                    },
+                    false -> {}
+                };
+                |digest|::dde_len(enc, count);
+                commit_service_idents(scratch, @ids, count, 0, enc)
+            }
         }
     }
 
@@ -7947,7 +7987,13 @@ machine encode_semantic_module(
             false -> {
                 mutable sorted_svcs: [u32; 32];
                 let svc_count: u64 = spec.service_reach_count;
-                match svc_count <= CANONICAL_MAX_SERVICES && collect_sorted_machine_service_idents(input, scratch, spec, @mutable sorted_svcs) {
+                match svc_count <= CANONICAL_MAX_SERVICES && collect_sorted_machine_service_idents(
+                        input,
+                        scratch,
+                        spec.first_service_reach,
+                        svc_count,
+                        @mutable sorted_svcs
+                    ) {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], offset, svc_count as u32);
@@ -9265,7 +9311,10 @@ machine encode_semantic_module(
                 let spec: PublishedMachineSpec = input.machines[row_index];
                 let fsr: u64 = spec.first_service_reach;
                 let src: u64 = spec.service_reach_count;
-                transition input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+                let first: u64 = spec.first_synchronous_entry;
+                let count: u64 = spec.synchronous_entry_count;
+                transition first <= input.machine_service_id_count && count <= input.machine_service_id_count - first && input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+                        && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
@@ -9277,20 +9326,24 @@ machine encode_semantic_module(
                             true -> write_u64_list(out, w1.next_pos, @input.machine_service_ids[fsr..fsr + src]),
                             _ -> w1
                         };
-                        // invocations (4B = 0), suspends (1B), blocks (1B), termination (1B + optional 4B premises = 0).
-                        mutable tail: [u8; 11];
-                        tail[4] = spec.may_suspend as u8;
-                        tail[5] = spec.may_block as u8;
+                        let entries: |codec_bytes|::WriteResult = match w2.ok {
+                            true -> write_id_list(out, w2.next_pos, @input.machine_service_ids[first..first + count], true),
+                            false -> w2
+                        };
+                        // Suspension, blocking and termination with an empty premise list.
+                        mutable tail: [u8; 7];
+                        tail[0] = spec.may_suspend as u8;
+                        tail[1] = spec.may_block as u8;
                         let length: u64 = match spec.promises.termination {
                             true -> {
-                                tail[6] = 1u8;
-                                11u64
+                                tail[2] = 1u8;
+                                7u64
                             },
-                            _ -> 7u64
+                            _ -> 3u64
                         };
-                        let w3: |codec_bytes|::WriteResult = match w2.ok {
-                            true -> |codec_bytes|::write_bytes(out, w2.next_pos, @tail[0..length]),
-                            _ -> w2
+                        let w3: |codec_bytes|::WriteResult = match entries.ok {
+                            true -> |codec_bytes|::write_bytes(out, entries.next_pos, @tail[0..length]),
+                            _ -> entries
                         };
                         transition w3.ok {
                             true -> write_envelopes(input, out, w3.next_pos, row_index + 1u64),
@@ -11370,7 +11423,10 @@ machine encode_semantic_module(
         let promises: ScalarPromises = spec.promises;
         let fsr: u64 = spec.first_service_reach;
         let src: u64 = spec.service_reach_count;
-        match input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+        let first: u64 = spec.first_synchronous_entry;
+        let count: u64 = spec.synchronous_entry_count;
+        match first <= input.machine_service_id_count && count <= input.machine_service_id_count - first && input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+                && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
             true -> {
                 let svcs: @[u64] = @input.machine_service_ids[fsr..fsr + src];
@@ -11378,21 +11434,9 @@ machine encode_semantic_module(
                 // while a written ceiling encodes present(1) + counted sorted service IDs.
                 let header: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8]; // no result lifetimes or entry claims
                 let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @header[..]);
-                let reach: |codec_bytes|::WriteResult = match start.ok {
-                    false -> start,
-                    true ->
-                        match promises.authored_reaches {
-                            false -> |codec_bytes|::write_byte(out, start.next_pos, 0u8),
-                            true -> {
-                                let r0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, start.next_pos, 1u8);
-                                match r0.ok {
-                                    true -> write_u64_list(out, r0.next_pos, svcs),
-                                    false -> r0
-                                }
-                            }
-                        }
-                };
-                let entries: |codec_bytes|::WriteResult = empty_ceiling(out, reach, promises.authored_invokes);
+                let synchronous: @[u64] = @input.machine_service_ids[first..first + count];
+                let reach: |codec_bytes|::WriteResult = optional_id_list(out, start, promises.authored_reaches, svcs);
+                let entries: |codec_bytes|::WriteResult = optional_id_list(out, reach, promises.authored_invokes, synchronous);
                 let crashes_present: |codec_bytes|::WriteResult = match entries.ok {
                     true -> |codec_bytes|::write_byte(out, entries.next_pos, 1u8),
                     _ -> entries
@@ -11416,16 +11460,17 @@ machine encode_semantic_module(
                     true -> |codec_bytes|::write_bytes(out, crashes.next_pos, @effects[..]),
                     _ -> crashes
                 };
-                // Field 21: published_service_ceiling; Field 22: published_synchronous_entries (0).
+                // Published reach and synchronous entries include inferred rows.
                 let pub_reach: |codec_bytes|::WriteResult = match fx.ok {
                     true -> write_u64_list(out, fx.next_pos, svcs),
                     _ -> fx
                 };
                 let published: |codec_bytes|::WriteResult = match pub_reach.ok {
-                    true -> |codec_bytes|::write_u32(out, pub_reach.next_pos, 0u32),
+                    true -> write_u64_list(out, pub_reach.next_pos, synchronous),
                     _ -> pub_reach
                 };
-                let writes: |codec_bytes|::WriteResult = empty_ceiling(out, published, publish_empty_frame(input, spec));
+                let empty: [u64; 0] = [];
+                let writes: |codec_bytes|::WriteResult = optional_id_list(out, published, publish_empty_frame(input, spec), @empty[..]);
                 let term: u8 = match promises.termination {
                     true -> |contract|::TERMINATION_TERMINATES,
                     _ -> |contract|::TERMINATION_NO_GUARANTEE
@@ -11448,17 +11493,21 @@ machine encode_semantic_module(
         }
     }
 
-    machine empty_ceiling(
+    machine optional_id_list(
         out: @mutable [u8],
         start: |codec_bytes|::WriteResult,
-        declared: bool
+        declared: bool,
+        ids: @[u64]
     ) -> |codec_bytes|::WriteResult {
         transition {
             !start.ok -> start,
             !declared -> |codec_bytes|::write_byte(out, start.next_pos, 0),
             _ -> {
-                let empty: [u8; 5] = [1, 0, 0, 0, 0];
-                |codec_bytes|::write_bytes(out, start.next_pos, @empty[..])
+                let present: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, start.next_pos, 1);
+                match present.ok {
+                    true -> write_u64_list(out, present.next_pos, ids),
+                    false -> present
+                }
             }
         }
     }
