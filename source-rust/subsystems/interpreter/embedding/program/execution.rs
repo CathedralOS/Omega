@@ -190,6 +190,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         )
     }
 
+    #[cfg(test)]
     pub fn execution_requirements_with_private_entry_ram(
         &self,
         installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,

@@ -608,6 +608,7 @@ fn quarantine_summary(quarantined: &[QuarantinedProvider]) -> NativeProviderQuar
 }
 
 /// What this thread's quarantine retains now.
+#[cfg(test)]
 pub fn native_provider_quarantine() -> NativeProviderQuarantine {
     QUARANTINE.with(|quarantine| quarantine_summary(&quarantine.borrow()))
 }

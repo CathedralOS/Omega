@@ -566,7 +566,7 @@ impl TerminalProgramEntry<'_> {
 
     /// The caller has already established these exact propositions on the
     /// supplied arguments. Other requirements still owe their normal check.
-    pub fn precondition_with(
+    fn precondition_with(
         &self,
         established: &[semantic_vocabulary::Proposition],
     ) -> Result<Option<bool>, String> {

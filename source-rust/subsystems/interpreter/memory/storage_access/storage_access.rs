@@ -122,6 +122,7 @@ impl ResourceProfileGrant {
         Self::from_carrier(receipt, extent, required_rights, permitted_reach)
     }
 
+    #[cfg(test)]
     pub fn from_admitted_provider_loan(
         receipt: ResourceProfileReceiptId,
         loan: &ExtentLoan<'_>,
@@ -199,6 +200,7 @@ impl AdmittedResourceProfile {
         &self.profile
     }
 
+    #[cfg(test)]
     pub fn initialization_compatibility(
         &self,
         loan: &ExtentLoan<'_>,
