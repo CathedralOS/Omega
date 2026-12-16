@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{
-    SideTableLoweredCompilation, SideTablePipelineRequest, check_syntax_via_side_tables,
-    publish_syntax_via_side_tables,
+    DEFAULT_BUNDLED_CORE_FILES, SideTableLoweredCompilation, SideTablePipelineRequest,
+    append_bundled_core_files, check_syntax_via_side_tables, publish_syntax_via_side_tables,
 };
 use crate::driver::frontend_stats::FrontendStageStats;
 use crate::test_support::frontend_fixture::Lexer;
@@ -12,12 +12,9 @@ use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
 use optimization::PsiOptimizationSelections;
 use terminal_codec::{CanonicalTerminalArtifact, TerminalPublication};
 
-fn parse_fixture(
+fn parse_fixture_raw(
     source_text: &str,
-) -> (
-    syntax_trees::SyntaxTrees,
-    Arc<crate::source_inputs::SourceMap>,
-) {
+) -> (syntax_trees::SyntaxTrees, crate::source_inputs::SourceMap) {
     let mut sources = crate::source_inputs::SourceMap::default();
     let source_id = sources
         .add_checked_instance(
@@ -33,7 +30,6 @@ fn parse_fixture(
             source_provenance::DependencyScope::Product,
         )
         .source_id;
-    let sources = Arc::new(sources);
     let tokens = Lexer::new(source_text).tokenize().expect("lex fixture");
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
     source_parser::parse_with_origin(
@@ -45,6 +41,16 @@ fn parse_fixture(
     )
     .expect("parse fixture");
     (syntax, sources)
+}
+
+fn parse_fixture(
+    source_text: &str,
+) -> (
+    syntax_trees::SyntaxTrees,
+    Arc<crate::source_inputs::SourceMap>,
+) {
+    let (syntax, sources) = parse_fixture_raw(source_text);
+    (syntax, Arc::new(sources))
 }
 
 fn check_legacy_pipeline(
@@ -253,10 +259,14 @@ machine main() -> bool {
 fn publish_legacy_portable(
     source_text: &str,
     entry_name: &str,
+    include_core: bool,
 ) -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
-    let (syntax, sources) = parse_fixture(source_text);
+    let (mut syntax, mut sources) = parse_fixture_raw(source_text);
+    if include_core {
+        append_bundled_core_files(&mut syntax, &mut sources, DEFAULT_BUNDLED_CORE_FILES)?;
+    }
     let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
-    request.sources = Some(sources);
+    request.sources = Some(Arc::new(sources));
     let resolved = syntax_trees_to_symbol_resolved_trees::test_support::resolve_complete(request)?;
     let typed = symbol_resolved_trees_to_typed_trees::lower_symbol_resolved_trees(&resolved)
         .map_err(|diagnostic| vec![diagnostic])?;
@@ -328,10 +338,16 @@ fn publish_legacy_portable(
 
 fn publish_additive_portable(
     source_text: &str,
+    include_core: bool,
 ) -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
-    let (syntax, sources) = parse_fixture(source_text);
-    let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
-    request.resolution.sources = Some(sources);
+    let (syntax, sources) = parse_fixture_raw(source_text);
+    let request = if include_core {
+        SideTablePipelineRequest::with_bundled_core(syntax, sources)?
+    } else {
+        let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+        request.resolution.sources = Some(Arc::new(sources));
+        request
+    };
     let produced = publish_syntax_via_side_tables(request)?;
     assert!(produced.source_selections().is_none());
     assert!(produced.source_records().is_empty());
@@ -443,9 +459,9 @@ machine main() -> u64 {
     ];
 
     for (label, source_text) in cases {
-        let legacy = publish_legacy_portable(source_text, "main")
+        let legacy = publish_legacy_portable(source_text, "main", false)
             .unwrap_or_else(|errors| panic!("legacy publish failed for {label}: {errors:?}"));
-        let additive = publish_additive_portable(source_text)
+        let additive = publish_additive_portable(source_text, false)
             .unwrap_or_else(|errors| panic!("additive publish failed for {label}: {errors:?}"));
         assert_sealed_psi_artifact(&legacy);
         assert_sealed_psi_artifact(&additive);
@@ -465,57 +481,108 @@ fn representative_samples_publish_parity_audit() {
             "standalone",
             "samples/programs/basics/standalone/main.omg",
             "main",
+            false,
         ),
         (
             "arithmetic",
             "samples/spec/language/bounded_scalar_sums/local/main.omg",
             "main",
+            false,
+        ),
+        (
+            "bounded_products",
+            "samples/spec/language/bounded_products/local/main.omg",
+            "main",
+            false,
         ),
         (
             "records_domains",
             "samples/spec/language/alias_fact_transfer/local/main.omg",
             "entry",
+            false,
         ),
         (
             "sums",
             "samples/spec/language/case_payload_transport/local/main.omg",
             "main",
+            false,
         ),
         (
             "loops_slices",
             "samples/programs/algorithms/record_range_search/main.omg",
             "main",
+            true,
         ),
         (
             "arrays",
             "samples/spec/language/fixed_array_value/local/main.omg",
             "main",
+            true,
+        ),
+        (
+            "array_default_domain",
+            "samples/spec/language/array_element_default_domain/local/main.omg",
+            "main",
+            true,
         ),
         (
             "generics",
             "samples/spec/language/generic_comparison_body/local/main.omg",
             "main",
+            false,
         ),
         (
             "traits_conformances",
             "samples/spec/language/dynamic_trait_dispatch/local/main.omg",
             "main",
+            false,
         ),
         (
             "domains",
             "samples/spec/language/domain_carrier_identity/local/main.omg",
             "main",
+            false,
+        ),
+        (
+            "blocking_ceiling",
+            "samples/spec/language/blocking_ceiling/positive/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "callee_saved",
+            "samples/spec/language/callee_saved_across_nested_calls/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "closed_integer_bound",
+            "samples/spec/language/closed_integer_bound/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "copied_arg_snapshot",
+            "samples/spec/language/copied_call_argument_snapshot/local/main.omg",
+            "main",
+            false,
+        ),
+        (
+            "data_where_standing",
+            "samples/spec/language/data_where_standing/local/main.omg",
+            "main",
+            false,
         ),
     ];
 
     let mut passed_both = Vec::new();
     let mut additive_gaps = Vec::new();
-    for (category, relative_path, entry_name) in sample_cases {
+    for (category, relative_path, entry_name, include_core) in sample_cases {
         let full_path = root.join(relative_path);
         let source_text = std::fs::read_to_string(&full_path)
             .unwrap_or_else(|error| panic!("read sample {relative_path}: {error}"));
-        let legacy = publish_legacy_portable(&source_text, entry_name);
-        let additive = publish_additive_portable(&source_text);
+        let legacy = publish_legacy_portable(&source_text, entry_name, include_core);
+        let additive = publish_additive_portable(&source_text, include_core);
         match (legacy, additive) {
             (Ok(legacy_artifact), Ok(additive_artifact)) => {
                 assert_sealed_psi_artifact(&legacy_artifact);
@@ -564,5 +631,30 @@ fn representative_samples_publish_parity_audit() {
                 *category == "records_domains" && legacy_machines == additive_machines
             }),
         "alias_fact_transfer real sample must publish end-to-end with matching machine count"
+    );
+}
+
+#[test]
+fn with_bundled_core_preloads_toolchain_indexing_declarations() {
+    let source_text = "machine main() {}\n";
+    let (syntax, sources) = parse_fixture_raw(source_text);
+    let user_item_count = syntax.items.item_count();
+    let request =
+        SideTablePipelineRequest::with_bundled_core(syntax, sources).expect("preload bundled core");
+    assert!(
+        request.resolution.syntax.items.item_count() > user_item_count,
+        "bundled core loading must append toolchain declarations into SyntaxTrees"
+    );
+    let sources = request
+        .resolution
+        .sources
+        .as_ref()
+        .expect("bundled core request retains SourceMap");
+    assert!(
+        sources.files().any(|file| {
+            file.origin == source_admission::SourceOrigin::Toolchain
+                && file.path.ends_with("collections/indexing.omg")
+        }),
+        "bundled core SourceMap must register core/collections/indexing.omg as Toolchain"
     );
 }
