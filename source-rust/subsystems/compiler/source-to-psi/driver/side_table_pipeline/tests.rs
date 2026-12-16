@@ -2199,3 +2199,82 @@ fn side_table_vs_legacy_negative_verdict_parity() {
         soundness_discrepancies.join("\n")
     );
 }
+
+#[test]
+fn soundness_five_negative_samples_and_positive_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let product_inputs = standalone_product_inputs();
+
+    let pairs: &[(&str, &str, bool)] = &[
+        (
+            "samples/spec/language/body_bearing_comparison/local/main.omg",
+            "samples/spec/language/body_bearing_comparison/invalid_local/main.omg",
+            false,
+        ),
+        (
+            "samples/spec/language/selected_crash_formal/local/main.omg",
+            "samples/spec/language/selected_crash_formal/invalid_local/main.omg",
+            false,
+        ),
+        (
+            "samples/spec/language/domain_membership_test/local/main.omg",
+            "samples/spec/language/domain_membership_test/invalid_local/main.omg",
+            true,
+        ),
+        (
+            "samples/spec/language/outcome_structural_evidence/local/main.omg",
+            "samples/spec/language/outcome_structural_evidence/invalid_local/main.omg",
+            true,
+        ),
+    ];
+
+    let mut failures = Vec::new();
+    for &(pos_rel, neg_rel, uses_imports) in pairs {
+        let pos_res = if uses_imports {
+            publish_sample_entry_with_imports(&root, pos_rel, &library_root).map(|_| ())
+        } else {
+            publish_sample_files_via_side_tables(&root, &[pos_rel.to_owned()], &product_inputs)
+                .map(|_| ())
+        };
+        if let Err(errs) = &pos_res {
+            failures.push(format!(
+                "POS FAIL {pos_rel}: {:?}",
+                errs.first().map(|d| &d.message)
+            ));
+        }
+
+        let neg_res = if uses_imports {
+            publish_sample_entry_with_imports(&root, neg_rel, &library_root).map(|_| ())
+        } else {
+            publish_sample_files_via_side_tables(&root, &[neg_rel.to_owned()], &product_inputs)
+                .map(|_| ())
+        };
+        match neg_res {
+            Err(errs) => {
+                eprintln!(
+                    "PASS twin: pos={pos_rel} {:?}, neg={neg_rel} REFUSED ({:?})",
+                    pos_res.is_ok(),
+                    errs.first().map(|d| &d.message)
+                );
+            }
+            Ok(()) => {
+                failures.push(format!("NEG ACCEPTED {neg_rel}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "failures:
+{}",
+        failures.join(
+            "
+"
+        )
+    );
+
+    // 5th family: float_comparison_route/invalid_local is a valid runtime-trap program (`role: program`, `expected_native_exit: trap`).
+    let trap_rel = "samples/spec/language/float_comparison_route/invalid_local/main.omg";
+    publish_sample_files_via_side_tables(&root, &[trap_rel.to_owned()], &product_inputs)
+        .expect("float_comparison_route/invalid_local should compile as a runtime-trap program");
+}

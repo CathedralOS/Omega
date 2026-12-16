@@ -502,7 +502,7 @@ pub(crate) fn lower_machine_contracts(
             || (state_node.return_type.is_valid()
                 && type_reference_has_non_policy_domain(context, state_node.return_type))
     });
-    let has_satisfies = !machine_decl.satisfies.is_empty();
+    let has_satisfies = !machine_decl.satisfies.is_empty() || enclosing_conf_type_params.is_some();
     if contracts.is_empty() && !has_param_or_return_domains && !has_satisfies {
         maybe_synthesize_pure_boolean_literal_ensures(
             context,
@@ -653,6 +653,17 @@ pub(crate) fn lower_machine_contracts(
             &mut authored_crash_routes,
         )?;
     }
+    inherit_enclosing_conformance_trait_contracts(
+        context,
+        machine_id,
+        machine_decl,
+        &requires_scope,
+        &ensures_scope,
+        signature,
+        &mut requires_clauses,
+        &mut ensures_clauses,
+        &mut authored_crash_routes,
+    )?;
 
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
@@ -694,7 +705,16 @@ pub(crate) fn lower_machine_contracts(
                     );
                 }
             }
-            CapabilityContractKind::EnsuresForResultCase { .. } => {}
+            CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                lower_ensures_for_result_case(
+                    context,
+                    machine_id,
+                    &ensures_scope,
+                    result_case,
+                    facts,
+                    &mut ensures_clauses,
+                )?;
+            }
         }
     }
 
@@ -790,7 +810,16 @@ pub(crate) fn lower_state_signature_contracts(
                     );
                 }
             }
-            CapabilityContractKind::EnsuresForResultCase { .. } => {}
+            CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                lower_ensures_for_result_case(
+                    context,
+                    machine_id,
+                    &ensures_scope,
+                    result_case,
+                    facts,
+                    &mut ensures_clauses,
+                )?;
+            }
         }
     }
     if !authored_crash_routes.is_empty() {
@@ -1290,7 +1319,684 @@ fn inherit_satisfies_trait_contracts(
                         );
                     }
                 }
-                CapabilityContractKind::EnsuresForResultCase { .. } => {}
+                CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                    lower_ensures_for_result_case(
+                        context,
+                        machine_id,
+                        &sat_ens_scope,
+                        result_case,
+                        facts,
+                        ensures_clauses,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn lower_ensures_for_result_case(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    ensures_scope: &ClauseScope<'_>,
+    result_case: arena::HandleSpan<syntax_trees::identifier::Identifier>,
+    facts: Vec<ProofFact>,
+    ensures_clauses: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let Some((result_place, record_id)) = ensures_scope.result_place else {
+        return Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("outcome-specific ensures on a result without cases"),
+        ));
+    };
+    let Some(case_ident) = context
+        .syntax
+        .items
+        .identifier_path_members(result_case)
+        .last()
+    else {
+        return Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("outcome-specific ensures missing result case name"),
+        ));
+    };
+    let case_name = case_ident.as_str(context.syntax);
+    let case_leaf = case_name.rsplit("::").next().unwrap_or(case_name);
+    let metadata = context.record_metadata_for(record_id).ok_or_else(|| {
+        refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("outcome-specific ensures missing sum metadata"),
+        )
+    })?;
+    let case_index = metadata
+        .case_names
+        .iter()
+        .position(|name| name == case_leaf)
+        .ok_or_else(|| {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Contract("outcome-specific ensures names an unknown result case"),
+            )
+        })?;
+    let record = context.records.get(record_id).ok_or_else(|| {
+        refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("outcome-specific ensures missing record definition"),
+        )
+    })?;
+    let StorageShape::Sum(cases) = &record.shape else {
+        return Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("outcome-specific ensures on a non-sum result"),
+        ));
+    };
+    let case = cases.get(case_index).ok_or_else(|| {
+        refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("outcome-specific ensures case index out of bounds"),
+        )
+    })?;
+    let membership = Proposition::StructuralCaseMembership {
+        subject: semantic_vocabulary::StructuralCaseSubject::new(result_place, Vec::new()),
+        case: case.id,
+    };
+    let arm_scope = ensures_scope.with_active_case(case.id);
+    for fact in facts {
+        let mut arm_clauses = Vec::new();
+        lower_proof_fact(context, &arm_scope, fact, &mut arm_clauses)?;
+        for clause in arm_clauses {
+            ensures_clauses.push(Proposition::Implication {
+                premise: Box::new(membership.clone()),
+                conclusion: Box::new(clause),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Propagates trait requirement contracts (including `crashes?` routes, `requires`,
+/// `ensures`, and outcome-specific `ensures`) from generic `const Implementation: Trait<Args>`
+/// bounds on specialized callers onto the supplied conformance's lowered method signatures.
+pub(crate) fn propagate_conformance_trait_bound_contracts(
+    context: &SideTableContext<'_>,
+    signatures: &mut terminal_check_tables::IdTable<MachineId, Signature>,
+) -> Checked<()> {
+    for caller_plan in &context.machine_plans {
+        if caller_plan.state_index != 0 {
+            continue;
+        }
+        let Some(spec_id) = caller_plan.spec_id else {
+            continue;
+        };
+        let spec_type_args = context.prepared.specialization_type_args(spec_id);
+        if spec_type_args.is_empty() {
+            continue;
+        }
+        let Some(caller_decl) = context.machine_decl(caller_plan.source) else {
+            continue;
+        };
+        let caller_params = context
+            .syntax
+            .items
+            .type_parameters(caller_decl.type_parameters);
+        for (type_param, &raw_arg) in caller_params.iter().zip(spec_type_args.iter()) {
+            let TypeParameterKind::Const { type_reference } = type_param.kind else {
+                continue;
+            };
+            if (raw_arg & 0x4000_0000) == 0 || !type_reference.is_valid() {
+                continue;
+            }
+            let (raw_trait_name, trait_args_handles): (
+                &str,
+                Vec<syntax_trees::types::TypeReferenceHandle>,
+            ) = match context
+                .syntax
+                .type_references
+                .type_reference(type_reference)
+            {
+                syntax_trees::types::TypeReferenceNode::Generic {
+                    base_name,
+                    arguments,
+                    ..
+                } => (
+                    base_name.as_str(context.syntax),
+                    context
+                        .syntax
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .to_vec(),
+                ),
+                syntax_trees::types::TypeReferenceNode::Named(base_name) => {
+                    (base_name.as_str(context.syntax), Vec::new())
+                }
+                _ => continue,
+            };
+            let trait_leaf = raw_trait_name.rsplit("::").next().unwrap_or(raw_trait_name);
+            let Some(trait_def) = context.syntax.root_items().find_map(|item| {
+                let Item::Trait(td) = item else {
+                    return None;
+                };
+                let name = td.name.as_str(context.syntax);
+                if name == trait_leaf || name.rsplit("::").next() == Some(trait_leaf) {
+                    Some(td)
+                } else {
+                    None
+                }
+            }) else {
+                continue;
+            };
+            let trait_params = context
+                .syntax
+                .items
+                .type_parameters(trait_def.type_parameters);
+            for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+                let state_sig = context.syntax.items.state_signature(sig_handle);
+                let sig_contracts: Vec<CapabilityContract> = context
+                    .syntax
+                    .items
+                    .capability_contracts(state_sig.contracts)
+                    .to_vec();
+                if sig_contracts.is_empty() {
+                    continue;
+                }
+                let method_name = state_sig.name.as_str(context.syntax);
+                let Some(method_machine) =
+                    find_conformance_method_by_fnv_tag(context, raw_arg, method_name)
+                else {
+                    continue;
+                };
+                let target_span = method_machine.name.source_span();
+                let target_machine_ids: Vec<MachineId> = context
+                    .machine_plans
+                    .iter()
+                    .filter(|plan| {
+                        plan.state_index == 0
+                            && context
+                                .machine_decl(plan.source)
+                                .is_some_and(|decl| decl.name.source_span() == target_span)
+                    })
+                    .map(|plan| plan.machine_id)
+                    .collect();
+                for target_machine_id in target_machine_ids {
+                    let Some(signature) = signatures.get_mut(target_machine_id) else {
+                        continue;
+                    };
+                    let mut sat_req_scope = ClauseScope::from_signature(
+                        context,
+                        target_machine_id,
+                        &[],
+                        None,
+                        signature,
+                        false,
+                    );
+                    let mut sat_ens_scope = ClauseScope::from_signature(
+                        context,
+                        target_machine_id,
+                        &[],
+                        None,
+                        signature,
+                        true,
+                    );
+                    let sig_param_names: Vec<String> = context
+                        .syntax
+                        .items
+                        .state_parameters(state_sig.parameters)
+                        .iter()
+                        .map(|&param_handle| {
+                            context
+                                .syntax
+                                .items
+                                .state_parameter(param_handle)
+                                .name
+                                .as_str(context.syntax)
+                                .to_owned()
+                        })
+                        .collect();
+                    if sig_param_names.len() == signature.parameters.len() {
+                        sat_req_scope.formal_names = sig_param_names.clone();
+                        sat_ens_scope.formal_names = sig_param_names;
+                    }
+                    for (trait_param, &arg_handle) in
+                        trait_params.iter().zip(trait_args_handles.iter())
+                    {
+                        let param_name = trait_param.name.as_str(context.syntax).to_owned();
+                        match context.syntax.type_references.type_reference(arg_handle) {
+                            syntax_trees::types::TypeReferenceNode::Named(arg_ident) => {
+                                let arg_name = arg_ident.as_str(context.syntax);
+                                if let Some((term, ty)) =
+                                    lookup_const_item_scalar(context, &sat_req_scope, arg_name)
+                                {
+                                    sat_req_scope.const_bindings.push((
+                                        param_name.clone(),
+                                        term.clone(),
+                                        ty,
+                                    ));
+                                    sat_ens_scope.const_bindings.push((param_name, term, ty));
+                                }
+                            }
+                            syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                expr_handle,
+                            ) => {
+                                let resolved_pair =
+                                    lower_scalar_term(context, &sat_req_scope, *expr_handle, None)
+                                        .ok()
+                                        .or_else(|| {
+                                            if let ExpressionNode::Name { members, .. } =
+                                                context.syntax.expressions.expression(*expr_handle)
+                                                && let Some(last_ident) = context
+                                                    .syntax
+                                                    .expressions
+                                                    .identifier_path_members(*members)
+                                                    .last()
+                                            {
+                                                lookup_const_item_scalar(
+                                                    context,
+                                                    &sat_req_scope,
+                                                    last_ident.as_str(context.syntax),
+                                                )
+                                            } else {
+                                                None
+                                            }
+                                        });
+                                if let Some((term, ty)) = resolved_pair {
+                                    sat_req_scope.const_bindings.push((
+                                        param_name.clone(),
+                                        term.clone(),
+                                        ty,
+                                    ));
+                                    sat_ens_scope.const_bindings.push((param_name, term, ty));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let mut requires_clauses = signature.requires.clone();
+                    let mut ensures_clauses = signature.ensures.clone();
+                    let mut authored_crash_routes = match &signature.crashes {
+                        crate::body::CrashCeiling::Authored(routes) => routes.clone(),
+                        _ => Vec::new(),
+                    };
+                    let mut added_crash_route = false;
+                    for contract in &sig_contracts {
+                        let facts: Vec<ProofFact> =
+                            context.syntax.items.proof_facts(contract.facts).to_vec();
+                        match contract.kind {
+                            CapabilityContractKind::Requires => {
+                                for fact in facts {
+                                    lower_proof_fact(
+                                        context,
+                                        &sat_req_scope,
+                                        fact,
+                                        &mut requires_clauses,
+                                    )?;
+                                }
+                            }
+                            CapabilityContractKind::Ensures => {
+                                for fact in facts {
+                                    lower_proof_fact(
+                                        context,
+                                        &sat_ens_scope,
+                                        fact,
+                                        &mut ensures_clauses,
+                                    )?;
+                                }
+                            }
+                            CapabilityContractKind::Crashes {
+                                cause, modality, ..
+                            } => {
+                                added_crash_route = true;
+                                if modality == language_core::OperationalModality::Must {
+                                    signature.operational.must_crash = true;
+                                }
+                                if !facts.is_empty() {
+                                    let mut guard_clauses = Vec::new();
+                                    for fact in facts {
+                                        lower_proof_fact(
+                                            context,
+                                            &sat_req_scope,
+                                            fact,
+                                            &mut guard_clauses,
+                                        )?;
+                                    }
+                                    let guard =
+                                        crash_guard_from_clauses(guard_clauses, target_machine_id)?;
+                                    push_crash_route(&mut authored_crash_routes, cause, guard);
+                                } else {
+                                    push_crash_route(
+                                        &mut authored_crash_routes,
+                                        cause,
+                                        terminal_psi::CrashRouteGuard::Truth,
+                                    );
+                                }
+                            }
+                            CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                                lower_ensures_for_result_case(
+                                    context,
+                                    target_machine_id,
+                                    &sat_ens_scope,
+                                    result_case,
+                                    facts,
+                                    &mut ensures_clauses,
+                                )?;
+                            }
+                        }
+                    }
+                    if added_crash_route && !authored_crash_routes.is_empty() {
+                        authored_crash_routes.sort_by_key(|bucket| bucket.cause);
+                        signature.crashes =
+                            crate::body::CrashCeiling::Authored(authored_crash_routes);
+                    }
+                    if !requires_clauses.is_empty() {
+                        signature.requires = crate::canonical::clauses(
+                            requires_clauses,
+                            crate::canonical::Repeated::Merge,
+                            target_machine_id,
+                        )?;
+                    }
+                    if !ensures_clauses.is_empty() {
+                        signature.ensures = crate::canonical::clauses(
+                            ensures_clauses,
+                            crate::canonical::Repeated::Merge,
+                            target_machine_id,
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn lookup_const_item_scalar(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    name: &str,
+) -> Option<(ScalarTerm, ScalarType)> {
+    let leaf = name.rsplit("::").next().unwrap_or(name);
+    for item in context.syntax.root_items() {
+        let Item::Const(const_def) = item else {
+            continue;
+        };
+        let item_name = const_def.name.as_str(context.syntax);
+        if item_name != name && item_name.rsplit("::").next() != Some(leaf) {
+            continue;
+        }
+        let expected = Some(const_def.type_reference)
+            .filter(|handle| handle.is_valid())
+            .and_then(
+                |handle| match context.syntax.type_references.type_reference(handle) {
+                    syntax_trees::types::TypeReferenceNode::Named(ty_ident) => {
+                        match ty_ident.as_str(context.syntax) {
+                            "i8" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Signed,
+                                    8,
+                                )
+                                .ok()?,
+                            )),
+                            "i16" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Signed,
+                                    16,
+                                )
+                                .ok()?,
+                            )),
+                            "i32" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Signed,
+                                    32,
+                                )
+                                .ok()?,
+                            )),
+                            "i64" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Signed,
+                                    64,
+                                )
+                                .ok()?,
+                            )),
+                            "u8" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    8,
+                                )
+                                .ok()?,
+                            )),
+                            "u16" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    16,
+                                )
+                                .ok()?,
+                            )),
+                            "u32" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    32,
+                                )
+                                .ok()?,
+                            )),
+                            "u64" => Some(ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .ok()?,
+                            )),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                },
+            );
+        if let Ok(pair) = lower_scalar_term(context, scope, const_def.value(), expected) {
+            return Some(pair);
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inherit_enclosing_conformance_trait_contracts(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    machine_decl: &Machine,
+    requires_scope: &ClauseScope<'_>,
+    ensures_scope: &ClauseScope<'_>,
+    signature: &mut Signature,
+    requires_clauses: &mut Vec<Proposition>,
+    ensures_clauses: &mut Vec<Proposition>,
+    authored_crash_routes: &mut Vec<terminal_psi::CrashRouteBucket>,
+) -> Checked<()> {
+    let target_span = machine_decl.name.source_span();
+    let machine_name = machine_decl.name.as_str(context.syntax);
+    let mut enclosing_conf = None;
+    for item in context.syntax.root_items() {
+        let Item::Conformance(conf) = item else {
+            continue;
+        };
+        for member in context.syntax.items.conformance_members(conf.members) {
+            let member_machine = match member {
+                syntax_trees::item::ConformanceMember::Machine(m)
+                | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
+                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
+                syntax_trees::item::ConformanceMember::Selection { .. } => None,
+            };
+            if let Some(member_machine) = member_machine
+                && member_machine.name.source_span() == target_span
+            {
+                enclosing_conf = Some(conf);
+                break;
+            }
+        }
+        if enclosing_conf.is_some() {
+            break;
+        }
+    }
+    let Some(conf) = enclosing_conf else {
+        return Ok(());
+    };
+    let raw_trait = conf.trait_name.as_str(context.syntax);
+    let trait_leaf = raw_trait.rsplit("::").next().unwrap_or(raw_trait);
+    let mut matched_trait = None;
+    for item in context.syntax.root_items() {
+        let Item::Trait(trait_def) = item else {
+            continue;
+        };
+        let candidate_trait = trait_def.name.as_str(context.syntax);
+        if candidate_trait == trait_leaf || candidate_trait.rsplit("::").next() == Some(trait_leaf)
+        {
+            matched_trait = Some(trait_def);
+            break;
+        }
+    }
+    let Some(trait_def) = matched_trait else {
+        return Ok(());
+    };
+    let mut matched_sig = None;
+    for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+        let state_sig = context.syntax.items.state_signature(sig_handle);
+        if state_sig.name.as_str(context.syntax) == machine_name {
+            matched_sig = Some(sig_handle);
+            break;
+        }
+    }
+    let Some(sig_handle) = matched_sig else {
+        return Ok(());
+    };
+    let state_sig = context.syntax.items.state_signature(sig_handle);
+    let sig_contracts: Vec<CapabilityContract> = context
+        .syntax
+        .items
+        .capability_contracts(state_sig.contracts)
+        .to_vec();
+    if sig_contracts.is_empty() {
+        return Ok(());
+    }
+    let mut sat_req_scope = requires_scope.clone();
+    let mut sat_ens_scope = ensures_scope.clone();
+    let sig_param_names: Vec<String> = context
+        .syntax
+        .items
+        .state_parameters(state_sig.parameters)
+        .iter()
+        .map(|&param_handle| {
+            context
+                .syntax
+                .items
+                .state_parameter(param_handle)
+                .name
+                .as_str(context.syntax)
+                .to_owned()
+        })
+        .collect();
+    if sig_param_names.len() == sat_req_scope.formal_names.len() {
+        sat_req_scope.formal_names = sig_param_names.clone();
+        sat_ens_scope.formal_names = sig_param_names;
+    }
+    let trait_params = context
+        .syntax
+        .items
+        .type_parameters(trait_def.type_parameters);
+    let trait_args = context
+        .syntax
+        .type_references
+        .type_reference_handles(conf.trait_arguments);
+    for (trait_param, &arg_handle) in trait_params.iter().zip(trait_args.iter()) {
+        let param_name = trait_param.name.as_str(context.syntax).to_owned();
+        let arg_name_opt = match context.syntax.type_references.type_reference(arg_handle) {
+            syntax_trees::types::TypeReferenceNode::Named(arg_ident) => {
+                Some(arg_ident.as_str(context.syntax).to_owned())
+            }
+            syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
+                if let Ok((term, ty)) =
+                    lower_scalar_term(context, requires_scope, *expr_handle, None)
+                {
+                    sat_req_scope
+                        .const_bindings
+                        .push((param_name.clone(), term.clone(), ty));
+                    sat_ens_scope
+                        .const_bindings
+                        .push((param_name.clone(), term, ty));
+                    None
+                } else if let ExpressionNode::Name { members, .. } =
+                    context.syntax.expressions.expression(*expr_handle)
+                {
+                    context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(*members)
+                        .last()
+                        .map(|ident| ident.as_str(context.syntax).to_owned())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(arg_name) = arg_name_opt
+            && let Some((_, term, ty)) = requires_scope
+                .const_bindings
+                .iter()
+                .find(|(name, _, _)| name == &arg_name)
+                .cloned()
+        {
+            sat_req_scope
+                .const_bindings
+                .push((param_name.clone(), term.clone(), ty));
+            sat_ens_scope.const_bindings.push((param_name, term, ty));
+        }
+    }
+    for contract in sig_contracts {
+        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
+        match contract.kind {
+            CapabilityContractKind::Requires => {
+                for fact in facts {
+                    lower_proof_fact(context, &sat_req_scope, fact, requires_clauses)?;
+                }
+            }
+            CapabilityContractKind::Ensures => {
+                for fact in facts {
+                    lower_proof_fact(context, &sat_ens_scope, fact, ensures_clauses)?;
+                }
+            }
+            CapabilityContractKind::Crashes {
+                cause, modality, ..
+            } => {
+                if modality == language_core::OperationalModality::Must {
+                    signature.operational.must_crash = true;
+                }
+                if !facts.is_empty() {
+                    let mut guard_clauses = Vec::new();
+                    for fact in facts {
+                        lower_proof_fact(context, &sat_req_scope, fact, &mut guard_clauses)?;
+                    }
+                    let guard = crash_guard_from_clauses(guard_clauses, machine_id)?;
+                    push_crash_route(authored_crash_routes, cause, guard);
+                } else {
+                    push_crash_route(
+                        authored_crash_routes,
+                        cause,
+                        terminal_psi::CrashRouteGuard::Truth,
+                    );
+                }
+            }
+            CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                lower_ensures_for_result_case(
+                    context,
+                    machine_id,
+                    &sat_ens_scope,
+                    result_case,
+                    facts,
+                    ensures_clauses,
+                )?;
             }
         }
     }

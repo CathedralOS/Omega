@@ -716,6 +716,7 @@ fn lower_from_side_tables_internal(
         input.entry_specialization,
         extra_root_symbols,
     )?;
+    contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
     if context.machine_plans.is_empty() {
         return Err(refuse(
             entry_fallback,
