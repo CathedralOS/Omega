@@ -1,4 +1,5 @@
 use production/stored_views.omg as views;
+use production/scalar_views.omg;
 use production/constructors.omg;
 use production/structural_joins.omg as joins;
 use cleanup.omg;
@@ -2845,6 +2846,49 @@ machine translate_program(
                     false -> 0u8
                 };
                 match {
+                    |scalar_views|::handles(@typed.pool, instruction) -> {
+                        let reading: bool = opcode == |lowered_ir|::OP_DEREF;
+                        let accepted: bool = match reading {
+                            true ->
+                                |scalar_views|::read(
+                                    typed,
+                                    program,
+                                    inst_slot,
+                                    inst_base,
+                                    @workspace.value_places[..],
+                                    @workspace.val_remap[..],
+                                    @workspace.val_types[..],
+                                    state.next_op_id,
+                                    state.next_value_id,
+                                    @mutable workspace.input
+                                ),
+                            false ->
+                                |scalar_views|::retain(
+                                    typed,
+                                    program,
+                                    inst_slot,
+                                    inst_base,
+                                    local_start,
+                                    local_count,
+                                    @mutable workspace.value_places[..],
+                                    @mutable workspace.local_places[..]
+                                )
+                        };
+                        transition accepted {
+                            false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            true -> {
+                                let next: MachineBlockState = match reading {
+                                    true -> {
+                                        workspace.val_remap[inst_slot] = state.next_value_id +| 1;
+                                        workspace.val_types[inst_slot] = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                                        block_state_with_op_and_value(state, state.next_op_id +| 5, state.next_value_id +| 2)
+                                    },
+                                    false -> state
+                                };
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
+                            }
+                        }
+                    },
                     opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (verdict.payload_case[inst_slot] as u64) != instruction.imm_u64 ->
                         block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                     establishes_storage(opcode) || opcode == |lowered_ir|::OP_COLLECTION_LENGTH || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || (opcode == |lowered_ir|::OP_CAST && instruction.imm_u64 != 0) || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || opcode == |lowered_ir|::OP_INDEX_WRITE || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {

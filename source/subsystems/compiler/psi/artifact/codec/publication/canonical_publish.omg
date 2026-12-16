@@ -3520,6 +3520,81 @@ machine scalar_view_storage(
     }
 }
 
+public machine shared_scalar_reference_type(
+    input: @mutable CanonicalPublishInput,
+    target: u64
+) -> u64 {
+    transition {
+        target == 0 || target > input.structural_types.length || scalar_cell_width(input, target) == 0 -> 0,
+        _ -> intern(input, target, 0)
+    }
+
+    machine intern(
+        rows: @mutable CanonicalPublishInput,
+        element: u64,
+        slot: u64
+    ) -> u64
+        requires slot <= rows.structural_types.length
+        terminates by rows.structural_types.length - slot
+    {
+        transition {
+            slot >= rows.structural_types.length || element == 0 || element > rows.structural_types.length -> 0,
+            slot < rows.structural_type_count -> {
+                let row: PublishedStructuralTypeSpec = rows.structural_types[slot];
+                transition {
+                    row.shape_tag != |stype|::TAG_REFERENCE || row.target_type != element || row.target_access != |decl_tags|::ACCESS_SHARED_BORROW ->
+                        intern(rows, element, slot + 1),
+                    row.id != slot + 1 || !row.has_target_access || row.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE || row.owns_linear_claim -> 0,
+                    _ -> row.id
+                }
+            },
+            _ -> {
+                let leaf: PublishedStructuralTypeSpec = rows.structural_types[element - 1];
+                let start: u64 = leaf.name_start;
+                let size: u64 = leaf.name_len;
+                transition {
+                    size == 0 || start > rows.name_pool.length || size > rows.name_pool.length - start -> 0,
+                    _ -> {
+                        mutable name: [u8; 64];
+                        mutable writer: |identity|::Writer = |identity|::start();
+                        |identity|::append(@mutable name[..], @mutable writer, "ref(");
+                        |identity|::append(@mutable name[..], @mutable writer, @rows.name_pool[start..start + size]);
+                        |identity|::append(@mutable name[..], @mutable writer, ")");
+                        let used: u64 = writer.length;
+                        transition {
+                            !writer.ok || used > name.length -> 0,
+                            _ -> {
+                                let offset: u64 = push_name_bytes(rows, @name[..used]);
+                                transition offset < CANONICAL_MAX_NAMES {
+                                    false -> 0,
+                                    true -> {
+                                        rows.structural_types[slot] = PublishedStructuralTypeSpec {
+                                            id: slot + 1,
+                                            name_start: offset,
+                                            name_len: used,
+                                            shape_tag: |stype|::TAG_REFERENCE,
+                                            has_type_coordinate: true,
+                                            target_type: element,
+                                            has_target_access: true,
+                                            target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                            multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+                                            no_code_affine_cleanup: true,
+                                            descriptor_cleanup: true,
+                                            ..
+                                        };
+                                        rows.structural_type_count = slot + 1;
+                                        slot + 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine establish_scalar_view(
     input: @mutable CanonicalPublishInput,
     producer: u64,
@@ -4005,12 +4080,41 @@ public machine push_indexed_scalar_read(
     first: u64,
     result: |scalar|::ScalarValue
 ) -> bool {
+    push_projected_read(input, producer, source, first, result, false)
+}
+
+public machine push_referent_read(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    source: u64,
+    result: |scalar|::ScalarValue
+) -> bool {
+    let slot: u64 = input.path_seg_count;
+    transition {
+        slot >= input.path_segs.length || source == 0 || input.struct_op_count >= input.struct_ops.length || input.op_count >= input.ops.length -> false,
+        _ -> {
+            input.path_segs[slot] = PublishedPathSeg { tag: |places|::SEG_REFERENT, .. };
+            input.path_seg_count = slot + 1;
+            push_projected_read(input, producer, source, slot, result, true)
+        }
+    }
+}
+
+machine push_projected_read(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    source: u64,
+    first: u64,
+    result: |scalar|::ScalarValue,
+    referent: bool
+) -> bool {
     let end: u64 = input.path_seg_count;
     let item: u64 = input.struct_op_count;
     let op: u64 = input.op_count;
     transition {
         first >= end || end > input.path_segs.length || end - first > 16 -> false,
-        !valid_index(input.path_segs[end - 1]) -> false,
+        referent && (end - first != 1 || input.path_segs[first].tag != |places|::SEG_REFERENT) -> false,
+        !referent && !valid_index(input.path_segs[end - 1]) -> false,
         source == 0 || item >= input.struct_ops.length || op >= input.ops.length -> false,
         _ -> {
             input.struct_ops[item] = PublishedStructOp {

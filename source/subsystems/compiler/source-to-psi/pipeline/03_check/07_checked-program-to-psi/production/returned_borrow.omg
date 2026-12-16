@@ -64,7 +64,8 @@ public machine project(
                 storage: referent,
                 access: |tags|::ACCESS_MUTABLE_BORROW,
                 first_seg: index as u32,
-                seg_count: 1
+                seg_count: 1,
+                ..
             }
         }
     }
