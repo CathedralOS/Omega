@@ -237,6 +237,11 @@ public machine test_fallthrough_bridge_avoidance_and_cycles()
         @empty_idom[..]
     );
     require_true(!cycle_dec.should_invert);
+
+    // Out-of-bounds target or out-of-bounds chain entry must fail closed to false.
+    require_true(!|etc|::can_fall_through_directly(1u32, 99u32, 0u32, @claimed[..], @ft_next[..]));
+    ft_next[2u64] = 99u32;
+    require_true(!|etc|::can_fall_through_directly(1u32, 2u32, 0u32, @claimed[..], @ft_next[..]));
 }
 
 public machine test_acyclic_cfg_fast_path_and_exit_jump_chains()

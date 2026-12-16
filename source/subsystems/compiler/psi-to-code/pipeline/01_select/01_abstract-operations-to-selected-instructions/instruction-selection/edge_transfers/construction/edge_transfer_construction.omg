@@ -56,9 +56,7 @@ public machine can_fall_through_directly(
         false -> {
             let target_pos: u64 = target_block_index as u64;
             transition target_pos < fallthrough_claimed.length {
-                false -> {
-                    target_block_index != source_block_index
-                },
+                false -> false,
                 true -> {
                     let already_claimed: bool = fallthrough_claimed[target_pos];
                     match already_claimed || target_block_index == source_block_index {
@@ -83,7 +81,7 @@ public machine can_fall_through_directly(
             true -> {
                 let current_pos: u64 = current_block as u64;
                 transition current_pos < fallthrough_next.length {
-                    false -> true,
+                    false -> false,
                     true -> {
                         let next_block: u32 = fallthrough_next[current_pos];
                         match next_block == NONE_BLOCK {
