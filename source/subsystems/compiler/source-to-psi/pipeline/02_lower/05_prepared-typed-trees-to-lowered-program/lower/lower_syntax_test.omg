@@ -1520,3 +1520,163 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
         }
     };
 }
+
+public machine test_numeric_policy_propagation_and_removal_cast()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "sat_mul");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 7u64);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+    require_ok(fn_sym > 0u32 && fn_ty != |tside|::TYPE_NONE);
+    set_sym_type(@mutable typed, fn_sym, fn_ty);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+
+    // Source carries `numeric_policy` (0..14) and `Saturating` (15..25).
+    let src: @[u8] = "numeric_policy Saturating";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.names[0] = |ids|::ident_source_backed(
+        1u32,
+        |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 15u64, end: 25u64 }
+        }
+    );
+    let sat_domain: |references|::DomainConstraint = |references|::DomainConstraint {
+        name: |references|::StaticName {
+            qualifier: |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 14u64 } }),
+            path: make_span(0u64, 1u64),
+            ..
+        },
+        ..
+    };
+
+    // 0: 10u64, 1: 20u64
+    // 2: (10u64 as + |numeric_policy|::Saturating)
+    // 3: (20u64 as + |numeric_policy|::Saturating)
+    // 4: expr2 * expr3  -> must emit OP_MUL with imm_u64 == 2 (Saturating)
+    // 5: expr4 as - |numeric_policy|::Saturating
+    // 6: expr5 + expr0  -> must emit OP_ADD with imm_u64 == 0 (Exact after removal cast)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(10), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(20), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(0u64),
+            form: |semantics|::CastForm {
+                tag: |semantics|::CAST_FORM_ENTRY,
+                entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, .. },
+                ..
+            },
+            semantic_domain: sat_domain,
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(1u64),
+            form: |semantics|::CastForm {
+                tag: |semantics|::CAST_FORM_ENTRY,
+                entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, .. },
+                ..
+            },
+            semantic_domain: sat_domain,
+            ..
+        }
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(2u64),
+            right: make_handle(3u64),
+            operator: |exprs|::BinaryOperator::Multiply,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(4u64),
+            form: |semantics|::CastForm {
+                tag: |semantics|::CAST_FORM_ENTRY,
+                entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE, .. },
+                ..
+            },
+            semantic_domain: sat_domain,
+            ..
+        }
+    };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(5u64),
+            right: make_handle(0u64),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.count = 7u64;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    typed.expr_types[4] = |tside|::TYPE_U64;
+    typed.expr_types[5] = |tside|::TYPE_U64;
+    typed.expr_types[6] = |tside|::TYPE_U64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(6u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    mutable decl: |machines|::Machine;
+    decl.statements = make_span(0u64, 1u64);
+
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 7u32);
+    // Find the OP_MUL (must carry policy 2) and OP_ADD (must carry policy 0 after `as -`).
+    mutable saw_sat_mul: bool = false;
+    mutable saw_exact_add: bool = false;
+    check_insts(@program, 0u64, program.inst_count as u64, @mutable saw_sat_mul, @mutable saw_exact_add);
+    require_ok(saw_sat_mul && saw_exact_add);
+
+    machine check_insts(
+        program: @|lpir|::LoweredProgram,
+        slot: u64,
+        limit: u64,
+        saw_mul: @mutable bool,
+        saw_add: @mutable bool
+    )
+        requires slot <= limit
+        terminates by limit - slot
+    {
+        transition slot < limit && slot < program.insts.length {
+            false -> {},
+            true -> {
+                let inst: |lpir|::LoweredInst = program.insts[slot];
+                match inst.op == |lpir|::OP_MUL && inst.imm_u64 == 2u64 {
+                    true -> {
+                        $saw_mul = true;
+                    },
+                    false -> {}
+                };
+                match inst.op == |lpir|::OP_ADD && inst.imm_u64 == 0u64 {
+                    true -> {
+                        $saw_add = true;
+                    },
+                    false -> {}
+                };
+                check_insts(program, slot + 1u64, limit, saw_mul, saw_add)
+            }
+        }
+    }
+}

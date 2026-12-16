@@ -49,6 +49,41 @@ public machine retain_case(
     }
 }
 
+public machine case_symbol(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64,
+    owner: u32,
+    subject: u32,
+    program: @|ir|::LoweredProgram
+) -> u32 {
+    transition {
+        slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
+            0u32,
+        typed.expr_types[slot] != |tside|::TYPE_BOOL || typed.membership_domains[slot] != 0 -> 0u32,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+            let variant: u32 = resolved.expr_syms[slot];
+            transition node {
+                |exprs|::ExpressionNode::Membership { expression } -> {
+                    let id: u64 = expression.value.arena_index as u64;
+                    transition {
+                        expression.domain_arguments.count != 0 || expression.value.generation != tables.text.sources[0].generation -> 0u32,
+                        id == 0 || id > slot || id > tables.expressions.count || id > resolved.expr_syms.length || id > typed.expr_types.length || id > tables.expressions.nodes.length ->
+                            0u32,
+                        !(tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Name) || subject == 0 || resolved.expr_syms[id - 1] != subject -> 0u32,
+                        !|tside|::case_matches_subject(typed, variant, typed.expr_types[id - 1]) -> 0u32,
+                        !(|ir|::payload_for(program, owner, variant) in |ir|::SourceRecord::Fields) -> 0u32,
+                        _ -> variant
+                    }
+                },
+                _ -> 0u32
+            }
+        }
+    }
+}
+
 // A bare membership clause stores its case on the fact. A membership
 // inside another expression stores it on the expression instead.
 public machine retain_membership(

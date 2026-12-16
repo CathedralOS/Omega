@@ -497,19 +497,21 @@ machine collect(
                         },
                         expression.operator in |exprs|::BinaryOperator::Or ->
                             match target {
-                                Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, a - 1, symbol, subject, program),
+                                Target::Record { symbol, subject } ->
+                                    retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program),
                                 _ -> false
                             },
                         _ -> {
                             let lhs: u64 = a - 1;
                             let rhs: u64 = b - 1;
-                            compare(tables, resolved, typed, prepared, target, id, expression.operator, lhs, rhs, false, program) || compare(
+                            compare(tables, resolved, typed, prepared, target, id, 0u32, expression.operator, lhs, rhs, false, program) || compare(
                                 tables,
                                 resolved,
                                 typed,
                                 prepared,
                                 target,
                                 id,
+                                0u32,
                                 expression.operator,
                                 rhs,
                                 lhs,
@@ -651,6 +653,359 @@ machine length_receiver(
     }
 }
 
+machine retain_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    root: u64,
+    generation: u32,
+    owner: u32,
+    subject: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    mutable stack: [u64; 64];
+    stack[0] = root;
+    drain(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, program, 64u64)
+
+    machine drain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        stack: @mutable [u64],
+        len: u64,
+        generation: u32,
+        owner: u32,
+        subject: u32,
+        program: @mutable |ir|::LoweredProgram,
+        fuel: u64
+    ) -> bool
+        requires len <= stack.length
+        terminates by fuel
+    {
+        transition {
+            len == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = stack[len - 1u64];
+                let next_len: u64 = len - 1u64;
+                transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+                    true -> false,
+                    false -> {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                        transition node {
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                transition !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) {
+                                    true -> {
+                                        let a: u64 = expression.left.arena_index as u64;
+                                        let b: u64 = expression.right.arena_index as u64;
+                                        transition expression.left.generation == generation && expression.right.generation == generation && a > 0
+                                                && b > 0 && a <= slot && b <= slot && stack.length >= 2u64 && next_len <= stack.length - 2u64 {
+                                            false -> false,
+                                            true -> {
+                                                stack[next_len] = b - 1;
+                                                stack[next_len + 1u64] = a - 1;
+                                                drain(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    stack,
+                                                    next_len + 2u64,
+                                                    generation,
+                                                    owner,
+                                                    subject,
+                                                    program,
+                                                    fuel - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition retain_disjunct(tables, resolved, typed, prepared, slot, generation, owner, subject, program) {
+                                            true -> drain(tables, resolved, typed, prepared, stack, next_len, generation, owner, subject, program, fuel - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                transition retain_disjunct(tables, resolved, typed, prepared, slot, generation, owner, subject, program) {
+                                    true -> drain(tables, resolved, typed, prepared, stack, next_len, generation, owner, subject, program, fuel - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_disjunct(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    generation: u32,
+    owner: u32,
+    subject: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+        true -> false,
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Membership { .. } -> |data_bounds|::retain_case(tables, resolved, typed, slot, owner, subject, program),
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    match !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) {
+                        true -> {
+                            let variant: u32 = find_case_guard(tables, resolved, typed, slot, generation, owner, subject, program);
+                            transition variant != 0u32 {
+                                true -> retain_case_conjunction(tables, resolved, typed, prepared, slot, generation, owner, subject, variant, program),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine find_case_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    root: u64,
+    generation: u32,
+    owner: u32,
+    subject: u32,
+    program: @|ir|::LoweredProgram
+) -> u32 {
+    mutable stack: [u64; 64];
+    stack[0] = root;
+    scan(tables, resolved, typed, @mutable stack[..], 1u64, generation, owner, subject, program, 64u64)
+
+    machine scan(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        stack: @mutable [u64],
+        len: u64,
+        generation: u32,
+        owner: u32,
+        subject: u32,
+        program: @|ir|::LoweredProgram,
+        fuel: u64
+    ) -> u32
+        requires len <= stack.length
+        terminates by fuel
+    {
+        transition {
+            len == 0u64 || fuel == 0u64 -> 0u32,
+            _ -> {
+                let slot: u64 = stack[len - 1u64];
+                let next_len: u64 = len - 1u64;
+                transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+                    true -> 0u32,
+                    false -> {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                        transition node {
+                            |exprs|::ExpressionNode::Membership { .. } -> {
+                                let found: u32 = |data_bounds|::case_symbol(tables, resolved, typed, slot, owner, subject, program);
+                                transition found != 0u32 {
+                                    true -> found,
+                                    false -> scan(tables, resolved, typed, stack, next_len, generation, owner, subject, program, fuel - 1u64)
+                                }
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                transition !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) {
+                                    true -> {
+                                        let a: u64 = expression.left.arena_index as u64;
+                                        let b: u64 = expression.right.arena_index as u64;
+                                        transition expression.left.generation == generation && expression.right.generation == generation && a > 0
+                                                && b > 0 && a <= slot && b <= slot && stack.length >= 2u64 && next_len <= stack.length - 2u64 {
+                                            false -> 0u32,
+                                            true -> {
+                                                stack[next_len] = b - 1;
+                                                stack[next_len + 1u64] = a - 1;
+                                                scan(tables, resolved, typed, stack, next_len + 2u64, generation, owner, subject, program, fuel - 1u64)
+                                            }
+                                        }
+                                    },
+                                    false -> scan(tables, resolved, typed, stack, next_len, generation, owner, subject, program, fuel - 1u64)
+                                }
+                            },
+                            _ -> scan(tables, resolved, typed, stack, next_len, generation, owner, subject, program, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_case_conjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    root: u64,
+    generation: u32,
+    owner: u32,
+    subject: u32,
+    variant: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    mutable stack: [u64; 64];
+    stack[0] = root;
+    drain(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, variant, program, 64u64)
+
+    machine drain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        stack: @mutable [u64],
+        len: u64,
+        generation: u32,
+        owner: u32,
+        subject: u32,
+        variant: u32,
+        program: @mutable |ir|::LoweredProgram,
+        fuel: u64
+    ) -> bool
+        requires len <= stack.length
+        terminates by fuel
+    {
+        transition {
+            len == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = stack[len - 1u64];
+                let next_len: u64 = len - 1u64;
+                transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+                    true -> false,
+                    false -> {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                        transition node {
+                            |exprs|::ExpressionNode::Membership { .. } -> {
+                                transition |data_bounds|::case_symbol(tables, resolved, typed, slot, owner, subject, program) == variant {
+                                    true -> drain(tables, resolved, typed, prepared, stack, next_len, generation, owner, subject, variant, program, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let a: u64 = expression.left.arena_index as u64;
+                                let b: u64 = expression.right.arena_index as u64;
+                                transition {
+                                    expression.negation || expression.left.generation != generation || expression.right.generation != generation || a == 0 || b == 0 || a > slot || b > slot ->
+                                        false,
+                                    expression.operator in |exprs|::BinaryOperator::And -> {
+                                        transition stack.length >= 2u64 && next_len <= stack.length - 2u64 {
+                                            false -> false,
+                                            true -> {
+                                                stack[next_len] = b - 1;
+                                                stack[next_len + 1u64] = a - 1;
+                                                drain(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    stack,
+                                                    next_len + 2u64,
+                                                    generation,
+                                                    owner,
+                                                    subject,
+                                                    variant,
+                                                    program,
+                                                    fuel - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let target: Target = Target::Record { symbol: owner, subject: subject };
+                                        let ok: bool = compare(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target,
+                                            slot + 1u64,
+                                            variant,
+                                            expression.operator,
+                                            a - 1,
+                                            b - 1,
+                                            false,
+                                            program
+                                        ) || compare(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target,
+                                            slot + 1u64,
+                                            variant,
+                                            expression.operator,
+                                            b - 1,
+                                            a - 1,
+                                            true,
+                                            program
+                                        );
+                                        transition ok {
+                                            true ->
+                                                drain(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    stack,
+                                                    next_len,
+                                                    generation,
+                                                    owner,
+                                                    subject,
+                                                    variant,
+                                                    program,
+                                                    fuel - 1u64
+                                                ),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unwrap_domain_removal(
+    tables: @|trees|::SyntaxTreeTables,
+    slot: u64
+) -> u64 {
+    transition slot < tables.expressions.nodes.length && slot < tables.expressions.count {
+        false -> slot,
+        true ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Cast { expression } ->
+                    match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE && expression.value.arena_index > 0u32
+                            && (expression.value.arena_index as u64) <= tables.expressions.nodes.length {
+                        true -> (expression.value.arena_index - 1u32) as u64,
+                        false -> slot
+                    },
+                _ -> slot
+            }
+    }
+}
+
 machine compare(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -658,6 +1013,7 @@ machine compare(
     prepared: @|pside|::PreparedSyntaxSideTable,
     target: Target,
     comparison: u64,
+    sufficient_case: u32,
     operator: |exprs|::BinaryOperator,
     variable: u64,
     constant: u64,
@@ -695,6 +1051,7 @@ machine compare(
                         Target::Record { symbol, subject } -> {
                             mutable bound: |ir|::FieldBound = |ir|::FieldBound {
                                 owner: symbol,
+                                sufficient_case: sufficient_case,
                                 lower: lower,
                                 upper: upper,
                                 strict: strict,
@@ -733,7 +1090,7 @@ machine compare(
                         Target::Machine { machine_index, postcondition } -> {
                             let subject: u64 = match receiver > 0 {
                                 true -> receiver - 1,
-                                false -> variable
+                                false -> unwrap_domain_removal(tables, variable)
                             };
                             transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && subject < resolved.expr_syms.length
                                     && subject < resolved.result_owner.length && subject < tables.expressions.nodes.length && (receiver == 0 || (!postcondition
