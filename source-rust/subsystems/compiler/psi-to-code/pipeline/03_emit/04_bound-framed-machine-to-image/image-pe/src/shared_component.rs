@@ -234,26 +234,28 @@ pub(crate) fn foreign_export_directory_bytes(
         explicit_ordinals.sort_unstable();
     }
     let mut explicit_cursor = 0usize;
-    let mut next_ordinal: u16 = 1;
+    let mut next_ordinal: u32 = 1;
     for &index in &named_order {
         if ordinals[index] != 0 {
             continue;
         }
         while let Some(&taken) = explicit_ordinals.get(explicit_cursor) {
+            let taken = u32::from(taken);
             if taken < next_ordinal {
                 explicit_cursor += 1;
             } else if taken == next_ordinal {
                 explicit_cursor += 1;
-                next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
-                    Diagnostic::error("PE export ordinal space exhausted")
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-                })?;
+                next_ordinal += 1;
             } else {
                 break;
             }
         }
-        ordinals[index] = next_ordinal;
-        next_ordinal = next_ordinal.saturating_add(1);
+        let ordinal = u16::try_from(next_ordinal).map_err(|_| {
+            Diagnostic::error("PE export ordinal space exhausted")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })?;
+        ordinals[index] = ordinal;
+        next_ordinal += 1;
     }
 
     let (ordinal_base, max_ordinal) = ordinals
@@ -385,6 +387,12 @@ pub(crate) fn export_directory_bytes(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
         );
     }
+    if exports.len() > usize::from(u16::MAX) {
+        return Err(Diagnostic::error(
+            "shared component export count exceeds 16-bit PE ordinal table",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+    }
     let mut order: Vec<usize> = (0..exports.len()).collect();
     if !order.is_sorted_by(|&left, &right| exports[left].name <= exports[right].name) {
         order.sort_unstable_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
@@ -477,7 +485,10 @@ pub(crate) fn export_directory_bytes(
         write_u16_at(
             &mut bytes,
             ordinals_at + sorted * 2,
-            u16::try_from(sorted).expect("export count fits"),
+            u16::try_from(sorted).map_err(|_| {
+                Diagnostic::error("shared component export ordinal overflows 16-bit PE table")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?,
         );
     }
     let dll_name_at = bytes.len();
@@ -1043,5 +1054,70 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn foreign_export_directory_rejects_ordinal_exhaustion_at_u16_max() {
+        use super::foreign_export_directory_bytes;
+        use image::SharedLibraryExport;
+
+        let (image, symbol) = answer_image(target::NativeTarget::windows_x64());
+        let mut exports: Vec<SharedLibraryExport> = (1u16..=u16::MAX - 1)
+            .map(|ordinal| SharedLibraryExport {
+                symbol,
+                name: Vec::new(),
+                ordinal: Some(ordinal),
+            })
+            .collect();
+        // Positive twin: one auto-assigned named export fills slot 65535.
+        exports.push(SharedLibraryExport {
+            symbol,
+            name: b"last".to_vec(),
+            ordinal: None,
+        });
+        let (bytes, patches) =
+            foreign_export_directory_bytes(&image, b"full.dll", &exports, 0x2000)
+                .expect("65535th ordinal fits in u16");
+        assert!(patches.is_empty());
+        let ordinal_base = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+        let function_count = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
+        let name_count = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
+        assert_eq!(ordinal_base, 1);
+        assert_eq!(function_count, u32::from(u16::MAX));
+        assert_eq!(name_count, 1);
+        let ordinals_at = 40 + usize::from(u16::MAX) * 4 + 4;
+        let last_unbiased =
+            u16::from_le_bytes(bytes[ordinals_at..ordinals_at + 2].try_into().unwrap());
+        assert_eq!(last_unbiased, u16::MAX - 1);
+
+        // Negative twin: a second auto-assigned named export exhausts the 16-bit
+        // PE ordinal space instead of silently reusing ordinal 65535.
+        exports.push(SharedLibraryExport {
+            symbol,
+            name: b"overflow".to_vec(),
+            ordinal: None,
+        });
+        let err = foreign_export_directory_bytes(&image, b"full.dll", &exports, 0x2000)
+            .expect_err("65536th export must fail instead of duplicating ordinal 65535");
+        assert!(
+            err.message.contains("PE export ordinal space exhausted"),
+            "unexpected diagnostic: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn export_directory_bytes_rejects_export_count_above_u16_max() {
+        use super::export_directory_bytes;
+
+        let (image, symbol) = answer_image(target::NativeTarget::windows_x64());
+        let exports = vec![answer_export(symbol); usize::from(u16::MAX) + 1];
+        let err = export_directory_bytes(&image, &exports, 0x2000)
+            .expect_err("more than u16::MAX component exports must be rejected");
+        assert!(
+            err.message.contains("16-bit PE ordinal table"),
+            "unexpected diagnostic: {}",
+            err.message
+        );
     }
 }
