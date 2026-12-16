@@ -5608,3 +5608,102 @@ fn block_promotion_guards_unknown_xor_f32_upper_bits_and_multi_def_vector_ops() 
         "reload after multi-def PackedStore128 must remain a load instead of forwarding the redefined vector: {multi_insts:?}"
     );
 }
+
+#[test]
+fn integer_sums_reserve_a_carry_bit_before_removing_extensions() {
+    use SelectedInstructionKind as K;
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let instruction = |id, kind, key, ids: &[u32]| {
+            let row = env.constraint(key).unwrap();
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands: ids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| op_from(row, i, VirtualRegisterId(v)))
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        for (lhs, rhs, op, extension, elide) in [
+            (32768, 32768, K::WrappingAddI64, K::SignExtendI32, true),
+            (63, 63, K::WrappingAddI64, K::SignExtendI8, true),
+            (64, 64, K::WrappingAddI64, K::SignExtendI8, false),
+            (-64, -64, K::WrappingAddI64, K::SignExtendI8, true),
+            (-65, -64, K::WrappingAddI64, K::SignExtendI8, false),
+            (127, 127, K::WrappingAddI64, K::ZeroExtendU8, true),
+            (128, 128, K::WrappingAddI64, K::ZeroExtendU8, false),
+            (0, 1, K::WrappingSubtractI64, K::ZeroExtendU8, false),
+            (-64, 63, K::WrappingSubtractI64, K::SignExtendI8, true),
+            (64, -64, K::WrappingSubtractI64, K::SignExtendI8, false),
+            (
+                1,
+                i32::MAX as i128,
+                K::WrappingAddI64,
+                K::SignExtendI32,
+                false,
+            ),
+            (
+                i64::MIN as i128,
+                1,
+                K::WrappingSubtractI64,
+                K::SignExtendI32,
+                false,
+            ),
+        ] {
+            let key = if op == K::WrappingAddI64 {
+                keys.add_i64
+            } else {
+                keys.subtract_i64
+            };
+            let literal = |id, n| {
+                instruction(
+                    id,
+                    K::MaterializeI64 {
+                        value: IntegerValue::Signed(n),
+                    },
+                    keys.materialize_i64,
+                    &[id],
+                )
+            };
+            let vregs = [0, 0, 2, 1]
+                .into_iter()
+                .enumerate()
+                .map(|(i, pos)| {
+                    make_vreg(
+                        VirtualRegisterId(i as u32),
+                        gpr,
+                        SelectedInstructionId(i as u32),
+                        pos,
+                    )
+                })
+                .collect();
+            let mut f = base_function(
+                vec![],
+                vregs,
+                vec![
+                    literal(0, lhs),
+                    literal(1, rhs),
+                    instruction(2, op, key, &[0, 1, 2]),
+                    instruction(3, extension, keys.extend_integer_word, &[2, 3]),
+                ],
+                SelectedInstructionId(4),
+                keys.return_unit,
+            );
+            cleanup::eliminate_redundant_extensions(&mut f, &env, &keys, |_| false, None);
+            assert_eq!(
+                f.blocks[0].instructions[3].kind,
+                if elide { K::CopyI64 } else { extension },
+                "{target:?} {lhs} {op:?} {rhs}"
+            );
+        }
+    }
+}
