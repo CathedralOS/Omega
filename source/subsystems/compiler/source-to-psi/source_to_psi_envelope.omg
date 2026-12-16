@@ -895,10 +895,11 @@ machine supported_integer_operation(
     type_id: u32,
     expression: |values|::TableBinaryExpression
 ) -> bool {
+    let division: bool = expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo;
     transition {
         expression.negation -> false,
         !local_integer(typed, type_id) -> false,
-        expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
+        division || expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
             expression.policy == |numeric|::ARITH_TRAPPING || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
                 || expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
