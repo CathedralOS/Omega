@@ -153,7 +153,15 @@ public data TypePool {
 public data TypeEvidence [copy] {
     case None;
     case ArrayExtent(expected: u64, supplied: u64);
+    // The scalar types are already on TypeRefusal. Retain the receiving
+    // position here so consumers never need to reconstruct it from syntax.
     case ExplicitIntegerLiteral;
+    case Parameter;
+    case Result;
+    case Field;
+    case Local;
+    case Assigned;
+    case ArrayElement;
 }
 
 public data TypeRefusal [copy] {
