@@ -290,8 +290,25 @@ public machine report_denominators_conserved(
     let s1: u64 = sat_add_u64(report_supported_count(report), report.unsupported_facts);
     let s2: u64 = sat_add_u64(s1, report_unresolved_count(report));
     let total_categorized: u64 = sat_add_u64(s2, report.inapplicable_facts);
+    // Invalidation and discharge are shared. Named outcomes cannot exceed
+    // their own inputs even when the overall total balances.
+    let ranges: u64 = sat_add_u64(
+        sat_add_u64(report.entry_ranges_preserved, report.entry_ranges_lost),
+        sat_add_u64(report.entry_ranges_widened, report.entry_ranges_substituted)
+    );
+    let orders: u64 = sat_add_u64(
+        sat_add_u64(report.parameter_orders_preserved, report.parameter_orders_lost),
+        sat_add_u64(report.parameter_orders_widened, report.parameter_orders_substituted)
+    );
+    let seals: u64 = sat_add_u64(report.sealed_index_orders_preserved, sat_add_u64(report.sealed_index_orders_lost, report.sealed_index_orders_substituted));
+    let tokens: u64 = sat_add_u64(report.exact_tokens_retained, sat_add_u64(report.exact_tokens_absent, report.exact_tokens_substituted));
+    let obligations: u64 = sat_add_u64(
+        report.provenance_obligations_retained,
+        sat_add_u64(report.provenance_obligations_absent, report.provenance_obligations_substituted)
+    );
     // A saturated total cannot distinguish equality from a lost occurrence.
-    total_categorized < U64_MAX && total_categorized == report_total_facts_in(report)
+    total_categorized < U64_MAX && total_categorized == report_total_facts_in(report) && ranges <= report.entry_ranges_in && orders <= report.parameter_orders_in
+        && seals <= report.sealed_index_orders_in && tokens <= report.exact_tokens_in && obligations <= report.provenance_obligations_in
 }
 
 public machine report_is_clean(

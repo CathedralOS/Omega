@@ -210,7 +210,8 @@ impl FactTransportAuditReport {
 
     /// Commuted operands and independently verified equivalent definitions.
     pub fn translated_count(&self) -> usize {
-        self.exact_tokens_commuted + self.exact_tokens_equivalent_inputs
+        self.exact_tokens_commuted
+            .saturating_add(self.exact_tokens_equivalent_inputs)
     }
 
     /// Facts retained by instruction or selected program provenance.
@@ -269,11 +270,65 @@ impl FactTransportAuditReport {
     /// Returns `true` iff every tracked fact lands in exactly one reporting bucket:
     /// `supported + unsupported + unresolved + inapplicable == facts_in`.
     pub fn denominators_conserved(&self) -> bool {
-        self.supported_count()
-            + self.unsupported_count()
-            + self.unresolved_count()
-            + self.inapplicable_count()
-            == self.total_facts_in()
+        // Sum in a wider type so malformed counters cannot wrap or panic.
+        // Only invalidation and discharge lack a per-family destination.
+        let families: [(usize, &[usize]); 5] = [
+            (
+                self.entry_ranges_in,
+                &[
+                    self.entry_ranges_preserved,
+                    self.entry_ranges_lost,
+                    self.entry_ranges_widened,
+                    self.entry_ranges_substituted,
+                ],
+            ),
+            (
+                self.parameter_orders_in,
+                &[
+                    self.parameter_orders_preserved,
+                    self.parameter_orders_lost,
+                    self.parameter_orders_widened,
+                    self.parameter_orders_substituted,
+                ],
+            ),
+            (
+                self.sealed_index_orders_in,
+                &[
+                    self.sealed_index_orders_preserved,
+                    self.sealed_index_orders_lost,
+                    self.sealed_index_orders_substituted,
+                ],
+            ),
+            (
+                self.exact_tokens_in,
+                &[
+                    self.exact_tokens_retained,
+                    self.exact_tokens_as_provenance,
+                    self.exact_tokens_absent,
+                    self.exact_tokens_substituted,
+                ],
+            ),
+            (
+                self.provenance_obligations_in,
+                &[
+                    self.provenance_obligations_retained,
+                    self.provenance_obligations_absent,
+                    self.provenance_obligations_substituted,
+                ],
+            ),
+        ];
+        let mut total = self.unsupported_facts as u128 + self.inapplicable_facts as u128;
+        let mut remaining = 0u128;
+        for (input, outcomes) in families {
+            total += input as u128;
+            let accounted: u128 = outcomes.iter().map(|&count| count as u128).sum();
+            if accounted > input as u128 {
+                return false;
+            }
+            remaining += input as u128 - accounted;
+        }
+        total < usize::MAX as u128
+            && remaining == self.invalidated_facts as u128 + self.discharged_facts as u128
     }
 
     /// Avoidable semantic rediscoveries detected across audited boundaries.
@@ -5081,6 +5136,36 @@ mod tests {
             !report.is_clean(false),
             "commuted without any retained token"
         );
+        report.exact_tokens_commuted = 0;
+        report.provenance_obligations_retained = 1;
+        assert!(
+            !report.is_clean(true),
+            "unrelated provenance hid a missing token"
+        );
+        report.provenance_obligations_retained = 0;
+        report.parameter_orders_preserved = 1;
+        assert!(!report.is_clean(true));
+        report.parameter_orders_preserved = 0;
+        report.sealed_index_orders_preserved = 1;
+        assert!(!report.is_clean(true));
+        report.sealed_index_orders_preserved = 0;
+        report.entry_ranges_preserved = 2;
+        assert!(!report.is_clean(true));
+        report.entry_ranges_preserved = 1;
+        report.exact_tokens_in = 0;
+        report.entry_ranges_in = 2;
+        report.exact_tokens_retained = 1;
+        assert!(!report.is_clean(true));
+        report.exact_tokens_retained = 0;
+        report.entry_ranges_in = 1;
+        report.exact_tokens_in = 1;
+        report.exact_tokens_as_provenance = 1;
+        assert!(report.is_clean(true));
+        report.exact_tokens_as_provenance = 0;
+        report.discharged_facts = 1;
+        assert!(report.is_clean(true));
+        report.inapplicable_facts = usize::MAX;
+        assert!(!report.is_clean(false));
     }
 
     #[test]
