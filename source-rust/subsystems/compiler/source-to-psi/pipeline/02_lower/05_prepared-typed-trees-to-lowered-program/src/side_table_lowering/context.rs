@@ -497,6 +497,56 @@ impl<'a> SideTableContext<'a> {
             .find_map(|(entry_name, boundary_id)| (entry_name == name).then_some(*boundary_id))
     }
 
+    pub(crate) fn boundary_for_name_with_expected_result(
+        &self,
+        name: &str,
+        expected_result: Option<ValueType>,
+    ) -> Option<BoundaryMachineId> {
+        if let Some(expected) = expected_result
+            && let Some(matched) =
+                self.name_to_boundary
+                    .iter()
+                    .find_map(|(entry_name, boundary_id)| {
+                        if entry_name != name {
+                            return None;
+                        }
+                        self.boundaries
+                            .row(*boundary_id)
+                            .is_some_and(|row| row.signature.result == Some(expected))
+                            .then_some(*boundary_id)
+                    })
+        {
+            return Some(matched);
+        }
+        self.boundary_for_name(name)
+    }
+
+    pub(crate) fn rebind_boundary_overload(
+        &self,
+        current: BoundaryMachineId,
+        target_result: ValueType,
+    ) -> Option<BoundaryMachineId> {
+        let current_row = self.boundaries.row(current)?;
+        let current_name = self
+            .name_to_boundary
+            .iter()
+            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.as_str()))?;
+        self.name_to_boundary
+            .iter()
+            .find_map(|(entry_name, boundary_id)| {
+                if entry_name != current_name {
+                    return None;
+                }
+                self.boundaries
+                    .row(*boundary_id)
+                    .is_some_and(|row| {
+                        row.signature.parameters == current_row.signature.parameters
+                            && row.signature.result == Some(target_result)
+                    })
+                    .then_some(*boundary_id)
+            })
+    }
+
     pub(crate) fn boundary_for_name_and_arg_types(
         &self,
         name: &str,
@@ -822,6 +872,7 @@ impl<'a> SideTableContext<'a> {
         call_expression: ExpressionHandle,
         callee_expression: ExpressionHandle,
         target_name: &str,
+        expected_result: Option<ValueType>,
     ) -> Option<ResolvedSideTableCall> {
         if let Some(call_slot) = self.dense_index.expression_slot(call_expression)
             && let Some(spec_id) = active_spec
@@ -846,42 +897,9 @@ impl<'a> SideTableContext<'a> {
                 _ => {}
             }
         }
-        if !target_name.is_empty() && target_name.contains("::") {
-            let has_explicit_prepared_machine = self
-                .dense_index
-                .expression_slot(call_expression)
-                .and_then(|slot| {
-                    let spec_id = active_spec?;
-                    let local_index = self.prepared.local_expression_index(spec_id, slot)?;
-                    self.prepared.closed_call_target(spec_id, local_index)
-                })
-                .is_some_and(|target| {
-                    matches!(
-                        target,
-                        PreparedCallTarget::Machine { .. } | PreparedCallTarget::Provider { .. }
-                    )
-                });
-            if !has_explicit_prepared_machine {
-                if let Some(boundary_id) = self.boundary_for_name(target_name) {
-                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
-                }
-                if let Some(stripped) = target_name.strip_prefix('|')
-                    && let Some((_, rest)) = stripped.split_once("|::")
-                    && let Some(boundary_id) = self.boundary_for_name(rest)
-                {
-                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
-                }
-            }
-        }
-        if let Some(machine_id) = self.resolve_call_machine(
-            current_source,
-            active_spec,
-            call_expression,
-            callee_expression,
-            target_name,
-        ) {
-            return Some(ResolvedSideTableCall::Machine(machine_id));
-        }
+        // Prefer Stage 03's exact resolved boundary symbol before name-based lookup so overloaded
+        // boundaries (e.g. `I32::from_f64` for Exact vs Saturating vs Trapping) pick the exact
+        // overload chosen by the type checker.
         if let Some(call_slot) = self.dense_index.expression_slot(call_expression)
             && let Some(target_symbol) = self.typed.call_target_for_expression(call_slot)
             && let Some(boundary_id) = self.boundary_for_symbol(target_symbol)
@@ -900,13 +918,55 @@ impl<'a> SideTableContext<'a> {
         {
             return Some(ResolvedSideTableCall::Boundary(boundary_id));
         }
+        if !target_name.is_empty() && target_name.contains("::") {
+            let has_explicit_prepared_machine = self
+                .dense_index
+                .expression_slot(call_expression)
+                .and_then(|slot| {
+                    let spec_id = active_spec?;
+                    let local_index = self.prepared.local_expression_index(spec_id, slot)?;
+                    self.prepared.closed_call_target(spec_id, local_index)
+                })
+                .is_some_and(|target| {
+                    matches!(
+                        target,
+                        PreparedCallTarget::Machine { .. } | PreparedCallTarget::Provider { .. }
+                    )
+                });
+            if !has_explicit_prepared_machine {
+                if let Some(boundary_id) =
+                    self.boundary_for_name_with_expected_result(target_name, expected_result)
+                {
+                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
+                }
+                if let Some(stripped) = target_name.strip_prefix('|')
+                    && let Some((_, rest)) = stripped.split_once("|::")
+                    && let Some(boundary_id) =
+                        self.boundary_for_name_with_expected_result(rest, expected_result)
+                {
+                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
+                }
+            }
+        }
+        if let Some(machine_id) = self.resolve_call_machine(
+            current_source,
+            active_spec,
+            call_expression,
+            callee_expression,
+            target_name,
+        ) {
+            return Some(ResolvedSideTableCall::Machine(machine_id));
+        }
         if !target_name.is_empty() {
-            if let Some(boundary_id) = self.boundary_for_name(target_name) {
+            if let Some(boundary_id) =
+                self.boundary_for_name_with_expected_result(target_name, expected_result)
+            {
                 return Some(ResolvedSideTableCall::Boundary(boundary_id));
             }
             if let Some(stripped) = target_name.strip_prefix('|')
                 && let Some((_, rest)) = stripped.split_once("|::")
-                && let Some(boundary_id) = self.boundary_for_name(rest)
+                && let Some(boundary_id) =
+                    self.boundary_for_name_with_expected_result(rest, expected_result)
             {
                 return Some(ResolvedSideTableCall::Boundary(boundary_id));
             }
@@ -1437,6 +1497,118 @@ impl<'a> SideTableContext<'a> {
             .constraints(*constraints)
             .iter()
             .find_map(|constraint| policy_for_domain_name(constraint.name.as_str(self.syntax)))
+    }
+
+    /// Returns the first non-policy semantic domain leaf name on a `TypeReferenceNode::Constrained`
+    /// (unwrapping `Reference`), e.g. `"Marked"` for `f64 in Marked`.
+    pub(crate) fn semantic_domain_for_type_reference(
+        &self,
+        mut type_reference: TypeReferenceHandle,
+    ) -> Option<String> {
+        while type_reference.is_valid() {
+            match self.syntax.type_references.type_reference(type_reference) {
+                syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+                    type_reference = *referee;
+                }
+                syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } => {
+                    return self
+                        .syntax
+                        .type_references
+                        .constraints(*constraints)
+                        .iter()
+                        .find_map(|constraint| {
+                            let raw = constraint.name.as_str(self.syntax);
+                            let leaf = raw.rsplit("::").next().unwrap_or(raw);
+                            policy_for_domain_name(leaf)
+                                .is_none()
+                                .then(|| leaf.to_owned())
+                        });
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Resolves a user-declared binary operator machine (`machine == f64::Marked::same`)
+    /// matching `(operator, left_ty, right_ty, left_domain, right_domain)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resolve_operator_machine(
+        &self,
+        current_machine_id: MachineId,
+        operator: syntax_trees::expression::BinaryOperator,
+        left_ty: ValueType,
+        right_ty: ValueType,
+        left_domain: Option<&str>,
+        right_domain: Option<&str>,
+        signatures: &IdTable<MachineId, Signature>,
+    ) -> Option<MachineId> {
+        use language_core::OperatorSpelling;
+        use syntax_trees::expression::BinaryOperator;
+        let expected_spelling = match operator {
+            BinaryOperator::Add => OperatorSpelling::Add,
+            BinaryOperator::Subtract => OperatorSpelling::Subtract,
+            BinaryOperator::Multiply => OperatorSpelling::Multiply,
+            BinaryOperator::Divide => OperatorSpelling::Divide,
+            BinaryOperator::Modulo => OperatorSpelling::Modulo,
+            BinaryOperator::Equal => OperatorSpelling::Equal,
+            BinaryOperator::NotEqual => OperatorSpelling::NotEqual,
+            BinaryOperator::Less => OperatorSpelling::Less,
+            BinaryOperator::LessOrEqual => OperatorSpelling::LessEqual,
+            BinaryOperator::Greater => OperatorSpelling::Greater,
+            BinaryOperator::GreaterOrEqual => OperatorSpelling::GreaterEqual,
+            BinaryOperator::BitwiseAnd => OperatorSpelling::BitAnd,
+            BinaryOperator::BitwiseOr => OperatorSpelling::BitOr,
+            BinaryOperator::BitwiseXor => OperatorSpelling::BitXor,
+            BinaryOperator::ShiftLeft => OperatorSpelling::ShiftLeft,
+            BinaryOperator::ShiftRight => OperatorSpelling::ShiftRight,
+            _ => return None,
+        };
+        for plan in &self.machine_plans {
+            if plan.state_index != 0 || plan.machine_id == current_machine_id {
+                continue;
+            }
+            let Some(decl) = self.machine_decl(plan.source) else {
+                continue;
+            };
+            if decl.spelling != Some(expected_spelling) {
+                continue;
+            }
+            let Some(sig) = signatures.get(plan.machine_id) else {
+                continue;
+            };
+            if sig.parameters.len() != 2
+                || sig.parameters[0].erased() != left_ty.erased()
+                || sig.parameters[1].erased() != right_ty.erased()
+            {
+                continue;
+            }
+            let states = self.syntax.items.state_handles(decl.states);
+            let Some(&first_state) = states.first() else {
+                continue;
+            };
+            let params = self
+                .syntax
+                .items
+                .state_parameters(self.syntax.items.state(first_state).parameters);
+            if params.len() != 2 {
+                continue;
+            }
+            let param0_dom = self.semantic_domain_for_type_reference(
+                self.syntax.items.state_parameter(params[0]).type_reference,
+            );
+            let param1_dom = self.semantic_domain_for_type_reference(
+                self.syntax.items.state_parameter(params[1]).type_reference,
+            );
+            if param0_dom.is_some() || param1_dom.is_some() {
+                if param0_dom.as_deref() == left_domain && param1_dom.as_deref() == right_domain {
+                    return Some(plan.machine_id);
+                }
+            } else if matches!(left_ty, ValueType::Record(..)) {
+                return Some(plan.machine_id);
+            }
+        }
+        None
     }
 
     fn type_reference_has_nested_policy(&self, type_reference: TypeReferenceHandle) -> bool {
