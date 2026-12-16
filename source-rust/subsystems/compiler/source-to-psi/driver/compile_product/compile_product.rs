@@ -525,27 +525,33 @@ pub fn compile_product_via_side_tables(
             .map(|(slot_index, _)| prepared_source::side_table::SpecId::from_zero_based(slot_index))
     });
 
-    let mut elaboration = timings.record_result(stages::LOWER, || {
-        prepared_typed_trees_to_lowered_program::lower_from_side_tables(
-            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
-                syntax: &typed.ast,
-                dense_index: &typed.dense_index,
-                resolved: &typed.resolved,
-                typed: &typed.typed,
-                prepared: &prepared_side_table,
-                entry_specialization,
-            },
-        )
-        .map_err(|refusal| {
-            vec![Diagnostic::error(format!(
-                "side-table lowering refused ({:?} at {:?}: {})",
-                refusal.reason, refusal.site, refusal.detail
-            ))]
-        })
-    })?;
-    stats.record_lowered_elaboration(&elaboration);
+    struct PreparedSideTableEntryContract<'a> {
+        target_name: &'a str,
+        boundary_schema: &'a str,
+        physical_arrival_requirement: Option<String>,
+        physical_parameters: Vec<String>,
+        physical_result: Option<String>,
+        physical_source_digest: [u8; 32],
+        policy_symbol_id: Option<u32>,
+        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+    }
 
-    let mut entry_contract_inputs = Vec::new();
+    let type_ref_leaf_name = |type_ref: syntax_trees::types::TypeReferenceHandle| -> Option<&str> {
+        match typed.ast.type_references.type_reference(type_ref) {
+            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                let raw = ident.as_str(&typed.ast);
+                Some(raw.rsplit_once("::").map_or(raw, |(_, tail)| tail))
+            }
+            syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                let raw = base_name.as_str(&typed.ast);
+                Some(raw.rsplit_once("::").map_or(raw, |(_, tail)| tail))
+            }
+            _ => None,
+        }
+    };
+
+    let mut prepared_entry_contracts: Vec<PreparedSideTableEntryContract<'_>> = Vec::new();
+    let mut extra_root_symbols: Vec<u32> = Vec::new();
     for binding in &prepared_product.root_bindings {
         let Some((target_name, _)) = binding.slot.split_once("::") else {
             continue;
@@ -558,24 +564,227 @@ pub fn compile_product_via_side_tables(
         else {
             continue;
         };
-        if let Some(contract) = profile.entry_contract.as_ref()
-            && let Some(boundary_schema) = profile.boundary_schema
+        let (Some(contract), Some(boundary_schema)) =
+            (profile.entry_contract.as_ref(), profile.boundary_schema)
+        else {
+            continue;
+        };
+        if prepared_entry_contracts
+            .iter()
+            .any(|entry| entry.target_name == profile.name)
         {
-            entry_contract_inputs.push(
-                prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
-                    target_name: profile.name,
-                    boundary_schema,
-                    semantic_arrival_requirement: "ProgramStorageEntry::enter",
-                    physical_arrival_requirement: None,
-                    physical_source_digest: contract.source_digest,
-                },
-            );
+            continue;
         }
+        let custody = match contract.package_owner {
+            Some(owner) => {
+                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(owner)
+            }
+            None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::ToolchainContract,
+        };
+        let mut policy_symbol_id = None;
+        let mut physical_arrival_requirement = None;
+        let mut physical_parameters = Vec::new();
+        let mut physical_result = None;
+
+        if let Ok(selected_schema) = select_program_entry_contract_from_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &source.parsed.files,
+            profile,
+            Some(boundary_schema),
+        ) && let syntax_trees::item::Item::Trait(boundary_trait) =
+            typed.ast.root_item(selected_schema.schema_item)
+        {
+            let mut calling_policy_name: Option<String> = None;
+            let mut physical_trait_names: Vec<String> = Vec::new();
+            for &parent_ref in typed
+                .ast
+                .type_references
+                .type_reference_handles(boundary_trait.parents)
+            {
+                match typed.ast.type_references.type_reference(parent_ref) {
+                    syntax_trees::types::TypeReferenceNode::Generic {
+                        base_name,
+                        arguments,
+                        ..
+                    } => {
+                        let raw = base_name.as_str(&typed.ast);
+                        let leaf = raw.rsplit_once("::").map_or(raw, |(_, tail)| tail);
+                        if leaf == "Calling"
+                            && let Some(&arg_ref) = typed
+                                .ast
+                                .type_references
+                                .type_reference_handles(*arguments)
+                                .first()
+                            && let Some(policy_name) = type_ref_leaf_name(arg_ref)
+                        {
+                            calling_policy_name = Some(policy_name.to_owned());
+                        }
+                    }
+                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                        let raw = ident.as_str(&typed.ast);
+                        let leaf = raw.rsplit_once("::").map_or(raw, |(_, tail)| tail);
+                        if leaf != "ProgramStorageEntry" {
+                            physical_trait_names.push(leaf.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            for &handle in typed.ast.root_item_handles() {
+                match typed.ast.root_item(handle) {
+                    syntax_trees::item::Item::Conformance(conformance)
+                        if policy_symbol_id.is_none() =>
+                    {
+                        let trait_raw = conformance.trait_name.as_str(&typed.ast);
+                        let trait_leaf = trait_raw
+                            .rsplit_once("::")
+                            .map_or(trait_raw, |(_, tail)| tail);
+                        let alias_matches = conformance
+                            .alias
+                            .as_ref()
+                            .map(|alias| alias.as_str(&typed.ast))
+                            .zip(calling_policy_name.as_deref())
+                            .is_some_and(|(alias, expected)| alias == expected);
+                        if trait_leaf == "CallingPolicy"
+                            && alias_matches
+                            && conformance.trait_name.source_span().source_id
+                                == selected_schema.source_id
+                            && let Some(sym) =
+                                typed.resolved.item_symbol(&typed.dense_index, handle)
+                        {
+                            policy_symbol_id = Some(sym.raw());
+                            if !extra_root_symbols.contains(&sym.raw()) {
+                                extra_root_symbols.push(sym.raw());
+                            }
+                        }
+                    }
+                    syntax_trees::item::Item::Trait(phys_trait)
+                        if physical_arrival_requirement.is_none()
+                            && phys_trait.is_boundary
+                            && phys_trait.name.source_span().source_id
+                                == selected_schema.source_id
+                            && physical_trait_names
+                                .iter()
+                                .any(|name| name == phys_trait.name.as_str(&typed.ast)) =>
+                    {
+                        let phys_trait_name = phys_trait.name.as_str(&typed.ast);
+                        if let Some(&sig_handle) = typed
+                            .ast
+                            .items
+                            .state_signatures(phys_trait.machines)
+                            .first()
+                        {
+                            let sig = typed.ast.items.state_signature(sig_handle);
+                            let method_name = sig.name.as_str(&typed.ast);
+                            let qualified_phys_trait = match boundary_schema.rsplit_once("::") {
+                                Some((prefix, _)) => format!("{prefix}::{phys_trait_name}"),
+                                None => phys_trait_name.to_owned(),
+                            };
+                            physical_arrival_requirement =
+                                Some(format!("{qualified_phys_trait}::{method_name}"));
+                            for &param_handle in typed.ast.items.state_parameters(sig.parameters) {
+                                let param = typed.ast.items.state_parameter(param_handle);
+                                if let Some(ty_name) = type_ref_leaf_name(param.type_reference) {
+                                    physical_parameters.push(ty_name.to_owned());
+                                }
+                            }
+                            if let Some(ret_name) = type_ref_leaf_name(sig.return_type) {
+                                physical_result = Some(ret_name.to_owned());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        prepared_entry_contracts.push(PreparedSideTableEntryContract {
+            target_name: profile.name,
+            boundary_schema,
+            physical_arrival_requirement,
+            physical_parameters,
+            physical_result,
+            physical_source_digest: contract.source_digest,
+            policy_symbol_id,
+            custody,
+        });
     }
+
+    let (mut elaboration, extra_root_machines) = timings.record_result(stages::LOWER, || {
+        prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots(
+            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared_side_table,
+                entry_specialization,
+            },
+            &extra_root_symbols,
+        )
+        .map_err(|refusal| {
+            vec![Diagnostic::error(format!(
+                "side-table lowering refused ({:?} at {:?}: {})",
+                refusal.reason, refusal.site, refusal.detail
+            ))]
+        })
+    })?;
+    stats.record_lowered_elaboration(&elaboration);
+
+    let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
+        .iter()
+        .map(|entry| {
+            entry
+                .physical_parameters
+                .iter()
+                .map(String::as_str)
+                .collect()
+        })
+        .collect();
+    let entry_contract_inputs: Vec<_> = prepared_entry_contracts
+        .iter()
+        .zip(physical_param_slices.iter())
+        .map(|(entry, params)| {
+            let policy_machine = entry.policy_symbol_id.and_then(|sym_id| {
+                extra_root_machines
+                    .iter()
+                    .find(|&&(id, _)| id == sym_id)
+                    .map(|&(_, machine_id)| machine_id)
+            });
+            prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
+                target_name: entry.target_name,
+                boundary_schema: entry.boundary_schema,
+                semantic_arrival_requirement: "ProgramStorageEntry::enter",
+                physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),
+                physical_parameters: params.as_slice(),
+                physical_result: entry.physical_result.as_deref(),
+                physical_source_digest: entry.physical_source_digest,
+                policy_machine,
+                custody: entry.custody,
+            }
+        })
+        .collect();
     prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
     );
+    let entry_selection_declarations: Vec<
+        semantic_vocabulary::source_selections::SelectionDeclaration,
+    > = prepared_entry_contracts
+        .iter()
+        .map(
+            |entry| semantic_vocabulary::source_selections::SelectionDeclaration {
+                identity: entry.boundary_schema.to_owned(),
+                callable_identity: None,
+                name: entry.boundary_schema.to_owned(),
+                custody: entry.custody,
+                purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
+            },
+        )
+        .collect();
 
     let authored_grants: Vec<_> = prepared_product
         .policy
@@ -614,11 +823,30 @@ pub fn compile_product_via_side_tables(
     let advisories = accepted_advisories.get().to_vec();
 
     let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
-        let produced = checked_program_to_psi::publish_checked_program(
-            checked.program(),
-            terminal_codec::TerminalPublication::Portable,
-            timings,
-        )?;
+        let mut prepared_pub =
+            checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
+                checked.program(),
+                terminal_codec::TerminalPublication::Portable,
+            )?;
+        if !entry_selection_declarations.is_empty() {
+            let mut questions =
+                semantic_vocabulary::source_selections::SelectionQuestions::default();
+            if let Ok(declarations) =
+                arena::IdTable::from_rows(entry_selection_declarations.into_iter().enumerate().map(
+                    |(idx, decl)| {
+                        (
+                            semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)
+                                .expect("nonzero selection declaration id"),
+                            decl,
+                        )
+                    },
+                ))
+            {
+                questions.declarations = declarations;
+                prepared_pub = prepared_pub.with_selection_questions(questions);
+            }
+        }
+        let produced = prepared_pub.publish(timings)?;
         let sealed = produced.into_portable_publication().map_err(|error| {
             vec![Diagnostic::error(format!(
                 "side-table portable publication seal failed: {error:?}"

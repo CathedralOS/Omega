@@ -51,19 +51,312 @@ pub struct SideTableLoweringInput<'a> {
 }
 
 /// Target entry-contract metadata attached to a side-table [`Elaboration`] so
-/// `TerminalModule::program_entry_contract` and `TerminalModule::service_schema`
-/// resolve the bound entry schema without reopening `TypedTrees`.
+/// `TerminalModule::program_entry_contract`, `TerminalModule::service_schema`,
+/// and `CallingPolicyRequest` resolve the bound entry schema and target calling
+/// policy without reopening `TypedTrees`.
 pub struct SideTableEntryContractInput<'a> {
     pub target_name: &'a str,
     pub boundary_schema: &'a str,
     pub semantic_arrival_requirement: &'a str,
     pub physical_arrival_requirement: Option<&'a str>,
+    pub physical_parameters: &'a [&'a str],
+    pub physical_result: Option<&'a str>,
     pub physical_source_digest: [u8; 32],
+    pub policy_machine: Option<MachineId>,
+    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
 }
 
-/// Attach canonical [`terminal_psi::TerminalProgramEntryContract`] and matching
-/// [`terminal_psi::TerminalServiceSchema`] rows to a side-table [`Elaboration`]
-/// for each bound target deployment.
+fn ensure_side_table_structural_scalar(
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    scalar: semantic_vocabulary::ScalarType,
+    name: &str,
+) -> semantic_vocabulary::StructuralTypeId {
+    if let Some(existing) = module
+        .types
+        .structural_types
+        .iter()
+        .find(|row| row.shape == terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar))
+    {
+        return existing.id;
+    }
+    let next_id = semantic_vocabulary::StructuralTypeId::new(
+        (module.types.structural_types.len() as u64) + 1,
+    )
+    .expect("nonzero structural type id");
+    let identity = identities.intern(name);
+    module
+        .types
+        .structural_types
+        .push(terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: next_id,
+            identity,
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        });
+    next_id
+}
+
+fn ensure_side_table_extent_structural_type(
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+) -> semantic_vocabulary::StructuralTypeId {
+    if let Some(existing) = module.types.structural_types.iter().find(|row| {
+        matches!(
+            &row.shape,
+            terminal_psi::StructuralTypeShape::Record { fields, .. }
+                if fields.len() == 2
+                    && fields.iter().all(|field| {
+                        field.field_type
+                            == terminal_psi::StructuralFieldType::Scalar(
+                                semantic_vocabulary::ScalarType::Integer(
+                                    semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Unsigned,
+                                        64,
+                                    )
+                                    .expect("u64"),
+                                ),
+                            )
+                    })
+        )
+    }) {
+        return existing.id;
+    }
+    let next_id = semantic_vocabulary::StructuralTypeId::new(
+        (module.types.structural_types.len() as u64) + 1,
+    )
+    .expect("nonzero structural type id");
+    let identity = identities.intern("Extent");
+    let base_identity = identities.intern("base");
+    let length_identity = identities.intern("length");
+    module
+        .types
+        .structural_types
+        .push(terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: next_id,
+            identity,
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: terminal_psi::StructuralTypeShape::Record {
+                fields: vec![
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+                        inline_carrier: None,
+                        id: semantic_vocabulary::StructuralFieldId::new(1).expect("field 1"),
+                        identity: base_identity,
+                        relevance: language_core::BindingRelevance::Relevant,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(
+                            semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .expect("u64"),
+                            ),
+                        ),
+                        storage: None,
+                    },
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+                        inline_carrier: None,
+                        id: semantic_vocabulary::StructuralFieldId::new(2).expect("field 2"),
+                        identity: length_identity,
+                        relevance: language_core::BindingRelevance::Relevant,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(
+                            semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .expect("u64"),
+                            ),
+                        ),
+                        storage: None,
+                    },
+                ],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        });
+    next_id
+}
+
+fn populate_side_table_proof_scope(
+    elaboration: &mut Elaboration,
+    policy_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+) {
+    use proof_applications::{ProofApplicationCall, ProofApplicationMachine, ProofCallMachine};
+    use semantic_vocabulary::compiler_evaluation::{
+        CompilerEvaluationDeclaration, CompilerEvaluationEffects,
+    };
+    use terminal_psi::{
+        ProofApplicationScope, ProofCallableAssociation, ProofCallableHeader, ProofDeclarationId,
+        ProofScopeDeclaration, TargetMachineCallable, TerminalAffineCleanupAction, Terminator,
+    };
+
+    if elaboration.module.scalars.scalar_applications.proof_scope
+        != ProofApplicationScope::default()
+    {
+        return;
+    }
+
+    let mut scope = ProofApplicationScope::default();
+    let mut declarations: Vec<(MachineId, ProofDeclarationId)> =
+        Vec::with_capacity(elaboration.module.machines.len());
+
+    for machine in &elaboration.module.machines {
+        let Some(saved) = machine.declaration.as_ref() else {
+            continue;
+        };
+        let Some(id) = u32::try_from(scope.declarations.len())
+            .ok()
+            .and_then(|pos| pos.checked_add(1))
+            .map(ProofDeclarationId)
+        else {
+            return;
+        };
+        scope
+            .declarations
+            .insert(ProofScopeDeclaration::Callable(saved.clone()));
+        declarations.push((machine.id, id));
+    }
+
+    let declaration_for = |machine_id: MachineId| -> Option<ProofDeclarationId> {
+        declarations
+            .binary_search_by_key(&machine_id, |(id, _)| *id)
+            .ok()
+            .map(|pos| declarations[pos].1)
+    };
+
+    for &(machine_id, id) in &declarations {
+        let Some(machine) = elaboration.module.machine(machine_id) else {
+            continue;
+        };
+        let Some(saved) = machine.declaration.as_ref() else {
+            continue;
+        };
+        let mut calls = Vec::new();
+        let mut cleanup = Vec::new();
+        for block in &machine.blocks {
+            for operation in &block.operations {
+                if let Some(callee) = operation.kind.direct_callee()
+                    && let Some(callee_decl) = declaration_for(callee)
+                {
+                    calls.push(ProofApplicationCall {
+                        callee: callee_decl,
+                        ..ProofApplicationCall::default()
+                    });
+                }
+            }
+            if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator
+                && let Some(callee_decl) = declaration_for(*callee)
+            {
+                calls.push(ProofApplicationCall {
+                    callee: callee_decl,
+                    ..ProofApplicationCall::default()
+                });
+            }
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    if let TerminalAffineCleanupAction::InvokeOwned(action) = action
+                        && let Some(target_decl) = declaration_for(action.cleanup_machine)
+                    {
+                        cleanup.push(target_decl);
+                    }
+                }
+            }
+        }
+        let local_terminates = terminal_semantics::control_graph::control_cycle_members(machine)
+            .map(|cycles| cycles.is_empty())
+            .unwrap_or(false);
+        let name = elaboration
+            .module
+            .identities
+            .text(saved.callable)
+            .unwrap_or("side_table_machine")
+            .to_owned();
+        let evaluation = Ok(CompilerEvaluationDeclaration {
+            name,
+            custody: policy_custody,
+            effects: CompilerEvaluationEffects {
+                services: Vec::new(),
+                may_suspend: saved.published_may_suspend,
+                may_block: saved.published_may_block,
+            },
+            local_terminates,
+            entry_requires: !machine.contract.requires.is_empty()
+                || !machine.contract.source_checked_requires.is_empty(),
+            linear_carrier: None,
+            invocation_refusal: None,
+            selections: Ok(Vec::new()),
+        });
+        scope.callable_headers.insert(ProofCallableHeader {
+            declaration: id,
+            callable: Ok(saved.callable),
+            package: None,
+            product_eligible: true,
+            supplies_checked_body: false,
+            type_parameter_count: 0,
+            compiler_evaluation: evaluation,
+            synchronous_invocations: Ok(Vec::new()),
+        });
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: id,
+            callable: TargetMachineCallable::Machine(machine_id),
+        });
+        scope.plan.machines.insert(ProofApplicationMachine {
+            machine: id,
+            product_selected: true,
+            ..ProofApplicationMachine::default()
+        });
+        let calls = scope.calls.calls.insert_many(calls);
+        let cleanup = scope.calls.cleanup.insert_many(cleanup);
+        scope.calls.insert_machine(ProofCallMachine {
+            machine: id,
+            calls,
+            cleanup,
+        });
+    }
+    scope.calls.index_machines();
+    scope.plan.declarations = scope
+        .plan
+        .symbols
+        .insert_many(declarations.iter().map(|(_, declaration)| *declaration));
+    scope.plan.obligation_owners = scope
+        .plan
+        .symbols
+        .insert_many(declarations.iter().filter_map(|(machine, declaration)| {
+            elaboration
+                .tables
+                .machines
+                .get(*machine)
+                .filter(|table| !table.obligations.is_empty())
+                .map(|_| *declaration)
+        }));
+    scope.plan.has_obligations = !scope.plan.obligation_owners.is_empty();
+    elaboration.module.scalars.scalar_applications.proof_scope = scope;
+}
+
+/// Attach canonical [`terminal_psi::TerminalProgramEntryContract`], matching
+/// [`terminal_psi::TerminalServiceSchema`], [`terminal_psi::CallingAbiDeclaration`],
+/// [`terminal_psi::CallingPolicyRequest`], and proof-scope rows to a side-table
+/// [`Elaboration`] for each bound target deployment.
 pub fn attach_side_table_program_entry_contracts(
     elaboration: &mut Elaboration,
     entries: &[SideTableEntryContractInput<'_>],
@@ -81,6 +374,12 @@ pub fn attach_side_table_program_entry_contracts(
             .is_empty()
     {
         return;
+    }
+
+    let first_custody = entries[0].custody;
+    let has_any_policy = entries.iter().any(|entry| entry.policy_machine.is_some());
+    if has_any_policy {
+        populate_side_table_proof_scope(elaboration, first_custody);
     }
 
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
@@ -105,32 +404,52 @@ pub fn attach_side_table_program_entry_contracts(
             let trait_name = surface.identities.intern(entry.boundary_schema);
             surface.trait_name = trait_name;
             let mut requirement_identities = Vec::new();
-            let mut push_requirement = |requirement: &str| {
-                let Some((owner, name)) = requirement.rsplit_once("::") else {
-                    return;
+            let mut push_requirement =
+                |requirement: &str, params: &[&str], result: Option<&str>| {
+                    let Some((owner, name)) = requirement.rsplit_once("::") else {
+                        return;
+                    };
+                    if owner.is_empty() || name.is_empty() {
+                        return;
+                    }
+                    let req_id = surface.identities.intern(requirement);
+                    if requirement_identities.contains(&req_id) {
+                        return;
+                    }
+                    let parameter_type_identities: Vec<_> = params
+                        .iter()
+                        .map(|param| surface.identities.intern(param))
+                        .collect();
+                    let result_str = result.unwrap_or("");
+                    let result_type_identity = match result {
+                        Some(res) if !res.is_empty() => surface.identities.intern(res),
+                        _ => Default::default(),
+                    };
+                    let declared_type_signature = service_surface::declared_type_signature(
+                        params.iter().copied(),
+                        result_str,
+                    )
+                    .unwrap_or([0; 32]);
+                    surface.methods.push(service_surface::ServiceMethod {
+                        name: name.to_owned(),
+                        requirement_owner: owner.to_owned(),
+                        requirement_identity: req_id,
+                        parameter_count: params.len(),
+                        has_result: result.is_some(),
+                        parameter_type_identities,
+                        result_type_identity,
+                        declared_type_signature,
+                        ..Default::default()
+                    });
+                    requirement_identities.push(req_id);
                 };
-                if owner.is_empty() || name.is_empty() {
-                    return;
-                }
-                let req_id = surface.identities.intern(requirement);
-                if requirement_identities.contains(&req_id) {
-                    return;
-                }
-                let declared_type_signature =
-                    service_surface::declared_type_signature(std::iter::empty::<&str>(), "")
-                        .unwrap_or([0; 32]);
-                surface.methods.push(service_surface::ServiceMethod {
-                    name: name.to_owned(),
-                    requirement_owner: owner.to_owned(),
-                    requirement_identity: req_id,
-                    declared_type_signature,
-                    ..Default::default()
-                });
-                requirement_identities.push(req_id);
-            };
-            push_requirement(entry.semantic_arrival_requirement);
+            push_requirement(
+                entry.semantic_arrival_requirement,
+                &["Extent", "Extent"],
+                None,
+            );
             if let Some(physical) = entry.physical_arrival_requirement {
-                push_requirement(physical);
+                push_requirement(physical, entry.physical_parameters, entry.physical_result);
             }
             surface
                 .receiver_applications
@@ -150,6 +469,175 @@ pub fn attach_side_table_program_entry_contracts(
                 },
             );
         }
+
+        if let Some(policy_machine) = entry.policy_machine
+            && let Some(policy_decl_id) = elaboration
+                .module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(policy_machine))
+        {
+            let extent_type =
+                ensure_side_table_extent_structural_type(&mut elaboration.module, &mut identities);
+            let mut signature_ids = Vec::new();
+            let semantic_key = semantic_vocabulary::CallingAbiIdentity {
+                requirement_identity: entry.semantic_arrival_requirement.to_owned(),
+                declaring_application: entry.boundary_schema.to_owned(),
+                operands: Vec::new(),
+            };
+            let semantic_id = semantic_key.id();
+            signature_ids.push(semantic_id);
+            if !elaboration
+                .module
+                .interfaces
+                .calling_abi_signatures
+                .iter()
+                .any(|row| row.id == semantic_id)
+            {
+                let req_identity = identities.intern(entry.semantic_arrival_requirement);
+                elaboration.module.interfaces.calling_abi_signatures.push(
+                    terminal_psi::CallingAbiDeclaration {
+                        id: semantic_id,
+                        requirement_identity: req_identity,
+                        declaring_application: application_id,
+                        operands: Vec::new(),
+                        formals: Vec::new(),
+                        default_eligible: true,
+                        physical_owner: Ok(
+                            semantic_vocabulary::CallingDeclarationOwner::TopLevelRequirement,
+                        ),
+                        storage: Ok(terminal_psi::CallingAbiStorage {
+                            parameters: vec![
+                                terminal_psi::CallingAbiParameter {
+                                    structural_type: extent_type,
+                                    callback_backing: None,
+                                    access: terminal_psi::StructuralAccess::Owned,
+                                },
+                                terminal_psi::CallingAbiParameter {
+                                    structural_type: extent_type,
+                                    callback_backing: None,
+                                    access: terminal_psi::StructuralAccess::Owned,
+                                },
+                            ],
+                            result: None,
+                            telescope: terminal_psi::CallingSignatureTelescope {
+                                parameters: vec![
+                                    terminal_psi::CallingRuntimeFormal {
+                                        identity: semantic_vocabulary::NativeParameterId::new(1)
+                                            .expect("param 1"),
+                                        native_ordinal: 0,
+                                    },
+                                    terminal_psi::CallingRuntimeFormal {
+                                        identity: semantic_vocabulary::NativeParameterId::new(2)
+                                            .expect("param 2"),
+                                        native_ordinal: 1,
+                                    },
+                                ],
+                                binders: Vec::new(),
+                                direct_callbacks: Vec::new(),
+                            },
+                        }),
+                    },
+                );
+            }
+
+            if let Some(physical_req) = entry.physical_arrival_requirement
+                && physical_req != entry.semantic_arrival_requirement
+            {
+                let physical_key = semantic_vocabulary::CallingAbiIdentity {
+                    requirement_identity: physical_req.to_owned(),
+                    declaring_application: entry.boundary_schema.to_owned(),
+                    operands: Vec::new(),
+                };
+                let physical_id = physical_key.id();
+                signature_ids.push(physical_id);
+                if !elaboration
+                    .module
+                    .interfaces
+                    .calling_abi_signatures
+                    .iter()
+                    .any(|row| row.id == physical_id)
+                {
+                    let req_identity = identities.intern(physical_req);
+                    let integer_type = |name: &str| {
+                        let (sign, bits) = match name {
+                            "i32" => (semantic_vocabulary::IntegerSign::Signed, 32),
+                            "u64" => (semantic_vocabulary::IntegerSign::Unsigned, 64),
+                            _ => (semantic_vocabulary::IntegerSign::Unsigned, 32),
+                        };
+                        semantic_vocabulary::ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(sign, bits)
+                                .expect("integer type"),
+                        )
+                    };
+                    let result_type = entry.physical_result.map(|res_name| {
+                        ensure_side_table_structural_scalar(
+                            &mut elaboration.module,
+                            &mut identities,
+                            integer_type(res_name),
+                            res_name,
+                        )
+                    });
+                    let mut phys_params = Vec::with_capacity(entry.physical_parameters.len());
+                    let mut phys_formals = Vec::with_capacity(entry.physical_parameters.len());
+                    for (idx, &param_name) in entry.physical_parameters.iter().enumerate() {
+                        let st = ensure_side_table_structural_scalar(
+                            &mut elaboration.module,
+                            &mut identities,
+                            integer_type(param_name),
+                            param_name,
+                        );
+                        phys_params.push(terminal_psi::CallingAbiParameter {
+                            structural_type: st,
+                            callback_backing: None,
+                            access: terminal_psi::StructuralAccess::Owned,
+                        });
+                        phys_formals.push(terminal_psi::CallingRuntimeFormal {
+                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
+                                .expect("nonzero param"),
+                            native_ordinal: idx as u32,
+                        });
+                    }
+                    elaboration.module.interfaces.calling_abi_signatures.push(
+                        terminal_psi::CallingAbiDeclaration {
+                            id: physical_id,
+                            requirement_identity: req_identity,
+                            declaring_application: application_id,
+                            operands: Vec::new(),
+                            formals: Vec::new(),
+                            default_eligible: true,
+                            physical_owner: Ok(
+                                semantic_vocabulary::CallingDeclarationOwner::TopLevelRequirement,
+                            ),
+                            storage: Ok(terminal_psi::CallingAbiStorage {
+                                parameters: phys_params,
+                                result: result_type,
+                                telescope: terminal_psi::CallingSignatureTelescope {
+                                    parameters: phys_formals,
+                                    binders: Vec::new(),
+                                    direct_callbacks: Vec::new(),
+                                },
+                            }),
+                        },
+                    );
+                }
+            }
+
+            elaboration.module.interfaces.calling_policy_requests.push(
+                terminal_psi::CallingPolicyRequest {
+                    declaration: Ok(declaration_id),
+                    display_name: entry.boundary_schema.to_owned(),
+                    instances: Ok(vec![terminal_psi::CallingPolicyInstance {
+                        declaring_application: application_id,
+                        policy_declaration: Ok(policy_decl_id),
+                        policy: Ok(terminal_psi::TargetMachineCallable::Machine(policy_machine)),
+                        signatures: Ok(signature_ids),
+                    }]),
+                },
+            );
+        }
+
         elaboration.module.interfaces.program_entry_contracts.push(
             terminal_psi::TerminalProgramEntryContract {
                 target: entry.target_name.to_owned(),
@@ -161,7 +649,28 @@ pub fn attach_side_table_program_entry_contracts(
         );
         seen_targets.push(entry.target_name);
     }
+    elaboration
+        .module
+        .interfaces
+        .calling_abi_signatures
+        .sort_unstable_by_key(|row| row.id);
     elaboration.module.identities = identities.build();
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
+/// symbols (such as target entry calling-policy conformance machines), returning
+/// the `(symbol_id, MachineId)` mapping for every lowered extra root.
+pub fn lower_from_side_tables_with_extra_roots(
+    input: SideTableLoweringInput<'_>,
+    extra_root_symbols: &[u32],
+) -> Checked<(Elaboration, Vec<(u32, MachineId)>)> {
+    let (elaboration, _, _, extra_roots) = lower_from_side_tables_internal(
+        input,
+        extra_root_symbols,
+        terminal_codec::TerminalPublication::Portable,
+    )?;
+    Ok((elaboration, extra_roots))
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
@@ -212,6 +721,20 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     input: SideTableLoweringInput<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
+    let (elaboration, calls, stats, _) = lower_from_side_tables_internal(input, &[], publication)?;
+    Ok((elaboration, calls, stats))
+}
+
+fn lower_from_side_tables_internal(
+    input: SideTableLoweringInput<'_>,
+    extra_root_symbols: &[u32],
+    publication: terminal_codec::TerminalPublication,
+) -> Checked<(
+    Elaboration,
+    Vec<SideTableCallSite>,
+    SideTableScratchStats,
+    Vec<(u32, MachineId)>,
+)> {
     let entry_fallback = MachineId::new(1).expect("entry machine id");
 
     // Fail closed if any upstream stage recorded a refusal.
@@ -245,8 +768,11 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
         input.prepared,
     );
 
-    let mut signatures =
-        lower_declarations_and_signatures(&mut context, input.entry_specialization)?;
+    let mut signatures = lower_declarations_and_signatures(
+        &mut context,
+        input.entry_specialization,
+        extra_root_symbols,
+    )?;
     if context.machine_plans.is_empty() {
         return Err(refuse(
             entry_fallback,
@@ -486,7 +1012,25 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
             .map_err(|detail| refuse(entry, Construct::Machine, Unserved::Machine(detail)))?;
     }
 
-    Ok((elaboration, collected_calls, scratch_stats))
+    let extra_root_machines: Vec<(u32, MachineId)> = extra_root_symbols
+        .iter()
+        .copied()
+        .filter_map(|symbol_id| {
+            let source = context.machine_source_for_symbol(symbol_id)?;
+            context
+                .machine_plans
+                .iter()
+                .find(|plan| plan.source == source && plan.state_index == 0)
+                .map(|plan| (symbol_id, plan.machine_id))
+        })
+        .collect();
+
+    Ok((
+        elaboration,
+        collected_calls,
+        scratch_stats,
+        extra_root_machines,
+    ))
 }
 
 /// Computes a deterministic non-zero 32-byte contract commitment for a side-table-lowered

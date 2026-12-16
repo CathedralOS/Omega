@@ -22,6 +22,7 @@ use crate::{Unserved, refuse};
 pub(crate) fn lower_declarations_and_signatures(
     context: &mut SideTableContext<'_>,
     entry_specialization: Option<SpecId>,
+    extra_root_symbols: &[u32],
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
 
@@ -174,8 +175,9 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    let reachable_info = effective_entry
-        .map(|entry_spec| collect_reachable_machine_sources(context, entry_spec, &machine_sources));
+    let reachable_info = effective_entry.map(|entry_spec| {
+        collect_reachable_machine_sources(context, entry_spec, &machine_sources, extra_root_symbols)
+    });
 
     // Pass 3b: Register monomorphic bodyless / boundary machine declarations into `context.boundaries`.
     // Generic bodyless declarations (e.g. bundled `core/collections/indexing.omg` primitives)
@@ -1290,6 +1292,7 @@ fn collect_reachable_machine_sources(
     context: &SideTableContext<'_>,
     entry_spec: SpecId,
     all_sources: &[(u32, MachineSource)],
+    extra_root_symbols: &[u32],
 ) -> ReachableProgramInfo {
     let mut reachable: Vec<MachineSource> = Vec::new();
     let mut worklist: Vec<MachineSource> = Vec::new();
@@ -1315,6 +1318,15 @@ fn collect_reachable_machine_sources(
                     reachable.push(candidate);
                     worklist.push(candidate);
                 }
+            }
+        }
+        // Seed any explicitly requested extra root symbols (e.g. target entry calling policies).
+        for &extra_symbol in extra_root_symbols {
+            if let Some(extra_source) = context.machine_source_for_symbol(extra_symbol)
+                && !reachable.contains(&extra_source)
+            {
+                reachable.push(extra_source);
+                worklist.push(extra_source);
             }
         }
     } else {

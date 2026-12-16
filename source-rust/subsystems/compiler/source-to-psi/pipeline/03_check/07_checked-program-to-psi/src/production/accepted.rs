@@ -354,6 +354,21 @@ impl PreparedTerminalPublication {
         !self.companions.filesystem.is_empty()
     }
 
+    /// Attach authenticated source selection questions to this prepared
+    /// publication so `into_portable_publication` issues `ProductSchemaCustody`
+    /// for side-table entry contracts and calling policies without `TypedTrees`.
+    pub fn with_selection_questions(
+        mut self,
+        questions: semantic_vocabulary::source_selections::SelectionQuestions,
+    ) -> Self {
+        self.selections = Some(crate::source::selection_publication::PreparedSelections {
+            questions,
+            invocation_consent: Vec::new(),
+            captured_entry: None,
+        });
+        self
+    }
+
     pub fn publish(
         self,
         timings: &mut artifacts::compile_timings::CompileTimings,
