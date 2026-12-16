@@ -15,6 +15,8 @@ use {wire}/record_views.omg as views;
 use {backend_target}/target_profile.omg as targets;
 
 public data Source [copy] {
+    // Original receiver ordinal, independent of this batch's storage index.
+    slot: u64;
     directory: u64;
     first: u64;
     count: u64;
@@ -80,13 +82,47 @@ public machine collect(
     blocks?
     terminates?
 {
+    blocks? collect_range(host, 0, host.registrations.count, profile, expected, workspace)
+}
+
+// A mixed Build also issues local Path requests. Its evaluator can select
+// a single bundled registration without renumbering any other occurrence.
+// On success batch.sources[0] belongs to slot. Consume that row before
+// reusing the batch. The installed snapshot survives until reset.
+public machine collect_one(
+    host: @|requests|::Host,
+    slot: u64,
+    profile: u8,
+    expected: @[u8],
+    workspace: @mutable Workspace
+) -> Result
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace)
+}
+
+machine collect_range(
+    host: @|requests|::Host,
+    first: u64,
+    end: u64,
+    profile: u8,
+    expected: @[u8],
+    workspace: @mutable Workspace
+) -> Result
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
     workspace.batch.count = 0;
     workspace.batch.used = 0;
     let count: u64 = host.registrations.count;
     transition {
         count != host.registrations.product_count || count > host.issued.length || count > host.dependencies.length -> Result::InvalidRequest,
+        first > end || end > count -> Result::InvalidRequest,
         count == 0 -> Result::Empty,
-        !all_bundled(@host.dependencies[..count], 0) -> Result::OtherSource,
+        !all_bundled(@host.dependencies[first..end], 0) -> Result::OtherSource,
         profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 -> Result::UnsupportedHost,
         _ -> {
             match workspace.opened {
@@ -111,7 +147,8 @@ public machine collect(
                         _ ->
                             stage(
                                 host,
-                                count,
+                                first,
+                                end - first,
                                 @identity,
                                 @workspace.bytes[..used],
                                 @workspace.audit.records[..entries],
@@ -144,6 +181,7 @@ machine all_bundled(
 
 machine stage(
     host: @|requests|::Host,
+    first: u64,
     total: u64,
     library: @[u8; 32],
     bytes: @[u8],
@@ -156,17 +194,18 @@ machine stage(
     requires index <= total
     terminates by total - index
 {
+    let request: u64 = first +| index;
     transition {
         start > batch.members.length -> Result::Capacity,
         index == total -> {
-            batch.count = total;
+            batch.count = index;
             batch.used = start;
             Result::Captured
         },
-        index >= host.issued.length || index >= batch.sources.length -> Result::InvalidRequest,
+        request >= host.issued.length || index >= batch.sources.length -> Result::InvalidRequest,
         _ -> {
-            let identity: u64 = host.issued[index].marker.opaque_identity;
-            let kind: u64 = host.issued[index].marker.structural_type;
+            let identity: u64 = host.issued[request].marker.opaque_identity;
+            let kind: u64 = host.issued[request].marker.structural_type;
             let limits: |member|::Limits = |member|::Limits { entries: 4096, bytes: 268435456, depth: 64 };
             let acquired: |bundled|::Acquisition = |bundled|::acquire(
                 host,
@@ -182,11 +221,12 @@ machine stage(
             transition acquired {
                 |bundled|::Acquisition::Acquired { slot, directory, count, byte_count, content, entry,.. } -> {
                     transition {
-                        slot != index || directory >= entries.length -> Result::InvalidRequest,
+                        slot != request || directory >= entries.length -> Result::InvalidRequest,
                         count > batch.members.length - start -> Result::Capacity,
-                        entry in |member|::EntryPath::Missing -> Result::MissingEntry { slot: index },
+                        entry in |member|::EntryPath::Missing -> Result::MissingEntry { slot: slot },
                         _ -> {
                             batch.sources[index] = Source {
+                                slot: slot,
                                 directory: directory,
                                 first: start,
                                 count: count,
@@ -194,14 +234,14 @@ machine stage(
                                 content: content,
                                 entry: entry
                             };
-                            stage(host, total, library, bytes, entries, scratch, batch, index + 1, start + count)
+                            stage(host, first, total, library, bytes, entries, scratch, batch, index + 1, start + count)
                         }
                     }
                 },
                 |bundled|::Acquisition::InvalidCatalog -> Result::InvalidCatalog,
                 |bundled|::Acquisition::InvalidLibrary -> Result::LibraryUnavailable,
-                |bundled|::Acquisition::MissingDirectory -> Result::MissingDirectory { slot: index },
-                |bundled|::Acquisition::MissingPackage -> Result::MissingPackage { slot: index },
+                |bundled|::Acquisition::MissingDirectory -> Result::MissingDirectory { slot: request },
+                |bundled|::Acquisition::MissingPackage -> Result::MissingPackage { slot: request },
                 |bundled|::Acquisition::Capacity -> Result::Capacity,
                 _ -> Result::InvalidRequest
             }
