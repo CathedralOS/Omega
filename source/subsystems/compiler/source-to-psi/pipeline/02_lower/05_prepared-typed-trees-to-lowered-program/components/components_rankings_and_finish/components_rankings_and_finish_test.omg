@@ -42,14 +42,14 @@ public machine test_forwarded_inputs_and_reborrowed_slice()
     mutable dup_args: [u64; 4];
     dup_args[0u64] = slot0;
     dup_args[1u64] = slot0;
-    let amb: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_one_bool, @sig_two_bool, @dup_args, 2u64, @mutable arena);
+    let amb: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_one_bool, @sig_two_bool, @dup_args[..], 2u64, @mutable arena);
     assert_true((amb.count == 1u64) && (|rank|::forwarded_lookup(@amb, 0u64) == 0u64));
 
     // Permuted formals: (slot(1), slot(0)) -> source 0 maps to target 1, source 1 to target 0.
     mutable perm_args: [u64; 4];
     perm_args[0u64] = slot1;
     perm_args[1u64] = slot0;
-    let perm: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_two_bool, @sig_two_bool, @perm_args, 2u64, @mutable arena);
+    let perm: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_two_bool, @sig_two_bool, @perm_args[..], 2u64, @mutable arena);
     assert_true(perm.count == 2u64);
     let m0: |rank|::RankExpr = |rank|::arena_get(@arena, |rank|::forwarded_lookup(@perm, 0u64));
     let m1: |rank|::RankExpr = |rank|::arena_get(@arena, |rank|::forwarded_lookup(@perm, 1u64));
@@ -61,7 +61,7 @@ public machine test_forwarded_inputs_and_reborrowed_slice()
     sig_one_u32.params[0u64] = ty_u32;
     mutable one_arg: [u64; 4];
     one_arg[0u64] = slot0;
-    let mismatch: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_one_bool, @sig_one_u32, @one_arg, 1u64, @mutable arena);
+    let mismatch: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_one_bool, @sig_one_u32, @one_arg[..], 1u64, @mutable arena);
     assert_true(mismatch.count == 0u64);
 
     // Reborrowed view carries CollectionLength across distinct regions.
@@ -78,14 +78,14 @@ public machine test_forwarded_inputs_and_reborrowed_slice()
     helper_sig.params[0u64] = view_r2;
     mutable lent_args: [u64; 4];
     lent_args[0u64] = lent_view;
-    let lent_table: |rank|::ForwardedTable = |rank|::forwarded_inputs(@owner_sig, @helper_sig, @lent_args, 1u64, @mutable arena);
+    let lent_table: |rank|::ForwardedTable = |rank|::forwarded_inputs(@owner_sig, @helper_sig, @lent_args[..], 1u64, @mutable arena);
     assert_true(lent_table.count == 1u64);
     let carried: |rank|::RankExpr = |rank|::arena_get(@arena, |rank|::forwarded_lookup(@lent_table, 0u64));
     assert_true((carried.kind == 1u64) && (carried.a == 0u64) && (carried.result == view_r2));
 
     let len_expr: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 9u64, a: formal_view, b: 0u64, result: ty_u64 });
     mutable dummy: [u64; 4];
-    let sub_len_id: u64 = |rank|::substitute(@mutable arena, len_expr, @owner_sig, @helper_sig, true, @lent_table, @dummy, 0u64);
+    let sub_len_id: u64 = |rank|::substitute(@mutable arena, len_expr, @owner_sig, @helper_sig, true, @lent_table, @dummy[..], 0u64);
     let sub_len: |rank|::RankExpr = |rank|::arena_get(@arena, sub_len_id);
     let sub_base: |rank|::RankExpr = |rank|::arena_get(@arena, sub_len.a);
     assert_true((sub_len.kind == 9u64) && (sub_base.result == view_r2));
@@ -94,7 +94,7 @@ public machine test_forwarded_inputs_and_reborrowed_slice()
     mutable other_sig: |rank|::RankSignature = |rank|::empty_signature();
     other_sig.param_count = 1u64;
     other_sig.params[0u64] = other_r2;
-    let rejected: |rank|::ForwardedTable = |rank|::forwarded_inputs(@owner_sig, @other_sig, @lent_args, 1u64, @mutable arena);
+    let rejected: |rank|::ForwardedTable = |rank|::forwarded_inputs(@owner_sig, @other_sig, @lent_args[..], 1u64, @mutable arena);
     assert_true(rejected.count == 0u64);
 }
 
@@ -186,7 +186,7 @@ public machine test_rank_substitution_and_carry_worklist()
         site_count: 3u64,
         sites: sites
     };
-    let carried: u64 = |rank|::carry_rankings(@graph, @mutable sigs, @mutable arena);
+    let carried: u64 = |rank|::carry_rankings(@graph, @mutable sigs[..], @mutable arena);
     assert_true(carried == 2u64);
     assert_true(sigs[1u64].has_ranking && sigs[1u64].has_fixed_bound);
     assert_true(sigs[2u64].has_ranking && sigs[2u64].has_fixed_bound);
@@ -234,17 +234,17 @@ public machine test_finish_publication_fast_paths_and_provisional_providers()
 {
     mutable reqs: [u64; 8];
     mutable req_len: u64 = 0u64;
-    assert_true(|fin|::dedup_requirements(@mutable reqs, @mutable req_len) == 0u64);
+    assert_true(|fin|::dedup_requirements(@mutable reqs[..], @mutable req_len) == 0u64);
     reqs[0u64] = 9u64;
     req_len = 1u64;
-    assert_true(|fin|::dedup_requirements(@mutable reqs, @mutable req_len) == 1u64);
+    assert_true(|fin|::dedup_requirements(@mutable reqs[..], @mutable req_len) == 1u64);
     reqs[0u64] = 7u64;
     reqs[1u64] = 3u64;
     reqs[2u64] = 7u64;
     reqs[3u64] = 5u64;
     reqs[4u64] = 3u64;
     req_len = 5u64;
-    let uniq: u64 = |fin|::dedup_requirements(@mutable reqs, @mutable req_len);
+    let uniq: u64 = |fin|::dedup_requirements(@mutable reqs[..], @mutable req_len);
     assert_true((uniq == 3u64) && (req_len == 3u64));
     assert_true((reqs[0u64] == 3u64) && (reqs[1u64] == 5u64) && (reqs[2u64] == 7u64));
 
@@ -253,17 +253,17 @@ public machine test_finish_publication_fast_paths_and_provisional_providers()
     envs[1u64] = |fin|::MachineEnvelopeSlot { present: true, machine_id: 5u64 };
     envs[2u64] = |fin|::MachineEnvelopeSlot { present: true, machine_id: 7u64 };
     envs[3u64] = |fin|::MachineEnvelopeSlot { present: true, machine_id: 9u64 };
-    assert_true(|fin|::clear_requirement_envelopes(@mutable envs, 4u64, @reqs, 0u64) == 0u64);
-    let cleared: u64 = |fin|::clear_requirement_envelopes(@mutable envs, 4u64, @reqs, req_len);
+    assert_true(|fin|::clear_requirement_envelopes(@mutable envs[..], 4u64, @reqs[..], 0u64) == 0u64);
+    let cleared: u64 = |fin|::clear_requirement_envelopes(@mutable envs[..], 4u64, @reqs[..], req_len);
     assert_true(cleared == 2u64);
     assert_true(envs[0u64].present && (!envs[1u64].present) && (!envs[2u64].present) && envs[3u64].present);
 
     mutable reach_rows: [|fin|::ReachApplicationRow; 8];
     reach_rows[0u64] = |fin|::ReachApplicationRow { caller: 4u64, site: 2u64 };
-    assert_true(!|fin|::sort_reach_applications(@mutable reach_rows, 1u64));
+    assert_true(!|fin|::sort_reach_applications(@mutable reach_rows[..], 1u64));
     reach_rows[1u64] = |fin|::ReachApplicationRow { caller: 2u64, site: 9u64 };
     reach_rows[2u64] = |fin|::ReachApplicationRow { caller: 4u64, site: 1u64 };
-    assert_true(|fin|::sort_reach_applications(@mutable reach_rows, 3u64));
+    assert_true(|fin|::sort_reach_applications(@mutable reach_rows[..], 3u64));
     assert_true((reach_rows[0u64].caller == 2u64) && (reach_rows[1u64].site == 1u64) && (reach_rows[2u64].site == 2u64));
 
     mutable bounds: [|fin|::StaticInterruptBoundary; 4];
@@ -284,7 +284,7 @@ public machine test_finish_publication_fast_paths_and_provisional_providers()
         binding_work_machine_id: b0_ids
     };
     mutable pairs: [|fin|::InterruptInstallPair; 4];
-    let pair_count: u64 = |fin|::collect_static_interrupt_install_work(@bounds, 1u64, @mutable pairs);
+    let pair_count: u64 = |fin|::collect_static_interrupt_install_work(@bounds[..], 1u64, @mutable pairs[..]);
     assert_true((pair_count == 1u64) && (pairs[0u64].boundary_id == 101u64) && (pairs[0u64].work_id == 30u64));
 
     mutable mod_tables: |fin|::ProvisionalModuleTables = |fin|::ProvisionalModuleTables {

@@ -46,7 +46,7 @@ public data IndexLookup [copy] {
 }
 
 machine binary_search_u64_8(
-    sorted: @[u64; 8],
+    sorted: @[u64],
     lo: u64,
     hi: u64,
     target: u64,
@@ -54,12 +54,12 @@ machine binary_search_u64_8(
 ) -> IndexLookup
     terminates by remaining_steps
 {
-    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
+    match (lo < hi) && (hi <= sorted.length) && (remaining_steps > 0u64) {
         false -> IndexLookup { found: false, index: lo },
         true -> {
             let half: u64 = (hi - lo) / 2u64;
             let mid: u64 = lo + half;
-            match mid < 8u64 {
+            match mid < sorted.length {
                 false -> IndexLookup { found: false, index: lo },
                 true -> {
                     let val: u64 = sorted[mid];
@@ -78,7 +78,7 @@ machine binary_search_u64_8(
 }
 
 machine binary_search_borrowed_8(
-    sorted: @[BorrowedSlot; 8],
+    sorted: @[BorrowedSlot],
     lo: u64,
     hi: u64,
     target: u64,
@@ -86,12 +86,12 @@ machine binary_search_borrowed_8(
 ) -> IndexLookup
     terminates by remaining_steps
 {
-    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
+    match (lo < hi) && (hi <= sorted.length) && (remaining_steps > 0u64) {
         false -> IndexLookup { found: false, index: lo },
         true -> {
             let half: u64 = (hi - lo) / 2u64;
             let mid: u64 = lo + half;
-            match mid < 8u64 {
+            match mid < sorted.length {
                 false -> IndexLookup { found: false, index: lo },
                 true -> {
                     let val: u64 = sorted[mid].position;
@@ -110,7 +110,7 @@ machine binary_search_borrowed_8(
 }
 
 public machine sig_is_erased(
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
     position: u64
 ) -> bool {
@@ -121,7 +121,7 @@ public machine sig_is_erased(
 }
 
 public machine sig_find_borrowed(
-    borrowed: @[BorrowedSlot; 8],
+    borrowed: @[BorrowedSlot],
     borrowed_len: u64,
     position: u64
 ) -> IndexLookup {
@@ -139,7 +139,7 @@ public data PositionResult [copy] {
 // Fast O(1) when erased_len == 0; single binary search O(log E) otherwise.
 public machine sig_runtime_parameter_position(
     param_count: u64,
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
     source: u64
 ) -> PositionResult {
@@ -165,7 +165,7 @@ public machine sig_runtime_parameter_position(
 
 machine source_pos_loop(
     param_count: u64,
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
     target_runtime: u64,
     pos: u64,
@@ -190,7 +190,7 @@ machine source_pos_loop(
 
 public machine sig_source_parameter_position(
     param_count: u64,
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
     runtime: u64
 ) -> PositionResult {
@@ -213,19 +213,19 @@ public machine formal_is_place(
 }
 
 machine count_place_inputs_loop(
-    param_is_record: @[bool; 16],
+    param_is_record: @[bool],
     param_count: u64,
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
-    borrowed: @[BorrowedSlot; 8],
+    borrowed: @[BorrowedSlot],
     borrowed_len: u64,
     pos: u64,
     acc: u64
 ) -> u64
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= param_is_record.length
+    terminates by param_is_record.length - pos
 {
-    match (pos < param_count) && (pos < 16u64) && (acc < 1000u64) {
+    match (pos < param_count) && (pos < param_is_record.length) && (acc < 1000u64) {
         false -> acc,
         true -> {
             let is_er: bool = sig_is_erased(erased, erased_len, pos);
@@ -241,11 +241,11 @@ machine count_place_inputs_loop(
 
 public machine sig_structural_result_place(
     result_is_record: bool,
-    param_is_record: @[bool; 16],
+    param_is_record: @[bool],
     param_count: u64,
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
-    borrowed: @[BorrowedSlot; 8],
+    borrowed: @[BorrowedSlot],
     borrowed_len: u64
 ) -> PositionResult {
     match !result_is_record {
@@ -266,24 +266,24 @@ public data FormalSpan [copy] {
 }
 
 machine formal_positions_loop(
-    param_is_record: @[bool; 16],
+    param_is_record: @[bool],
     param_count: u64,
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
-    borrowed: @[BorrowedSlot; 8],
+    borrowed: @[BorrowedSlot],
     borrowed_len: u64,
     pos: u64,
     borrow_cursor: u64,
     next_col: u64,
-    out: @mutable [FormalSpan; 16]
+    out: @mutable [FormalSpan]
 ) -> u64
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= param_is_record.length
+    terminates by param_is_record.length - pos
 {
-    match (pos < param_count) && (pos < 16u64) && (next_col < 1000u64) {
+    match (pos < param_count) && (pos < param_is_record.length) && (pos < out.length) && (next_col < 1000u64) {
         false -> next_col,
         true -> {
-            let matches_borrow: bool = (borrow_cursor < borrowed_len) && (borrow_cursor < 8u64) && (borrowed[borrow_cursor].position == pos);
+            let matches_borrow: bool = (borrow_cursor < borrowed_len) && (borrow_cursor < borrowed.length) && (borrowed[borrow_cursor].position == pos);
             let width: u64 = match matches_borrow {
                 true -> {
                     let pf: u64 = borrowed[borrow_cursor].proof_field_count;
@@ -317,13 +317,13 @@ machine formal_positions_loop(
 }
 
 public machine compute_formal_positions(
-    param_is_record: @[bool; 16],
+    param_is_record: @[bool],
     param_count: u64,
-    erased: @[u64; 8],
+    erased: @[u64],
     erased_len: u64,
-    borrowed: @[BorrowedSlot; 8],
+    borrowed: @[BorrowedSlot],
     borrowed_len: u64,
-    out: @mutable [FormalSpan; 16]
+    out: @mutable [FormalSpan]
 ) -> u64 {
     formal_positions_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, 0u64, 0u64, 0u64, out)
 }
@@ -344,7 +344,7 @@ public data CrashRelaxResult [copy] {
 }
 
 machine relax_routes_loop(
-    causes: @[u64; 8],
+    causes: @[u64],
     route_count: u64,
     relax_trap: bool,
     relax_abort: bool,
@@ -353,10 +353,10 @@ machine relax_routes_loop(
     pos: u64,
     kept: u64
 ) -> CrashRelaxResult
-    requires pos <= 8u64
-    terminates by 8u64 - pos
+    requires pos <= causes.length
+    terminates by causes.length - pos
 {
-    match (pos < route_count) && (pos < 8u64) && (kept < 1000u64) {
+    match (pos < route_count) && (pos < causes.length) && (kept < 1000u64) {
         false -> CrashRelaxResult { kept_count: kept, fast_path: false },
         true -> {
             let c: u64 = causes[pos];
@@ -374,7 +374,7 @@ machine relax_routes_loop(
 }
 
 public machine relax_crash_routes(
-    causes: @[u64; 8],
+    causes: @[u64],
     route_count: u64,
     has_relax: bool,
     relax_trap: bool,
