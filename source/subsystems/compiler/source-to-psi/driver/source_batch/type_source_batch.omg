@@ -320,7 +320,8 @@ machine type_signatures(
                 items[index].kind in |machine_decl|::ClauseKind::ReachesNone || items[index].kind in |machine_decl|::ClauseKind::Reaches || items[index].kind in |machine_decl|::ClauseKind::Suspends || items[index].kind in |machine_decl|::ClauseKind::Blocks ->
                     scan_clauses(items, index + 1, count - 1, mask),
                 _ -> {
-                    match items[index].kind {
+                    let clause_kind: |machine_decl|::ClauseKind = items[index].kind;
+                    match clause_kind {
                         |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
                             let cause_bit: u8 = match cause {
                                 1u32 -> |tside|::BOUNDARY_CRASH_TRAP,
