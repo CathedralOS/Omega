@@ -525,7 +525,13 @@ machine compile_and_run(
                                 @mutable scratch.execution.artifact_bytes[..],
                                 @mutable scratch.execution.runtime
                             );
-                            |project|::report_build_input_error(|project|::SourceCommand::Run, display_path, outcome, @scratch.build_inputs);
+                            |project|::report_build_input_error(
+                                |project|::SourceCommand::Run,
+                                display_path,
+                                outcome,
+                                @scratch.build_inputs,
+                                @scratch.execution.runtime.product_text[..]
+                            );
                             |run_policy|::compile_failure_exit_status(true, false)
                         }
                     }

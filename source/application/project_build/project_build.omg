@@ -1,6 +1,7 @@
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
+use {build_entry}/activation/returned_product.omg as returned;
 use {build_entry}/activation/receiver_inputs.omg as initial;
 use project_build/host_target.omg as hosted;
 use {compiler_source_to_psi}/driver/source_batch/entry/build_receiver.omg as receiver;
@@ -322,7 +323,7 @@ public machine retain_build(
     transition blocks? |build_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs) {
         |batch|::BatchResult::Complete { .. } -> true,
         |batch|::BatchResult::Refused { source_id, error } -> {
-            report_build_input_error(command, display_path, BuildInputResult::ParseFailed { source_id: source_id, error: error }, inputs);
+            report_build_input_error(command, display_path, BuildInputResult::ParseFailed { source_id: source_id, error: error }, inputs, "");
             false
         },
         |batch|::BatchResult::PageCapacity -> failure("omega: Build sources exceed hosted storage"),
@@ -712,7 +713,8 @@ public machine report_build_input_error(
     command: SourceCommand,
     path: @[u8],
     outcome: BuildInputResult,
-    inputs: @|build_sources|::Workspace
+    inputs: @|build_sources|::Workspace,
+    product_text: @[u8]
 )
     reaches |process|::StandardError
 {
@@ -726,6 +728,7 @@ public machine report_build_input_error(
         BuildLocation::Unknown ->
             match outcome {
                 BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
+                BuildInputResult::Activation { result } -> report_activation(command, path, result, product_text, reason),
                 _ -> source_error(command, "", path, "", ": ", reason)
             },
         BuildLocation::File { source_id, start } -> {
@@ -751,6 +754,46 @@ public machine report_build_input_error(
                             )
                     }
                 }
+            }
+        }
+    }
+}
+
+// project_build.rs::run and refusal attach activation context to an
+// unlocated failure. A valid product can still need further host support.
+machine report_activation(
+    command: SourceCommand,
+    path: @[u8],
+    result: |initial|::Invocation,
+    product_text: @[u8],
+    reason: @[u8]
+)
+    reaches |process|::StandardError
+{
+    let destination: |returned|::Destination = match result {
+        |initial|::Invocation::Completed { destination as selected,.. } -> selected,
+        _ -> |returned|::Destination::Unselected
+    };
+    transition destination {
+        |returned|::Destination::InvalidProjectName { length } -> {
+            transition length <= product_text.length {
+                true ->
+                    source_error(
+                        command,
+                        "Build activation failed: package identity `",
+                        @product_text[..length],
+                        "",
+                        "",
+                        "` must start with a lowercase letter and use snake_case lowercase words"
+                    ),
+                false -> source_error(command, "Build activation failed: ", "", "", "", reason)
+            }
+        },
+        _ -> {
+            match destination in |returned|::Destination::Named || destination in |returned|::Destination::Successor || destination in |returned|::Destination::WorkspaceNeedsHost
+                    || destination in |returned|::Destination::DirectoryNeedsHost {
+                true -> source_error(command, "", path, "", ": ", reason),
+                false -> source_error(command, "Build activation failed: ", "", "", "", reason)
             }
         }
     }
@@ -938,7 +981,7 @@ public machine plan_target(
                 @mutable project.emission.artifact[..],
                 @mutable project.execution
             );
-            report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs);
+            report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs, @project.execution.product_text[..]);
             false
         },
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),

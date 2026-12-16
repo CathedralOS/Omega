@@ -27,7 +27,7 @@ public data Destination [copy] {
     case InvalidCase;
     case InvalidPayload;
     case InvalidText;
-    case InvalidProjectName;
+    case InvalidProjectName(length: u64);
     case InvalidEntryPath;
     case Capacity;
 }
@@ -238,9 +238,11 @@ machine retain(
             transition {
                 !|bytes|::valid_utf8(text) -> Destination::InvalidText,
                 successor && !|declarations|::build_entry_is_valid(text) -> Destination::InvalidEntryPath,
-                !successor && !|declarations|::project_name_is_valid(text) -> Destination::InvalidProjectName,
+                // The original name is part of a project identity diagnostic.
+                // Keep only checked UTF-8 in the same buffer used on success.
                 !|codec|::write_bytes(output, 0, text).ok -> Destination::Capacity,
                 successor -> Destination::Successor { length: length },
+                !|declarations|::project_name_is_valid(text) -> Destination::InvalidProjectName { length: length },
                 _ -> Destination::Named { variant: variant, length: length }
             }
         }
