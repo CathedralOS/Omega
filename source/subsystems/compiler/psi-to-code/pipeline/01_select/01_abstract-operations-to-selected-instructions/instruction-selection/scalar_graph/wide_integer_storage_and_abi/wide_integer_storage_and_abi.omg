@@ -165,18 +165,17 @@ machine plan_tail_chunks_loop(
                         false -> 1u64
                     }
             };
-            let next_len: u64 = match out_len < out_chunks.length {
+            match out_len < out_chunks.length {
+                false -> 0u64,
                 true -> {
                     out_chunks[out_len] = WideTailChunk {
                         byte_offset: tail_base + pos,
                         shift_bits: pos * 8u64,
                         width_bytes: chunk
                     };
-                    out_len + 1u64
-                },
-                false -> out_len
-            };
-            plan_tail_chunks_loop(tail_base, tail_bytes, pos + chunk, out_chunks, next_len)
+                    plan_tail_chunks_loop(tail_base, tail_bytes, pos + chunk, out_chunks, out_len + 1u64)
+                }
+            }
         }
     }
 }
@@ -187,17 +186,17 @@ public machine plan_wide_memory_transfer(
     is_store: bool,
     out_chunks: @mutable [WideTailChunk]
 ) -> WideMemoryTransferPlan {
+    let invalid: WideMemoryTransferPlan = WideMemoryTransferPlan {
+        valid: false,
+        total_bytes: 0u64,
+        full_limbs: 0u64,
+        tail_bytes: 0u64,
+        tail_chunk_count: 0u64,
+        base_byte_offset: 0u64,
+        needs_canonicalize: false
+    };
     match is_wide_integer(true, bit_width) {
-        false ->
-            WideMemoryTransferPlan {
-                valid: false,
-                total_bytes: 0u64,
-                full_limbs: 0u64,
-                tail_bytes: 0u64,
-                tail_chunk_count: 0u64,
-                base_byte_offset: 0u64,
-                needs_canonicalize: false
-            },
+        false -> invalid,
         true -> {
             let total_bytes: u64 = wide_mem_bytes(bit_width);
             let full_limbs: u64 = total_bytes / 8u64;
@@ -207,14 +206,18 @@ public machine plan_wide_memory_transfer(
                 true -> plan_tail_chunks_loop(tail_base, tail_bytes, 0u64, out_chunks, 0u64),
                 false -> 0u64
             };
-            WideMemoryTransferPlan {
-                valid: true,
-                total_bytes: total_bytes,
-                full_limbs: full_limbs,
-                tail_bytes: tail_bytes,
-                tail_chunk_count: chunk_count,
-                base_byte_offset: base_byte_offset,
-                needs_canonicalize: !is_store && needs_top_limb_canonicalize(bit_width)
+            match tail_bytes > 0u64 && chunk_count == 0u64 {
+                true -> invalid,
+                false ->
+                    WideMemoryTransferPlan {
+                        valid: true,
+                        total_bytes: total_bytes,
+                        full_limbs: full_limbs,
+                        tail_bytes: tail_bytes,
+                        tail_chunk_count: chunk_count,
+                        base_byte_offset: base_byte_offset,
+                        needs_canonicalize: !is_store && needs_top_limb_canonicalize(bit_width)
+                    }
             }
         }
     }
@@ -280,7 +283,9 @@ data SplitScanResult [copy] {
 
 machine scan_split_locations_loop(
     locations: @[WideLocationSpec],
+    expected_bytes: u64,
     idx: u64,
+    covered_bytes: u64,
     reg_count: u64,
     stack_count: u64,
     min_stack: u64,
@@ -288,13 +293,23 @@ machine scan_split_locations_loop(
     max_align: u64
 ) -> SplitScanResult
     requires idx <= locations.length
+    requires covered_bytes <= expected_bytes
     requires reg_count <= idx
     requires stack_count <= idx
     terminates by locations.length - idx
 {
+    let invalid: SplitScanResult = SplitScanResult {
+        valid: false,
+        reg_count: 0u64,
+        stack_count: 0u64,
+        min_stack: 0u64,
+        max_end: 0u64,
+        max_align: 8u64
+    };
     match idx >= locations.length {
-        true -> SplitScanResult {
-                valid: true,
+        true ->
+            SplitScanResult {
+                valid: covered_bytes == expected_bytes,
                 reg_count: reg_count,
                 stack_count: stack_count,
                 min_stack: min_stack,
@@ -303,48 +318,61 @@ machine scan_split_locations_loop(
             },
         false -> {
             let loc: WideLocationSpec = locations[idx];
-            match loc.kind == LOC_KIND_REGISTER {
-                true -> scan_split_locations_loop(locations, idx + 1u64, reg_count + 1u64, stack_count, min_stack, max_end, max_align),
-                false ->
-                    match loc.kind == LOC_KIND_STACK {
-                        true -> {
-                            let too_large: bool = loc.stack_byte_offset > 1073741824u64 || loc.byte_size > 1073741824u64;
-                            match too_large {
-                                true -> SplitScanResult {
-                                        valid: false,
-                                        reg_count: 0u64,
-                                        stack_count: 0u64,
-                                        min_stack: 0u64,
-                                        max_end: 0u64,
-                                        max_align: 8u64
-                                    },
-                                false -> {
-                                    let end_off: u64 = loc.stack_byte_offset + loc.byte_size;
-                                    let next_min: u64 = match stack_count == 0u64 || loc.stack_byte_offset < min_stack {
-                                        true -> loc.stack_byte_offset,
-                                        false -> min_stack
-                                    };
-                                    let next_end: u64 = match stack_count == 0u64 || end_off > max_end {
-                                        true -> end_off,
-                                        false -> max_end
-                                    };
-                                    let next_align: u64 = match loc.alignment > max_align {
-                                        true -> loc.alignment,
-                                        false -> max_align
-                                    };
-                                    scan_split_locations_loop(locations, idx + 1u64, reg_count, stack_count + 1u64, next_min, next_end, next_align)
-                                }
-                            }
-                        },
-                        false -> SplitScanResult {
-                                valid: false,
-                                reg_count: 0u64,
-                                stack_count: 0u64,
-                                min_stack: 0u64,
-                                max_end: 0u64,
-                                max_align: 8u64
+            match loc.byte_size == 0u64 || loc.byte_size > expected_bytes - covered_bytes || loc.value_byte_offset > expected_bytes || loc.byte_size > expected_bytes - loc.value_byte_offset {
+                true -> invalid,
+                false -> {
+                    let next_covered: u64 = covered_bytes + loc.byte_size;
+                    match loc.kind == LOC_KIND_REGISTER {
+                        true ->
+                            scan_split_locations_loop(
+                                locations,
+                                expected_bytes,
+                                idx + 1u64,
+                                next_covered,
+                                reg_count + 1u64,
+                                stack_count,
+                                min_stack,
+                                max_end,
+                                max_align
+                            ),
+                        false ->
+                            match loc.kind == LOC_KIND_STACK {
+                                true -> {
+                                    let too_large: bool = loc.stack_byte_offset > 1073741824u64 || loc.byte_size > 1073741824u64;
+                                    match too_large {
+                                        true -> invalid,
+                                        false -> {
+                                            let end_off: u64 = loc.stack_byte_offset + loc.byte_size;
+                                            let next_min: u64 = match stack_count == 0u64 || loc.stack_byte_offset < min_stack {
+                                                true -> loc.stack_byte_offset,
+                                                false -> min_stack
+                                            };
+                                            let next_end: u64 = match stack_count == 0u64 || end_off > max_end {
+                                                true -> end_off,
+                                                false -> max_end
+                                            };
+                                            let next_align: u64 = match loc.alignment > max_align {
+                                                true -> loc.alignment,
+                                                false -> max_align
+                                            };
+                                            scan_split_locations_loop(
+                                                locations,
+                                                expected_bytes,
+                                                idx + 1u64,
+                                                next_covered,
+                                                reg_count,
+                                                stack_count + 1u64,
+                                                next_min,
+                                                next_end,
+                                                next_align
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> invalid
                             }
                     }
+                }
             }
         }
     }
@@ -393,7 +421,7 @@ public machine plan_wide_entry_parameter(
                                                 stack_chunk_count: 1u64
                                             },
                                         false -> {
-                                            let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                                            let scan: SplitScanResult = scan_split_locations_loop(locations, expected, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
                                             match scan.valid {
                                                 true ->
                                                     WideEntryParamPlan {
@@ -410,7 +438,7 @@ public machine plan_wide_entry_parameter(
                     }
                 },
                 false -> {
-                    let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                    let scan: SplitScanResult = scan_split_locations_loop(locations, expected, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
                     match scan.valid {
                         true -> WideEntryParamPlan {
                                 mode: ENTRY_MODE_SPLIT,
@@ -504,7 +532,7 @@ public machine plan_wide_call_argument(
                                                     }
                                             },
                                         false -> {
-                                            let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                                            let scan: SplitScanResult = scan_split_locations_loop(locations, expected, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
                                             match scan.valid {
                                                 false -> invalid,
                                                 true ->
@@ -529,7 +557,7 @@ public machine plan_wide_call_argument(
                     }
                 },
                 false -> {
-                    let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                    let scan: SplitScanResult = scan_split_locations_loop(locations, expected, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
                     match scan.valid {
                         false -> invalid,
                         true ->
