@@ -238,7 +238,15 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
                         format!("x64 chained row at {begin:#x} has no adjacent parent")
                     })?;
                 function.end_rva = end;
-                function.frame_bytes += decoded.frame_bytes;
+                function.frame_bytes = function
+                    .frame_bytes
+                    .checked_add(decoded.frame_bytes)
+                    .ok_or_else(|| format!("x64 chained row at {begin:#x} overflows frame size"))?;
+                for (_, offset) in &mut function.saved {
+                    *offset = offset.checked_add(decoded.frame_bytes).ok_or_else(|| {
+                        format!("x64 chained row at {begin:#x} overflows saved register offset")
+                    })?;
+                }
                 function.saved.extend(decoded.saved);
             }
         }
@@ -321,38 +329,47 @@ fn decode_x64_info(pe: &PeView<'_>, info: u32) -> Result<X64Info, String> {
                 u32::from(slot(index + 1)) | u32::from(slot(index + 2)) << 16
             })
         };
+        let add_frame = |current: u64, delta: u64| -> Result<u64, String> {
+            current
+                .checked_add(delta)
+                .ok_or_else(|| format!("x64 unwind frame size at {info:#x} overflows"))
+        };
         index += match operation {
             0 => {
                 saved.push((x64_register(operand)?, frame_bytes));
-                frame_bytes += 8;
+                frame_bytes = add_frame(frame_bytes, 8)?;
                 1
             }
             2 => {
-                frame_bytes += u64::from(operand) * 8 + 8;
+                frame_bytes = add_frame(frame_bytes, u64::from(operand) * 8 + 8)?;
                 1
             }
             1 if operand == 0 => {
-                frame_bytes += u64::from(extra(1)?) * 8;
+                frame_bytes = add_frame(frame_bytes, u64::from(extra(1)?) * 8)?;
                 2
             }
             1 if operand == 1 => {
-                frame_bytes += u64::from(extra(2)?);
+                frame_bytes = add_frame(frame_bytes, u64::from(extra(2)?))?;
                 3
             }
             4 => {
-                saved.push((x64_register(operand)?, u64::from(extra(1)?) * 8));
+                let offset = add_frame(frame_bytes, u64::from(extra(1)?) * 8)?;
+                saved.push((x64_register(operand)?, offset));
                 2
             }
             5 => {
-                saved.push((x64_register(operand)?, u64::from(extra(2)?)));
+                let offset = add_frame(frame_bytes, u64::from(extra(2)?))?;
+                saved.push((x64_register(operand)?, offset));
                 3
             }
             8 => {
-                saved.push((MachineRegister::X86Xmm(operand), u64::from(extra(1)?) * 16));
+                let offset = add_frame(frame_bytes, u64::from(extra(1)?) * 16)?;
+                saved.push((MachineRegister::X86Xmm(operand), offset));
                 2
             }
             9 => {
-                saved.push((MachineRegister::X86Xmm(operand), u64::from(extra(2)?)));
+                let offset = add_frame(frame_bytes, u64::from(extra(2)?))?;
+                saved.push((MachineRegister::X86Xmm(operand), offset));
                 3
             }
             _ => return Err(format!("x64 unwind operation {operation} is not expected")),
@@ -419,6 +436,9 @@ fn x64_register(number: u8) -> Result<MachineRegister, String> {
 fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>, String> {
     let mut frames: Vec<PeFunctionFrame> = Vec::with_capacity((size / 8) as usize);
     for (row, begin) in sorted_rows(pe, rva, size, 8)? {
+        if begin & 3 != 0 {
+            return Err(format!("ARM64 row at {begin:#x} is not 4-byte aligned"));
+        }
         let data_rva = row
             .checked_add(4)
             .ok_or_else(|| format!("ARM64 row at {begin:#x} overflows RVA"))?;
