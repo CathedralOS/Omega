@@ -2,7 +2,7 @@
 // classification, unique target-plan resolution, and checked leaf realization.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/numeric.rs`.
 
-use authority_review.omg as ar;
+use authority-review/authority_review.omg as ar;
 
 // Nominal owner tags (`PackageReviewNominalOwner`).
 public const NOMINAL_OWNER_PACKAGE: u8 = 0u8;

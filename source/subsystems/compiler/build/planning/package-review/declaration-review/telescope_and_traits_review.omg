@@ -4,7 +4,7 @@
 // - `telescope.rs`
 // - `traits.rs`
 
-use declaration_review.omg as dr;
+use declaration-review/declaration_review.omg as dr;
 
 // Lexical binder namespace kinds (`SignatureScope::{declaration, service, method}`).
 public const BINDER_NS_DECLARATION: u8 = 1u8;

@@ -3,7 +3,7 @@
 // expression tree validation.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/{declarations,callables,contracts}.rs` 1:1.
 
-use contracts_review.omg as cr;
+use declaration-review/contracts_review.omg as cr;
 
 // Status codes (`declarations.rs`, `callables.rs`, `contracts.rs`).
 public const CLOSURE_OK: u8 = 0u8;

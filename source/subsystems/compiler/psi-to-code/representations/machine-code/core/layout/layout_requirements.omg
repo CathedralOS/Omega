@@ -1,7 +1,7 @@
 // Control and relocation obligations of an encoded program for layout placement.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/requirements.rs` 1:1.
 
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 // EncodedLayoutOperation tags.
 public const OP_ORDINARY: u8 = 0u8;

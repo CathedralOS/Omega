@@ -131,19 +131,19 @@ path = "tests/commands/checks/main.rs"
 
 [[test]]
 name = "source_analyze"
-path = "tests/commands/checks/source_analyze/main.rs"
+path = "tests/commands/source/analyze/main.rs"
 
 [[test]]
 name = "source_complexity"
-path = "tests/commands/checks/source_complexity.rs"
+path = "tests/commands/source/complexity.rs"
 
 [[test]]
 name = "source_parse"
-path = "tests/commands/checks/source_parse.rs"
+path = "tests/commands/source/parse.rs"
 
 [[test]]
 name = "source_rewrite"
-path = "tests/commands/checks/source_rewrite.rs"
+path = "tests/commands/source/rewrite.rs"
 
 [[test]]
 name = "stage_validator_requests"

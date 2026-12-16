@@ -4,7 +4,7 @@
 
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/source_semantics.omg as ss;
-use authority_review.omg as ar;
+use authority-review/authority_review.omg as ar;
 
 // Disposition tags (`representations.rs`).
 public const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 1u8;

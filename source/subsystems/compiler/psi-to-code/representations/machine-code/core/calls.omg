@@ -1,7 +1,7 @@
 // Call arguments, callback materializations, call fixups, and physical internal/foreign call plans.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/*.rs` 1:1.
 
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 // InternalUnitStructuralArgumentSourceRecord tags.
 public const STRUCT_ARG_PLACEMENT: u8 = 0u8;

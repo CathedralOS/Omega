@@ -5,8 +5,8 @@
 // - `declarations.rs`
 // - `callables.rs`
 
-use authority_review.omg as ar;
-use declaration_review.omg as dr;
+use authority-review/authority_review.omg as ar;
+use declaration-review/declaration_review.omg as dr;
 
 // Symbol kind tags relevant to `require_declaration_dependencies`.
 public const SYM_KIND_NOMINAL: u8 = 0u8;

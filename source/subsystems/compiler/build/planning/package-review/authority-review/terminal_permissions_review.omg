@@ -3,7 +3,7 @@
 // distinct permission enforcement.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/authority_review/terminal_permissions.rs`.
 
-use authority_review.omg as ar;
+use authority-review/authority_review.omg as ar;
 
 // Status codes for terminal permissions review.
 public const TP_OK: u8 = 0u8;

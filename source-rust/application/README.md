@@ -49,7 +49,9 @@ test. A project with no selected tests reports zero comparisons.
 [Build test comparison](../../wiki/spec/build/testing.md#comparing-native-and-psi-tests)
 
 Find CLI integration tests under the behavior they exercise in [tests/](tests/).
-For example, [registered tests](tests/build/testing/) cover Build’s test groups
+[Source commands](tests/commands/README.md) cover parsing, rewriting, complexity
+and analysis. [Compiler checks](tests/commands/checks/main.rs) cover diagnostics,
+target selection and workspace validation. [Registered tests](tests/build/testing/) cover Build’s test groups
 and provider selection, and [Psi tests](tests/commands/psi/) cover opening, inspecting
 and running saved programs. Run a suite with `mbx test -p omega --test build_testing`
 or a standalone target with `mbx test -p omega --test named_psi_inspection`.

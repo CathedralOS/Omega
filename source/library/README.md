@@ -55,10 +55,10 @@ common definitions, then follow the operation or target you need.
 
 | Request | Start here | Next decision |
 | --- | --- | --- |
-| Arithmetic | [Numeric helpers](core/math/math.omg) | [Naturals](core/math/nat.omg), [integers](core/math/int.omg), [rationals](core/math/rat.omg) or [reals](core/math/real.omg) |
-| Host service | [System package](system/build.omg) | [Shared bindings](system/bindings), [OS families](system/families) or [target providers](system/targets) |
-| Vector operation | [Lane and row types](system/simd/simd.omg) | Select a [lane type and width](system/simd), then follow [masks](system/simd/mask.omg) or [transposition](system/simd/transpose.omg) |
-| Windows filesystem | [Filesystem API](system/filesystem.omg) and [host interface](system/filesystem_host.omg) | [Windows adapter](system/families/windows/filesystem/adapter) and [raw calls](system/families/windows/filesystem/raw) |
+| Arithmetic | [Arithmetic guide](core/math/README.md) | [Naturals](core/math/nat.omg), [integers](core/math/int.omg), [rationals](core/math/rat.omg) or [reals](core/math/real.omg) |
+| Host service | [System services](system/README.md) | [Shared bindings](system/bindings), [OS families](system/families) or [target providers](system/targets) |
+| Vector operation | [Lane and row types](system/simd/simd.omg) | Select a [lane type and width](system/simd/README.md), then follow [masks](system/simd/mask.omg) or [transposition](system/simd/transpose.omg) |
+| Windows filesystem | [Filesystem API](system/filesystem.omg) and [host interface](system/filesystem_host.omg) | [Windows adapter](system/families/windows/filesystem/adapter) and [raw calls](system/families/windows/filesystem/raw/README.md) |
 
 ## Core organization
 

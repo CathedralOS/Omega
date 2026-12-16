@@ -9,7 +9,7 @@ here describe what each stage receives or produces.
 | Selection | [Abstract operations](abstract-operations), [target operations](target-operations) and [selected instructions](selected-instructions/selected_instruction_program.omg) |
 | Rewriting | [Analyses](selected-instructions/analyses), [optimization records](optimization-records) and [published instructions](selected-instructions/published) |
 | Allocation | [Register homes](register-homes), [post-allocation machine](post-allocation-machine) and [bound frames](bound-framed-machine) |
-| Emission | [Encoded](machine-code/encoded) and [placed](machine-code/placed) code, [object plans](object-file/object_plan.omg) and [published objects](object-file/published) |
+| Emission | [Machine code](machine-code/README.md) from [encoded](machine-code/encoded) and [placed](machine-code/placed) code, [object plans](object-file/object_plan.omg) and [published objects](object-file/published) |
 
 ## Records shared across stages
 

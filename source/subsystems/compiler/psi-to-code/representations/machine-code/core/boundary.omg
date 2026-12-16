@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/boundary/*.rs` 1:1.
 
 use calls.omg as cl;
-use layout.omg as lay;
+use layout/layout.omg as lay;
 
 // BoundaryExecutionRecord tags.
 public const BOUNDARY_EXEC_ADMITTED_PROVIDER: u8 = 0u8;

@@ -7,9 +7,9 @@ for the decisions a target supplies to the [native pipeline](../README.md).
 | Decision | Shared rules | Machine-specific rules |
 | --- | --- | --- |
 | How are values passed? | [Layout](layout), [calling conventions](calling-conventions/plans.omg) and [runtime ABI](runtime-abi) | [AArch64 entry](target-aarch64/entry) or [x86-64 entry](target-x86_64/entry) |
-| Which registers are available? | [Register model](register-model) and [environment](register-environment) | [AArch64 model](target-aarch64/model) or [x86-64 model](target-x86_64/model) |
-| Which instructions encode an operation? | [Intrinsics](intrinsics) | [AArch64 ISA](isa-aarch64), [x86-64 ISA](isa-x86_64) and [x86-64 encodings](x86_64-encoding) |
+| Which registers are available? | [Register model](register-model) and [environment](register-environment) | [AArch64 model](target-aarch64/model), [x86-64 model](target-x86_64/model) or [Alpha registers](register-environment/alpha.omg) |
+| Which instructions encode an operation? | [Intrinsics](intrinsics) | [AArch64](isa-aarch64), [x86-64](isa-x86_64) with its [encodings](x86_64-encoding), and [Alpha tape](isa-alpha/README.md) |
 
 For the separate saved-Psi route, see [WebAssembly](wasm/saved_psi_to_wasm.omg).
-The [Rust target packages](../../../../../source-rust/subsystems/compiler/psi-to-code/targets)
-use the same names for the two native architectures.
+The [Rust target packages](../../../../../source-rust/subsystems/compiler/psi-to-code/targets/README.md)
+cover the same decisions.
