@@ -28,6 +28,7 @@ public const MAX_BYTES: u64 = 16777212;
 // block its address. Only the second traversal can touch caller storage.
 public data Tape {
     writing: bool;
+    functions_sorted: bool;
     length: u64;
     labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
