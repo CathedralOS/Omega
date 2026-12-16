@@ -275,12 +275,12 @@ impl BuildObserver for CliBuildObserver<'_> {
                 )
                 .unwrap();
             } else if let Some(executable) = &committed.executable_path {
-                writeln!(
-                    publications,
-                    "published native output to {}",
-                    executable.display()
-                )
-                .unwrap();
+                let kind = if profile == TargetProfile::AlphaBootstrap {
+                    "Alpha tape"
+                } else {
+                    "native output"
+                };
+                writeln!(publications, "published {kind} to {}", executable.display()).unwrap();
             }
         }
         if let Some(statistics) = &committed.optimization_report {
@@ -473,7 +473,11 @@ fn build_saved(arguments: CompileArguments) -> Result<CompilerRequestOutcome, Sa
         .into_iter()
         .map(|publication| match publication.executable {
             Ok(path) => {
-                println!("executable {}", path.display());
+                if publication.profile == TargetProfile::AlphaBootstrap {
+                    println!("published Alpha tape to {}", path.display());
+                } else {
+                    println!("executable {}", path.display());
+                }
                 CompilerRequestOutcome::Complete
             }
             Err(error) => {

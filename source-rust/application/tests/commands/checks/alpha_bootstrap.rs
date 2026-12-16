@@ -29,7 +29,7 @@ machine main() crashes? Trap {
         );
         String::from_utf8(result.stdout).unwrap()
     };
-    run(&[
+    let output = run(&[
         "build",
         "--target",
         "alpha_bootstrap",
@@ -37,6 +37,7 @@ machine main() crashes? Trap {
         "source",
         "main.omg",
     ]);
+    assert!(output.contains("published Alpha tape to "), "{output}");
     let tape = root.join("source/omega-program.tape");
     let bytes = fs::read(&tape).unwrap();
     assert!(!bytes.is_empty());
@@ -59,7 +60,6 @@ machine main() crashes? Trap {
     let refused = omega(
         root,
         &[
-            "build",
             "--target",
             "alpha_bootstrap",
             "--build-dir",
@@ -68,9 +68,9 @@ machine main() crashes? Trap {
         ],
     );
     assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--trusted-artifact"));
     assert!(!root.join("untrusted/omega-program.tape").exists());
-    run(&[
-        "build",
+    let output = run(&[
         "--target",
         "alpha_bootstrap",
         "--trusted-artifact",
@@ -79,6 +79,7 @@ machine main() crashes? Trap {
         "saved",
         "main.psi",
     ]);
+    assert!(output.contains("published Alpha tape to "), "{output}");
     assert_eq!(
         fs::read(root.join("saved/omega-program.tape")).unwrap(),
         bytes

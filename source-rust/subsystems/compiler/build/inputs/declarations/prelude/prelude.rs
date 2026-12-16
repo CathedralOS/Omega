@@ -135,7 +135,7 @@ mod shared_tests {
              public machine unit_source(\n    slot: u64\n) -> @[u8] {{\n    match slot {{\n{sources}        _ -> \"\"\n    }}\n}}\n"
         );
         let hosted = include_str!(
-            "../../../../../../../source/subsystems/compiler/build/inputs/build-execution-inputs/installed_prelude.omg"
+            "../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed_prelude.omg"
         );
         assert!(
             hosted == snapshot,
