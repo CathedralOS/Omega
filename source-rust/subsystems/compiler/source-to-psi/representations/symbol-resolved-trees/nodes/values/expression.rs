@@ -80,7 +80,7 @@ pub(crate) struct PreparedStaticArgumentRebase {
 }
 
 pub(crate) struct PreparedExpressionSelectionRebase {
-    remapped: Vec<Option<Vec<AuthoredDeclarationSelectionOccurrenceId>>>,
+    remapped: Vec<(usize, Vec<AuthoredDeclarationSelectionOccurrenceId>)>,
     arguments: Vec<(
         ExpressionHandle,
         Option<Handle<StaticMachineArgument>>,
@@ -529,6 +529,65 @@ impl ExpressionTable {
             .map(StoredAuthoredSelectionOccurrenceId::occurrence)
     }
 
+    /// Validates static arguments without allocating or cloning, returning
+    /// `Ok(true)` if any occurrence shifts under `remap` and `Ok(false)` if
+    /// every occurrence stays identical.
+    pub(crate) fn validate_static_argument_remap(
+        &self,
+        arguments: &[StaticMachineArgument],
+        remap: impl Fn(
+            AuthoredDeclarationSelectionOccurrenceId,
+        ) -> Option<AuthoredDeclarationSelectionOccurrenceId>,
+    ) -> Result<bool, ()> {
+        fn visit_argument(
+            table: &ExpressionTable,
+            value: &StaticMachineArgument,
+            remap: &impl Fn(
+                AuthoredDeclarationSelectionOccurrenceId,
+            ) -> Option<AuthoredDeclarationSelectionOccurrenceId>,
+            visited: &mut arena::HandleSet<StaticMachineArgument>,
+            active: &mut Vec<Handle<StaticMachineArgument>>,
+        ) -> Result<bool, ()> {
+            let mut changed = false;
+            if let Some(occurrence) = value.authored_selection {
+                let rebased = remap(occurrence).ok_or(())?;
+                if rebased != occurrence {
+                    changed = true;
+                }
+            }
+            if let Some(application) = &value.application {
+                for child in &application.arguments {
+                    if visit_argument(table, child, remap, visited, active)? {
+                        changed = true;
+                    }
+                }
+                let handle = application.member;
+                if handle.is_valid() && !visited.contains(&handle) {
+                    if active.contains(&handle) {
+                        return Err(());
+                    }
+                    active.push(handle);
+                    let child = table.static_member(handle).ok_or(())?;
+                    if visit_argument(table, child, remap, visited, active)? {
+                        changed = true;
+                    }
+                    active.pop();
+                    visited.insert(handle);
+                }
+            }
+            Ok(changed)
+        }
+        let mut visited = arena::HandleSet::new();
+        let mut active = Vec::new();
+        let mut changed = false;
+        for value in arguments {
+            if visit_argument(self, value, &remap, &mut visited, &mut active)? {
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
     pub(crate) fn prepare_static_argument_remap(
         &self,
         arguments: &[StaticMachineArgument],
@@ -607,43 +666,66 @@ impl ExpressionTable {
         if expression_frontier > self.expression_count() {
             return Err(());
         }
-        let remapped = self
-            .iter_expressions()
-            .enumerate()
-            .map(|(index, (handle, _))| {
-                let occurrences = self
-                    .authored_selection_occurrences(handle)
-                    .map(|occurrence| {
-                        if index < expression_frontier {
-                            rebase.retain_base(occurrence)
-                        } else {
-                            rebase.rebase_appended(occurrence)
-                        }
-                        .ok_or(())
+        let occurrence_spans = &self.nodes.metadata.authored_selection_occurrences;
+        let occurrence_ids = &self.spans.authored_selection_occurrence_ids;
+        for span in &occurrence_spans[..expression_frontier] {
+            if span.is_empty() {
+                continue;
+            }
+            for stored in occurrence_ids.span_or_empty(*span) {
+                rebase.retain_base(stored.occurrence()).ok_or(())?;
+            }
+        }
+        let identity_rebase = rebase.is_identity();
+        let mut remapped = Vec::new();
+        for (offset, span) in occurrence_spans[expression_frontier..].iter().enumerate() {
+            if span.is_empty() {
+                continue;
+            }
+            let stored_slice = occurrence_ids.span_or_empty(*span);
+            let mut any_changed = false;
+            for stored in stored_slice {
+                let occurrence = stored.occurrence();
+                let rebased = rebase.rebase_appended(occurrence).ok_or(())?;
+                if !identity_rebase && rebased != occurrence {
+                    any_changed = true;
+                }
+            }
+            if any_changed {
+                let occurrences = stored_slice
+                    .iter()
+                    .map(|stored| {
+                        rebase
+                            .rebase_appended(stored.occurrence())
+                            .expect("validated occurrence remains valid")
                     })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok((index >= expression_frontier).then_some(occurrences))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+                    .collect();
+                remapped.push((expression_frontier + offset, occurrences));
+            }
+        }
 
         let mut arguments = Vec::new();
         for (index, (handle, node)) in self.iter_expressions().enumerate() {
             let (members, values) = match node {
-                ExpressionNode::Call(call) => (None, call.machine_arguments.as_ref()),
+                ExpressionNode::Call(call) if !call.machine_arguments.is_empty() => {
+                    (None, call.machine_arguments.as_ref())
+                }
                 ExpressionNode::Name(name) if name.static_application.is_valid() => (
                     Some(name.static_application),
                     std::slice::from_ref(self.static_member(name.static_application).ok_or(())?),
                 ),
                 _ => continue,
             };
-            let prepared = self.prepare_static_argument_remap(values, |occurrence| {
-                if index < expression_frontier {
+            if index < expression_frontier {
+                self.validate_static_argument_remap(values, |occurrence| {
                     rebase.retain_base(occurrence)
-                } else {
+                })?;
+            } else if self.validate_static_argument_remap(values, |occurrence| {
+                rebase.rebase_appended(occurrence)
+            })? {
+                let prepared = self.prepare_static_argument_remap(values, |occurrence| {
                     rebase.rebase_appended(occurrence)
-                }
-            })?;
-            if index >= expression_frontier {
+                })?;
                 arguments.push((handle, members, prepared));
             }
         }
@@ -674,13 +756,10 @@ impl ExpressionTable {
                 call.machine_arguments = std::mem::take(&mut arguments);
             }
         }
-        if remapped.iter().any(Option::is_some) {
+        if !remapped.is_empty() {
             let occurrences_slots =
                 &mut Arc::make_mut(&mut self.nodes.metadata).authored_selection_occurrences;
-            for (index, occurrences) in remapped.into_iter().enumerate() {
-                let Some(occurrences) = occurrences else {
-                    continue;
-                };
+            for (index, occurrences) in remapped {
                 occurrences_slots[index] =
                     self.spans.authored_selection_occurrence_ids.insert_many(
                         occurrences
@@ -1577,6 +1656,74 @@ mod layout_size_tests {
             size_of::<crate::source_resolved::data::TypeParameter>() <= 200,
             "TypeParameter grew to {} bytes",
             size_of::<crate::source_resolved::data::TypeParameter>()
+        );
+    }
+
+    #[test]
+    fn identity_rebase_shares_metadata_arc_and_rejects_out_of_range_occurrences() {
+        use super::*;
+        use crate::declaration_selection::{
+            AuthoredDeclarationSelectionExposure, AuthoredDeclarationSelectionKind,
+        };
+        use crate::source_selections::AuthoredDeclarationSelections;
+        use source_text::{SourceId, Span};
+
+        let mut ledger = AuthoredDeclarationSelections::default();
+        let base_occ = ledger
+            .record_resolved(
+                SourceSpan::new(SourceId(1), Span::new(0, 1)),
+                AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                AuthoredDeclarationSelectionKind::Call,
+                SymbolHandle::from_arena_index(1),
+            )
+            .unwrap();
+        let base_len = ledger.len();
+        let ext_occ = ledger
+            .record_resolved(
+                SourceSpan::new(SourceId(1), Span::new(2, 3)),
+                AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                AuthoredDeclarationSelectionKind::Call,
+                SymbolHandle::from_arena_index(2),
+            )
+            .unwrap();
+
+        let mut table = ExpressionTable::default();
+        let base_expr = table.insert(ExpressionNode::default());
+        table.attach_authored_selection_occurrences(base_expr, [base_occ]);
+        let frontier = table.expression_count();
+        let ext_expr = table.insert(ExpressionNode::default());
+        table.attach_authored_selection_occurrences(ext_expr, [ext_occ]);
+
+        // Identity rebase (`destination_base.len() == source_frontier`):
+        // must keep the shared `ExpressionMetadata` Arc intact without cloning.
+        let mut destination = AuthoredDeclarationSelections::default();
+        destination
+            .record_resolved(
+                SourceSpan::new(SourceId(1), Span::new(0, 1)),
+                AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                AuthoredDeclarationSelectionKind::Call,
+                SymbolHandle::from_arena_index(1),
+            )
+            .unwrap();
+        let (_, identity_rebase) = ledger
+            .replace_prefix_and_rebase_suffix(base_len, &destination)
+            .unwrap();
+        assert!(identity_rebase.is_identity());
+        let shared_before = Arc::clone(&table.nodes.metadata);
+        let prepared = table
+            .prepare_selection_occurrence_remap(frontier, identity_rebase)
+            .unwrap();
+        table.apply_selection_occurrence_remap(prepared);
+        assert!(Arc::ptr_eq(&shared_before, &table.nodes.metadata));
+
+        // Negative twin: a base expression referencing an extension occurrence
+        // outside the base frontier must still be refused.
+        let mut corrupt = table.clone();
+        corrupt.attach_authored_selection_occurrences(base_expr, [ext_occ]);
+        assert!(
+            corrupt
+                .prepare_selection_occurrence_remap(frontier, identity_rebase)
+                .is_err()
         );
     }
 }

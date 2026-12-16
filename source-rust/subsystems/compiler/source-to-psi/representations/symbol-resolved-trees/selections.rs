@@ -179,21 +179,37 @@ impl SymbolResolvedTrees {
             if call.machine_arguments.is_empty() {
                 continue;
             }
-            let prepared = self
-                .expression_table()
-                .prepare_static_argument_remap(&call.machine_arguments, |occurrence| {
-                    if index < frontier.tree_statements {
+            if index < frontier.tree_statements {
+                self.expression_table()
+                    .validate_static_argument_remap(&call.machine_arguments, |occurrence| {
                         rebase.retain_base(occurrence)
-                    } else {
-                        rebase.rebase_appended(occurrence)
-                    }
+                    })
+                    .map_err(|()| {
+                        AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
+                            AuthoredSelectionOccurrenceStore::TreeStatements,
+                        )
+                    })?;
+            } else if self
+                .expression_table()
+                .validate_static_argument_remap(&call.machine_arguments, |occurrence| {
+                    rebase.rebase_appended(occurrence)
                 })
                 .map_err(|()| {
                     AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
                         AuthoredSelectionOccurrenceStore::TreeStatements,
                     )
-                })?;
-            if index >= frontier.tree_statements {
+                })?
+            {
+                let prepared = self
+                    .expression_table()
+                    .prepare_static_argument_remap(&call.machine_arguments, |occurrence| {
+                        rebase.rebase_appended(occurrence)
+                    })
+                    .map_err(|()| {
+                        AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
+                            AuthoredSelectionOccurrenceStore::TreeStatements,
+                        )
+                    })?;
                 tree_arguments.push((handle, prepared));
             }
         }
@@ -237,6 +253,9 @@ impl SymbolResolvedTrees {
         frontier: usize,
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) {
+        if rebase.is_identity() {
+            return;
+        }
         let statements = &mut self.declarations_mut().state_statements;
         if frontier >= statements.len() {
             return;
@@ -281,6 +300,9 @@ impl SymbolResolvedTrees {
         frontier: usize,
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) {
+        if rebase.is_identity() {
+            return;
+        }
         let facts = &mut self.declarations_mut().proof_facts;
         if frontier >= facts.len() {
             return;
