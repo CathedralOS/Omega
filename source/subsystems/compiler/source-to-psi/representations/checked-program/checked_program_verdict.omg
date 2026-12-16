@@ -100,7 +100,7 @@ public data CheckedProgramVerdict {
     exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
     operand_order: [ValueOrder; MAX_CHECKED_VALUES];
     // Indexed by SSA definition. Zero means no transfer. A move names
-    // the one-based argument slot that consumes the whole value.
+    // the one-based call or array argument slot consuming the whole value.
     moved_into_argument: [u32; MAX_CHECKED_VALUES];
     // A whole affine local load names the one store that consumes it.
     // Zero means the load does not transfer its resident to a local.
