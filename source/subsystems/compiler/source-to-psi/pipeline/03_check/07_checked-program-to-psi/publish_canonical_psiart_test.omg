@@ -6520,3 +6520,135 @@ public machine test_conditional_requires_and_ensures_contracts(
     require_ok(cmp_ok.ok && cmp_ok.written > 0);
     require_ok(bufs.workspace.input.machines[0].contract_require_count == 3u32 && bufs.workspace.input.machines[0].contract_ensure_count == 0u32);
 }
+
+public machine test_array_slices_scalar_refs_and_ieee_floats(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    // Positive 1: `@[[u64; 2]]` and `@mutable [[u64; 2]]` array-slice parameters (PR #19748).
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let row_ty: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U64, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let slice_rows: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, row_ty, 0, 0);
+    let shared_rows: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice_rows, |typed_table|::REF_ACCESS_SHARED, 0);
+    let mut_rows: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice_rows, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    _ = |lowered_ir|::append_local(@mutable program, 100, shared_rows, true, false);
+    _ = |lowered_ir|::append_local(@mutable program, 101, mut_rows, true, false);
+    program.machines[0].local_count = 2;
+    program.machines[0].param_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let rows_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(rows_ok.ok && rows_ok.written > 0);
+
+    // Positive 2: `@i32` and `@mutable i32` scalar-cell borrowed returns + negative access-mismatch twin.
+    mutable resolved_ref: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_ref: |typed_table|::TypedSyntaxSideTable;
+    mutable program_ref: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved_ref, @mutable typed_ref, @mutable program_ref);
+    let shared_i32: u32 = |typed_table|::intern_type(
+        @mutable typed_ref.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_I32,
+        |typed_table|::REF_ACCESS_SHARED,
+        0
+    );
+    let mut_i32: u32 = |typed_table|::intern_type(
+        @mutable typed_ref.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_I32,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0
+    );
+    program_ref.machines[0].return_type = mut_i32;
+    let ref_param: u32 = |lowered_ir|::append_local(@mutable program_ref, 100, mut_i32, true, false);
+    program_ref.machines[0].local_count = 1;
+    program_ref.machines[0].param_count = 1;
+    let rb0: u32 = program_ref.machines[0].entry_block;
+    let loaded_ref: u32 = |lowered_ir|::append_inst(@mutable program_ref, rb0, |lowered_ir|::OP_LOAD_LOCAL, mut_i32, ref_param, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program_ref, rb0, |lowered_ir|::TERM_RETURN, loaded_ref, 0, 0, 0);
+    let mut_ref_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_ref,
+        @typed_ref,
+        @program_ref,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(mut_ref_ok.ok && mut_ref_ok.written > 0);
+    // Negative twin 1: returning `@i32` from a `@mutable i32` machine must be refused.
+    match ref_param > 0 && (ref_param as u64) <= program_ref.locals.length && loaded_ref > 0 && (loaded_ref as u64) <= program_ref.insts.length {
+        true -> {
+            program_ref.locals[(ref_param as u64) - 1].type_id = shared_i32;
+            program_ref.insts[(loaded_ref as u64) - 1].type_id = shared_i32;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(
+        @resolved_ref,
+        @typed_ref,
+        @program_ref,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    ).ok);
+    // Positive 2b: `@i32` -> `@i32` succeeds.
+    program_ref.machines[0].return_type = shared_i32;
+    let shared_ref_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_ref,
+        @typed_ref,
+        @program_ref,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(shared_ref_ok.ok && shared_ref_ok.written > 0);
+
+    // Positive 3: `OP_CONST_FLOAT` (`1.0f32 < 2.0f32 -> bool`) + `f64` constant + negative out-of-range `f32` twin.
+    mutable resolved_f: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_f: |typed_table|::TypedSyntaxSideTable;
+    mutable program_f: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved_f, @mutable typed_f, @mutable program_f);
+    program_f.machines[0].return_type = |typed_table|::TYPE_BOOL;
+    let fb0: u32 = program_f.machines[0].entry_block;
+    let one_f32: u32 = |lowered_ir|::append_inst(@mutable program_f, fb0, |lowered_ir|::OP_CONST_FLOAT, |typed_table|::TYPE_F32, 0, 0, 1065353216u64);
+    let two_f32: u32 = |lowered_ir|::append_inst(@mutable program_f, fb0, |lowered_ir|::OP_CONST_FLOAT, |typed_table|::TYPE_F32, 0, 0, 1073741824u64);
+    let cmp_f32: u32 = |lowered_ir|::append_inst(@mutable program_f, fb0, |lowered_ir|::OP_LT, |typed_table|::TYPE_BOOL, one_f32, two_f32, 0);
+    _ = |lowered_ir|::append_inst(@mutable program_f, fb0, |lowered_ir|::OP_CONST_FLOAT, |typed_table|::TYPE_F64, 1, 0, 4607182418800017408u64);
+    |lowered_ir|::set_block_terminator(@mutable program_f, fb0, |lowered_ir|::TERM_RETURN, cmp_f32, 0, 0, 0);
+    let float_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_f,
+        @typed_f,
+        @program_f,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(float_ok.ok && float_ok.written > 0);
+
+    // Negative twin 2: out-of-range `f32` bit pattern (`imm_u64 > u32::MAX`) must be refused.
+    match one_f32 > 0 && (one_f32 as u64) <= program_f.insts.length {
+        true -> {
+            program_f.insts[(one_f32 as u64) - 1].imm_u64 = 4294967296u64;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_f, @typed_f, @program_f, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}

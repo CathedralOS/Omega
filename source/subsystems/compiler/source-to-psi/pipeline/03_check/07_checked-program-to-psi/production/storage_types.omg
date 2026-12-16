@@ -66,12 +66,22 @@ public machine scalar_type_for_type_id(
         type_id == |typed_table|::TYPE_I16 -> |scalar_body|::signed_type(16u16),
         type_id == |typed_table|::TYPE_I32 -> |scalar_body|::signed_type(32u16),
         type_id == |typed_table|::TYPE_I64 || type_id == |typed_table|::TYPE_ISIZE -> |scalar_body|::signed_type(64u16),
+        type_id == |typed_table|::TYPE_F32 -> |scalar_body|::ScalarType { tag: 3u8, width: 32u16, .. },
+        type_id == |typed_table|::TYPE_F64 -> |scalar_body|::ScalarType { tag: 3u8, width: 64u16, .. },
         _ -> {
             let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
             match {
                 kind == |typed_table|::TY_KIND_UNIT -> |scalar_body|::unit_result_type(),
                 kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::boolean_type(),
                 kind == |typed_table|::TY_KIND_UNTYPED_INT -> |scalar_body|::unsigned_type(64u16),
+                kind == |typed_table|::TY_KIND_FLOAT -> {
+                    let raw_width: u32 = |typed_table|::type_data_a(@typed.pool, type_id);
+                    match {
+                        raw_width == 32u32 -> |scalar_body|::ScalarType { tag: 3u8, width: 32u16, .. },
+                        raw_width == 64u32 -> |scalar_body|::ScalarType { tag: 3u8, width: 64u16, .. },
+                        _ -> |scalar_body|::unknown_type()
+                    }
+                },
                 kind == |typed_table|::TY_KIND_INT -> {
                     let is_signed: bool = |typed_table|::type_data_a(@typed.pool, type_id) != 0u32;
                     let raw_width: u32 = |typed_table|::type_data_b(@typed.pool, type_id);
@@ -361,7 +371,8 @@ machine needs_layout(
         true -> |typed_table|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    |applications|::is_record(resolved, typed, element) || (kind == |typed_table|::TY_KIND_ARRAY && |typed_table|::type_kind(@typed.pool, element) == |typed_table|::TY_KIND_ARRAY)
+    |applications|::is_record(resolved, typed, element) || ((kind == |typed_table|::TY_KIND_ARRAY || (reference && kind == |typed_table|::TY_KIND_SLICE))
+        && |typed_table|::type_kind(@typed.pool, element) == |typed_table|::TY_KIND_ARRAY)
 }
 
 // Scalar values are inline. Borrows need a storage declaration even for a
