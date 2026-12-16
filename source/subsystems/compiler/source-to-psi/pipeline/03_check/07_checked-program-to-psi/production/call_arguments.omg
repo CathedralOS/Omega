@@ -155,7 +155,8 @@ machine structural_argument(
     let position: u64 = param -| rows.first_param;
     transition {
         place.id == 0 || access == 0 -> false,
-        place.access != access && !(access == |tags|::ACCESS_SHARED_BORROW && place.access == |tags|::ACCESS_MUTABLE_BORROW) -> false,
+        place.access != access && !((access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW) && place.access == |tags|::ACCESS_MUTABLE_BORROW) ->
+            false,
         at >= input.struct_args.length || at -| rows.first_struct >= 16 -> false,
         declare && (param >= input.boundary_struct_params.length || position >= |codec|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS) -> false,
         _ -> {

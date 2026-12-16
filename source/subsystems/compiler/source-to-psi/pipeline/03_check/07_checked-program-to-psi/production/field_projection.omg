@@ -240,12 +240,15 @@ public machine transfer(
     }
 }
 
+public const REF_ACCESS_WRITE_ONLY: u32 = 2u32;
+
 public machine borrow_access(
     access: u32
 ) -> u8 {
-    match access {
-        |types|::REF_ACCESS_SHARED -> |tags|::ACCESS_SHARED_BORROW,
-        |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
+    match {
+        access == |types|::REF_ACCESS_SHARED -> |tags|::ACCESS_SHARED_BORROW,
+        access == |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
+        access == REF_ACCESS_WRITE_ONLY -> |tags|::ACCESS_WRITE_ONLY_BORROW,
         _ -> 0
     }
 }
@@ -290,7 +293,7 @@ public machine lend(
                         place == 0 || (base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM) -> invalid,
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
                         program.locals[local - 1].type_id != base.type_id -> invalid,
-                        access == |tags|::ACCESS_MUTABLE_BORROW && !writable(typed, program.locals[local - 1]) -> invalid,
+                        !permits_loan(typed, program.locals[local - 1], access) -> invalid,
                         !append_path(@path, input, count, false) -> invalid,
                         _ -> Place {
                                 id: place,
@@ -305,13 +308,22 @@ public machine lend(
             }
         }
     }
-    machine writable(
+    machine permits_loan(
         typed: @|types|::TypedSyntaxSideTable,
-        local: |ir|::LoweredLocal
+        local: |ir|::LoweredLocal,
+        requested: u8
     ) -> bool {
         match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_REFERENCE {
-            true -> |types|::type_data_b(@typed.pool, local.type_id) == |types|::REF_ACCESS_MUTABLE,
-            false -> local.is_mutable
+            true -> {
+                let held: u32 = |types|::type_data_b(@typed.pool, local.type_id);
+                match requested {
+                    |tags|::ACCESS_SHARED_BORROW -> held == |types|::REF_ACCESS_SHARED || held == |types|::REF_ACCESS_MUTABLE,
+                    |tags|::ACCESS_MUTABLE_BORROW -> held == |types|::REF_ACCESS_MUTABLE,
+                    |tags|::ACCESS_WRITE_ONLY_BORROW -> held == |types|::REF_ACCESS_MUTABLE || held == REF_ACCESS_WRITE_ONLY,
+                    _ -> false
+                }
+            },
+            false -> requested == |tags|::ACCESS_SHARED_BORROW || local.is_mutable
         }
     }
 }

@@ -663,8 +663,8 @@ machine record_reference(
     ty: u32
 ) -> bool {
     let access: u32 = |tside|::type_data_b(@typed.pool, ty);
-    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE)
-        && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, ty)) == |tside|::TY_KIND_DATA
+    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE
+        || access == (|semantics|::REF_WRITE_ONLY as u32)) && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, ty)) == |tside|::TY_KIND_DATA
 }
 
 machine direct_borrow(
@@ -674,9 +674,17 @@ machine direct_borrow(
     ty: u32
 ) -> bool {
     let id: u64 = expression.target.arena_index as u64;
-    record_reference(typed, ty) && |tside|::type_data_b(@typed.pool, ty) == expression.access as u32 && id > 0 && id <= roots.tables.expressions.count
-        && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length && typed.expr_types[id - 1] == |tside|::type_data_a(@typed.pool, ty)
-        && (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Member)
+    let target_ok: bool = id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length;
+    transition !target_ok || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, ty) != expression.access as u32 {
+        true -> false,
+        false -> {
+            let referent: u32 = |tside|::type_data_a(@typed.pool, ty);
+            let target_node: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
+            (record_reference(typed, ty) && typed.expr_types[id - 1] == referent && (target_node in |values|::ExpressionNode::Name || target_node in |values|::ExpressionNode::Member))
+                || (|tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED && scalar_value(referent) && typed.expr_types[id - 1] == referent)
+                || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE && target_node in |values|::ExpressionNode::Range)
+        }
+    }
 }
 
 machine local_receiver(
@@ -692,17 +700,16 @@ machine local_receiver(
                 !record_reference(@workspace.typed, workspace.typed.expr_types[receiver - 1]) ->
                     names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL),
                 _ ->
-                    |tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1]) == |tside|::REF_ACCESS_MUTABLE && names_kind(
-                        @workspace.resolved.symbol_kind[..],
-                        symbol,
-                        |rside|::KIND_PARAMETER
-                    )
+                    (|tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1]) == |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_b(
+                        @workspace.typed.pool,
+                        workspace.typed.expr_types[receiver - 1]
+                    ) == (|semantics|::REF_WRITE_ONLY as u32)) && names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_PARAMETER)
             }
         }
     }
 }
 
-// Stage 03 admits only .length as a built-in array member. A
+// Stage 03 admits only .length as a built-in array or slice member. A
 // record field with that spelling carries a nonzero field symbol.
 machine direct_array_length(
     roots: @|parser|::ParsedRootItems,
@@ -711,9 +718,16 @@ machine direct_array_length(
     index: u64
 ) -> bool {
     let receiver: u64 = member.receiver.arena_index as u64;
-    index < typed.member_fields.length && typed.member_fields[index] == 0 && index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64
-        && receiver > 0 && receiver <= roots.tables.expressions.count && receiver <= roots.tables.expressions.nodes.length && receiver <= typed.expr_types.length
-        && roots.tables.expressions.nodes[receiver - 1] in |values|::ExpressionNode::Name && |tside|::array_length(@typed.pool, typed.expr_types[receiver - 1]) in |tside|::FixedArrayLength::Literal
+    transition index < typed.member_fields.length && typed.member_fields[index] == 0 && index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64
+            && receiver > 0 && receiver <= roots.tables.expressions.count && receiver <= roots.tables.expressions.nodes.length && receiver <= typed.expr_types.length
+            && roots.tables.expressions.nodes[receiver - 1] in |values|::ExpressionNode::Name {
+        false -> false,
+        true -> {
+            let receiver_type: u32 = typed.expr_types[receiver - 1];
+            |tside|::array_length(@typed.pool, receiver_type) in |tside|::FixedArrayLength::Literal || (|tside|::type_kind(@typed.pool, receiver_type) == |tside|::TY_KIND_REFERENCE
+                && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, receiver_type)) == |tside|::TY_KIND_SLICE)
+        }
+    }
 }
 
 // Check each receiver, including saved arm subjects. Stage 07
@@ -759,7 +773,7 @@ machine supported_local_store(
                     names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL) && (type_id == |tside|::TYPE_BOOL || local_integer(
                         @workspace.typed,
                         type_id
-                    ) || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
+                    ) || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA || fixed_scalar_array(@workspace.typed, type_id)),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
                     scalar_value(type_id) && local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
@@ -1137,8 +1151,12 @@ machine supported_expressions(
                 // Only fixed byte arrays have an owned direct representation.
                 // Use the decoded byte span, including embedded zero bytes.
                 |values|::ExpressionNode::String { byte_start, byte_end } ->
-                    index < typed.expr_types.length && byte_start <= byte_end && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_ARRAY
-                        && |tside|::accepts_byte_literal(@typed.pool, typed.expr_types[index], (byte_end - byte_start) as u64),
+                    index < typed.expr_types.length && byte_start <= byte_end && (|tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_ARRAY
+                        || |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_REFERENCE) && |tside|::accepts_byte_literal(
+                        @typed.pool,
+                        typed.expr_types[index],
+                        (byte_end - byte_start) as u64
+                    ),
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
                     let array: u32 = typed.expr_types[index];
                     match |tside|::array_length(@typed.pool, array) {
@@ -1152,16 +1170,28 @@ machine supported_expressions(
                     transition source > 0 && source <= typed.expr_types.length && index < typed.expr_types.length {
                         false -> false,
                         true -> {
-                            let array: u32 = typed.expr_types[source - 1];
-                            direct_value(typed, typed.expr_types[index]) && typed.expr_types[index] == |tside|::type_data_a(@typed.pool, array)
-                                && |tside|::array_length(@typed.pool, array) in |tside|::FixedArrayLength::Literal
+                            let collection: u32 = typed.expr_types[source - 1];
+                            let is_fixed: bool = |tside|::array_length(@typed.pool, collection) in |tside|::FixedArrayLength::Literal && typed.expr_types[index] == |tside|::type_data_a(
+                                @typed.pool,
+                                collection
+                            );
+                            let is_slice_ref: bool = |tside|::type_kind(@typed.pool, collection) == |tside|::TY_KIND_REFERENCE && |tside|::type_kind(
+                                @typed.pool,
+                                |tside|::type_data_a(@typed.pool, collection)
+                            ) == |tside|::TY_KIND_SLICE && typed.expr_types[index] == |tside|::type_data_a(
+                                @typed.pool,
+                                |tside|::type_data_a(@typed.pool, collection)
+                            );
+                            direct_value(typed, typed.expr_types[index]) && (is_fixed || is_slice_ref)
                         }
                     }
                 },
+                |values|::ExpressionNode::Range { .. } -> index < typed.expr_types.length,
                 // Stage 07 checks every incoming place and requires
                 // unrestricted storage for a nominal match result.
                 |values|::ExpressionNode::Match { .. } ->
-                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(typed, typed.expr_types[index])),
+                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(typed, typed.expr_types[index])
+                        || fixed_scalar_array(typed, typed.expr_types[index])),
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
@@ -1175,7 +1205,8 @@ machine supported_expressions(
                         || expression.form.tag == |semantics|::CAST_FORM_RECAST || expression.form.tag == |semantics|::CAST_FORM_ENTRY),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
-                        || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
+                        || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot) || (scalar_value(typed.expr_types[index])
+                        && expression.operator in |values|::UnaryOperator::Dereference)),
                 // The statement walk checks the entire block, including each
                 // local initializer. Use its checked exit type just as for a
                 // match arm. A terminal dispatch or crash has no value to store.
@@ -1193,7 +1224,7 @@ machine supported_expressions(
                             typed.expr_types[tail - 1] == typed.expr_types[index] && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(
                                 typed,
                                 typed.expr_types[index]
-                            ))
+                            ) || fixed_scalar_array(typed, typed.expr_types[index]))
                     }
                 },
                 |values|::ExpressionNode::Integer { .. } -> true,

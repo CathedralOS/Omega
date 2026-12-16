@@ -5722,3 +5722,57 @@ public machine test_publish_registered_group_and_release_its_settings(
         program.field_count = index + 1;
     }
 }
+
+public machine test_write_only_borrow_parameter_and_field_store(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let write_borrow: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, 2u32);
+    let child: u32 = program.fields[0].type_id;
+    _ = |lowered_ir|::append_local(@mutable program, 100, write_borrow, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    let block: u32 = program.machines[0].entry_block;
+    let root: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_LOAD_LOCAL, write_borrow, 1, 0, 0);
+    let nested: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, child, root, 0, 0);
+    let value: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 9u64);
+    _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_U64, nested, value, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let accepted: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(accepted.ok && accepted.written > 0);
+    require_ok(bufs.workspace.input.structural_params[0].access == |declaration|::ACCESS_WRITE_ONLY_BORROW);
+
+    // Negative twin 1: reading a scalar field through a write-only borrow must be refused.
+    let saved_inst_count: u32 = program.inst_count;
+    let saved_block_count: u32 = program.blocks[0].inst_count;
+    _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U64, nested, 0, 0);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Negative twin 2: upgrading a write-only borrow to mutable or shared via OP_BORROW must be refused.
+    program.inst_count = saved_inst_count;
+    program.blocks[0].inst_count = saved_block_count;
+    let mutable_child: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, child, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BORROW, mutable_child, nested, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    program.inst_count = saved_inst_count;
+    program.blocks[0].inst_count = saved_block_count;
+    let shared_child: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, child, |typed_table|::REF_ACCESS_SHARED, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BORROW, shared_child, nested, |typed_table|::REF_ACCESS_SHARED, 0);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
