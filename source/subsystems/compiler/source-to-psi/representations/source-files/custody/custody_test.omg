@@ -468,3 +468,121 @@ public machine test_prelude_capture_logical_filename_and_retained_decl(
     );
     assert_true(bad_tc.status == |cu|::CUSTODY_ERR_NOT_TOOLCHAIN);
 }
+
+// Verifies Rust #19457 parity: reusing a precomputed admitted content digest produces
+// byte-identical custody entries and toolchain identity digests while failing closed on
+// non-toolchain origins, invalid spans, or altered digests.
+public machine test_precomputed_content_digest_reuse_and_refusals(
+    bufs: @mutable CustodyTestBufs
+)
+    satisfies SourceAdmissionTests::run
+    crashes? Trap
+{
+    let path_lit: [u8; 35] = "/compiler/core/identity/fixture.omg";
+    let root_lit: [u8; 14] = "/compiler/core";
+    let src_lit: [u8; 28] = "public machine fixture() {}\n";
+
+    let path_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 0u64, @path_lit[..]);
+    let root_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 35u64, @root_lit[..]);
+    let src_span: |cu|::TextSpan = append_bytes(@mutable bufs.arena[..], 49u64, @src_lit[..]);
+
+    let tc_file: |cu|::SourceFile = |cu|::SourceFile {
+        source_id: |st|::source_id_new(0u64),
+        path: path_span,
+        package_root: root_span,
+        has_package_identity: false,
+        package_identity: |sp|::package_key_zero(),
+        dependency_scope: |sp|::DEP_SCOPE_PRODUCT,
+        origin: |cu|::SOURCE_ORIGIN_TOOLCHAIN,
+        resolution_stratum: |cu|::STRATUM_BASE,
+        source: src_span
+    };
+
+    let admitted_digest: [u8; 32] = |sp|::source_content_digest(@mutable bufs.enc, @src_lit[..]);
+
+    // Positive: canonical_source_entry_with_digest matches canonical_source_entry byte-for-byte.
+    let e_fresh: |cu|::EncodeEntryResult = |cu|::canonical_source_entry(
+        @mutable bufs.enc,
+        tc_file,
+        @bufs.arena[..],
+        false,
+        @mutable bufs.scratch_entry[0u64..1024u64],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    let e_reused: |cu|::EncodeEntryResult = |cu|::canonical_source_entry_with_digest(
+        tc_file,
+        @bufs.arena[..],
+        false,
+        admitted_digest,
+        @mutable bufs.scratch_entry[1024u64..2048u64],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(e_fresh.status == |cu|::CUSTODY_OK && e_reused.status == |cu|::CUSTODY_OK);
+    assert_true(e_fresh.written == e_reused.written && e_fresh.written <= 1024u64);
+    assert_true(bytes_eq(@bufs.scratch_entry[0u64..e_fresh.written], @bufs.scratch_entry[1024u64..(1024u64 + e_reused.written)]));
+
+    // Positive: toolchain_source_identity_digest_with_digest matches fresh digest identically.
+    let d_fresh: |cu|::DigestResult = |cu|::toolchain_source_identity_digest(
+        @mutable bufs.enc,
+        tc_file,
+        @bufs.arena[..],
+        @mutable bufs.scratch_entry[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    let d_reused: |cu|::DigestResult = |cu|::toolchain_source_identity_digest_with_digest(
+        @mutable bufs.enc,
+        tc_file,
+        @bufs.arena[..],
+        admitted_digest,
+        @mutable bufs.scratch_entry[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(d_fresh.status == |cu|::CUSTODY_OK && d_reused.status == |cu|::CUSTODY_OK);
+    assert_true(digest_eq(d_fresh.digest, d_reused.digest));
+
+    // Negative twin 1: altering the precomputed digest changes the toolchain revision digest.
+    mutable altered_digest: [u8; 32] = admitted_digest;
+    altered_digest[0u64] = altered_digest[0u64] ^ 1u8;
+    let d_altered: |cu|::DigestResult = |cu|::toolchain_source_identity_digest_with_digest(
+        @mutable bufs.enc,
+        tc_file,
+        @bufs.arena[..],
+        altered_digest,
+        @mutable bufs.scratch_entry[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(d_altered.status == |cu|::CUSTODY_OK && !digest_eq(d_fresh.digest, d_altered.digest));
+
+    // Negative twin 2: non-toolchain source fails closed with CUSTODY_ERR_NOT_TOOLCHAIN.
+    mutable user_file: |cu|::SourceFile = tc_file;
+    user_file.origin = |cu|::SOURCE_ORIGIN_USER;
+    let bad_origin: |cu|::DigestResult = |cu|::toolchain_source_identity_digest_with_digest(
+        @mutable bufs.enc,
+        user_file,
+        @bufs.arena[..],
+        admitted_digest,
+        @mutable bufs.scratch_entry[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(bad_origin.status == |cu|::CUSTODY_ERR_NOT_TOOLCHAIN);
+
+    // Negative twin 3: out-of-bounds source span fails closed with CUSTODY_ERR_INVALID_SPAN.
+    mutable bad_span_file: |cu|::SourceFile = tc_file;
+    bad_span_file.source = |cu|::TextSpan { start: 250u64, len: 32u64 };
+    let bad_span: |cu|::EncodeEntryResult = |cu|::canonical_source_entry_with_digest(
+        bad_span_file,
+        @bufs.arena[..],
+        false,
+        admitted_digest,
+        @mutable bufs.scratch_entry[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(bad_span.status == |cu|::CUSTODY_ERR_INVALID_SPAN);
+}

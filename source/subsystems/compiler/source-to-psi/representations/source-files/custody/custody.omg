@@ -845,12 +845,13 @@ machine path_file_name(
     }
 }
 
-// Encodes the canonical consumed-source-unit record for `file` into `out_entry`.
-public machine canonical_source_entry(
-    enc: @mutable |dde|::DomainDigestEncoder,
+// Encodes the canonical consumed-source-unit record for `file` into `out_entry`
+// reusing a precomputed `content_digest` (matching Rust `consumed_source_unit_with_digest`).
+public machine canonical_source_entry_with_digest(
     file: SourceFile,
     bytes: @[u8],
     generated: bool,
+    content_digest: [u8; 32],
     out_entry: @mutable [u8],
     scratch_starts: @mutable [u64],
     scratch_lens: @mutable [u64]
@@ -865,11 +866,9 @@ public machine canonical_source_entry(
                         true -> {
                             let pe: u64 = file.path.start + file.path.len;
                             let re: u64 = file.package_root.start + file.package_root.len;
-                            let se: u64 = file.source.start + file.source.len;
                             let path: @[u8] = @bytes[file.path.start..pe];
                             let root: @[u8] = @bytes[file.package_root.start..re];
-                            let src: @[u8] = @bytes[file.source.start..se];
-                            encode_slices(enc, file, path, root, src, generated, out_entry, scratch_starts, scratch_lens)
+                            encode_slices(file, path, root, file.source.len, content_digest, generated, out_entry, scratch_starts, scratch_lens)
                         },
                         _ -> EncodeEntryResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
                     },
@@ -879,11 +878,11 @@ public machine canonical_source_entry(
     }
 
     machine encode_slices(
-        enc: @mutable |dde|::DomainDigestEncoder,
         file: SourceFile,
         path: @[u8],
         root: @[u8],
-        src: @[u8],
+        src_len: u64,
+        content_digest: [u8; 32],
         generated: bool,
         out_entry: @mutable [u8],
         scratch_starts: @mutable [u64],
@@ -892,7 +891,6 @@ public machine canonical_source_entry(
         requires scratch_starts.length == scratch_lens.length
         requires path.length <= MAX_BYTES_LEN && root.length <= MAX_BYTES_LEN
     {
-        let content_digest: [u8; 32] = |sp|::source_content_digest(enc, src);
         match file.origin == SOURCE_ORIGIN_USER {
             true ->
                 match file.has_package_identity {
@@ -924,7 +922,7 @@ public machine canonical_source_entry(
                                             rel,
                                             @scratch_starts[0u64..comps.count],
                                             @scratch_lens[0u64..comps.count],
-                                            src.length,
+                                            src_len,
                                             content_digest
                                         );
                                         match r.status == |sp|::UNIT_OK {
@@ -963,7 +961,7 @@ public machine canonical_source_entry(
                                                     path,
                                                     @scratch_starts[0u64..comps.count],
                                                     @scratch_lens[0u64..comps.count],
-                                                    src.length,
+                                                    src_len,
                                                     content_digest
                                                 );
                                                 match r.status == |sp|::UNIT_OK {
@@ -1007,7 +1005,7 @@ public machine canonical_source_entry(
                                                             rel,
                                                             @scratch_starts[0u64..comps.count],
                                                             @scratch_lens[0u64..comps.count],
-                                                            src.length,
+                                                            src_len,
                                                             content_digest
                                                         );
                                                         match r.status == |sp|::UNIT_OK {
@@ -1030,6 +1028,56 @@ public machine canonical_source_entry(
     }
 }
 
+// Encodes the canonical consumed-source-unit record for `file` into `out_entry`.
+public machine canonical_source_entry(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: SourceFile,
+    bytes: @[u8],
+    generated: bool,
+    out_entry: @mutable [u8],
+    scratch_starts: @mutable [u64],
+    scratch_lens: @mutable [u64]
+) -> EncodeEntryResult
+    requires scratch_starts.length == scratch_lens.length
+{
+    match file.source.start <= MAX_BYTES_LEN && file.source.len <= MAX_BYTES_LEN && file.source.start + file.source.len <= bytes.length {
+        true -> {
+            let se: u64 = file.source.start + file.source.len;
+            let content_digest: [u8; 32] = |sp|::source_content_digest(enc, @bytes[file.source.start..se]);
+            canonical_source_entry_with_digest(file, bytes, generated, content_digest, out_entry, scratch_starts, scratch_lens)
+        },
+        _ -> EncodeEntryResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
+    }
+}
+
+// Computes the toolchain source identity digest using a precomputed `content_digest`
+// without re-hashing source bytes (matching Rust `toolchain_source_identity_digest_with_digest`).
+public machine toolchain_source_identity_digest_with_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: SourceFile,
+    bytes: @[u8],
+    content_digest: [u8; 32],
+    scratch_entry: @mutable [u8],
+    scratch_starts: @mutable [u64],
+    scratch_lens: @mutable [u64]
+) -> DigestResult
+    requires scratch_starts.length == scratch_lens.length
+{
+    match source_origin_is_toolchain(file.origin) {
+        true -> {
+            let entry: EncodeEntryResult = canonical_source_entry_with_digest(file, bytes, false, content_digest, scratch_entry, scratch_starts, scratch_lens);
+            match entry.status == CUSTODY_OK && entry.written <= scratch_entry.length {
+                true -> DigestResult {
+                        status: CUSTODY_OK,
+                        digest: |sp|::toolchain_source_revision_digest(enc, @scratch_entry[0u64..entry.written])
+                    },
+                _ -> DigestResult { status: entry.status, digest: zero_digest() }
+            }
+        },
+        _ -> DigestResult { status: CUSTODY_ERR_NOT_TOOLCHAIN, digest: zero_digest() }
+    }
+}
+
 public machine toolchain_source_identity_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     file: SourceFile,
@@ -1041,16 +1089,15 @@ public machine toolchain_source_identity_digest(
     requires scratch_starts.length == scratch_lens.length
 {
     match source_origin_is_toolchain(file.origin) {
-        true -> {
-            let entry: EncodeEntryResult = canonical_source_entry(enc, file, bytes, false, scratch_entry, scratch_starts, scratch_lens);
-            match entry.status == CUSTODY_OK && entry.written <= scratch_entry.length {
-                true -> DigestResult {
-                        status: CUSTODY_OK,
-                        digest: |sp|::toolchain_source_revision_digest(enc, @scratch_entry[0u64..entry.written])
-                    },
-                _ -> DigestResult { status: entry.status, digest: zero_digest() }
-            }
-        },
+        true ->
+            match file.source.start <= MAX_BYTES_LEN && file.source.len <= MAX_BYTES_LEN && file.source.start + file.source.len <= bytes.length {
+                true -> {
+                    let se: u64 = file.source.start + file.source.len;
+                    let content_digest: [u8; 32] = |sp|::source_content_digest(enc, @bytes[file.source.start..se]);
+                    toolchain_source_identity_digest_with_digest(enc, file, bytes, content_digest, scratch_entry, scratch_starts, scratch_lens)
+                },
+                _ -> DigestResult { status: CUSTODY_ERR_INVALID_SPAN, digest: zero_digest() }
+            },
         _ -> DigestResult { status: CUSTODY_ERR_NOT_TOOLCHAIN, digest: zero_digest() }
     }
 }
