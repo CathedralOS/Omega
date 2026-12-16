@@ -620,21 +620,10 @@ impl<'a> DefaultRequirements<'a> {
             .row(root)
             .map(|row| row.1)
             .ok_or_else(|| self.error("a default write has no declared source"))?;
-        let borrowed_arrival =
-            crate::arrival_parameter(self.machine, root).is_some_and(|parameter| {
-                parameter.access != terminal_psi::StructuralAccess::Owned
-                    && matches!(
-                        self.machine.structural_place(root).map(|place| place.kind),
-                        Some(semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. })
-                    )
-            });
+        let borrowed_arrival = self.declared.is_borrowed_block_parameter(root);
         if !path.contains(&StructuralPathSegment::Referent)
             && !borrowed_arrival
-            && !(payload
-                && crate::descriptor_results::is_descriptor(
-                    self.types.iter(),
-                    self.carrier(root, path)?,
-                ))
+            && !(payload && self.is_descriptor(self.carrier(root, path)?))
         {
             self.check_window_element_domains(root, path)?;
             return Ok(vec![(root, path.to_vec())]);
@@ -698,10 +687,8 @@ impl<'a> DefaultRequirements<'a> {
             .ok_or_else(|| self.error("default restoration has no exact descriptor location"))?;
         let captured = if payload
             && !prefix.contains(&StructuralPathSegment::Referent)
-            && crate::descriptor_results::is_descriptor(
-                self.types.iter(),
-                self.carrier(root, prefix)?,
-            ) {
+            && self.is_descriptor(self.carrier(root, prefix)?)
+        {
             references
                 .descriptor_backing_storage_family(self.machine.id, before, &location)
                 .map_err(|detail| self.error(detail))?
@@ -735,7 +722,7 @@ impl<'a> DefaultRequirements<'a> {
                 }
                 if let Some((_, root_type, _)) = self.declared.row(source)
                     && let Some(window) = projection.captured_array_window(
-                        self.types.iter(),
+                        self.type_lookup(),
                         *root_type,
                         |(block, index)| {
                             self.machine
@@ -753,7 +740,7 @@ impl<'a> DefaultRequirements<'a> {
                         fields.extend_from_slice(path);
                     }
                     if crate::projection_stays_in_inline_storage(
-                        self.types.iter(),
+                        self.type_lookup(),
                         window.presentation,
                         &fields,
                     ) {
@@ -920,7 +907,7 @@ impl<'a> DefaultRequirements<'a> {
                 continue;
             }
             let Some(carrier) =
-                crate::qualification_path_carrier(self.types.iter(), *root_type, prefix)
+                crate::qualification_path_carrier(self.type_lookup(), *root_type, prefix)
             else {
                 return Ok(false);
             };

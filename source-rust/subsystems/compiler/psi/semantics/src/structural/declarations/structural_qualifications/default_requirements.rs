@@ -121,6 +121,7 @@ impl<'a> DefaultRequirements<'a> {
             })?;
         Ok(Self {
             types,
+            type_index: None,
             domains,
             machine,
             declared: Declared::new(machine)?,
@@ -139,6 +140,7 @@ impl<'a> DefaultRequirements<'a> {
         }
         Ok(Self {
             types,
+            type_index: None,
             domains,
             machine,
             declared: Declared::new(machine)?,
@@ -161,11 +163,33 @@ impl<'a> DefaultRequirements<'a> {
                 })?;
         Ok(Self {
             types: type_index.types(),
+            type_index: Some(type_index),
             domains,
             machine,
             declared: Declared::new(machine)?,
             type_defaults: std::borrow::Cow::Borrowed(type_defaults),
         })
+    }
+
+    pub(super) fn type_lookup(&self) -> TypeLookup<'a> {
+        match self.type_index {
+            Some(index) => TypeLookup::Indexed(index),
+            None => TypeLookup::Slice(self.types),
+        }
+    }
+
+    pub(super) fn is_descriptor(&self, id: StructuralTypeId) -> bool {
+        match self.type_index {
+            Some(index) => index.is_descriptor(id),
+            None => crate::descriptor_results::is_descriptor(self.types.iter(), id),
+        }
+    }
+
+    fn type_position(&self, id: StructuralTypeId) -> Option<usize> {
+        match self.type_index {
+            Some(index) => index.position(id),
+            None => self.types.binary_search_by_key(&id, |row| row.id).ok(),
+        }
     }
 
     pub(super) fn error(&self, detail: &'static str) -> StructuralQualificationError {
@@ -186,7 +210,7 @@ impl<'a> DefaultRequirements<'a> {
             .row(root)
             .map(|row| row.1)
             .ok_or_else(|| self.error("a default requirement has no actual storage root"))?;
-        crate::runtime_structural_path_tip(self.types.iter(), ty, path)
+        crate::runtime_structural_path_tip(self.type_lookup(), ty, path)
             .map(|row| row.id)
             .ok_or_else(|| self.error("a default requirement has no structural carrier"))
     }
@@ -204,7 +228,7 @@ impl<'a> DefaultRequirements<'a> {
             return false;
         };
         if !matches!(
-            crate::runtime_read_projection_tip(self.types.iter(), *ty, path),
+            crate::runtime_read_projection_tip(self.type_lookup(), *ty, path),
             Some(crate::Position::ByteElement)
         ) {
             return false;
@@ -231,9 +255,7 @@ impl<'a> DefaultRequirements<'a> {
         &self,
         id: StructuralTypeId,
     ) -> Judged<&'a StructuralTypeDeclaration> {
-        self.types
-            .binary_search_by_key(&id, |row| row.id)
-            .ok()
+        self.type_position(id)
             .map(|position| &self.types[position])
             .ok_or_else(|| self.error("a default requirement names an absent carrier"))
     }
@@ -435,7 +457,7 @@ impl<'a> DefaultRequirements<'a> {
                     continue;
                 }
                 let leaf =
-                    crate::qualification_path_carrier(self.types.iter(), *ty, &qualified.path)
+                    crate::qualification_path_carrier(self.type_lookup(), *ty, &qualified.path)
                         .ok_or_else(|| {
                             self.error("a default inventory names an absent element path")
                         })?;
@@ -483,9 +505,7 @@ impl<'a> DefaultRequirements<'a> {
     }
 
     pub(super) fn type_has_defaults(&self, carrier: StructuralTypeId) -> Judged<bool> {
-        self.types
-            .binary_search_by_key(&carrier, |row| row.id)
-            .ok()
+        self.type_position(carrier)
             .map(|position| self.type_defaults[position])
             .ok_or_else(|| self.error("a default inventory names an absent carrier"))
     }
@@ -510,7 +530,7 @@ impl<'a> DefaultRequirements<'a> {
                 continue;
             };
             let carrier =
-                crate::qualification_path_carrier(self.types.iter(), root, &suffix[..index])
+                crate::qualification_path_carrier(self.type_lookup(), root, &suffix[..index])
                     .ok_or_else(|| {
                         self.error("a default inventory names an absent element path")
                     })?;
@@ -562,7 +582,7 @@ impl<'a> DefaultRequirements<'a> {
                             Some(StructuralPathSegment::AllElements) => {
                                 // A marker adds no storage predicate, regardless of array length.
                                 let leaf = crate::qualification_path_carrier(
-                                    self.types.iter(),
+                                    self.type_lookup(),
                                     *element,
                                     &suffix[1..],
                                 )

@@ -9,6 +9,7 @@ impl<'a> Storage<'a> {
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
+        include_relied: bool,
     ) -> Checked<Vec<Touch<'a>>> {
         let mut op_has_invocation = Vec::new();
         if !tables.invocations.is_empty() {
@@ -46,9 +47,10 @@ impl<'a> Storage<'a> {
                 }
                 let mut relied = Vec::new();
                 let how = if let Some(leaf) = self.read_leaf(operation)? {
-                    if !self
-                        .read_premises(references, tables, operation)?
-                        .is_empty()
+                    if include_relied
+                        && !self
+                            .read_premises(references, tables, operation)?
+                            .is_empty()
                     {
                         relied.push(leaf);
                     }
@@ -161,9 +163,11 @@ impl<'a> Storage<'a> {
                             .map(|bound| bound.leaf),
                     );
                     let mut relied = Vec::new();
-                    for (_, leaf, _) in self.payload_premises(references, tables, block)? {
-                        if !relied.contains(&leaf) {
-                            relied.push(leaf);
+                    if include_relied {
+                        for (_, leaf, _) in self.payload_premises(references, tables, block)? {
+                            if !relied.contains(&leaf) {
+                                relied.push(leaf);
+                            }
                         }
                     }
                     touches.push(Touch {
@@ -325,7 +329,7 @@ impl<'a> Storage<'a> {
         let mut uses = Vec::new();
         let mut goals = Vec::new();
         let holes = self.initialization_holes(references, tables, omission_transfers)?;
-        for touch in self.touches(references, tables)? {
+        for touch in self.touches(references, tables, false)? {
             if self.consumes_hole(references, tables, &holes, &touch)? {
                 uses.push(StorageUse {
                     at: touch.at,
@@ -1119,7 +1123,7 @@ impl<'a> Storage<'a> {
         if windows.is_empty() {
             return Ok(());
         }
-        for touch in self.touches(references, tables)? {
+        for touch in self.touches(references, tables, true)? {
             let backings = TouchBackings {
                 used: touch
                     .used
