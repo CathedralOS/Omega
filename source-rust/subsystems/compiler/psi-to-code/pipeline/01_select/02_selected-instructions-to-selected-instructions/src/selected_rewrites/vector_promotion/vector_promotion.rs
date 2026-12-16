@@ -3518,6 +3518,9 @@ fn insert_late_vzeroupper(
         inst
     };
 
+    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
+    let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
+
     let mut inserted = false;
     for block in &mut function.blocks {
         let block_needs_call = block
@@ -3531,13 +3534,26 @@ fn insert_late_vzeroupper(
         if !block_needs_call && !block_needs_return {
             continue;
         }
+        let track_settlement = has_settlements && settled_blocks.contains(block.id.0);
+        let old_len = block.instructions.len();
         if !block_needs_call {
             block.instructions.push(make_vzeroupper(&mut next_inst_id));
+            if track_settlement {
+                let mut pos_map: Vec<u32> = (0..old_len).map(|i| i as u32).collect();
+                pos_map.push((old_len + 1) as u32);
+                settlement_remaps.push((block.id, pos_map));
+            }
             inserted = true;
             continue;
         }
-        let mut out = Vec::with_capacity(block.instructions.len() + 2);
-        for inst in block.instructions.drain(..) {
+        let mut pos_map = if track_settlement {
+            vec![0u32; old_len + 1]
+        } else {
+            Vec::new()
+        };
+        let mut out = Vec::with_capacity(old_len + 2);
+        let mut block_inserted = false;
+        for (old_idx, inst) in block.instructions.drain(..).enumerate() {
             if needs_vzeroupper_before_inst(&inst.kind) {
                 if matches!(
                     inst.kind,
@@ -3554,14 +3570,27 @@ fn insert_late_vzeroupper(
                         && out[save_index - 1].kind == SelectedInstructionKind::VZeroUpper;
                     if !already_zeroed {
                         out.insert(save_index, make_vzeroupper(&mut next_inst_id));
+                        if track_settlement {
+                            let threshold = save_index as u32;
+                            for p in &mut pos_map[..old_idx] {
+                                if *p >= threshold {
+                                    *p += 1;
+                                }
+                            }
+                        }
                         inserted = true;
+                        block_inserted = true;
                     }
                 } else if out.last().map(|prev: &SelectedInstruction| prev.kind)
                     != Some(SelectedInstructionKind::VZeroUpper)
                 {
                     out.push(make_vzeroupper(&mut next_inst_id));
                     inserted = true;
+                    block_inserted = true;
                 }
+            }
+            if track_settlement {
+                pos_map[old_idx] = out.len() as u32;
             }
             out.push(inst);
         }
@@ -3571,8 +3600,24 @@ fn insert_late_vzeroupper(
         {
             out.push(make_vzeroupper(&mut next_inst_id));
             inserted = true;
+            block_inserted = true;
+        }
+        if track_settlement && block_inserted {
+            pos_map[old_len] = out.len() as u32;
+            settlement_remaps.push((block.id, pos_map));
         }
         block.instructions = out;
+    }
+    if !settlement_remaps.is_empty() {
+        for settlement in &mut function.boundary_settlements {
+            if let Some((_, pos_map)) = settlement_remaps
+                .iter()
+                .find(|(block_id, _)| *block_id == settlement.block)
+                && let Some(&new_idx) = pos_map.get(settlement.instruction_index as usize)
+            {
+                settlement.instruction_index = new_idx;
+            }
+        }
     }
     inserted
 }
@@ -4042,5 +4087,153 @@ mod cfg_analysis_tests {
             &chunk_kill_bits,
         );
         assert_eq!(live_in, vec![0b1101, 0b1101, 0b1111, 0b1000, 0]);
+    }
+
+    #[test]
+    fn insert_late_vzeroupper_shifts_boundary_settlements() {
+        use super::*;
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let vzeroupper_key = keys.vzeroupper.expect("x86_64 vzeroupper constraint");
+        let vzeroupper_row = env.constraint(vzeroupper_key).expect("vzeroupper row");
+        let op_id = semantic_vocabulary::OperationId::new(7).unwrap();
+        let make_settlement = |block: SelectedBlockId, instruction_index: u32| {
+            selected_instructions::SelectedBoundarySettlement {
+                block,
+                instruction_index,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    },
+            }
+        };
+
+        let mut func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![
+                    make_settlement(SelectedBlockId(0), 1),
+                    make_settlement(SelectedBlockId(0), 2),
+                    make_settlement(SelectedBlockId(1), 0),
+                ],
+                structural_block_parameters: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: selected_instructions::SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(1).unwrap(),
+                    ),
+                    instructions: vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::SaveFloatingControl {
+                                slot: LocalStorageSlotId::Boundary { operation: op_id },
+                            },
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::NormalizedForeignCall {
+                                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                                ordinal: 0,
+                            },
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: {
+                                let mut prov = SelectedInstructionProvenance::default();
+                                prov.operations.push(op_id);
+                                prov
+                            },
+                        },
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: selected_instructions::SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(2).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(4),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
+                    },
+                },
+            ]
+            .into(),
+        };
+
+        assert!(insert_late_vzeroupper(
+            &mut func,
+            vzeroupper_key,
+            vzeroupper_row,
+            true,
+        ));
+        assert_eq!(func.blocks[0].instructions.len(), 4);
+        assert_eq!(
+            func.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::VZeroUpper
+        );
+        assert_eq!(
+            func.blocks[0].instructions[2].id,
+            SelectedInstructionId(2),
+            "NormalizedForeignCall should shift from index 1 to index 2"
+        );
+        assert_eq!(
+            func.blocks[0].instructions[3].kind,
+            SelectedInstructionKind::VZeroUpper
+        );
+        assert_eq!(func.boundary_settlements[0].instruction_index, 2);
+        assert_eq!(func.boundary_settlements[1].instruction_index, 4);
+        assert_eq!(func.blocks[1].instructions.len(), 1);
+        assert_eq!(func.boundary_settlements[2].instruction_index, 1);
     }
 }
