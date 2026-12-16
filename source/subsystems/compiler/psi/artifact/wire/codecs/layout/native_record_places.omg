@@ -151,11 +151,14 @@ machine inventory_rows(
         index == records.length -> layout_index == layouts.length,
         selected && records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
             inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+        !selected && index == 0 && records[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR ->
+            scalar_type(bytes, @records[0], false).tag != 0 && inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
             let element: u64 = record_index(records, row.target_type, 0);
+            let primitive: bool = index > 0 && row.target_type == records[0].header.type_id && scalar_type(bytes, @records[0], false).tag != 0;
             let extent: ArrayExtent = array_extent(bytes, @row, row.target_type, row.header.declaration_identity == 0);
-            transition element < index && extent.ok && extent.length != 0 {
+            transition (element < index || primitive) && extent.ok && extent.length != 0 {
                 true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 false -> false
             }
@@ -237,6 +240,8 @@ public data Place [copy] {
     fields_per_element: u64;
     extent: u64;
     element: |places|::ScalarTypeWire;
+    explicit_elements: bool;
+    argument_start: u64;
     live: bool;
 }
 
@@ -247,6 +252,8 @@ public data Locals {
     cases: [CaseFields; 64];
     case_count: u64;
     ids: [u64; 64];
+    array_types: [u64; 64];
+    array_widths: [u64; 64];
     identities: [u64; 64];
     scalars: [|places|::ScalarTypeWire; 64];
     count: u64;
@@ -389,7 +396,7 @@ machine read_storage(
                     let total: u64 = place.extent *| width;
                     place.record_element = element;
                     place.fields_per_element = width;
-                    total <= locals.ids.length && read_record(bytes, records, @records[target], locals) && repeat_fields(locals, width, total -| width)
+                    total <= locals.ids.length && read_record(bytes, records, @records[target], locals, false) && repeat_fields(locals, width, total -| width)
                 },
                 _ -> {
                     place.element = match anonymous {
@@ -403,7 +410,7 @@ machine read_storage(
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             place.multiplicity = row.header.multiplicity;
-            read_record(bytes, records, @row, locals)
+            read_record(bytes, records, @row, locals, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
         }
     }
 }
@@ -412,7 +419,8 @@ machine read_record(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     row: @|catalog|::StructuralRow,
-    locals: @mutable Locals
+    locals: @mutable Locals,
+    allow_arrays: bool
 ) -> bool {
     let h: |types|::DeclarationHeader = row.header;
     transition {
@@ -429,7 +437,8 @@ machine read_record(
                 @mutable reader,
                 locals,
                 row.field_count,
-                0
+                0,
+                allow_arrays
             ) && reader.offset == input.length
         }
     }
@@ -504,7 +513,7 @@ machine read_cases(
                         count: n.value as u64
                     };
                     locals.case_count = index + 1;
-                    transition read_fields(module_bytes, records, input, reader, locals, n.value as u64, 0) {
+                    transition read_fields(module_bytes, records, input, reader, locals, n.value as u64, 0, false) {
                         false -> false,
                         true -> read_cases(module_bytes, records, input, reader, locals, remaining - 1)
                     }
@@ -536,6 +545,63 @@ public machine case_fields(
     }
 }
 
+// Reserve consecutive scalar positions for a nonempty fixed array. Only
+// its first position has a field identity. A scalar field access must
+// never select the first element implicitly.
+machine reserve_array_field(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    locals: @mutable Locals,
+    storage: u64,
+    index: u64
+) -> bool
+    requires index <= records.length
+    terminates by records.length - index
+{
+    let first: u64 = locals.total;
+    transition {
+        index == records.length || first >= locals.ids.length -> false,
+        records[index].header.type_id != storage -> reserve_array_field(bytes, records, locals, storage, index + 1),
+        _ -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let anonymous: bool = row.header.declaration_identity == 0;
+            let extent: u64 = array_extent(bytes, @row, row.target_type, anonymous).length;
+            let scalar: |places|::ScalarTypeWire = match anonymous {
+                true -> inline_scalar(bytes, records, row.target_type, 0),
+                false -> scalar_type(bytes, @records[0], false)
+            };
+            transition {
+                !anonymous && row.target_type != records[0].header.type_id -> false,
+                extent == 0 || extent > locals.ids.length - first || scalar.tag == 0 -> false,
+                _ -> {
+                    locals.array_types[first] = storage;
+                    locals.array_widths[first] = extent;
+                    reserve(locals, scalar, extent)
+                }
+            }
+        }
+    }
+
+    machine reserve(
+        locals: @mutable Locals,
+        scalar: |places|::ScalarTypeWire,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let slot: u64 = locals.total;
+        transition {
+            remaining == 0 -> true,
+            slot >= locals.scalars.length -> false,
+            _ -> {
+                locals.scalars[slot] = scalar;
+                locals.total = slot + 1;
+                reserve(locals, scalar, remaining - 1)
+            }
+        }
+    }
+}
+
 machine read_fields(
     module_bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -543,7 +609,8 @@ machine read_fields(
     reader: @mutable |wire|::WireReader,
     locals: @mutable Locals,
     remaining: u64,
-    previous: u64
+    previous: u64,
+    allow_arrays: bool
 ) -> bool
     terminates by remaining
 {
@@ -563,16 +630,23 @@ machine read_fields(
                 false -> scalar
             };
             reader.offset = field.end;
-            locals.scalars[index] = scalar;
             locals.ids[index] = field.header.field_id;
             // The catalog checks that each relevant field has a unique
             // identity. Rust supplies an inline carrier only if the same
             // primitive type also occurs in the structural type table.
             // Check any supplied carrier against the exact scalar below.
             locals.identities[index] = field.header.identity as u64;
-            locals.total = index + 1;
-            transition local_scalar(scalar) && carrier.tag == scalar.tag && carrier.sub_tag == scalar.sub_tag && carrier.width_bits == scalar.width_bits {
-                true -> read_fields(module_bytes, records, bytes, reader, locals, remaining - 1, field.header.field_id),
+            let accepted: bool = match field.field_type {
+                |fields|::FieldType::Structural { type_id } ->
+                    allow_arrays && !field.header.has_inline_carrier && reserve_array_field(module_bytes, records, locals, type_id, 0),
+                _ -> {
+                    locals.scalars[index] = scalar;
+                    locals.total = index + 1;
+                    local_scalar(scalar) && carrier.tag == scalar.tag && carrier.sub_tag == scalar.sub_tag && carrier.width_bits == scalar.width_bits
+                }
+            };
+            transition accepted {
+                true -> read_fields(module_bytes, records, bytes, reader, locals, remaining - 1, field.header.field_id, allow_arrays),
                 false -> false
             }
         }
@@ -730,7 +804,45 @@ public machine stable_record(
     }
 }
 
+public machine array_field_position(
+    locals: @Locals,
+    place: u64,
+    identity: u64,
+    element: u64
+) -> u64 {
+    let position: u64 = find_field(locals, place, identity, true);
+    transition {
+        place == 0 || place > locals.slots.length || !stable_record(locals, place) -> locals.ids.length,
+        _ -> {
+            let slot: u64 = locals.slots[place - 1].first +| position;
+            transition slot < locals.array_widths.length && element < locals.array_widths[slot] {
+                true -> position +| element,
+                false -> locals.ids.length
+            }
+        }
+    }
+}
+
 public machine field_position(
+    locals: @Locals,
+    place: u64,
+    field: u64,
+    identity: bool
+) -> u64 {
+    let position: u64 = find_field(locals, place, field, identity);
+    transition place > 0 && place <= locals.slots.length {
+        false -> locals.ids.length,
+        true -> {
+            let slot: u64 = locals.slots[place - 1].first +| position;
+            transition slot < locals.array_widths.length && locals.array_widths[slot] == 0 {
+                true -> position,
+                false -> locals.ids.length
+            }
+        }
+    }
+}
+
+machine find_field(
     locals: @Locals,
     place: u64,
     field: u64,
@@ -761,7 +873,7 @@ public machine field_position(
         transition {
             index == count -> locals.ids.length,
             first >= locals.ids.length || index >= locals.ids.length - first -> locals.ids.length,
-            !identity && locals.ids[first + index] == field -> index,
+            !identity && field != 0 && locals.ids[first + index] == field -> index,
             identity && field != 0 && locals.identities[first + index] == field -> index,
             _ -> find(locals, field, identity, first, count, index + 1)
         }
