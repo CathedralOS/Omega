@@ -989,7 +989,6 @@ public machine decode_module_catalog_with_sites(
                 bytes,
                 first_table_offset,
                 identity_count,
-                @mutable tables.path_scratch[..],
                 @mutable tables.param_types_scratch[..]
             );
             match prelude_result.status != |codec|::CODEC_OK {
