@@ -1250,3 +1250,115 @@ public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
     |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, bad_nested_decl, sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
+
+public machine test_deref_assignment_and_proof_output_binding()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "write slot";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "write");
+    let slot_name: u32 = |rside|::intern_name(@mutable resolved.names, "slot");
+    let helper_name: u32 = |rside|::intern_name(@mutable resolved.names, "helper");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 5u64);
+    let slot_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, slot_name, false, 0u32, 6u64, 10u64);
+    let helper_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, helper_name, true, 1u32, 0u64, 5u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let fn_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_UNIT);
+    let helper_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+    let mut_ref_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_ref_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0u32);
+    set_sym_type(@mutable typed, fn_sym, fn_type);
+    set_sym_type(@mutable typed, slot_sym, mut_ref_u64);
+    set_sym_type(@mutable typed, helper_sym, helper_type);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    _ = |pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false);
+    let helper_spec: u32 = |pside|::register_monomorphic_spec(@mutable prepared, helper_sym, 1u32, false);
+    require_ok(helper_spec != |pside|::SPEC_NONE);
+
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.used = 1u32;
+
+    // Expr 0: Name(slot), Expr 1: Dereference($slot), Expr 2: 42u64
+    // Expr 3: Name(helper), Expr 4: Call helper()
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::Dereference,
+            operand: make_handle(0u64)
+        }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(42), .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(3u64), .. }
+    };
+    tables.expressions.count = 5u64;
+    resolved.expr_syms[0] = slot_sym;
+    resolved.expr_syms[3] = helper_sym;
+    typed.expr_types[0] = mut_ref_u64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    typed.expr_types[3] = helper_type;
+    typed.expr_types[4] = |tside|::TYPE_UNIT;
+    prepared.expr_const[2] = |pside|::const_uint(42u64);
+    prepared.calls[4].target = |pside|::CallTarget::Machine { spec: helper_spec };
+
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
+        value: |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::ProofOutputBindingStatement {
+        value: |flow|::TableProofOutputBindingStatement { call: make_handle(4u64), .. }
+    };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+
+    let decl: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0u64, 1u64),
+        statements: make_span(0u64, 2u64),
+        ..
+    };
+
+    // Positive: `$slot = 42` on `@mutable u64` + ProofOutputBindingStatement lower cleanly.
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    require_ok(program.local_count == 1u32 && program.locals[0].is_mutable);
+
+    // Negative twin 1: `$slot = 42` on shared `@u64` fails closed with LOWER_REFUSAL_IMMUTABLE_WRITE.
+    set_sym_type(@mutable typed, slot_sym, shared_ref_u64);
+    typed.expr_types[0] = shared_ref_u64;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE);
+
+    // Negative twin 2: bare `slot = 42` (without `$`) on `@mutable u64` still fails closed.
+    set_sym_type(@mutable typed, slot_sym, mut_ref_u64);
+    typed.expr_types[0] = mut_ref_u64;
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
+        value: |flow|::TableAssignment { target: make_handle(0u64), value: make_handle(2u64) }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE);
+}
