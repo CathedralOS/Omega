@@ -36,6 +36,7 @@ public data Names {
     service: |service|::Surface;
     realization: |realized|::Realization;
     plan: |plans|::Plan;
+    records_page: |plans|::RecordPage;
     policy_machine: Text;
     policy_entry: Text;
 }
@@ -122,7 +123,17 @@ public machine retain(
                         false -> {}
                     };
                     names.realization = |realized|::lower(@input[start..start + size], file.source_id, generation, binding, workspace);
-                    names.plan = |plans|::check(input, file, calling_file, imported, binding, names.realization, workspace, @mutable surface.types);
+                    names.plan = |plans|::check(
+                        @mutable names.records_page,
+                        input,
+                        file,
+                        calling_file,
+                        imported,
+                        binding,
+                        names.realization,
+                        workspace,
+                        @mutable surface.types
+                    );
                     transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(
                             path,
                             @input[start..start + size],

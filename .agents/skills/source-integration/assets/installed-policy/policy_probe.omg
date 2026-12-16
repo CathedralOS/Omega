@@ -45,13 +45,29 @@ machine start()
     reaches |process|::StandardOutput
     crashes? Trap
 {
+    probe("linux_x86_64", |targets|::PROFILE_LINUX_X64);
+    probe("linux_arm64", |targets|::PROFILE_LINUX_ARM64);
+    probe("macos_x86_64", |targets|::PROFILE_MACOS_X64);
+    probe("macos_arm64", |targets|::PROFILE_MACOS_ARM64);
+    probe("windows_x86_64", |targets|::PROFILE_WINDOWS_X64);
+    probe("windows_arm64", |targets|::PROFILE_WINDOWS_ARM64);
+}
+
+machine probe(
+    name: @[u8],
+    profile: u8
+)
+    reaches |process|::StandardOutput
+    crashes? Trap
+{
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     mutable sources: |seed|::EntryContractSeeds;
     mutable source_bytes: [u8; 204800];
     mutable workspace: |installed|::InstalledProjection;
     mutable verdict: |checked|::CheckedProgramVerdict;
-    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
+    |out|::Console::write_line(name);
+    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
     let chosen: u8 = |selection|::select_entry_slot(@mutable selected, slot, false);
     let status: u8 = |seed|::seed_entry_contracts(@selected, @suppliers, 91, 37, @mutable source_bytes[..], 1, @mutable sources);
     show("selected ", chosen as u64);
@@ -80,7 +96,9 @@ machine start()
     show("machines ", workspace.helpers.policy.lowered.program.machine_count as u64);
     show("cases ", workspace.helpers.policy.lowered.program.case_count);
     show("fields ", workspace.helpers.policy.lowered.program.field_count);
-    let ok: bool = |frontend|::check_lowered(@workspace.helpers.policy.lowered.program, @workspace.surface.types, @mutable verdict);
+    show("bounds ", workspace.helpers.policy.lowered.program.field_bound_count);
+    let ok: bool = chosen == |selection|::SEED_OK && status == |selection|::SEED_OK && selection in |vocabulary|::Binding::Bound && workspace.helpers.policy.lowered.program.machine_count > 0
+        && |frontend|::check_lowered(@workspace.helpers.policy.lowered.program, @workspace.surface.types, @mutable verdict);
     show(
         "admitted ",
         match ok {

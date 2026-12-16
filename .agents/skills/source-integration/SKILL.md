@@ -21,14 +21,19 @@ timeout 120 "$root/build/omega-program" </dev/null
 Read selection, binding, machine count and checker verdict separately.
 The probe prints diagnostics and can exit successfully on a refusal.
 Require a bound entry, a nonempty program, admission and all machines
-checked before continuing to publication. This measures Linux x86-64 only.
+checked before continuing to publication. The probe runs on Linux x86-64 and checks all six hosted profiles. It does not execute target images.
 
 For a missing call target, compare the forwarded specialization with the
 lowered helper body. For a rejected case constructor, check that the
 calling declarations supplied the case and payload rows before lowering
 either machine page. If a local still lacks a default, inspect the declaring
 page's resolved types and field bounds. Equal syntax indices in the provider
-and calling files can refer to different types. Keep the checker unchanged.
+and calling files can refer to different types. Prepare the predicate
+constants on the declaring page too. A bound row alone may carry an
+unresolved obligation. For the installed RegisterSet, verify that the
+upper bound on register_count is inclusive at 64 and the enclosing
+BoundaryEntryPlan has a proved default. If a valid write of 25 fails,
+inspect those facts before changing the checker.
 
 ## Work backwards from native output
 

@@ -161,6 +161,9 @@ public machine clear_policy(
 // declared in the calling vocabulary. They share specialization ordinals,
 // but each machine pass must use its own resolved and prepared occurrences.
 public machine lower_policy(
+    vocabulary: @|parser|::ParsedRootItems,
+    records: @|resolve|::ResolvedPage,
+    record_types: @|typing|::TypedPage,
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     entry: @|resolve|::ResolvedPage,
@@ -169,13 +172,17 @@ public machine lower_policy(
     helpers: @|syntax|::ParsedText,
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
-    facts: @[|prepare|::PreparedPage; 2],
+    facts: @[|prepare|::PreparedPage; 3],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
 ) -> bool {
     clear_policy(body);
-    let first: ModuleResult = visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable body.program);
+    let layouts: ModuleResult = lower_records(vocabulary, records, record_types, @facts[2], resolved, typed, @mutable body.facts, @mutable body.program);
+    let first: ModuleResult = match layouts in ModuleResult::Complete {
+        true -> visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable body.program),
+        false -> layouts
+    };
     let result: ModuleResult = match first in ModuleResult::Complete {
         false -> first,
         true -> visit(Pass::Machines, helper_source, helpers, imported, types, @facts[1], resolved, typed, @mutable body.facts, @mutable body.program)
@@ -463,6 +470,40 @@ machine run_pass(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// The declaration-only pass consumes typed fields and prepared bounds.
+// There are no machine bodies or string literals to read on this pass.
+machine lower_records(
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prepare|::PreparedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ModuleResult {
+    let id: u64 = binding.source_id;
+    let scope: u32 = binding.module_scope;
+    let generation: u32 = binding.generation;
+    transition {
+        id == 0 || generation == 0 || scope <= |rside|::ROOT_SYMBOL || roots.count == 0 || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
+            ModuleResult::InvalidPage { source_id: id },
+        types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
+            ModuleResult::InvalidPage { source_id: id },
+        _ -> {
+            |typing|::load_binding(binding, resolved);
+            |typing|::load_page(types, typed);
+            |prepare|::load_page(facts, prepared);
+            let empty: [u8; 0] = [];
+            emit(Pass::Records, @empty[..], @empty[..], roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            transition |lpir|::is_ok(program) {
+                true -> ModuleResult::Complete,
+                false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
             }
         }
     }

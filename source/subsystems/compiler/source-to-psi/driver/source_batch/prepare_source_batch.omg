@@ -15,6 +15,7 @@ data Pass [copy] {
     case Declarations;
     case Bodies;
     case Requested;
+    case Records;
 }
 
 machine prepare_page(
@@ -91,6 +92,7 @@ machine prepare_roots(
             let declarations: bool = phase in Pass::Declarations;
             let root: |parser|::Root = roots.items[index];
             match root {
+                _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
                     match {
@@ -105,9 +107,13 @@ machine prepare_roots(
                     match item {
                         |records|::DataItem::Definition { definition } -> {
                             let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
-                            match declarations {
+                            match declarations || phase in Pass::Records {
                                 true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared),
-                                false -> |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared)
+                                false -> {}
+                            };
+                            match !declarations && |pside|::is_ok(prepared) {
+                                true -> |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared),
+                                false -> {}
                             };
                         },
                         _ -> {}
@@ -265,7 +271,7 @@ machine visit(
             ModuleResult::InvalidPage { source_id: id },
         _ -> {
             match phase {
-                Pass::Declarations -> {
+                _ if phase in Pass::Declarations || phase in Pass::Records -> {
                     page.source_id = id;
                     page.generation = binding.generation;
                     page.module_scope = binding.module_scope;
@@ -318,43 +324,6 @@ machine finish(
     }
 }
 
-// The installed calling vocabulary supplies layout declarations without
-// executable roots. Visit each record in its original module scope. In
-// particular, the second field of a record cannot inherit offset zero.
-machine prepare_layouts(
-    roots: @|parser|::ParsedRootItems,
-    scope: u32,
-    source_id: u64,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    index: u64
-)
-    requires index <= roots.count && roots.count <= roots.items.length
-    terminates by roots.count - index
-{
-    transition index < roots.count && |pside|::is_ok(prepared) {
-        false -> {},
-        true -> {
-            let root: |parser|::Root = roots.items[index];
-            match root {
-                |parser|::Root::Data { item } ->
-                    match item {
-                        |records|::DataItem::Definition { definition } -> {
-                            let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, scope, index as u32, |rside|::KIND_DATA);
-                            match symbol != |rside|::SYMBOL_NONE && definition.name.source_span.source_id == source_id {
-                                true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, symbol, prepared),
-                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
-                            }
-                        },
-                        _ -> {}
-                    },
-                _ -> {}
-            };
-            prepare_layouts(roots, scope, source_id, resolved, prepared, index + 1)
-        }
-    }
-}
-
 // Preparing a named policy requires the concrete body of its forwarder.
 // A boundary call or a target selected only on the helper page cannot
 // stand in for the provider's closed machine specialization.
@@ -363,6 +332,8 @@ public machine prepare_forwarding_call(
     entry: @|resolve|::ResolvedPage,
     entry_types: @|typing|::TypedPage,
     vocabulary: @|parser|::ParsedRootItems,
+    records: @|resolve|::ResolvedPage,
+    record_types: @|typing|::TypedPage,
     scope: u32,
     vocabulary_id: u64,
     helpers: @|parser|::ParsedRootItems,
@@ -373,7 +344,7 @@ public machine prepare_forwarding_call(
     provider: u32,
     helper: u32,
     site: |rel|::PageHandle,
-    output: @mutable [PreparedPage; 2],
+    output: @mutable [PreparedPage; 3],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool {
     let call: u64 = site.arena_index as u64;
@@ -383,13 +354,17 @@ public machine prepare_forwarding_call(
         vocabulary.count == 0 || vocabulary.count > vocabulary.items.length || vocabulary.tables.text.count != 1 || vocabulary.tables.text.sources[0].generation != entry.generation ->
             false,
         scope <= |rside|::ROOT_SYMBOL || vocabulary_id == entry.source_id || vocabulary_id == imported.source_id -> false,
+        records.source_id != vocabulary_id || records.generation != entry.generation || records.module_scope != scope -> false,
         site.generation != entry.generation || call == 0 || call > |pside|::MAX_PREPARED_EXPRS -> false,
         _ -> {
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table(prepared);
-            prepare_layouts(vocabulary, scope, vocabulary_id, resolved, prepared, 0);
-            let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]);
+            let layouts: ModuleResult = visit(vocabulary, records, record_types, Pass::Records, resolved, typed, prepared, @mutable output[2]);
+            let first: ModuleResult = match layouts in ModuleResult::Complete {
+                true -> visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]),
+                false -> layouts
+            };
             let declarations: ModuleResult = match first in ModuleResult::Complete {
                 true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
                 false -> first
