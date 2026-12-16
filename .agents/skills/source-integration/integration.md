@@ -236,3 +236,15 @@ For example, a copied syntax resolver omitted the new service-reaches
 dependency even though every remaining location existed. Keep all current
 dependencies when narrowing registrations, including dependencies of
 transitive packages. Remove any test-only tags along with their groups.
+
+If that current graph exceeds host memory, narrow a disposable copy by
+following the selected test imports through each package. Keep the exact
+test bodies, their helpers and every dependency used by those imports.
+Compare the remaining manifest edges with the resulting package list.
+Include named DependencyRegistration values and discard only unused ones.
+Two named dependencies (Psi and bignum) survived a filter that considered
+only discarded registration results. A narrower entry point alone still
+reached 14.9 GB. Preserve bundled services and grants, check the focused
+copy with the compiler, and report the reduced scope. After a compiler
+is killed, verify its recorded PID is gone before moving a stale
+.omega-occupant out of the disposable build directory.
