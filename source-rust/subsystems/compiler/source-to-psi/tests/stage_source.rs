@@ -259,6 +259,46 @@ fn an_entryless_checked_product_publishes_reopenable_psi() {
 }
 
 #[test]
+fn side_table_stage_source_publishes_reopenable_psi_without_typed_trees() {
+    let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
+    let (files, root) = captured(
+        package,
+        "const VALUE: u32 = 17;
+        machine main() -> u32 reaches none { VALUE }",
+    );
+    let parsed =
+        source_compiler::ParsedStageSources::parse(Arc::new(files), vec![root], Vec::new())
+            .expect("stage source parses");
+    let request = parsed
+        .into_side_table_request(root)
+        .expect("stage source converts to side-table request");
+    let program = source_compiler::publish_syntax_via_side_tables(request)
+        .expect("side-table pipeline publishes portable Psi without TypedTrees");
+    let bytes = program
+        .artifact()
+        .expect("portable Psi artifact")
+        .to_bytes();
+    let reopened = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(reopened.to_bytes(), bytes);
+
+    // Negative twin: unproved postcondition must fail closed through the side-table path.
+    let (bad_files, bad_root) = captured(
+        package,
+        "machine main(x: u32) -> u32 ensures result > 10 reaches none { x }",
+    );
+    let bad_parsed =
+        source_compiler::ParsedStageSources::parse(Arc::new(bad_files), vec![bad_root], Vec::new())
+            .expect("negative stage source parses");
+    let bad_request = bad_parsed
+        .into_side_table_request(bad_root)
+        .expect("negative stage source converts to side-table request");
+    assert!(
+        source_compiler::publish_syntax_via_side_tables(bad_request).is_err(),
+        "unproved postcondition must be refused on the side-table path"
+    );
+}
+
+#[test]
 fn a_mutably_borrowed_generic_value_can_cross_an_unchanged_call() {
     let package = PackageKeyIdentity::from_digest([0x74; 32]).unwrap();
     let source = "data Item { field: i32; }

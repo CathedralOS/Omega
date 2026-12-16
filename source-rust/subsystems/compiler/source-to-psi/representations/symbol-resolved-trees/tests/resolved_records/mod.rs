@@ -57,6 +57,62 @@ fn intrinsic_finalization_preserves_occurrence_state_checks() {
     );
 }
 
+#[test]
+fn intrinsic_finalization_preserves_occurrence_state_checks_without_cloned_trees() {
+    use crate::source_resolved::AuthoredDeclarationSelections;
+    use source_declarations::declaration_selection::{
+        AuthoredDeclarationSelectionExposure as Exposure,
+        AuthoredDeclarationSelectionIntrinsic as Intrinsic,
+        AuthoredDeclarationSelectionKind as Kind,
+        AuthoredDeclarationSelectionLateBinding as Binding,
+        AuthoredDeclarationSelectionTarget as Target,
+    };
+    let mut selections = AuthoredDeclarationSelections::default();
+    let occurrence = selections
+        .record_late_bound(
+            Default::default(),
+            Exposure::PrivateImplementation,
+            Kind::Operator,
+            Binding::CheckedOperator,
+        )
+        .expect("record operator");
+    assert!(
+        selections
+            .finalize_intrinsic(occurrence, Binding::CheckedCall, Intrinsic::BuiltinOperator)
+            .is_err()
+    );
+    assert_eq!(
+        selections
+            .get(occurrence)
+            .expect("retained occurrence")
+            .target(),
+        Target::LateBound(Binding::CheckedOperator)
+    );
+    selections
+        .finalize_intrinsic(
+            occurrence,
+            Binding::CheckedOperator,
+            Intrinsic::BuiltinOperator,
+        )
+        .expect("finalize checked builtin");
+    assert_eq!(
+        selections
+            .get(occurrence)
+            .expect("retained occurrence")
+            .target(),
+        Target::Intrinsic(Intrinsic::BuiltinOperator)
+    );
+    assert!(
+        selections
+            .finalize_intrinsic(
+                occurrence,
+                Binding::CheckedOperator,
+                Intrinsic::BuiltinOperator
+            )
+            .is_err()
+    );
+}
+
 use crate::source_resolved::{
     AuthoredDeclarationSelectionExposure, AuthoredDeclarationSelectionKind,
     AuthoredDeclarationSelectionOccurrenceId, AuthoredSelectionExtensionRebaseError,
