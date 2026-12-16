@@ -14,20 +14,15 @@ use {psi_artifact_codec}/inspection/inspection_records.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
-use {psi_publication_records}/published_entry.omg;
 use {psi_program_identity}/identity.omg as program_identity;
 use {control_graph}/control_graph.omg;
 use refusals.omg;
 
 public data PsiVerifyWorkspace {
     digest: |digest_encoder|::DomainDigestEncoder;
-    identity_slots: [|semantic_prefix|::IdentitySlot; 8192];
-    declaration_scratch: [u8; 65536];
-    published_metadata: |published_entry|::PublishedEntryMetadata;
-    catalog_tables: |module_catalog|::ModuleCatalogTables;
+    inspection: |scalar_inspection|::InspectionWorkspace;
     scalar_parameters: [|scalar_body|::ScalarValue; 1024];
     scalar_operations: [|scalar_body|::ScalarOperation; 2048];
     scalar_arguments: [u64; 1024];
@@ -212,10 +207,10 @@ public machine inspect_artifact_manifest(
     match |module_inspection|::read(
             artifact_bytes,
             limits,
-            @mutable workspace.identity_slots[..],
-            @mutable workspace.declaration_scratch[..],
-            @mutable workspace.published_metadata,
-            @mutable workspace.catalog_tables
+            @mutable workspace.inspection.ids[..],
+            @mutable workspace.inspection.declaration_scratch[..],
+            @mutable workspace.inspection.metadata,
+            @mutable workspace.inspection.tables
         ) {
         |module_inspection|::ModuleInspection::Module { summary } ->
             ManifestInspection::Inspected {
@@ -292,10 +287,10 @@ machine verify_decoded_module(
     match |module_inspection|::read(
             artifact_bytes,
             policy.limits,
-            @mutable workspace.identity_slots[..],
-            @mutable workspace.declaration_scratch[..],
-            @mutable workspace.published_metadata,
-            @mutable workspace.catalog_tables
+            @mutable workspace.inspection.ids[..],
+            @mutable workspace.inspection.declaration_scratch[..],
+            @mutable workspace.inspection.metadata,
+            @mutable workspace.inspection.tables
         ) {
         |module_inspection|::ModuleInspection::Module { summary } ->
             verify_module_custody_and_admission(artifact_bytes, policy, workspace, format_marker, envelope_account, @summary),
@@ -395,8 +390,8 @@ machine verify_entry_and_bodies(
                     |contracts|::entry_for_execution(
                         @artifact_bytes[start..start + size],
                         @summary.counts,
-                        @workspace.catalog_tables,
-                        @workspace.identity_slots[..],
+                        @workspace.inspection.tables,
+                        @workspace.inspection.ids[..],
                         summary.identity_count,
                         @name[..length]
                     ) == entry_machine_id
@@ -464,13 +459,15 @@ machine verify_scalar_program_bodies(
         true -> @target [..size],
         false -> ""
     };
-    match |scalar_inspection|::read_program(
+    match |scalar_inspection|::inspect_program(
             artifact_bytes,
             policy.limits,
             selected,
             @mutable workspace.scalar_parameters[..],
             @mutable workspace.scalar_operations[..],
-            @mutable workspace.scalar_arguments[..]
+            @mutable workspace.scalar_arguments[..],
+            false,
+            @mutable workspace.inspection
         ) {
         |scalar_inspection|::Inspection::Program { summary } -> {
             let audit: BodyAuditTotals = audit_all_machines(@summary, @workspace.scalar_operations[..]);

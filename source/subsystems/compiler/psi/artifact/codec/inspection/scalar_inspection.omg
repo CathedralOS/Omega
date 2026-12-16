@@ -66,7 +66,8 @@ public machine read_program(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
 ) -> Inspection {
-    inspect_program(bytes, limits, target, parameters, operations, arguments, false)
+    mutable scratch: InspectionWorkspace;
+    inspect_program(bytes, limits, target, parameters, operations, arguments, false, @mutable scratch)
 }
 
 // The canonical bridge carries operation-level Trap sites into Stage 00.
@@ -79,55 +80,59 @@ public machine read_for_native_admission(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
 ) -> Inspection {
-    inspect_program(bytes, limits, target, parameters, operations, arguments, true)
+    mutable scratch: InspectionWorkspace;
+    inspect_program(bytes, limits, target, parameters, operations, arguments, true, @mutable scratch)
 }
 
-machine inspect_program(
+// A hosted project lends this storage to one inspection at a time.
+// Each table is read only over the prefix produced by this decode.
+public data InspectionWorkspace {
+    ids: [|prefix|::IdentitySlot; 8192];
+    declaration_scratch: [u8; 65536];
+    metadata: |publication|::PublishedEntryMetadata;
+    goals: [|evidence|::GoalLink; 8192];
+    tables: |catalog|::ModuleCatalogTables;
+    types: [u32; 1024];
+    scalar_types: [|scalar|::ScalarType; 4096];
+    graph: |scope|::ScalarGraph;
+}
+
+public machine inspect_program(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     target: @[u8],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
-    native_admission: bool
+    native_admission: bool,
+    scratch: @mutable InspectionWorkspace
 ) -> Inspection {
-    mutable ids: [|prefix|::IdentitySlot; 8192];
-    mutable declaration_scratch: [u8; 65536];
-    mutable metadata: |publication|::PublishedEntryMetadata;
-    mutable goals: [|evidence|::GoalLink; 8192];
-    match |records|::read_with_declarations(bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable metadata, @mutable goals[..]) {
+    match |records|::read_with_declarations(
+            bytes,
+            limits,
+            @mutable scratch.ids[..],
+            @mutable scratch.declaration_scratch[..],
+            @mutable scratch.metadata,
+            @mutable scratch.goals[..]
+        ) {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;
             transition {
                 start > bytes.length || len > bytes.length - start -> Inspection::RecordRefusal { reason: |records|::invalid_sections() },
                 len == 0 -> Inspection::UnsupportedShape,
-                layout.identity_count > ids.length || layout.identity_count > 4096 || !within_work(layout.work, len, parameters.length, operations.length) ->
+                layout.identity_count > scratch.ids.length || layout.identity_count > 4096 || !within_work(layout.work, len, parameters.length, operations.length) ->
                     Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                 layout.sections.has_debug -> Inspection::UnsupportedShape,
                 _ -> {
-                    // Ordered name spans and evidence keys share the front of ids.
+                    // Ordered name spans and evidence keys share the front of scratch.ids.
                     // Keep the final count slots disjoint for catalog decoding.
                     let count: u64 = layout.identity_count;
-                    let size: u64 = |evidence|::index_size(layout.seal_count, ids.length - count);
+                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch.ids.length - count);
                     transition {
                         size > 8192 - count - count || (size == 0 && layout.seal_count != 0) ->
                             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                        _ ->
-                            close_scalar(
-                                bytes,
-                                @bytes[start..start + len],
-                                @mutable goals[..],
-                                layout,
-                                @mutable ids[..],
-                                size,
-                                @metadata,
-                                target,
-                                parameters,
-                                operations,
-                                arguments,
-                                native_admission
-                            )
+                        _ -> close_scalar(bytes, @bytes[start..start + len], scratch, layout, size, target, parameters, operations, arguments, native_admission)
                     }
                 }
             }
@@ -139,47 +144,41 @@ machine inspect_program(
 machine close_scalar(
     artifact: @[u8],
     bytes: @[u8],
-    goals: @mutable [|evidence|::GoalLink],
+    scratch: @mutable InspectionWorkspace,
     layout: |records|::RecordLayout,
-    ids: @mutable [|prefix|::IdentitySlot],
     size: u64,
-    metadata: @|publication|::PublishedEntryMetadata,
     target: @[u8],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     native_admission: bool
 ) -> Inspection
-    requires layout.identity_count <= 4096 && ids.length == 8192 && size <= 8192 - layout.identity_count - layout.identity_count
+    requires layout.identity_count <= 4096 && size <= 8192 - layout.identity_count - layout.identity_count
 {
-    mutable tables: |catalog|::ModuleCatalogTables;
     let count: u64 = layout.identity_count;
     mutable sites: |evidence|::SiteMatches;
     sites.work = layout.work;
     let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_with_sites(
         bytes,
         layout.next_semantic_table,
-        @mutable ids[8192 - count..],
-        @mutable tables,
-        @ids[count..count + size],
+        @mutable scratch.ids[8192 - count..],
+        @mutable scratch.tables,
+        @scratch.ids[count..count + size],
         @mutable sites,
-        goals
+        @mutable scratch.goals[..]
     );
-    let identities: @[|prefix|::IdentitySlot] = @ids[..count];
-    mutable types: [u32; 1024];
-    mutable scalar_types: [|scalar|::ScalarType; 4096];
-    mutable graph: |scope|::ScalarGraph;
+    let identities: @[|prefix|::IdentitySlot] = @scratch.ids[..count];
     mutable summary: ScalarProgram;
     let selected: bool = target.length > 0 && module.counts.program_entry_contract_count > 0;
     let root: u64 = match selected && module.status == |codec|::CODEC_OK {
-        true -> |contracts|::entry_for_target(bytes, @tables.program_entry_contracts[..], module.counts.program_entry_contract_count, target),
+        true -> |contracts|::entry_for_target(bytes, @scratch.tables.program_entry_contracts[..], module.counts.program_entry_contract_count, target),
         false -> 0
     };
     // Only lend the selected catalog to the native reader when its layout
     // inventory matches. A scalar-only closure never needs those places.
     let record_count: u64 = match native_admission && (!selected || (module.status == |codec|::CODEC_OK && |scope|::natural_layouts(
             bytes,
-            @tables,
+            @scratch.tables,
             @module.counts,
             true
         ))) {
@@ -191,20 +190,21 @@ machine close_scalar(
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
         sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length, operations.length)) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|records|::valid_goals(artifact, layout, @sites, goals, size) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
-        !|catalog|::valid_portable_entry(layout.entry, @module.counts, @tables) ->
+        !|records|::valid_goals(artifact, layout, @sites, @scratch.goals[..], size) ->
+            Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !|catalog|::valid_portable_entry(layout.entry, @module.counts, @scratch.tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
-        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables) ->
+        layout.sections.has_publication && !validate_attached_publication(@scratch.metadata, @module.counts, @scratch.tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-        !|mod_insp|::validate_declaration_references(bytes, identities, @module.counts, @tables) ->
+        !|mod_insp|::validate_declaration_references(bytes, identities, @module.counts, @scratch.tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         selected && (root == 0 || !matches_entry(layout.entry, root)) -> Inspection::UnsupportedShape,
         !selected && layout.seal_count != 0 -> Inspection::UnsupportedShape,
-        !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
-        record_count > tables.structural_types.length -> Inspection::UnsupportedShape,
-        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, @module.counts, root, @ids[count..count + size], @mutable graph, record_count != 0) ->
+        !|scope|::scalar_types(bytes, identities, @mutable scratch.scalar_types[..]) -> Inspection::UnsupportedShape,
+        record_count > scratch.tables.structural_types.length -> Inspection::UnsupportedShape,
+        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, @scratch.ids[count..count + size], @mutable scratch.graph, record_count != 0) ->
             Inspection::UnsupportedShape,
-        graph.count > summary.machines.length -> Inspection::UnsupportedShape,
+        scratch.graph.count > summary.machines.length -> Inspection::UnsupportedShape,
         _ -> {
             // Scan the same decoded catalog as the interpreter, including
             // non-entry bodies. A scalar program can feed any output driver,
@@ -224,16 +224,16 @@ machine close_scalar(
             };
             summary.identity = layout.semantic_identity;
             summary.entry = layout.entry;
-            summary.count = graph.count;
+            summary.count = scratch.graph.count;
             mutable reach: Reachability = Reachability { .. };
             transition {
                 // A missing root is itself a non-neutral row. Preserve the
                 // precise refusal without handing out a program to a driver.
                 layout.entry in |prefix|::CallableEntry::None -> Inspection::MissingEntry { fingerprint: layout.semantic_identity.program_fingerprint },
-                !|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,
-                !bodies(bytes, native_admission, @tables.structural_types[..record_count], @tables.scalar_invariant_offsets[..], @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !|report|::synchronization_free(bytes, @decoded, @scratch.tables) -> Inspection::UnsupportedShape,
+                !bodies(bytes, native_admission, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, @scratch.scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
-                !call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) ->
+                !call_rows(@scratch.graph, @summary, @mutable reach, 0) || !linked(@scratch.graph, @reach, @summary, parameters, operations, arguments, 0) ->
                     Inspection::UnsupportedShape,
                 _ -> Inspection::Program { summary: move summary }
             }
