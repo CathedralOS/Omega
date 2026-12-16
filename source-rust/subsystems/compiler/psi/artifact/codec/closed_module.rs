@@ -72,15 +72,16 @@ impl ClosedTerminalModule {
         limits: terminal_wire::PsiLoadLimits,
     ) -> Result<Self, CodecError> {
         let mut account = terminal_wire::LoadAccount::open(limits, bytes.len())?;
-        Self::decode_within(bytes, &mut account)
+        Self::decode_within(bytes, &mut account, &[])
     }
 
     pub(crate) fn decode_within(
         bytes: &[u8],
         account: &mut terminal_wire::LoadAccount,
+        seals: &[crate::ObligationEvidenceSeal],
     ) -> Result<Self, CodecError> {
         let (module, bytes, types) =
-            terminal_wire::sealing::decode_closed_parts_within(bytes, account)?;
+            terminal_wire::sealing::decode_closed_parts_within(bytes, account, seals)?;
         Ok(Self::from_encoding(module, bytes, types, Some(*account)))
     }
 

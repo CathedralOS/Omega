@@ -130,7 +130,7 @@ pub fn decode_closed_parts(
     bytes: &[u8],
 ) -> Result<(TerminalModule, Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
-    decode_closed_parts_within(bytes, &mut account)
+    decode_closed_parts_within(bytes, &mut account, &[])
 }
 
 /// [`decode_closed_parts`] under the receiving host's load account. Parsing
@@ -139,6 +139,7 @@ pub fn decode_closed_parts(
 pub fn decode_closed_parts_within(
     bytes: &[u8],
     account: &mut crate::LoadAccount,
+    seals: &[crate::ObligationEvidenceSeal],
 ) -> Result<(TerminalModule, Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
     account.charge_bytes("parse semantic module", bytes.len())?;
     MODULE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -174,7 +175,14 @@ pub fn decode_closed_parts_within(
     analyses
         .package_sites()
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    validate_structural_foundation(&analyses)?;
+    // A published operation can be discharged independently of layout.
+    // Index its coordinates for structural checks, then bind every seal to
+    // its unique site and exact goal on the restored module before returning.
+    let sealed = seals
+        .iter()
+        .map(|seal| (seal.machine, seal.obligation))
+        .collect();
+    validate_structural_foundation(&analyses, &sealed)?;
     // Canonical shape only; source-bound `verify_identity_formations` replays
     // the kernel. Decoding does not re-decide a carried judgment.
     crate::identity_formations::validate_identity_formations(&module)?;
@@ -184,6 +192,14 @@ pub fn decode_closed_parts_within(
     opaque_storage
         .restore(&mut module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
+    crate::EvidenceSealValidator::validate_all_seals(&module, seals, false).map_err(|error| {
+        match error {
+            crate::EvidenceSealValidationError::Codec(error) => error,
+            _ => CodecError::MalformedStructuralFoundation(
+                "operation evidence does not match the decoded module",
+            ),
+        }
+    })?;
     types.record_callables(&module);
     Ok((module, bytes.to_vec(), types))
 }

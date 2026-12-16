@@ -7,6 +7,10 @@ use terminal_psi::{
 
 pub(crate) fn validate(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    sealed: &std::collections::BTreeSet<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::ObligationId,
+    )>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     super::super::proof_scope::validate(
@@ -211,6 +215,11 @@ pub(crate) fn validate(
             for expected in terminal_semantics::target_scalar_ranges_in(analyses, machine, &types)
                 .map_err(CodecError::MalformedStructuralFoundation)?
             {
+                // Stage 06 only retains a target range when ordinary
+                // operation safety did not discharge this obligation.
+                if sealed.contains(&(machine.id, expected.obligation)) {
+                    continue;
+                }
                 if !contains_sorted_pending(&pending, expected.owner)
                     || !conditions
                         .ranges()
@@ -393,7 +402,10 @@ mod tests {
 
     /// Ingress validates against one shared bundle per module.
     fn validate(module: &TerminalModule) -> Result<(), CodecError> {
-        super::validate(&terminal_semantics::ModuleAnalyses::new(module).unwrap())
+        super::validate(
+            &terminal_semantics::ModuleAnalyses::new(module).unwrap(),
+            &Default::default(),
+        )
     }
 
     #[test]
@@ -579,6 +591,15 @@ mod tests {
             ))
         };
         refusal(&module);
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        super::validate(&analyses, &[(caller, obligation)].into()).unwrap();
+        for wrong in [
+            (evaluator, obligation),
+            (caller, ObligationId::new(2).unwrap()),
+        ] {
+            assert!(super::validate(&analyses, &[wrong].into()).is_err());
+        }
         let types = terminal_semantics::SortedValueTypes::new(
             (2..=4).map(|raw| (value(raw).id, scalar_type)).collect(),
         )
