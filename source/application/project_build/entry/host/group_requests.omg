@@ -1,6 +1,9 @@
 // Host checks for BuildBindingOperations.prepare_tests and register_test_group.
-// The caller supplies sites from the checked publication, never from the
-// spelling of an operation in a portable artifact.
+// The publication supplies the sites. The inspected artifact supplies
+// the tests facet and the settings layout for this invocation.
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/group_bindings.omg as groups;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -142,22 +145,76 @@ machine result_reference(
     }
 }
 
+// Install all groups in source publication order. A failed batch cannot
+// expose a prefix or disturb a different selection installed earlier.
 public machine install(
     host: @mutable |tickets|::Activation,
-    prepare: |tickets|::Site,
-    registration: |tickets|::Site,
-    index: u64,
+    publication: @|source|::Companions,
     summary: @|inspection|::ModuleSummary,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot],
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow]
 ) -> bool {
+    let entry: u64 = match summary.entry {
+        |prefix|::CallableEntry::Machine { id } -> id,
+        _ -> 0
+    };
+    let count: u64 = publication.groups.count;
+    let prior: u64 = host.count;
+    let layout: |tickets|::GroupLayout = host.group_layout;
     transition {
-        !host.active || host.issued != 0 || !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
+        !host.active || host.issued != 0 || host.group_sites != 0 || publication.refused -> false,
+        entry == 0 || publication.entry_id != entry || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) -> false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
         semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
         rows.length != summary.counts.structural_type_count || declarations.length != summary.counts.boundary_machine_count -> false,
-        _ -> install_pair(host, prepare, registration, index, semantic, names, rows, declarations)
+        count > publication.groups.rows.length || prior > host.pairs.length || count > host.pairs.length - prior -> false,
+        install_rows(host, @publication.groups.rows[..count], publication.groups.names.count, semantic, names, rows, declarations, 0) -> true,
+        _ -> {
+            host.count = prior;
+            host.group_sites = 0;
+            host.group_layout = layout;
+            false
+        }
+    }
+}
+
+machine site(
+    published: |roots|::Site
+) -> |tickets|::Site {
+    |tickets|::Site {
+        machine_id: published.machine_id,
+        operation_id: published.operation_id,
+        boundary_id: published.boundary_id
+    }
+}
+
+machine install_rows(
+    host: @mutable |tickets|::Activation,
+    bindings: @[|groups|::Binding],
+    name_count: u32,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    declarations: @[|calling|::BoundaryMachineRow],
+    index: u64
+) -> bool
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    transition {
+        index == bindings.length -> true,
+        _ -> {
+            let row: |groups|::Binding = bindings[index];
+            let requirement: u32 = row.request.subject.name;
+            transition {
+                requirement == 0 || requirement > name_count || row.request.provider.name > name_count -> false,
+                row.prepare.operation_id >= row.registration.operation_id -> false,
+                !install_pair(host, site(row.prepare), site(row.registration), index, semantic, names, rows, declarations) -> false,
+                _ -> install_rows(host, bindings, name_count, semantic, names, rows, declarations, index + 1)
+            }
+        }
     }
 }
 
