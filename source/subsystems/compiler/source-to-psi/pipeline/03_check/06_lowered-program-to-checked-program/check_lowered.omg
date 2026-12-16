@@ -2672,10 +2672,11 @@ machine valid_machine_value(
             let locals: u64 = program.local_count as u64;
             transition {
                 target.sym_id != inst.arg_b || target.return_type != |tside|::type_data_c(@typed.pool, signature) -> false,
-                target.param_count != |tside|::type_data_b(@typed.pool, signature) || count >(target.local_count as u64) -> false,
+                target.param_start != target.local_start || target.param_count != |tside|::type_data_b(@typed.pool, signature) || count >(target.local_count as u64) ->
+                    false,
                 used > typed.pool.args.length || first > used || count > used - first -> false,
                 locals > program.locals.length || start > locals || count > locals - start -> false,
-                _ -> parameters(@program.locals[start..start + count], @typed.pool.args[first..first + count], 0)
+                _ -> parameters(@program.locals[..], @typed.pool.args[..], start, first, count)
             }
         }
     }
@@ -2683,15 +2684,17 @@ machine valid_machine_value(
     machine parameters(
         slots: @[|lpir|::LoweredLocal],
         types: @[u32],
-        index: u64
+        slot: u64,
+        arg: u64,
+        remaining: u64
     ) -> bool
-        requires index <= slots.length && slots.length == types.length
-        terminates by slots.length - index
+        terminates by remaining
     {
         transition {
-            index == slots.length -> true,
-            !slots[index].is_param || types[index] == |tside|::TYPE_NONE || slots[index].type_id != types[index] -> false,
-            _ -> parameters(slots, types, index + 1)
+            remaining == 0 -> true,
+            slot >= slots.length || arg >= types.length -> false,
+            !slots[slot].is_param || types[arg] == |tside|::TYPE_NONE || slots[slot].type_id != types[arg] -> false,
+            _ -> parameters(slots, types, slot + 1, arg + 1, remaining - 1)
         }
     }
 }

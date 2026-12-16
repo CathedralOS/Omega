@@ -273,8 +273,13 @@ public machine test_fixed_array_defaults_keep_the_declared_extent()
     check(!(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public trait MachineValueTests {
+    machine run()
+        crashes? Trap;
+}
+
 public machine test_stored_machine_has_a_value_and_a_checked_declaration()
-    satisfies LowerSourceBatchTests::run
+    satisfies MachineValueTests::run
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace;
@@ -295,6 +300,10 @@ public machine test_stored_machine_has_a_value_and_a_checked_declaration()
     work.lowered.insts[0].type_id = |types|::TYPE_I32;
     refuse(@mutable work);
     work.lowered.insts[0] = value;
+    let start: u32 = work.lowered.machines[1].param_start;
+    work.lowered.machines[1].param_start = work.lowered.local_count;
+    refuse(@mutable work);
+    work.lowered.machines[1].param_start = start;
     work.lowered.machines[1].return_type = |types|::TYPE_BOOL;
     refuse(@mutable work);
 
