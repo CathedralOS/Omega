@@ -1118,6 +1118,104 @@ fn sample_is_negative_path(rel_path: &str) -> bool {
         || rel_path.contains("rejected")
 }
 
+fn publish_sample_entry_with_imports(
+    root: &std::path::Path,
+    main_rel_path: &str,
+    library_root: &std::path::Path,
+) -> Result<terminal_codec::CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+    let entry_path = root.join(main_rel_path);
+    let mut import_roots = super::SideTableImportRoots::with_library_root(library_root);
+    if let Some(entry_dir) = entry_path.parent() {
+        import_roots.register_build_manifest_paths(entry_dir);
+    }
+    let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+        &entry_path,
+        &import_roots,
+        &mut crate::CompileTimings::default(),
+    )?;
+    let produced = publish_syntax_via_side_tables(request)?;
+    produced.into_portable_publication().map_err(|error| {
+        vec![diagnostics::Diagnostic::error(format!(
+            "side-table portable publication seal failed: {error:?}"
+        ))]
+    })
+}
+
+#[test]
+fn from_entry_file_with_imports_loads_sibling_and_bundled_library_modules() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("omega_side_table_imports_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp sample dir");
+
+    let helper_source = "\
+public machine add_offset(value: u64) -> u64 {
+    value +% 10
+}
+";
+    let main_source = "\
+use helper.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+public machine main() -> u64 {
+    let x: u64 in |numeric_policy|::Wrapping = 32;
+    |helper|::add_offset(x as u64)
+}
+";
+    std::fs::write(temp_dir.join("helper.omg"), helper_source).expect("write helper.omg");
+    let main_path = temp_dir.join("main.omg");
+    std::fs::write(&main_path, main_source).expect("write main.omg");
+
+    let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+    let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+        &main_path,
+        &import_roots,
+        &mut crate::CompileTimings::default(),
+    )
+    .expect("load entry file with sibling and bundled library imports");
+    assert!(
+        request.resolution.top_level_bindings.len() >= 3,
+        "must wire sibling `helper`, bundled `numeric_policy`, and transitive `integer` top-level bindings"
+    );
+    let sources = request
+        .resolution
+        .sources
+        .as_ref()
+        .expect("import loader retains SourceMap");
+    assert!(
+        sources
+            .files()
+            .any(|file| file.path.ends_with("helper.omg")),
+        "SourceMap must include sibling helper.omg"
+    );
+    assert!(
+        sources.files().any(
+            |file| file.origin == source_admission::SourceOrigin::Toolchain
+                && file.path.ends_with("numeric_policy.omg")
+        ),
+        "SourceMap must include bundled numeric_policy.omg as Toolchain"
+    );
+
+    let produced = publish_syntax_via_side_tables(request)
+        .expect("entry with sibling + bundled library imports must publish via side tables");
+    let artifact = produced
+        .into_portable_publication()
+        .expect("seal imported program artifact");
+    assert!(
+        artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+        "published imported artifact must begin with PSITERM\\0 magic"
+    );
+    assert!(
+        !artifact.view().module().machines.is_empty(),
+        "published imported module must contain at least one machine"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
 #[test]
 fn negative_standalone_samples_fail_closed_soundness_audit() {
     let root = repo_root();
@@ -1189,10 +1287,13 @@ fn full_samples_standalone_side_table_sweep() {
 
     let product_inputs = standalone_product_inputs();
 
+    let library_root = root.join("source/library");
     let mut pos_total = 0usize;
     let mut pos_passed = 0usize;
     let mut pos_no_use_total = 0usize;
     let mut pos_no_use_passed = 0usize;
+    let mut pos_use_total = 0usize;
+    let mut pos_use_passed = 0usize;
     let mut multi_pos_total = 0usize;
     let mut multi_pos_passed = 0usize;
     let mut neg_total = 0usize;
@@ -1201,6 +1302,7 @@ fn full_samples_standalone_side_table_sweep() {
 
     let mut buckets: Vec<(String, usize, Vec<String>)> = Vec::new();
     let mut no_use_buckets: Vec<(String, usize, Vec<String>)> = Vec::new();
+    let mut use_buckets: Vec<(String, usize, Vec<String>)> = Vec::new();
     let mut multi_buckets: Vec<(String, usize, Vec<String>)> = Vec::new();
 
     let record_bucket = |table: &mut Vec<(String, usize, Vec<String>)>, key: String, path: &str| {
@@ -1222,7 +1324,13 @@ fn full_samples_standalone_side_table_sweep() {
                 .map(|text| sample_has_use_import(&text))
                 .unwrap_or(false)
         });
-        let result = publish_sample_files_via_side_tables(&root, files, &product_inputs);
+        let result = if has_use || is_multi_file {
+            publish_sample_entry_with_imports(&root, main_rel_path, &library_root)
+                .map(|artifact| artifact.semantic_bytes().starts_with(b"PSITERM\0"))
+        } else {
+            publish_sample_files_via_side_tables(&root, files, &product_inputs)
+                .map(|(psi, _)| psi.semantic_bytes().starts_with(b"PSITERM\0"))
+        };
 
         if is_negative {
             neg_total += 1;
@@ -1234,16 +1342,20 @@ fn full_samples_standalone_side_table_sweep() {
             pos_total += 1;
             if !has_use {
                 pos_no_use_total += 1;
+            } else {
+                pos_use_total += 1;
             }
             if is_multi_file {
                 multi_pos_total += 1;
             }
             match result {
-                Ok((psi, _)) => {
-                    assert!(psi.semantic_bytes().starts_with(b"PSITERM\0"));
+                Ok(has_magic) => {
+                    assert!(has_magic);
                     pos_passed += 1;
                     if !has_use {
                         pos_no_use_passed += 1;
+                    } else {
+                        pos_use_passed += 1;
                     }
                     if is_multi_file {
                         multi_pos_passed += 1;
@@ -1254,6 +1366,8 @@ fn full_samples_standalone_side_table_sweep() {
                     record_bucket(&mut buckets, bucket.clone(), main_rel_path);
                     if !has_use {
                         record_bucket(&mut no_use_buckets, bucket.clone(), main_rel_path);
+                    } else {
+                        record_bucket(&mut use_buckets, bucket.clone(), main_rel_path);
                     }
                     if is_multi_file {
                         record_bucket(&mut multi_buckets, bucket, main_rel_path);
@@ -1265,12 +1379,17 @@ fn full_samples_standalone_side_table_sweep() {
 
     buckets.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     no_use_buckets.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    use_buckets.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     multi_buckets.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
 
-    eprintln!("=== FULL SAMPLES STANDALONE + SIBLING-FILE SIDE-TABLE SWEEP ===");
+    eprintln!("=== FULL SAMPLES STANDALONE + IMPORT-WIRED SIDE-TABLE SWEEP ===");
     eprintln!(
         "ALL_POSITIVE_MAIN_SAMPLES: {pos_passed}/{pos_total} passed ({} failed)",
         pos_total - pos_passed
+    );
+    eprintln!(
+        "USE_IMPORT_POSITIVE_MAIN_SAMPLES: {pos_use_passed}/{pos_use_total} passed ({} failed)",
+        pos_use_total - pos_use_passed
     );
     eprintln!(
         "MULTI_FILE_POSITIVE_MAIN_SAMPLES: {multi_pos_passed}/{multi_pos_total} passed ({} failed)",
@@ -1292,6 +1411,10 @@ fn full_samples_standalone_side_table_sweep() {
     }
     eprintln!("TOP_FAILURE_BUCKETS_ALL_POSITIVE:");
     for (bucket, count, examples) in buckets.iter().take(10) {
+        eprintln!("  {count:4}  {bucket}  e.g. {examples:?}");
+    }
+    eprintln!("TOP_FAILURE_BUCKETS_USE_IMPORTS:");
+    for (bucket, count, examples) in use_buckets.iter().take(10) {
         eprintln!("  {count:4}  {bucket}  e.g. {examples:?}");
     }
     eprintln!("TOP_FAILURE_BUCKETS_MULTI_FILE:");
