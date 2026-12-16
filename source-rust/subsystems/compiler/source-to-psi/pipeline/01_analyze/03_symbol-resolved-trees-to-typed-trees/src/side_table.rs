@@ -548,46 +548,150 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn signatures_compatible(&self, expected_sig: TypeId, actual_sig: TypeId) -> bool {
-        if expected_sig == actual_sig {
+        self.types_compatible_for_conformance(expected_sig, actual_sig, 0)
+    }
+
+    fn types_compatible_for_conformance(
+        &self,
+        expected_ty: TypeId,
+        actual_ty: TypeId,
+        depth: u8,
+    ) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        if expected_ty == actual_ty
+            || self
+                .typed
+                .type_pool
+                .types_compatible(expected_ty, actual_ty)
+        {
             return true;
         }
         let (Some(exp_row), Some(act_row)) = (
-            self.typed.type_pool.row(expected_sig),
-            self.typed.type_pool.row(actual_sig),
+            self.typed.type_pool.row(expected_ty),
+            self.typed.type_pool.row(actual_ty),
         ) else {
             return false;
         };
-        if exp_row.kind != TypeKind::Machine || act_row.kind != TypeKind::Machine {
-            return false;
-        }
-        if exp_row.data_second != act_row.data_second {
-            return false;
-        }
-        let exp_params = self
-            .typed
-            .type_pool
-            .arguments_slice(exp_row.data_first, exp_row.data_second);
-        let act_params = self
-            .typed
-            .type_pool
-            .arguments_slice(act_row.data_first, act_row.data_second);
-        for (&exp_raw, &act_raw) in exp_params.iter().zip(act_params.iter()) {
-            let (Some(exp_ty), Some(act_ty)) = (TypeId::new(exp_raw), TypeId::new(act_raw)) else {
-                return false;
-            };
-            if !self.typed.type_pool.types_compatible(exp_ty, act_ty) {
-                return false;
+        match (exp_row.kind, act_row.kind) {
+            // Alpha-renamed method-level generic parameters at the same parameter position match.
+            (TypeKind::GenericParam, TypeKind::GenericParam) => {
+                exp_row.data_second == act_row.data_second
             }
-        }
-        match (
-            TypeId::new(exp_row.data_third),
-            TypeId::new(act_row.data_third),
-        ) {
-            (Some(exp_ret), Some(act_ret)) => {
-                self.typed.type_pool.types_compatible(exp_ret, act_ret)
+            (TypeKind::Reference, TypeKind::Reference)
+                if exp_row.data_second == act_row.data_second =>
+            {
+                match (
+                    TypeId::new(exp_row.data_first),
+                    TypeId::new(act_row.data_first),
+                ) {
+                    (Some(exp_inner), Some(act_inner)) => {
+                        self.types_compatible_for_conformance(exp_inner, act_inner, depth + 1)
+                    }
+                    _ => false,
+                }
+            }
+            (TypeKind::Slice, TypeKind::Slice) | (TypeKind::Array, TypeKind::Array) => {
+                match (
+                    TypeId::new(exp_row.data_first),
+                    TypeId::new(act_row.data_first),
+                ) {
+                    (Some(exp_elem), Some(act_elem)) => {
+                        self.types_compatible_for_conformance(exp_elem, act_elem, depth + 1)
+                    }
+                    _ => false,
+                }
+            }
+            (TypeKind::GenericInstance, TypeKind::GenericInstance)
+                if exp_row.data_first == act_row.data_first
+                    && exp_row.data_third == act_row.data_third =>
+            {
+                let exp_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(exp_row.data_second, exp_row.data_third);
+                let act_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(act_row.data_second, act_row.data_third);
+                exp_args
+                    .iter()
+                    .zip(act_args.iter())
+                    .all(
+                        |(&e_raw, &a_raw)| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                            (Some(e), Some(a)) => {
+                                self.types_compatible_for_conformance(e, a, depth + 1)
+                            }
+                            _ => false,
+                        },
+                    )
+            }
+            (TypeKind::Machine, TypeKind::Machine)
+                if exp_row.data_second == act_row.data_second =>
+            {
+                let exp_params = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(exp_row.data_first, exp_row.data_second);
+                let act_params = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(act_row.data_first, act_row.data_second);
+                let params_ok =
+                    exp_params
+                        .iter()
+                        .zip(act_params.iter())
+                        .all(|(&exp_raw, &act_raw)| {
+                            match (TypeId::new(exp_raw), TypeId::new(act_raw)) {
+                                (Some(exp_p), Some(act_p)) => {
+                                    self.types_compatible_for_conformance(exp_p, act_p, depth + 1)
+                                }
+                                _ => false,
+                            }
+                        });
+                let ret_ok = match (
+                    TypeId::new(exp_row.data_third),
+                    TypeId::new(act_row.data_third),
+                ) {
+                    (Some(exp_ret), Some(act_ret)) => {
+                        self.types_compatible_for_conformance(exp_ret, act_ret, depth + 1)
+                    }
+                    _ => false,
+                };
+                params_ok && ret_ok
             }
             _ => false,
         }
+    }
+
+    fn is_shared_u8_slice(&self, ty: TypeId) -> bool {
+        let Some(ref_row) = self.typed.type_pool.row(ty) else {
+            return false;
+        };
+        if ref_row.kind != TypeKind::Reference || ref_row.data_second != 0 {
+            return false;
+        }
+        let Some(inner_id) = TypeId::new(ref_row.data_first) else {
+            return false;
+        };
+        let Some(slice_row) = self.typed.type_pool.row(inner_id) else {
+            return false;
+        };
+        slice_row.kind == TypeKind::Slice && TypeId::new(slice_row.data_first) == Some(TypeId::U8)
+    }
+
+    fn lookup_trait_method(&self, owner_name: &str, method_name: &str) -> Option<(u32, TypeId)> {
+        let schema = self
+            .trait_schemas
+            .iter()
+            .rev()
+            .find(|schema| schema.name == owner_name)?;
+        let method = schema
+            .methods
+            .iter()
+            .find(|method| method.name == method_name)?;
+        Some((schema.symbol_id, method.signature_type))
     }
 
     fn push_generic_parameters(
@@ -1319,6 +1423,17 @@ impl<'input> SideTableTyper<'input> {
         signature: &StateSignature,
         span: SourceSpan,
     ) -> TypeId {
+        let saved_lifetimes = self.push_lifetimes(&signature.lifetime_parameters);
+        // Use a deterministic synthetic owner key for signature-local generic parameters
+        // so trait/callable method type parameters (e.g. `<const Count: u64>`, `<T>`)
+        // stay in scope while lowering the signature's parameter and return types.
+        let sig_owner = span
+            .span
+            .start
+            .wrapping_mul(31)
+            .wrapping_add(span.span.end)
+            .wrapping_add(0x4000_0000) as u32;
+        let saved_generics = self.push_generic_parameters(sig_owner, signature.type_parameters);
         let mut parameter_types = Vec::new();
         for &parameter_handle in self.ast.items.state_parameters(signature.parameters) {
             let parameter = self.ast.items.state_parameter(parameter_handle);
@@ -1330,6 +1445,8 @@ impl<'input> SideTableTyper<'input> {
         let return_type = self
             .lower_type_reference(signature.return_type, span)
             .unwrap_or(TypeId::UNIT);
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
         self.typed
             .type_pool
             .intern_machine(&parameter_types, return_type)
@@ -2164,14 +2281,20 @@ impl<'input> SideTableTyper<'input> {
                     .last()
                 {
                     let name = ident.as_str(self.ast);
-                    if let Some((_, Some(param_lt))) = self
+                    if let Some((_, param_lt_opt)) = self
                         .state_parameter_lifetimes
                         .iter()
                         .find(|(param_name, _)| param_name == name)
                     {
-                        let param_norm = param_lt.trim_start_matches('\'');
-                        let ret_norm = ret_lt.trim_start_matches('\'');
-                        if param_norm != ret_norm && param_norm != "static" {
+                        let compatible = match param_lt_opt {
+                            Some(param_lt) => {
+                                let param_norm = param_lt.trim_start_matches('\'');
+                                let ret_norm = ret_lt.trim_start_matches('\'');
+                                param_norm == ret_norm || param_norm == "static"
+                            }
+                            None => false,
+                        };
+                        if !compatible {
                             self.record_refusal(
                                 TypeRefusalKind::InvalidLifetimeArgument,
                                 self.ast.expressions.source_span(expression),
@@ -2447,6 +2570,14 @@ impl<'input> SideTableTyper<'input> {
             _ => {}
         }
 
+        // Read-only byte-pool string literal `"..."` coerces to `@[u8]` / `@'a [u8]`.
+        if actual == TypeId::STR && self.is_shared_u8_slice(expected) {
+            if let Some(slot) = expression_slot {
+                let _ = self.typed.bind_expression_type(slot, expected);
+            }
+            return Some(expected);
+        }
+
         // Mutable-to-shared reference reborrow coercion.
         if let (Some(expected_row), Some(actual_row)) = (
             self.typed.type_pool.row(expected),
@@ -2523,7 +2654,15 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::UndeterminedNaN(format) => Some(type_id_from_float_format(*format)),
             ExpressionNode::Boolean(_) => Some(TypeId::BOOL),
-            ExpressionNode::String(_) => Some(TypeId::STR),
+            ExpressionNode::String(_) => {
+                if let Some(expected) = expected_type
+                    && self.is_shared_u8_slice(expected)
+                {
+                    Some(expected)
+                } else {
+                    Some(TypeId::STR)
+                }
+            }
             ExpressionNode::Name { members, .. } => {
                 let resolved_symbol = self.resolved.expression_symbol(self.dense_index, handle);
                 let idents = self.ast.expressions.identifier_path_members(*members);
@@ -2574,6 +2713,17 @@ impl<'input> SideTableTyper<'input> {
                     {
                         self.bind_symbol_type(symbol, conf_member_ty);
                         Some(conf_member_ty)
+                    } else if let Some(trait_member_ty) = (idents.len() >= 2)
+                        .then(|| {
+                            let raw_owner = idents[idents.len() - 2].as_str(self.ast);
+                            let owner_name = raw_owner.rsplit("::").next().unwrap_or(raw_owner);
+                            self.lookup_trait_method(owner_name, name_text)
+                                .map(|(_, sig)| sig)
+                        })
+                        .flatten()
+                    {
+                        self.bind_symbol_type(symbol, trait_member_ty);
+                        Some(trait_member_ty)
                     } else if let Some(const_param) = self
                         .active_generic_params
                         .iter()
@@ -3098,7 +3248,36 @@ impl<'input> SideTableTyper<'input> {
                 self.type_expression(atomic.result, expected_type)
             }
             ExpressionNode::RequirementBinding(binding) => {
-                self.type_expression(binding.machine, None)
+                if binding.machine.is_valid() {
+                    self.type_expression(binding.machine, None)
+                } else {
+                    let raw = binding.trait_name.as_str(self.ast);
+                    let owner = raw.rsplit("::").next().unwrap_or(raw).to_owned();
+                    let req_name = binding.requirement.as_str(self.ast).to_owned();
+                    let mut raw_args = Vec::new();
+                    for &arg_handle in self
+                        .ast
+                        .type_references
+                        .type_reference_handles(binding.trait_arguments)
+                    {
+                        if let Some(ty) = self.lower_type_reference(arg_handle, span) {
+                            raw_args.push(ty.raw());
+                        }
+                    }
+                    self.lookup_trait_method(&owner, &req_name)
+                        .map(|(trait_sym, sig)| {
+                            if raw_args.is_empty() {
+                                sig
+                            } else {
+                                let bindings = generic_bindings_for_owner(
+                                    &self.generic_params,
+                                    trait_sym,
+                                    &raw_args,
+                                );
+                                substitute_type(&mut self.typed.type_pool, sig, &bindings)
+                            }
+                        })
+                }
             }
         };
 
@@ -3203,10 +3382,10 @@ impl<'input> SideTableTyper<'input> {
                 .is_some();
 
         // 1. Receiver method call (`receiver.method(args...)`).
-        // Static qualified calls (e.g. `FloatSemantics::add(...)`, `F64::is_finite(...)`)
-        // carry a synthetic namespace prefix in `call.receiver` alongside a resolved
+        // Static qualified calls (e.g. `FloatSemantics::add(...)`, `F64::is_finite(...)`,
+        // `Identity::<Value>::identity(...)`) carry `target_is_static` or a resolved
         // `call.callee`; route those directly to branch 2.
-        if call.receiver.is_valid() && !has_resolved_direct_callee {
+        if call.receiver.is_valid() && !has_resolved_direct_callee && !call.target_is_static {
             // Build selection calls (`root.file(...)`, `product.executable(...)`)
             if self
                 .resolved
@@ -3385,9 +3564,123 @@ impl<'input> SideTableTyper<'input> {
         } else {
             ""
         };
+        let (qualified_owner_hint, receiver_type_args): (Option<String>, Vec<TypeId>) =
+            if call.target_is_static && call.receiver.is_valid() {
+                match self.ast.expressions.expression(call.receiver) {
+                    ExpressionNode::Name {
+                        members,
+                        application,
+                    } => {
+                        let owner = self
+                            .ast
+                            .expressions
+                            .identifier_path_members(*members)
+                            .last()
+                            .map(|ident| {
+                                let raw = ident.as_str(self.ast);
+                                raw.rsplit("::").next().unwrap_or(raw).to_owned()
+                            });
+                        let mut lowered_args = Vec::new();
+                        if let Some(app) = application {
+                            for arg in &app.arguments {
+                                if let Some(ty) = self.lower_static_machine_argument(arg, span) {
+                                    lowered_args.push(ty);
+                                }
+                            }
+                        }
+                        (owner, lowered_args)
+                    }
+                    ExpressionNode::RequirementBinding(binding) => {
+                        let raw = binding.trait_name.as_str(self.ast);
+                        let owner = raw.rsplit("::").next().unwrap_or(raw).to_owned();
+                        let mut lowered_args = Vec::new();
+                        for &arg_handle in self
+                            .ast
+                            .type_references
+                            .type_reference_handles(binding.trait_arguments)
+                        {
+                            if let Some(ty) = self.lower_type_reference(arg_handle, span) {
+                                lowered_args.push(ty);
+                            }
+                        }
+                        (Some(owner), lowered_args)
+                    }
+                    ExpressionNode::TypeExpression(type_ref) => {
+                        match self.ast.type_references.type_reference(*type_ref) {
+                            TypeReferenceNode::Generic {
+                                base_name,
+                                arguments,
+                                ..
+                            } => {
+                                let raw = base_name.as_str(self.ast);
+                                let owner = raw.rsplit("::").next().unwrap_or(raw).to_owned();
+                                let mut lowered_args = Vec::new();
+                                for &arg_handle in
+                                    self.ast.type_references.type_reference_handles(*arguments)
+                                {
+                                    if let Some(ty) = self.lower_type_reference(arg_handle, span) {
+                                        lowered_args.push(ty);
+                                    }
+                                }
+                                (Some(owner), lowered_args)
+                            }
+                            TypeReferenceNode::Named(ident) => {
+                                let raw = ident.as_str(self.ast);
+                                let owner = raw.rsplit("::").next().unwrap_or(raw).to_owned();
+                                (Some(owner), Vec::new())
+                            }
+                            _ => (None, Vec::new()),
+                        }
+                    }
+                    _ => (None, Vec::new()),
+                }
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(call.callee)
+            {
+                let idents = self.ast.expressions.identifier_path_members(*members);
+                let owner = (idents.len() >= 2).then(|| {
+                    let raw = idents[idents.len() - 2].as_str(self.ast);
+                    raw.rsplit("::").next().unwrap_or(raw).to_owned()
+                });
+                (owner, Vec::new())
+            } else {
+                (None, Vec::new())
+            };
+
+        let mut trait_call_bindings: Vec<(u32, TypeId)> = Vec::new();
         let callee_type = if let Some(symbol) = target_symbol {
             self.lookup_local_type(Some(symbol), callee_name)
                 .or_else(|| self.symbol_type(symbol))
+                .or_else(|| {
+                    // `const` generic callable parameter (e.g. `machine apply<const F: Step>(...) { F(x) }`).
+                    self.active_generic_params
+                        .iter()
+                        .rev()
+                        .find(|param| param.is_const && param.param_name == callee_name)
+                        .and_then(|param| param.const_type)
+                })
+                .or_else(|| {
+                    // Named conformance member call (e.g. `SelectedCombine::probe(...)`).
+                    let owner = qualified_owner_hint.as_deref()?;
+                    self.conformance_member_types
+                        .iter()
+                        .rev()
+                        .find(|(alias, method, _)| alias == owner && method == callee_name)
+                        .map(|(_, _, sig)| *sig)
+                })
+                .or_else(|| {
+                    // Trait / boundary-trait static call (e.g. `Mark::read()`, `Identity::<Value>::identity(...)`).
+                    let owner = qualified_owner_hint.as_deref()?;
+                    let (trait_sym, sig) = self.lookup_trait_method(owner, callee_name)?;
+                    if !receiver_type_args.is_empty() {
+                        let raw_args: Vec<u32> =
+                            receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                        trait_call_bindings =
+                            generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args);
+                    }
+                    Some(sig)
+                })
                 .or_else(|| {
                     // Sibling state transition target (e.g. `loop_state(x, y)`)
                     self.active_machine_states
@@ -3395,6 +3688,23 @@ impl<'input> SideTableTyper<'input> {
                         .rev()
                         .find(|(name, _)| name == callee_name)
                         .map(|(_, sig)| *sig)
+                })
+        } else if call.target_is_static && qualified_owner_hint.is_some() {
+            let owner = qualified_owner_hint.as_deref().unwrap_or("");
+            self.conformance_member_types
+                .iter()
+                .rev()
+                .find(|(alias, method, _)| alias == owner && method == callee_name)
+                .map(|(_, _, sig)| *sig)
+                .or_else(|| {
+                    let (trait_sym, sig) = self.lookup_trait_method(owner, callee_name)?;
+                    if !receiver_type_args.is_empty() {
+                        let raw_args: Vec<u32> =
+                            receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                        trait_call_bindings =
+                            generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args);
+                    }
+                    Some(sig)
                 })
         } else if call.callee.is_valid() {
             self.type_expression(call.callee, None)
@@ -3439,12 +3749,14 @@ impl<'input> SideTableTyper<'input> {
 
         let explicit_args = self.lower_explicit_call_type_arguments(call, span);
         let generic_owner = target_symbol.map(SymbolId::raw);
-        let bindings = match (generic_owner, explicit_args.is_empty()) {
-            (Some(owner), false) => {
-                generic_bindings_for_owner(&self.generic_params, owner, &explicit_args)
-            }
-            _ => Vec::new(),
-        };
+        let mut bindings = trait_call_bindings;
+        if let (Some(owner), false) = (generic_owner, explicit_args.is_empty()) {
+            bindings.extend(generic_bindings_for_owner(
+                &self.generic_params,
+                owner,
+                &explicit_args,
+            ));
+        }
 
         self.check_signature_call(
             handle,
@@ -3594,6 +3906,8 @@ impl<'input> SideTableTyper<'input> {
                     Some(TypeId::BOOL)
                 } else if self.is_generic_parameter_type(left_type)
                     || self.is_generic_parameter_type(right_type)
+                    || (self.typed.type_pool.is_integer(left_type)
+                        && self.typed.type_pool.is_integer(right_type))
                 {
                     Some(TypeId::BOOL)
                 } else {
