@@ -144,22 +144,22 @@ machine clamp_u64(
 
 machine path_eq(
     a_len: u64,
-    a: @[u64; 4],
+    a: @[u64],
     b_len: u64,
-    b: @[u64; 4]
+    b: @[u64]
 ) -> bool {
-    match a_len != b_len || a_len > MAX_PATH_LEN {
+    match a_len != b_len || a_len > a.length || a_len > b.length {
         true -> false,
         _ -> cmp(a, b, a_len, 0)
     }
 
     machine cmp(
-        a: @[u64; 4],
-        b: @[u64; 4],
+        a: @[u64],
+        b: @[u64],
         n: u64,
         i: u64
     ) -> bool
-        requires n <= MAX_PATH_LEN, i <= n
+        requires n <= a.length, n <= b.length, i <= n
         terminates by n - i
     {
         transition i < n {
@@ -177,7 +177,7 @@ machine storage_input_eq(
     a: StorageInput,
     b: StorageInput
 ) -> bool {
-    a.ordinal == b.ordinal && path_eq(a.path_len, @a.path, b.path_len, @b.path)
+    a.ordinal == b.ordinal && path_eq(a.path_len, @a.path[..], b.path_len, @b.path[..])
 }
 
 machine return_inputs_eq(
@@ -188,16 +188,16 @@ machine return_inputs_eq(
         true -> false,
         _ ->
             a.expired == b.expired && a.exact == b.exact && a.opaque == b.opaque && a.parameter_count == b.parameter_count && a.storage_count == b.storage_count
-                && params_eq(@a.parameters, @b.parameters, a.parameter_count, 0) && storages_eq(@a.storage, @b.storage, a.storage_count, 0)
+                && params_eq(@a.parameters[..], @b.parameters[..], a.parameter_count, 0) && storages_eq(@a.storage[..], @b.storage[..], a.storage_count, 0)
     }
 
     machine params_eq(
-        pa: @[u64; 8],
-        pb: @[u64; 8],
+        pa: @[u64],
+        pb: @[u64],
         n: u64,
         i: u64
     ) -> bool
-        requires n <= MAX_FORMALS, i <= n
+        requires n <= pa.length, n <= pb.length, i <= n
         terminates by n - i
     {
         transition i < n {
@@ -211,12 +211,12 @@ machine return_inputs_eq(
     }
 
     machine storages_eq(
-        sa: @[StorageInput; 8],
-        sb: @[StorageInput; 8],
+        sa: @[StorageInput],
+        sb: @[StorageInput],
         n: u64,
         i: u64
     ) -> bool
-        requires n <= MAX_STORAGE_INPUTS, i <= n
+        requires n <= sa.length, n <= sb.length, i <= n
         terminates by n - i
     {
         transition i < n {
@@ -234,20 +234,20 @@ machine return_inputs_eq(
 public machine project_storage(
     base: ReturnedStorage,
     suffix_len: u64,
-    suffix: @[u64; 4]
+    suffix: @[u64]
 ) -> ReturnedStorage {
     match {
         base.kind == STORAGE_OPAQUE || base.kind == STORAGE_LOCAL -> base,
         base.kind == STORAGE_BORROWED -> {
             mutable out: ReturnedStorage = base;
-            match base.path_len > MAX_PATH_LEN || suffix_len > MAX_PATH_LEN || base.path_len > MAX_PATH_LEN - suffix_len {
+            match base.path_len > MAX_PATH_LEN || suffix_len > MAX_PATH_LEN || suffix_len > suffix.length || base.path_len > MAX_PATH_LEN - suffix_len {
                 true -> {
                     out.kind = STORAGE_OPAQUE;
                     out.exact = false;
                     out
                 },
                 _ -> {
-                    append_path(@mutable out.path, base.path_len, suffix, suffix_len, 0);
+                    append_path(@mutable out.path[..], base.path_len, suffix, suffix_len, 0);
                     out.path_len = base.path_len + suffix_len;
                     out
                 }
@@ -262,13 +262,13 @@ public machine project_storage(
     }
 
     machine append_path(
-        dst: @mutable [u64; 4],
+        dst: @mutable [u64],
         bl: u64,
-        suffix: @[u64; 4],
+        suffix: @[u64],
         sl: u64,
         i: u64
     )
-        requires bl <= MAX_PATH_LEN, sl <= MAX_PATH_LEN, bl + sl <= MAX_PATH_LEN, i <= sl
+        requires bl <= dst.length, sl <= suffix.length, sl <= dst.length - bl, i <= sl
         terminates by sl - i
     {
         transition i < sl {
@@ -284,21 +284,24 @@ public machine project_storage(
 // Inserts a borrowed storage input into `dst[0..count]`, keeping unique entries.
 // Returns true iff the entry joined cleanly without loss of precision.
 machine join_storage_input(
-    dst: @mutable [StorageInput; 8],
+    dst: @mutable [StorageInput],
     count: @mutable u64,
     ordinal: u64,
     path_len: u64,
-    path: @[u64; 4]
+    path: @[u64]
 ) -> bool {
     let n: u64 = $count;
-    match n > MAX_STORAGE_INPUTS || path_len > MAX_PATH_LEN {
+    match n > dst.length || path_len > MAX_PATH_LEN || path_len > path.length {
         true -> false,
         _ -> {
-            let cand: StorageInput = StorageInput { ordinal: ordinal, path_len: path_len, path: $path };
+            mutable cand: StorageInput;
+            cand.ordinal = ordinal;
+            cand.path_len = path_len;
+            copy_path(@mutable cand.path[..], path, path_len, 0);
             match has_entry(@dst[..], n, cand, 0) {
                 true -> true,
                 _ ->
-                    match n < MAX_STORAGE_INPUTS {
+                    match n < dst.length {
                         true -> {
                             dst[n] = cand;
                             $count = n + 1;
@@ -307,6 +310,24 @@ machine join_storage_input(
                         _ -> false
                     }
             }
+        }
+    }
+
+    machine copy_path(
+        dst: @mutable [u64],
+        src: @[u64],
+        n: u64,
+        i: u64
+    )
+        requires n <= dst.length, n <= src.length, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                copy_path(dst, src, n, i + 1)
+            },
+            _ -> {}
         }
     }
 
@@ -331,19 +352,19 @@ machine join_storage_input(
 }
 
 machine insert_sorted_u64_8(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     count: @mutable u64,
     value: u64
 ) -> bool {
     let n: u64 = $count;
-    match n > 8u64 {
+    match n > arr.length {
         true -> false,
         _ -> {
-            let pos: u64 = pp(arr, 0, n, value);
+            let pos: u64 = pp(@arr[..], 0, n, value);
             transition pos < n && arr[pos] == value {
                 true -> true,
                 _ ->
-                    match n < 8u64 {
+                    match n < arr.length {
                         true -> {
                             shift_right(arr, n, pos);
                             arr[pos] = value;
@@ -357,12 +378,12 @@ machine insert_sorted_u64_8(
     }
 
     machine pp(
-        arr: @[u64; 8],
+        arr: @[u64],
         lo: u64,
         hi: u64,
         target: u64
     ) -> u64
-        requires hi <= 8, lo <= hi
+        requires hi <= arr.length, lo <= hi
         ensures result <= hi
         terminates by hi - lo
     {
@@ -383,11 +404,11 @@ machine insert_sorted_u64_8(
     }
 
     machine shift_right(
-        arr: @mutable [u64; 8],
+        arr: @mutable [u64],
         j: u64,
         stop: u64
     )
-        requires j < 8, stop <= j
+        requires j < arr.length, stop <= j
         terminates by j - stop
     {
         transition j > stop {
@@ -406,16 +427,16 @@ public machine normalize_body(
 ) {
     let dc: u64 = clamp_u64(body.def_count, MAX_VALUES);
     body.def_count = dc;
-    match dc > 1 && !defs_sorted(@body.definitions, dc) {
-        true -> sort_defs(@mutable body.definitions, dc, 1),
+    match dc > 1 && !defs_sorted(@body.definitions[..], dc) {
+        true -> sort_defs(@mutable body.definitions[..], dc, 1),
         _ -> {}
     }
 
     machine defs_sorted(
-        defs: @[AddressDefinition; 32],
+        defs: @[AddressDefinition],
         n: u64
     ) -> bool
-        requires n <= MAX_VALUES
+        requires n <= defs.length
     {
         match n <= 1 {
             true -> true,
@@ -423,30 +444,33 @@ public machine normalize_body(
         }
 
         machine walk(
-            defs: @[AddressDefinition; 32],
+            defs: @[AddressDefinition],
             n: u64,
             i: u64
         ) -> bool
-            requires n <= MAX_VALUES, i >= 1, i <= n
+            requires n <= defs.length, i >= 1, i <= n
             terminates by n - i
         {
             transition i < n {
-                true ->
-                    match defs[i - 1].value_id <= defs[i].value_id {
+                true -> {
+                    let prev_def: AddressDefinition = defs[i - 1];
+                    let curr_def: AddressDefinition = defs[i];
+                    match prev_def.value_id <= curr_def.value_id {
                         true -> walk(defs, n, i + 1),
                         _ -> false
-                    },
+                    }
+                },
                 _ -> true
             }
         }
     }
 
     machine sort_defs(
-        defs: @mutable [AddressDefinition; 32],
+        defs: @mutable [AddressDefinition],
         n: u64,
         i: u64
     )
-        requires n <= MAX_VALUES, i >= 1, i <= n
+        requires n <= defs.length, i >= 1, i <= n
         terminates by n - i
     {
         transition i < n {
@@ -459,24 +483,26 @@ public machine normalize_body(
         }
 
         machine shift(
-            defs: @mutable [AddressDefinition; 32],
+            defs: @mutable [AddressDefinition],
             j: u64,
             key: AddressDefinition
         )
-            requires j < MAX_VALUES
+            requires j < defs.length
             terminates by j
         {
             transition j > 0 {
-                true ->
-                    match key.value_id < defs[j - 1].value_id {
+                true -> {
+                    let prev_def: AddressDefinition = defs[j - 1];
+                    match key.value_id < prev_def.value_id {
                         true -> {
-                            defs[j] = defs[j - 1];
+                            defs[j] = prev_def;
                             shift(defs, j - 1, key)
                         },
                         _ -> {
                             defs[j] = key;
                         }
-                    },
+                    }
+                },
                 _ -> {
                     defs[0] = key;
                 }
@@ -741,7 +767,7 @@ public machine substitute_summary(
                 match inp.ordinal < call_st {
                     true -> {
                         let base: ReturnedStorage = call.storage[inp.ordinal];
-                        let proj: ReturnedStorage = project_storage(base, inp.path_len, @inp.path);
+                        let proj: ReturnedStorage = project_storage(base, inp.path_len, @inp.path[..]);
                         match proj.kind == STORAGE_OPAQUE {
                             true -> {
                                 out.opaque = true;
@@ -793,19 +819,19 @@ machine trace_local_value(
             mutable stack: [u64; 64];
             stack[0] = root_value;
             mutable visited: [bool; 32];
-            walk(body, sources, @mutable stack, 1, @mutable visited, 0, @mutable out);
+            walk(body, sources, @mutable stack[..], 1, @mutable visited[..], 0, @mutable out);
             out
         }
     }
 
     machine push_stack(
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         top: @mutable u64,
         v: u64,
         out: @mutable TraceOutcome
     ) {
         let t: u64 = $top;
-        match t < 64 {
+        match t < stack.length {
             true -> {
                 stack[t] = v;
                 $top = t + 1;
@@ -821,7 +847,7 @@ machine trace_local_value(
         def: @AddressDefinition,
         ic: u64,
         i: u64,
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         top: @mutable u64,
         out: @mutable TraceOutcome
     )
@@ -847,7 +873,7 @@ machine trace_local_value(
         act: @ReturnedActuals,
         vc: u64,
         i: u64,
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         top: @mutable u64,
         out: @mutable TraceOutcome
     )
@@ -894,17 +920,18 @@ machine trace_local_value(
     machine walk(
         body: @AddressReturnBody,
         sources: @ReturnSources,
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         top_in: u64,
-        visited: @mutable [bool; 32],
+        visited: @mutable [bool],
         steps: u64,
         out: @mutable TraceOutcome
     )
-        requires top_in <= 64, steps <= 128
+        requires top_in <= stack.length, visited.length >= MAX_VALUES, steps <= 128
         terminates by 128u64 - steps
     {
         transition top_in > 0 && steps < 128 {
             true -> {
+                let stack_len: u64 = stack.length;
                 mutable top: u64 = top_in - 1;
                 let vid: u64 = stack[top];
                 let dslot: u64 = find_def_slot(body, vid);
@@ -912,17 +939,21 @@ machine trace_local_value(
                     true -> {
                         out.opaque = true;
                         out.exact = false;
-                        walk(body, sources, stack, clamp_u64(top, 64), visited, steps + 1, out)
+                        let next_top: u64 = clamp_u64(top, stack_len);
+                        walk(body, sources, stack, next_top, visited, steps + 1, out)
                     },
                     _ ->
                         match visited[dslot] {
-                            true -> walk(body, sources, stack, clamp_u64(top, 64), visited, steps + 1, out),
+                            true -> {
+                                let next_top: u64 = clamp_u64(top, stack_len);
+                                walk(body, sources, stack, next_top, visited, steps + 1, out)
+                            },
                             _ -> {
                                 visited[dslot] = true;
                                 let def: AddressDefinition = body.definitions[dslot];
                                 match {
                                     def.kind == DEF_PARAMETER -> {
-                                        let ok_ins: bool = insert_sorted_u64_8(@mutable out.parameters, @mutable out.param_count, vid);
+                                        let ok_ins: bool = insert_sorted_u64_8(@mutable out.parameters[..], @mutable out.param_count, vid);
                                         match !ok_ins {
                                             true -> {
                                                 out.opaque = true;
@@ -993,7 +1024,8 @@ machine trace_local_value(
                                         out.exact = false;
                                     }
                                 };
-                                walk(body, sources, stack, clamp_u64(top, 64), visited, steps + 1, out)
+                                let next_top: u64 = clamp_u64(top, stack_len);
+                                walk(body, sources, stack, next_top, visited, steps + 1, out)
                             }
                         }
                 }
@@ -1070,7 +1102,7 @@ machine compute_body_inputs(
                 let s: ReturnedStorage = origin.sources[i];
                 match {
                     s.kind == STORAGE_BORROWED -> {
-                        let joined: bool = join_storage_input(@mutable out.storage, @mutable out.storage_count, s.ordinal, s.path_len, @s.path);
+                        let joined: bool = join_storage_input(@mutable out.storage[..], @mutable out.storage_count, s.ordinal, s.path_len, @s.path[..]);
                         match !joined {
                             true -> {
                                 out.opaque = true;
@@ -1110,7 +1142,7 @@ machine compute_body_inputs(
                 let fpos: u64 = find_formal_pos(body, fc, origin.parameters[i], 0);
                 match fpos < fc {
                     true -> {
-                        let ok_ins: bool = insert_sorted_u64_8(@mutable out.parameters, @mutable out.parameter_count, fpos);
+                        let ok_ins: bool = insert_sorted_u64_8(@mutable out.parameters[..], @mutable out.parameter_count, fpos);
                         match !ok_ins {
                             true -> {
                                 out.opaque = true;
@@ -1284,12 +1316,12 @@ public machine resolve_returned_actuals(
                     sources,
                     catalog,
                     bc,
-                    @mutable discover,
+                    @mutable discover[..],
                     1,
-                    @mutable active,
-                    @mutable active_slots,
+                    @mutable active[..],
+                    @mutable active_slots[..],
                     @mutable active_count,
-                    @mutable edges,
+                    @mutable edges[..],
                     @mutable edge_count,
                     0,
                     @mutable overflowed
@@ -1299,18 +1331,18 @@ public machine resolve_returned_actuals(
                     true -> {
                         mutable in_work: [bool; 16];
                         mutable queue: [u64; 256];
-                        init_work(@mutable queue, @mutable in_work, ac, 0);
+                        init_work(@mutable queue[..], @mutable in_work[..], ac, 0);
                         fixpoint_loop(
                             sources,
                             catalog,
-                            @active_slots,
+                            @active_slots[..],
                             ac,
-                            @edges,
+                            @edges[..],
                             clamp_u64(edge_count, MAX_EDGES),
-                            @mutable queue,
+                            @mutable queue[..],
                             0,
                             ac,
-                            @mutable in_work,
+                            @mutable in_work[..],
                             0,
                             @mutable overflowed
                         );
@@ -1319,7 +1351,7 @@ public machine resolve_returned_actuals(
                 };
                 match overflowed {
                     true -> {
-                        taint_active(sources, catalog, @active_slots, ac, 0);
+                        taint_active(sources, catalog, @active_slots[..], ac, 0);
                         false
                     },
                     _ -> true
@@ -1330,11 +1362,11 @@ public machine resolve_returned_actuals(
         machine taint_active(
             sources: @mutable ReturnSources,
             catalog: @BodyCatalog,
-            active_slots: @[u64; 16],
+            active_slots: @[u64],
             ac: u64,
             i: u64
         )
-            requires ac <= MAX_MACHINES, i <= ac
+            requires ac <= active_slots.length, i <= ac
             terminates by ac - i
         {
             transition i < ac {
@@ -1360,9 +1392,9 @@ public machine resolve_returned_actuals(
             body: @AddressReturnBody,
             dc: u64,
             i: u64,
-            discover: @mutable [u64; 32],
+            discover: @mutable [u64],
             dtop: @mutable u64,
-            edges: @mutable [Edge; 64],
+            edges: @mutable [Edge],
             ec: @mutable u64,
             overflowed: @mutable bool
         )
@@ -1375,7 +1407,7 @@ public machine resolve_returned_actuals(
                     match def.kind == DEF_CALL {
                         true -> {
                             let cur_ec: u64 = $ec;
-                            match cur_ec < MAX_EDGES {
+                            match cur_ec < edges.length {
                                 true -> {
                                     edges[cur_ec] = Edge { callee_id: def.call.callee_id, caller_id: body.machine_id };
                                     $ec = cur_ec + 1;
@@ -1385,7 +1417,7 @@ public machine resolve_returned_actuals(
                                 }
                             };
                             let cur_top: u64 = $dtop;
-                            match cur_top < 32 {
+                            match cur_top < discover.length {
                                 true -> {
                                     discover[cur_top] = def.call.callee_id;
                                     $dtop = cur_top + 1;
@@ -1407,17 +1439,17 @@ public machine resolve_returned_actuals(
             sources: @ReturnSources,
             catalog: @BodyCatalog,
             bc: u64,
-            discover: @mutable [u64; 32],
+            discover: @mutable [u64],
             dtop_in: u64,
-            active: @mutable [bool; 16],
-            active_slots: @mutable [u64; 16],
+            active: @mutable [bool],
+            active_slots: @mutable [u64],
             active_count: @mutable u64,
-            edges: @mutable [Edge; 64],
+            edges: @mutable [Edge],
             edge_count: @mutable u64,
             steps: u64,
             overflowed: @mutable bool
         )
-            requires bc <= MAX_MACHINES, dtop_in <= 32, steps <= 64
+            requires bc <= MAX_MACHINES, bc <= active.length, dtop_in <= discover.length, steps <= 64
             terminates by 64u64 - steps
         {
             transition dtop_in > 0 && steps < 64 {
@@ -1429,7 +1461,7 @@ public machine resolve_returned_actuals(
                         true -> {
                             active[cslot] = true;
                             let ac_cur: u64 = $active_count;
-                            match ac_cur < MAX_MACHINES {
+                            match ac_cur < active_slots.length {
                                 true -> {
                                     active_slots[ac_cur] = cslot;
                                     $active_count = ac_cur + 1;
@@ -1458,20 +1490,8 @@ public machine resolve_returned_actuals(
                         },
                         _ -> {}
                     };
-                    discover_loop(
-                        sources,
-                        catalog,
-                        bc,
-                        discover,
-                        clamp_u64(dtop, 32),
-                        active,
-                        active_slots,
-                        active_count,
-                        edges,
-                        edge_count,
-                        steps + 1,
-                        overflowed
-                    )
+                    let next_dtop: u64 = clamp_u64(dtop, discover.length);
+                    discover_loop(sources, catalog, bc, discover, next_dtop, active, active_slots, active_count, edges, edge_count, steps + 1, overflowed)
                 },
                 _ -> {
                     match dtop_in > 0 {
@@ -1485,12 +1505,12 @@ public machine resolve_returned_actuals(
         }
 
         machine init_work(
-            queue: @mutable [u64; 256],
-            in_work: @mutable [bool; 16],
+            queue: @mutable [u64],
+            in_work: @mutable [bool],
             ac: u64,
             i: u64
         )
-            requires ac <= MAX_MACHINES, i <= ac
+            requires ac <= queue.length, ac <= in_work.length, i <= ac
             terminates by ac - i
         {
             transition i < ac {
@@ -1505,13 +1525,13 @@ public machine resolve_returned_actuals(
 
         machine find_active_row(
             catalog: @BodyCatalog,
-            active_slots: @[u64; 16],
+            active_slots: @[u64],
             ac: u64,
             caller_id: u64,
             i: u64
         ) -> u64
-            requires ac <= MAX_MACHINES, i <= ac
-            ensures result <= MAX_MACHINES
+            requires ac <= active_slots.length, i <= ac
+            ensures result <= ac
             terminates by ac - i
         {
             transition i < ac {
@@ -1522,35 +1542,36 @@ public machine resolve_returned_actuals(
                         _ -> find_active_row(catalog, active_slots, ac, caller_id, i + 1)
                     }
                 },
-                _ -> MAX_MACHINES
+                _ -> ac
             }
         }
 
         machine enqueue_callers(
             catalog: @BodyCatalog,
-            active_slots: @[u64; 16],
+            active_slots: @[u64],
             ac: u64,
-            edges: @[Edge; 64],
+            edges: @[Edge],
             ec: u64,
             target_id: u64,
             i: u64,
-            queue: @mutable [u64; 256],
+            queue: @mutable [u64],
             qtail: @mutable u64,
-            in_work: @mutable [bool; 16],
+            in_work: @mutable [bool],
             overflowed: @mutable bool
         )
-            requires ac <= MAX_MACHINES, ec <= MAX_EDGES, i <= ec
+            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, i <= ec
             terminates by ec - i
         {
             transition i < ec {
                 true -> {
-                    match edges[i].callee_id == target_id {
+                    let edge: Edge = edges[i];
+                    match edge.callee_id == target_id {
                         true -> {
-                            let row: u64 = find_active_row(catalog, active_slots, ac, edges[i].caller_id, 0);
+                            let row: u64 = find_active_row(catalog, active_slots, ac, edge.caller_id, 0);
                             let qt: u64 = $qtail;
                             match row < ac && !in_work[row] {
                                 true ->
-                                    match qt < 256 {
+                                    match qt < queue.length {
                                         true -> {
                                             in_work[row] = true;
                                             queue[qt] = row;
@@ -1574,18 +1595,18 @@ public machine resolve_returned_actuals(
         machine fixpoint_loop(
             sources: @mutable ReturnSources,
             catalog: @BodyCatalog,
-            active_slots: @[u64; 16],
+            active_slots: @[u64],
             ac: u64,
-            edges: @[Edge; 64],
+            edges: @[Edge],
             ec: u64,
-            queue: @mutable [u64; 256],
+            queue: @mutable [u64],
             qhead: u64,
             qtail_in: u64,
-            in_work: @mutable [bool; 16],
+            in_work: @mutable [bool],
             steps: u64,
             overflowed: @mutable bool
         )
-            requires ac <= MAX_MACHINES, ec <= MAX_EDGES, qhead <= 256, qtail_in <= 256, steps <= 256
+            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, qhead <= queue.length, qtail_in <= queue.length, steps <= 256
             terminates by 256u64 - steps
         {
             transition qhead < qtail_in && steps < 256 {
@@ -1618,7 +1639,8 @@ public machine resolve_returned_actuals(
                         },
                         _ -> {}
                     };
-                    fixpoint_loop(sources, catalog, active_slots, ac, edges, ec, queue, qhead + 1, clamp_u64(qtail, 256), in_work, steps + 1, overflowed)
+                    let next_qtail: u64 = clamp_u64(qtail, queue.length);
+                    fixpoint_loop(sources, catalog, active_slots, ac, edges, ec, queue, qhead + 1, next_qtail, in_work, steps + 1, overflowed)
                 },
                 _ -> {
                     match qhead < qtail_in {
