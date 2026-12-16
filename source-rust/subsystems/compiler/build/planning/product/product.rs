@@ -497,20 +497,13 @@ impl<'a> ProductStage<'a> {
                 && targets
                     .iter()
                     .all(|target| module.program_entry_contract(target).is_ok()));
-        let comparison_realizations_ready = !module.machines.iter().any(|machine| {
-            machine.blocks.iter().any(|block| {
-                block.operations.iter().any(|operation| {
-                    matches!(
-                        operation.kind,
-                        terminal_psi::OperationKind::IeeeFloatCompare { .. }
-                    )
-                })
-            })
-        });
+        let comparison_realizations_ready = compiled.has_complete_comparison_realizations();
+        let boundary_providers_ready = compiled.has_complete_boundary_provider_supply();
         entry_contracts_ready
             && provider_work_ready
             && cross_package_unsafe_clear
             && comparison_realizations_ready
+            && boundary_providers_ready
     }
 
     pub(super) fn published_side_table_program(
