@@ -16,7 +16,7 @@ public machine ordinary(
     let count: u64 = publication.count;
     let bindings: u64 = publication.roots.count;
     let providers: u64 = publication.providers.count;
-    mutable paired: [bool; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    mutable paired: [bool; |publish|::CANONICAL_MAX_OPS];
     transition {
         count == 0 || count > publication.calls.length || sites.length > paired.length -> 0,
         bindings > publication.roots.rows.length || providers > publication.providers.rows.length -> 0,

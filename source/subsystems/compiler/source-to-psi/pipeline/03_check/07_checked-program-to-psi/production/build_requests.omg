@@ -54,7 +54,9 @@ public data Companions {
     service_names: |symbols|::NamePool;
     native_names: |symbols|::NamePool;
     count: u64;
-    calls: [Call; |codec|::CANONICAL_MAX_STRUCT_OPS];
+    // Each call consumes a published operation. Only registrations
+    // also need a descriptor in the host's dependency table.
+    calls: [Call; |codec|::CANONICAL_MAX_OPS];
     refused: bool;
 }
 
