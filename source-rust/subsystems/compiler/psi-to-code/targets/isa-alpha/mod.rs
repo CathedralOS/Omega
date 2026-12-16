@@ -60,6 +60,7 @@ pub(crate) enum Instruction {
     JumpEqual(Register, Register, Label),
     Call(Label),
     Return,
+    Write(Register),
     Halt(Register),
     Trap,
     // Expanded after placement, once per distinct allocated carrier.

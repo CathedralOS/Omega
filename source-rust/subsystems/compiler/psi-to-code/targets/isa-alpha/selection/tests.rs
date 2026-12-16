@@ -28,6 +28,15 @@ fn eval_selected_with_locals(
     out: ValueId,
     local_words: usize,
 ) -> Result<u64, ()> {
+    eval_selected_with_locals_and_output(code, inputs, out, local_words).map(|(val, _)| val)
+}
+
+fn eval_selected_with_locals_and_output(
+    code: &[Instruction],
+    inputs: &[(ValueId, u64)],
+    out: ValueId,
+    local_words: usize,
+) -> Result<(u64, Vec<u8>), ()> {
     let model = validated_alpha_physical_register_model().model();
     let frame_size = (local_words as u64 * 8).div_ceil(16) * 16;
     let frame = ScalarFrame {
@@ -68,6 +77,7 @@ fn eval_selected_with_locals(
 
     let mut mem = vec![0u8; 4096];
     let mut regs = [0u64; 256];
+    let mut stdout = Vec::new();
     regs[1] = 256; // frame base inside test RAM
     regs[2] = WORD_BYTES; // STRIDE constant register
     let mut pc = 0usize;
@@ -76,7 +86,7 @@ fn eval_selected_with_locals(
         steps += 1;
         assert!(steps < 100_000, "Alpha test tape exceeded step limit");
         match bytes[pc] {
-            0x00 => return Ok(regs[usize::from(bytes[pc + 1])]),
+            0x00 => return Ok((regs[usize::from(bytes[pc + 1])], stdout)),
             0x01 => {
                 let dst = usize::from(bytes[pc + 1]);
                 let val = u64::from_le_bytes(bytes[pc + 2..pc + 10].try_into().unwrap());
@@ -185,6 +195,10 @@ fn eval_selected_with_locals(
                 let target =
                     u64::from_le_bytes(bytes[pc + 3..pc + 11].try_into().unwrap()) as usize;
                 pc = if a == b { target } else { pc + 11 };
+            }
+            0x12 => {
+                stdout.push((regs[usize::from(bytes[pc + 1])] & 0xff) as u8);
+                pc += 2;
             }
             0xff => return Err(()),
             opcode => panic!("unexpected opcode {opcode:#x} at pc {pc}"),
@@ -2179,4 +2193,202 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
             .case_membership(p(1), 0, 0, 3, SumDiscriminantEncoding::Tagged, v(4))
             .is_err()
     );
+}
+
+#[test]
+fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
+    use semantic_vocabulary::ScalarType;
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let u8_closed = ClosedScalarType::try_from(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+    ))
+    .unwrap();
+    let i32_closed = ClosedScalarType::try_from(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Signed, 32).unwrap(),
+    ))
+    .unwrap();
+    let whole = |place: PlaceId, length: ValueId| ByteSequenceOperand::Whole {
+        source: StructuralArgument {
+            place,
+            access: StructuralAccess::SharedBorrow,
+            path: vec![],
+        },
+        length,
+    };
+
+    // 1. HostedWriteByteI32 emits opcode 0x12 WRITE bytes to Alpha stdout.
+    let mut sel_write = selector();
+    sel_write.value_types = vec![(v(1), i32_closed), (v(2), i32_closed), (v(3), i32_closed)];
+    sel_write.hosted_write_byte_i32(false, v(1)).unwrap();
+    sel_write.hosted_write_byte_i32(false, v(2)).unwrap();
+    sel_write.hosted_write_byte_i32(false, v(3)).unwrap();
+    let (ret, out) = eval_selected_with_locals_and_output(
+        &sel_write.code,
+        &[
+            (v(1), b'O' as u64),
+            (v(2), b'K' as u64),
+            (v(3), b'\n' as u64),
+        ],
+        v(1),
+        0,
+    )
+    .unwrap();
+    assert_eq!(ret, b'O' as u64);
+    assert_eq!(out, b"OK\n");
+    // Fail-closed: non-unit result or non-i32 source.
+    assert!(sel_write.hosted_write_byte_i32(true, v(1)).is_err());
+    sel_write.value_types = vec![(v(4), u8_closed)];
+    assert!(sel_write.hosted_write_byte_i32(false, v(4)).is_err());
+
+    // 2. Subslice (read-only + writable views), concatenation, and byte equality.
+    // p(1): literal "Hello, " (7B, 1 word)
+    // p(2): literal "xxAlpha!yy" (10B, 2 words)
+    // p(3): read-only ViewSlot subslice of p(2)[2..8] == "Alpha!" (2 words)
+    // p(4): BoundedOwned(24) concat p(1) + p(3) == "Hello, Alpha!" (4 words)
+    // p(5): literal "Hello, Alpha!" (13B, 2 words)
+    // p(6): literal "Hello, Alpha?" (13B, 2 words)
+    // p(7): writable ViewSlot subslice of p(4)[7..13] (2 words)
+    let mut sel = selector();
+    sel.locals = vec![
+        (p(1), 0),
+        (p(2), 1),
+        (p(3), 3),
+        (p(4), 5),
+        (p(5), 9),
+        (p(6), 11),
+        (p(7), 13),
+    ];
+    sel.byte_locals = vec![
+        (p(1), LocalByteSequence::Literal { length: 7 }),
+        (p(2), LocalByteSequence::Literal { length: 10 }),
+        (p(3), LocalByteSequence::ViewSlot { writable: false }),
+        (p(4), LocalByteSequence::BoundedOwned { capacity: 24 }),
+        (p(5), LocalByteSequence::Literal { length: 13 }),
+        (p(6), LocalByteSequence::Literal { length: 13 }),
+        (p(7), LocalByteSequence::ViewSlot { writable: true }),
+    ];
+    sel.value_types = vec![(v(10), u8_closed)];
+
+    sel.establish_byte_sequence_literal(p(1), b"Hello, ")
+        .unwrap();
+    sel.establish_byte_sequence_literal(p(2), b"xxAlpha!yy")
+        .unwrap();
+    sel.establish_byte_sequence_literal(p(5), b"Hello, Alpha!")
+        .unwrap();
+    sel.establish_byte_sequence_literal(p(6), b"Hello, Alpha?")
+        .unwrap();
+    sel.byte_sequence_subslice(p(3), p(2), v(1), v(2)).unwrap();
+    sel.byte_sequence_length(p(1), 8, v(3)).unwrap();
+    sel.byte_sequence_length(p(3), 8, v(4)).unwrap();
+    sel.byte_sequence_concat(p(4), &whole(p(1), v(3)), &whole(p(3), v(4)))
+        .unwrap();
+    sel.byte_sequence_length(p(4), 0, v(5)).unwrap();
+    sel.byte_sequence_length(p(5), 8, v(6)).unwrap();
+    sel.byte_sequence_equal(&whole(p(4), v(5)), &whole(p(5), v(6)), v(7))
+        .unwrap();
+    sel.byte_sequence_equal(&whole(p(4), v(5)), &whole(p(6), v(6)), v(8))
+        .unwrap();
+    // Mutate p(4)[12] from '!' to '?' through writable subslice p(7) = p(4)[7..13], index 5.
+    sel.byte_sequence_subslice(p(7), p(4), v(3), v(5)).unwrap();
+    sel.byte_sequence_write(p(7), v(9), v(10)).unwrap();
+    sel.byte_sequence_equal(&whole(p(4), v(5)), &whole(p(6), v(6)), v(11))
+        .unwrap();
+
+    let base_inputs = [
+        (v(1), 2),
+        (v(2), 8),
+        (v(3), 0),
+        (v(4), 0),
+        (v(5), 0),
+        (v(6), 0),
+        (v(7), 9),
+        (v(8), 9),
+        (v(9), 5),
+        (v(10), b'?' as u64),
+        (v(11), 9),
+    ];
+    // Before mutation: p(4) == "Hello, Alpha!" (v(7) == 1), p(4) != "Hello, Alpha?" (v(8) == 0).
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &base_inputs, v(7), 16).unwrap(),
+        1
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &base_inputs, v(8), 16).unwrap(),
+        0
+    );
+    // After mutation through writable subslice: p(4) == "Hello, Alpha?" (v(11) == 1)!
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &base_inputs, v(11), 16).unwrap(),
+        1
+    );
+    // Fail-closed: cannot write through read-only ViewSlot p(3).
+    assert!(sel.byte_sequence_write(p(3), v(9), v(10)).is_err());
+
+    // 3. All 4 ByteSequencePredicates: NonEmpty, NoNul, AsciiOnly, and exhaustive RFC 3629 ValidUtf8.
+    let pred_samples: &[&[u8]] = &[
+        b"",
+        b"hello",
+        b"a\0b",
+        b"\x7f",
+        b"\x80",
+        b"\xbf",
+        // Valid 2-, 3-, 4-byte UTF-8 boundary codepoints
+        "\u{0080}".as_bytes(),
+        "\u{07ff}".as_bytes(),
+        "\u{0800}".as_bytes(),
+        "\u{d7ff}".as_bytes(),
+        "\u{e000}".as_bytes(),
+        "\u{ffff}".as_bytes(),
+        "\u{10000}".as_bytes(),
+        "\u{10ffff}".as_bytes(),
+        "a\u{00e9}\u{2603}\u{1f600}z".as_bytes(),
+        // Overlong encodings (must reject)
+        &[0xc0, 0x80],
+        &[0xc1, 0xbf],
+        &[0xe0, 0x80, 0x80],
+        &[0xe0, 0x9f, 0xbf],
+        &[0xf0, 0x80, 0x80, 0x80],
+        &[0xf0, 0x8f, 0xbf, 0xbf],
+        // UTF-16 surrogates U+D800..U+DFFF (must reject)
+        &[0xed, 0xa0, 0x80],
+        &[0xed, 0xbf, 0xbf],
+        // Out-of-range > U+10FFFF (must reject)
+        &[0xf4, 0x90, 0x80, 0x80],
+        &[0xf5, 0x80, 0x80, 0x80],
+        // Truncated multi-byte sequences (must reject)
+        &[0xc2],
+        &[0xe2, 0x82],
+        &[0xf0, 0x9f, 0x98],
+    ];
+    for &sample in pred_samples {
+        for predicate in ByteSequencePredicate::ALL {
+            let mut sp = selector();
+            sp.locals = vec![(p(1), 0)];
+            sp.byte_locals = vec![(
+                p(1),
+                LocalByteSequence::Literal {
+                    length: sample.len() as u64,
+                },
+            )];
+            sp.establish_byte_sequence_literal(p(1), sample).unwrap();
+            sp.byte_sequence_length(p(1), 8, v(1)).unwrap();
+            sp.byte_sequence_predicate(&whole(p(1), v(1)), predicate, v(2))
+                .unwrap();
+            let actual = eval_selected_with_locals(
+                &sp.code,
+                &[(v(1), 0)],
+                v(2),
+                sample.len().div_ceil(8).max(1),
+            )
+            .unwrap();
+            let expected = u64::from(predicate.holds_for(sample));
+            assert_eq!(
+                actual, expected,
+                "predicate {predicate:?} mismatch on {sample:02x?}"
+            );
+        }
+    }
 }
