@@ -1066,6 +1066,12 @@ public machine field_type_scalar(
     |sfield|::FieldType::Scalar { value: scalar_spec_to_wire(spec) }
 }
 
+public machine field_type_structural(
+    type_id: u64
+) -> |sfield|::FieldType {
+    |sfield|::FieldType::Structural { type_id: type_id }
+}
+
 public machine make_primitive_scalar_type_spec(
     id: u64,
     name_start: u64,

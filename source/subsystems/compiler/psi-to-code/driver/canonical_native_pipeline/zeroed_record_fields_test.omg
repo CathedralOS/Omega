@@ -1,6 +1,5 @@
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
-use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
@@ -606,7 +605,7 @@ public machine test_array_field_projects_the_original_element_value(
         name_start: name,
         name_len: 3,
         relevance: 1,
-        field_type: |fields|::FieldType::Structural { type_id: 2 },
+        field_type: |canonical_publish|::field_type_structural(2),
         ..
     };
     bufs.publish_input.structural_field_count = 1;
