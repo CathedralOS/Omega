@@ -13,7 +13,7 @@
 #[path = "../../../../03_check/06_lowered-program-to-checked-program/tests/support/source_handoff.rs"]
 mod program;
 
-use program::{Program, returned, scalar};
+use program::{Lowered, Program, SideTableProgram, returned, scalar};
 use semantic_vocabulary::{CrashCause, IntegerValue, ObligationId, ValueId};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_psi::{
@@ -30,7 +30,21 @@ fn formals(machine: &TerminalMachine) -> Vec<ValueId> {
 }
 
 /// What `path` owes, as obligation kinds in table order.
-fn owed(lowered: &program::Lowered<'_>, path: &str) -> Vec<ObligationKind> {
+fn owed(lowered: &SideTableProgram, path: &str) -> Vec<ObligationKind> {
+    let machine = lowered.machine(path);
+    lowered
+        .elaboration()
+        .tables
+        .machines
+        .get(machine.id)
+        .unwrap()
+        .obligations
+        .iter()
+        .map(|(_, row)| row.kind)
+        .collect()
+}
+
+fn owed_legacy(lowered: &Lowered<'_>, path: &str) -> Vec<ObligationKind> {
     let machine = lowered.machine(path);
     lowered
         .elaboration
@@ -45,7 +59,20 @@ fn owed(lowered: &program::Lowered<'_>, path: &str) -> Vec<ObligationKind> {
 }
 
 /// The one operation of a one-operation machine, which it returns.
-fn only(lowered: &program::Lowered<'_>, path: &str) -> (String, OperationKind, ExecutionSite) {
+fn only(lowered: &SideTableProgram, path: &str) -> (String, OperationKind, ExecutionSite) {
+    let ops = lowered.operations(path);
+    let [(written, operation)] = ops.as_slice() else {
+        panic!("`{path}` is one operation: {ops:?}")
+    };
+    assert_eq!(returned(lowered.machine(path)), scalar(operation), "{path}");
+    (
+        (*written).to_owned(),
+        operation.kind.clone(),
+        ExecutionSite::Operation(operation.id),
+    )
+}
+
+fn only_legacy(lowered: &Lowered<'_>, path: &str) -> (String, OperationKind, ExecutionSite) {
     let [(written, operation)] = lowered.operations(path)[..] else {
         panic!("`{path}` is one operation: {:?}", lowered.operations(path))
     };
@@ -63,7 +90,7 @@ fn first() -> ObligationId {
 
 #[test]
 fn an_integer_operator_takes_its_primitive_and_policy_from_its_token() {
-    let program = Program::of(
+    let program = SideTableProgram::of(
         "machine exact_divide(value: i8, divisor: i8) -> i8 { value / divisor }
 machine exact_remainder(value: i8, divisor: i8) -> i8 { value % divisor }
 machine exact_shift(value: u13, count: i8) -> u13 { value << count }
@@ -163,7 +190,7 @@ machine wrapping_shift(value: u13, count: i8) -> u13 { value <<% count }
         let [left, right] = formals(lowered.machine(path))[..] else {
             panic!("two formals")
         };
-        let (written, kind, site) = only(&lowered, path);
+        let (written, kind, site) = only(lowered, path);
         assert_eq!(written, token, "{path}");
         assert_eq!(kind, expected(left, right, obligation), "{path}");
         let questions = if owes {
@@ -171,14 +198,15 @@ machine wrapping_shift(value: u13, count: i8) -> u13 { value <<% count }
         } else {
             vec![]
         };
-        assert_eq!(owed(&lowered, path), questions, "{path}");
+        assert_eq!(owed(lowered, path), questions, "{path}");
     }
 }
 
 #[test]
 fn nested_operations_run_inner_first_and_keep_their_own_policies() {
-    let program =
-        Program::of("machine add(left: u8, right: u8) -> u8 { (left +% 1) + (right +| 2u8) }\n");
+    let program = SideTableProgram::of(
+        "machine add(left: u8, right: u8) -> u8 { (left +% 1) + (right +| 2u8) }\n",
+    );
     let lowered = program.lower();
     let machine = lowered.machine("add");
     let [left, right] = formals(machine)[..] else {
@@ -233,7 +261,7 @@ fn nested_operations_run_inner_first_and_keep_their_own_policies() {
         }
     );
     assert_eq!(
-        owed(&lowered, "add"),
+        owed(lowered, "add"),
         [ObligationKind::OperationSafety {
             site: ExecutionSite::Operation(exact.id)
         }]
@@ -243,7 +271,7 @@ fn nested_operations_run_inner_first_and_keep_their_own_policies() {
 
 #[test]
 fn a_comparison_orders_its_operands_by_its_operator() {
-    let program = Program::of(
+    let program = SideTableProgram::of(
         "machine greater(left: i8, right: u13) -> bool { left > right }
 machine less(left: u8, right: u8) -> bool { left < right }
 machine at_most(left: u8, right: u8) -> bool { left <= right }
@@ -271,8 +299,8 @@ machine negated(first: bool, second: bool) -> bool { !first == second }
         } else {
             OperationKind::IntegerLessOrEqual { left, right }
         };
-        assert_eq!(only(&lowered, path).1, expected, "{path}");
-        assert!(owed(&lowered, path).is_empty(), "{path}");
+        assert_eq!(only(lowered, path).1, expected, "{path}");
+        assert!(owed(lowered, path).is_empty(), "{path}");
     }
 
     let machine = lowered.machine("negated");
@@ -305,7 +333,7 @@ machine fraction() -> u32 { ((5 / 2) * 2) as u32 }
     let [_, selected] = formals(lowered.machine("narrow"))[..] else {
         panic!("two formals")
     };
-    let (written, kind, site) = only(&lowered, "narrow");
+    let (written, kind, site) = only_legacy(&lowered, "narrow");
     assert_eq!(written, "as");
     assert_eq!(
         kind,
@@ -315,7 +343,7 @@ machine fraction() -> u32 { ((5 / 2) * 2) as u32 }
         }
     );
     assert_eq!(
-        owed(&lowered, "narrow"),
+        owed_legacy(&lowered, "narrow"),
         [ObligationKind::OperationSafety { site }]
     );
 
@@ -323,15 +351,15 @@ machine fraction() -> u32 { ((5 / 2) * 2) as u32 }
         panic!("two formals")
     };
     assert_eq!(
-        only(&lowered, "widen").1,
+        only_legacy(&lowered, "widen").1,
         OperationKind::IntegerWiden { operand: selected }
     );
-    assert!(owed(&lowered, "widen").is_empty());
+    assert!(owed_legacy(&lowered, "widen").is_empty());
 
     // The cast acknowledges the exact fraction 5/2 * 2 = 5, which lands as
     // one constant.
     assert_eq!(
-        only(&lowered, "fraction").1,
+        only_legacy(&lowered, "fraction").1,
         OperationKind::IntegerConstant {
             value: IntegerValue::Unsigned(5)
         }
@@ -340,7 +368,7 @@ machine fraction() -> u32 { ((5 / 2) * 2) as u32 }
 
 #[test]
 fn a_trapping_operator_is_its_own_trap_site_over_its_written_operands() {
-    let program = Program::of(
+    let program = SideTableProgram::of(
         "machine divide(a: u8, x: u8) -> u8 crashes Trap x == 0 { a /! x }
 machine remainder(a: u8, x: u8) -> u8 crashes Trap x == 0 { a %! x }
 machine multiply(a: u8, x: u8) -> u8 crashes Trap { a *! x }
@@ -380,7 +408,7 @@ machine shift(a: u8, x: u8) -> u8 crashes Trap { a <<! x }
         let [a, x] = formals(lowered.machine(path))[..] else {
             panic!("two formals")
         };
-        let (written, kind, site) = only(&lowered, path);
+        let (written, kind, site) = only(lowered, path);
         assert_eq!(written, token, "{path}");
         assert_eq!(
             kind,
@@ -390,7 +418,7 @@ machine shift(a: u8, x: u8) -> u8 crashes Trap { a <<! x }
             "{path}"
         );
         assert_eq!(
-            owed(&lowered, path),
+            owed(lowered, path),
             [ObligationKind::CrashCoverage {
                 site,
                 cause: CrashCause::Trap
@@ -402,7 +430,7 @@ machine shift(a: u8, x: u8) -> u8 crashes Trap { a <<! x }
 
 #[test]
 fn a_field_of_a_call_result_or_a_literal_is_read_from_that_record() {
-    let program = Program::of(
+    let program = SideTableProgram::of(
         "data Cell [copy] { v: u8; w: u8; }
 machine make(v: u8, w: u8) -> Cell { Cell { v: v, w: w } }
 machine from_call(first: u8, last: u8) -> u8 { make(last, first).w }
@@ -412,7 +440,7 @@ machine from_literal(first: u8, last: u8) -> u8 { Cell { v: first, w: last }.v }
     let lowered = program.lower();
     let field = |field| {
         lowered
-            .elaboration
+            .elaboration()
             .module
             .identities
             .text(field)

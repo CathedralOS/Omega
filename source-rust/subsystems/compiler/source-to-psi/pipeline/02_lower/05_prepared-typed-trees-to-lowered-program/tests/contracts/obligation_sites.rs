@@ -18,7 +18,7 @@
 #[path = "../../../../03_check/06_lowered-program-to-checked-program/tests/support/source_handoff.rs"]
 mod program;
 
-use program::{Lowered, Program};
+use program::{Lowered, Program, SideTableProgram};
 use semantic_vocabulary::{CrashCause, StructuralTypeId};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_psi::{
@@ -27,7 +27,22 @@ use terminal_psi::{
 };
 
 /// The identity text stage 05 published for a record type.
-fn record_identity(lowered: &Lowered<'_>, id: StructuralTypeId) -> String {
+fn record_identity(lowered: &SideTableProgram, id: StructuralTypeId) -> String {
+    let module = &lowered.elaboration().module;
+    let declared = module
+        .types
+        .structural_types
+        .iter()
+        .find(|declared| declared.id == id)
+        .expect("the type is declared");
+    module
+        .identities
+        .text(declared.identity)
+        .unwrap()
+        .to_owned()
+}
+
+fn record_identity_legacy(lowered: &Lowered<'_>, id: StructuralTypeId) -> String {
     let module = &lowered.elaboration.module;
     let declared = module
         .types
@@ -43,9 +58,9 @@ fn record_identity(lowered: &Lowered<'_>, id: StructuralTypeId) -> String {
 }
 
 /// What `path` owes, in table order.
-fn owed(lowered: &Lowered<'_>, path: &str) -> Vec<ObligationKind> {
+fn owed(lowered: &SideTableProgram, path: &str) -> Vec<ObligationKind> {
     lowered
-        .elaboration
+        .elaboration()
         .tables
         .machines
         .get(lowered.machine(path).id)
@@ -69,7 +84,7 @@ fn zeroing(machine: &TerminalMachine) -> &Operation {
 #[test]
 fn a_zeroed_local_is_the_record_its_annotation_names() {
     for (named, other) in [("First", "Other"), ("Other", "First")] {
-        let program = Program::of(&format!(
+        let program = SideTableProgram::of(&format!(
             "data First {{ v: u8; }} data Other {{ v: u8; }} \
              machine init() {{ let cell: {named}; }}"
         ));
@@ -78,9 +93,15 @@ fn a_zeroed_local_is_the_record_its_annotation_names() {
         let zeroed = zeroing(init);
         assert_eq!(lowered.written(init, zeroed.id), "cell");
         let result = zeroed.result.as_structural().unwrap();
-        let identity = record_identity(&lowered, result.structural_type);
-        assert!(identity.contains(&format!("::{named}\\)")), "{identity}");
-        assert!(!identity.contains(&format!("::{other}\\)")), "{identity}");
+        let identity = record_identity(lowered, result.structural_type);
+        assert!(
+            identity == named || identity.contains(&format!("::{named}\\)")),
+            "{identity}"
+        );
+        assert!(
+            identity != other && !identity.contains(&format!("::{other}\\)")),
+            "{identity}"
+        );
         let [block] = init.blocks.as_slice() else {
             panic!("`init` is one block")
         };
@@ -106,14 +127,14 @@ fn a_zeroed_local_is_the_record_its_annotation_names() {
 /// (`lowered_facts::zeroed_storage_must_meet_its_record_predicate_before_it_is_used`).
 #[test]
 fn a_zeroed_record_owes_its_own_clauses_where_it_is_zeroed() {
-    let program = Program::of(
+    let program = SideTableProgram::of(
         "data Small requires self.value < 10 requires self.value > 2 { value: u8; } \
          machine init() { mutable cell: Small; }",
     );
     let lowered = program.lower();
     let zeroed = zeroing(lowered.machine("init")).id;
     assert_eq!(
-        owed(&lowered, "init"),
+        owed(lowered, "init"),
         [
             ObligationKind::DataDomain {
                 operation: zeroed,
@@ -126,11 +147,12 @@ fn a_zeroed_record_owes_its_own_clauses_where_it_is_zeroed() {
         ]
     );
 
-    let plain = Program::of("data Small { value: u8; } machine init() { mutable cell: Small; }");
-    assert_eq!(owed(&plain.lower(), "init"), []);
+    let plain =
+        SideTableProgram::of("data Small { value: u8; } machine init() { mutable cell: Small; }");
+    assert_eq!(owed(plain.lower(), "init"), []);
 
     for (clause, owes) in [(" requires self.v > 0", true), ("", false)] {
-        let program = Program::of(&format!(
+        let program = SideTableProgram::of(&format!(
             "data Inner [copy]{clause} {{ v: u8; }} data Holder {{ inner: Inner; }}              machine init() {{ mutable cell: Holder; }}"
         ));
         let lowered = program.lower();
@@ -143,7 +165,7 @@ fn a_zeroed_record_owes_its_own_clauses_where_it_is_zeroed() {
         } else {
             &[]
         };
-        assert_eq!(owed(&lowered, "init"), expected, "{clause:?}");
+        assert_eq!(owed(lowered, "init"), expected, "{clause:?}");
     }
 }
 
@@ -170,7 +192,10 @@ fn each_closed_application_is_its_own_record_type() {
     });
     assert_eq!(a, c);
     assert_ne!(a, b);
-    assert_ne!(record_identity(&lowered, a), record_identity(&lowered, b));
+    assert_ne!(
+        record_identity_legacy(&lowered, a),
+        record_identity_legacy(&lowered, b)
+    );
     program.judged(|_| {}).accepted();
 }
 
@@ -190,7 +215,7 @@ fn routed(callee: &str, caller: &str) -> String {
 /// crash routes is owed nothing.
 #[test]
 fn a_call_owes_coverage_for_each_route_of_its_callee() {
-    let program = Program::of(&routed(
+    let program = SideTableProgram::of(&routed(
         "crashes? Abort y == 0 crashes? Trap",
         "crashes? Abort crashes? Trap",
     ));
@@ -221,7 +246,7 @@ fn a_call_owes_coverage_for_each_route_of_its_callee() {
     assert!(abort.contains(&format!("{b:?}")), "{abort}");
     let site = ExecutionSite::Operation(call.id);
     assert_eq!(
-        owed(&lowered, "outer"),
+        owed(lowered, "outer"),
         [
             ObligationKind::CrashCoverage {
                 site,
@@ -235,15 +260,15 @@ fn a_call_owes_coverage_for_each_route_of_its_callee() {
     );
     program.judged(|_| {}).accepted();
 
-    let uncovered = Program::of(&routed("crashes? Abort y == 0", ""));
+    let uncovered = SideTableProgram::of(&routed("crashes? Abort y == 0", ""));
     let rejection = uncovered.judged(|_| {}).rejected();
     assert_eq!(
         rejection.unproved,
         ["CrashCoverage { site: Operation(OperationId(2)), cause: Abort }"]
     );
 
-    let calm = Program::of(&routed("", ""));
-    assert_eq!(owed(&calm.lower(), "outer"), []);
+    let calm = SideTableProgram::of(&routed("", ""));
+    assert_eq!(owed(calm.lower(), "outer"), []);
     calm.judged(|_| {}).accepted();
 }
 
