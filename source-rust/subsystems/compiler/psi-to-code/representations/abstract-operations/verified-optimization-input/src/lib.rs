@@ -429,12 +429,6 @@ impl VerifiedPsiOptimizationInput {
         self.admitted_installed_interrupts = entries;
     }
 
-    /// Attaches seals produced beside this exact in-memory module; the caller
-    /// has checked that they name this module's identity.
-    pub fn retain_evidence_seals(&mut self, seals: Vec<terminal_codec::ObligationEvidenceSeal>) {
-        self.evidence = ObligationEvidence::Retained(seals);
-    }
-
     /// Attaches a shared seal bundle produced beside this exact in-memory
     /// module without cloning individual seals.
     pub fn retain_shared_evidence_seals(

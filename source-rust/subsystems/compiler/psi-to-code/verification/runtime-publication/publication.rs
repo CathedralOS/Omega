@@ -228,16 +228,6 @@ impl RuntimeExecutionProvisions {
         Self { plan, components }
     }
 
-    pub fn with_component_error(
-        plan: NativeRuntimePlan<RuntimeAdapterIdentity>,
-        error: &'static str,
-    ) -> Self {
-        Self {
-            plan,
-            components: Err(error),
-        }
-    }
-
     pub fn into_parts(
         self,
     ) -> (

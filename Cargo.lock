@@ -3442,7 +3442,9 @@ dependencies = [
  "source-declarations",
  "source-symbol-table",
  "source-text",
+ "symbol-resolved-trees",
  "symbols",
+ "syntax-trees",
  "typed-trees",
 ]
 

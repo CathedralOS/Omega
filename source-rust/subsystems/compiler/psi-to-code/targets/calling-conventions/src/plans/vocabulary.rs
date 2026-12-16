@@ -522,19 +522,6 @@ impl CallingPolicy {
         }
     }
 
-    pub const fn for_program_entry_convention(
-        convention: target::ProgramEntryCallingConvention,
-    ) -> Self {
-        match convention {
-            target::ProgramEntryCallingConvention::Alpha => Self::Alpha,
-            target::ProgramEntryCallingConvention::MicrosoftX64 => Self::MicrosoftX64,
-            target::ProgramEntryCallingConvention::Aapcs64 => Self::Aapcs64,
-            target::ProgramEntryCallingConvention::SystemVAMD64 => Self::SystemVAMD64,
-            target::ProgramEntryCallingConvention::WasmCore => Self::Wasm32Core,
-            target::ProgramEntryCallingConvention::WasmCanonicalAbi => Self::WasmCanonicalAbi,
-        }
-    }
-
     pub const fn matches_program_entry_convention(
         self,
         convention: target::ProgramEntryCallingConvention,

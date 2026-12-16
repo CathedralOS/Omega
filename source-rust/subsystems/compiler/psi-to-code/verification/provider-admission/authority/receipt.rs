@@ -91,21 +91,6 @@ pub enum CheckedRootSite {
 }
 
 impl TerminalAuthorityClosureLeafOrigin {
-    pub const fn checked_site(
-        self,
-    ) -> Option<(
-        semantic_vocabulary::MachineId,
-        semantic_vocabulary::OperationId,
-    )> {
-        match self {
-            Self::SelectedBoundary
-            | Self::CheckedBoundary { .. }
-            | Self::CheckedTerminator { .. } => None,
-            Self::CheckedPhysical { machine, operation }
-            | Self::CheckedIntrinsic { machine, operation } => Some((machine, operation)),
-        }
-    }
-
     pub const fn checked_root_site(self) -> Option<CheckedRootSite> {
         match self {
             Self::SelectedBoundary | Self::CheckedBoundary { .. } => None,

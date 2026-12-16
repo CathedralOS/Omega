@@ -437,20 +437,6 @@ impl VerifiedNativeArtifactInput {
         &self.optimization_input
     }
 
-    /// Retains optional seals for this exact authorized module. Seals do
-    /// not replace the host producer authorization already held by input.
-    pub fn attach_evidence(
-        &mut self,
-        evidence: terminal_codec::EvidenceSeals,
-    ) -> Result<(), &'static str> {
-        if self.optimization_input.plan().psi != evidence.module {
-            return Err("the evidence seals name a different module than the one lowered");
-        }
-        self.optimization_input
-            .retain_shared_evidence_seals(std::sync::Arc::new(evidence));
-        Ok(())
-    }
-
     /// Retains a shared validated seal bundle for this exact authorized module
     /// without cloning individual seals.
     pub fn attach_shared_evidence(

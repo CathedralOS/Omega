@@ -297,23 +297,6 @@ fn short_service_name(identity: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-pub fn establish_behavior_exclusions(
-    module: &TerminalModule,
-    entries: &[MachineId],
-    exclusions: &BehaviorExclusions,
-    selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
-    deployment_target: &str,
-) -> BehaviorExclusionReport {
-    establish_behavior_exclusions_with_components(
-        module,
-        entries,
-        exclusions,
-        selected_provider_plans,
-        deployment_target,
-        &[],
-    )
-}
-
 struct VisitedMachines {
     dense_limit: usize,
     words: Vec<u64>,

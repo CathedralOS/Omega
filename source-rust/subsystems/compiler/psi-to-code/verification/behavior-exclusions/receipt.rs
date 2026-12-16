@@ -135,18 +135,6 @@ impl CanonicalBehaviorExclusionSet {
                 .all(|class| self.physical_authority_classes.binary_search(class).is_ok())
     }
 
-    /// True iff every semantic exclusion (crash causes and services) in `required` is covered.
-    pub fn covers_semantic(&self, required: &Self) -> bool {
-        required
-            .crash_causes
-            .iter()
-            .all(|cause| self.crash_causes.binary_search(cause).is_ok())
-            && required
-                .service_identities
-                .iter()
-                .all(|identity| self.service_identities.binary_search(identity).is_ok())
-    }
-
     pub fn union(&self, other: &Self) -> Self {
         let mut crash_causes = self.crash_causes.clone();
         crash_causes.extend_from_slice(&other.crash_causes);
