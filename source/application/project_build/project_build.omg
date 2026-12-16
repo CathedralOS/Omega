@@ -1,3 +1,4 @@
+use {omega_package_manager}/driver/staged_entry.omg as paths;
 use project_build/bundled_input.omg as bundled;
 use project_build/child_input.omg as acquisition;
 use project_build/path_input.omg as local_child;
@@ -678,7 +679,7 @@ public data BuildInputResult [copy] {
     case ReceiverRefused(status: u64);
     case PublicationRefused(status: u8);
     case Activation(result: |initial|::Invocation);
-    case SuccessorRefused(reason: |successor|::Selection);
+    case SuccessorRefused(reason: |successor|::Selection, length: u64);
 }
 
 public machine evaluate_build(
@@ -766,7 +767,7 @@ machine follow(
                     );
                     follow(result, target, chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
                 },
-                _ -> BuildInputResult::SuccessorRefused { reason: selected }
+                _ -> BuildInputResult::SuccessorRefused { reason: selected, length: length }
             }
         }
     }
@@ -1156,6 +1157,8 @@ public machine report_build_input_error(
     transition location {
         BuildLocation::Unknown ->
             match outcome {
+                BuildInputResult::SuccessorRefused { reason as selection, length } ->
+                    report_successor(command, root_path, path, selection, product_text, length, @inputs.successors, reason),
                 BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
                 BuildInputResult::UnsupportedSuccessor -> source_error(command, "Terminal Build `build` failed: ", "", "", "", reason),
                 BuildInputResult::Activation { result } -> report_activation(command, path, result, product_text, reason),
@@ -1184,6 +1187,45 @@ public machine report_build_input_error(
                             )
                     }
                 }
+            }
+        }
+    }
+}
+
+// A failed selection leaves the validated return in product_text. The
+// previous stage can be in a subdirectory, but the next name always
+// starts at the original package root.
+machine report_successor(
+    command: SourceCommand,
+    root_path: @[u8],
+    current: @[u8],
+    selection: |successor|::Selection,
+    product_text: @[u8],
+    length: u64,
+    future: @|build_sources|::Successors,
+    reason: @[u8]
+)
+    reaches |process|::StandardError
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    let parts: |paths|::StagedEntry = |paths|::staged_entry(root_path, windows);
+    transition {
+        length == 0 || length > product_text.length || parts.name_start > root_path.length -> source_error(command, "", current, "", ": ", reason),
+        _ -> {
+            let entry: @[u8] = @product_text[..length];
+            let prefix: @[u8] = @root_path[..parts.name_start];
+            transition selection {
+                |successor|::Selection::Repeated ->
+                    source_error(command, "Build activation failed: Build successor repeats the same inputs for ", prefix, entry, "", ""),
+                |successor|::Selection::Missing -> {
+                    let missing: u64 = |build_sources|::missing_component(entry, future);
+                    transition missing > 0 && missing <= entry.length {
+                        true -> source_error(command, "cannot select source ", prefix, entry, ": captured entry is absent: ", @entry[..missing]),
+                        false -> source_error(command, "", current, "", ": ", reason)
+                    }
+                },
+                _ -> source_error(command, "", current, "", ": ", reason)
             }
         }
     }
@@ -1359,7 +1401,7 @@ machine build_input_error(
             },
         BuildInputResult::ReceiverRefused { status } -> |receiver|::refusal_message(status),
         BuildInputResult::PublicationRefused { status } -> |frontend|::build_publication_refusal(status),
-        BuildInputResult::SuccessorRefused { reason } ->
+        BuildInputResult::SuccessorRefused { reason,.. } ->
             match reason {
                 |successor|::Selection::Missing -> "successor Build entry is absent from the captured package",
                 |successor|::Selection::NeedsJoin -> "successor Build requires prepared dependencies",
@@ -1884,18 +1926,28 @@ public machine plan_target(
             transition selected {
                 true -> project.product.absent || check_named_product(@mutable project.product, request.verbose),
                 false -> {
-                    blocks? continue_build(
-                        SourceCommand::Build { verbose: false },
-                        display_path,
-                        outcome,
-                        @project.build_inputs,
-                        @project.workspace.parsed,
-                        @mutable project.execution,
-                        @mutable project.children,
-                        plan.selected_target_profile,
-                        root,
-                        @mutable project.child
-                    );
+                    let command: SourceCommand = SourceCommand::Build { verbose: false };
+                    // The requested successor belongs to the manifest directory.
+                    // Select the call here so each path has one borrow origin.
+                    match outcome in BuildInputResult::SuccessorRefused {
+                        true -> {
+                            |children|::reset(@mutable project.child.candidates);
+                            report_build_input_error(command, manifest_path, outcome, @project.build_inputs, @project.execution.product_text[..]);
+                        },
+                        false ->
+                            blocks? continue_build(
+                                command,
+                                display_path,
+                                outcome,
+                                @project.build_inputs,
+                                @project.workspace.parsed,
+                                @mutable project.execution,
+                                @mutable project.children,
+                                plan.selected_target_profile,
+                                root,
+                                @mutable project.child
+                            )
+                    };
                     false
                 }
             }

@@ -55,6 +55,7 @@ public machine read(
 public data Stored [copy] {
     case Present;
     case Unavailable;
+    case Absent(length: u64);
     case Capacity;
 }
 
@@ -78,23 +79,27 @@ public machine read_file(
     let end: u64 = |src|::append_bytes(@mutable path[..], start, name);
     transition {
         start != prefix.length || end <= start || end > path.length || end - start != name.length -> Stored::Unavailable,
-        !blocks? |inventory|::admits_import(inventory, @path[..end], start) -> Stored::Unavailable,
-        _ -> {
-            let loaded: |input|::Result = blocks? |input|::read(@path[..end]);
-            transition loaded {
-                |input|::Result::Failed { kind as _ } -> Stored::Unavailable,
-                |input|::Result::OutOfMemory -> Stored::Capacity,
-                |input|::Result::Loaded { buffer, length } -> {
-                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-                    let result: Stored = match length <= storage.length {
-                        true -> store(name, @storage[..length], pool, captured, slot),
-                        false -> Stored::Unavailable
-                    };
-                    |input|::release(move buffer);
-                    result
+        _ ->
+            match blocks? |inventory|::import_member(inventory, @path[..end], start) {
+                |inventory|::Member::Unsupported -> Stored::Unavailable,
+                |inventory|::Member::Absent { length } -> Stored::Absent { length: length },
+                |inventory|::Member::File -> {
+                    let loaded: |input|::Result = blocks? |input|::read(@path[..end]);
+                    transition loaded {
+                        |input|::Result::Failed { kind as _ } -> Stored::Unavailable,
+                        |input|::Result::OutOfMemory -> Stored::Capacity,
+                        |input|::Result::Loaded { buffer, length } -> {
+                            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+                            let result: Stored = match length <= storage.length {
+                                true -> store(name, @storage[..length], pool, captured, slot),
+                                false -> Stored::Unavailable
+                            };
+                            |input|::release(move buffer);
+                            result
+                        }
+                    }
                 }
             }
-        }
     }
 }
 

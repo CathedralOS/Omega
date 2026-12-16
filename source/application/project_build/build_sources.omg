@@ -39,6 +39,7 @@ public data Reservations {
 
 public data Successors {
     reservations: Reservations;
+    absent: [u64; |authored|::IMPORT_CAPACITY];
     pool: [u8; 2097152];
     captured: |local|::Captured;
 }
@@ -299,6 +300,20 @@ public machine captured_entry(
         slot >= workspace.successors.reservations.entries.length || !workspace.successors.reservations.entries[slot] -> false,
         _ ->
             |successor|::captured(path, slot, @workspace.successors.captured.files[..count], @workspace.successors.pool[..used]) in |successor|::Selection::Selected
+    }
+}
+
+// A missing selection can also mean an unreserved path or an
+// unavailable file. Only report absence observed during capture.
+public machine missing_component(
+    path: @[u8],
+    future: @Successors
+) -> u64 {
+    let slot: u64 = |authored|::local_slot(@future.reservations.requests, path);
+    transition {
+        slot >= future.reservations.requests.local_count || slot >= future.reservations.entries.length || !future.reservations.entries[slot] -> 0,
+        slot >= future.absent.length -> 0,
+        _ -> future.absent[slot]
     }
 }
 
@@ -658,7 +673,8 @@ machine capture_successors(
 {
     transition {
         slot == workspace.successors.reservations.requests.local_count -> true,
-        slot >= workspace.successors.reservations.requests.local_paths.length || slot >= workspace.successors.captured.files.length -> false,
+        slot >= workspace.successors.reservations.requests.local_paths.length || slot >= workspace.successors.captured.files.length || slot >= workspace.successors.absent.length ->
+            false,
         _ -> {
             let path: |custody|::TextSpan = workspace.successors.reservations.requests.local_paths[slot];
             let first: u64 = path.start;
@@ -680,13 +696,17 @@ machine capture_successors(
                         @mutable workspace.successors.captured,
                         slot
                     );
+                    workspace.successors.absent[slot] = match result {
+                        |local|::Stored::Absent { length as size } -> size,
+                        _ -> 0
+                    };
                     let ok: bool = match result {
                         |local|::Stored::Capacity -> false,
-                        |local|::Stored::Unavailable -> {
+                        |local|::Stored::Present -> scan_successor(@mutable workspace.successors, @mutable workspace.successor_page, slot),
+                        _ -> {
                             workspace.successors.captured.files[slot] = |custody|::SourceFile { .. };
                             true
-                        },
-                        |local|::Stored::Present -> scan_successor(@mutable workspace.successors, @mutable workspace.successor_page, slot)
+                        }
                     };
                     transition ok {
                         false -> false,
