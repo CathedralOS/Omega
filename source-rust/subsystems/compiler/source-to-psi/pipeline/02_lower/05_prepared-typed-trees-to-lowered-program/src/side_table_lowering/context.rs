@@ -376,6 +376,24 @@ impl<'a> SideTableContext<'a> {
             .find_map(|(entry_name, machine_id)| (entry_name == name).then_some(*machine_id))
     }
 
+    fn resolve_nested_machine_in_current(
+        &self,
+        current_source: MachineSource,
+        name: &str,
+    ) -> Option<MachineId> {
+        let machine_decl = self.machine_decl(current_source)?;
+        for nested_handle in machine_decl.nested_machines.handles() {
+            if let Item::Machine(nested_decl) = self.syntax.items.item(nested_handle)
+                && nested_decl.name.as_str(self.syntax) == name
+                && let Some(sym) = self.resolved.item_symbol(self.dense_index, nested_handle)
+                && let Some(machine_id) = self.machine_for_symbol(sym.raw())
+            {
+                return Some(machine_id);
+            }
+        }
+        None
+    }
+
     fn resolve_static_callback_param(
         &self,
         current_source: MachineSource,
@@ -1002,6 +1020,11 @@ impl<'a> SideTableContext<'a> {
             {
                 return Some(callback_machine);
             }
+            if let Some(nested_machine_id) =
+                self.resolve_nested_machine_in_current(current_source, target_name)
+            {
+                return Some(nested_machine_id);
+            }
             if let Some(state_machine_id) =
                 self.state_machine_for(current_source, active_spec, target_name)
             {
@@ -1043,6 +1066,12 @@ impl<'a> SideTableContext<'a> {
                     self.resolve_static_callback_param(current_source, active_spec, name)
                 {
                     return Some(callback_machine);
+                }
+                if path.len() == 1
+                    && let Some(nested_machine_id) =
+                        self.resolve_nested_machine_in_current(current_source, name)
+                {
+                    return Some(nested_machine_id);
                 }
                 if let Some(state_machine_id) =
                     self.state_machine_for(current_source, active_spec, name)
@@ -1106,6 +1135,106 @@ impl<'a> SideTableContext<'a> {
             .constraints(*constraints)
             .iter()
             .find_map(|constraint| policy_for_domain_name(constraint.name.as_str(self.syntax)))
+    }
+
+    fn type_reference_has_nested_policy(&self, type_reference: TypeReferenceHandle) -> bool {
+        if !type_reference.is_valid() {
+            return false;
+        }
+        match self.syntax.type_references.type_reference(type_reference) {
+            syntax_trees::types::TypeReferenceNode::Constrained { .. } => {
+                self.policy_for_type_reference(type_reference).is_some()
+            }
+            syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
+                self.type_reference_has_nested_policy(*element_type)
+            }
+            _ => false,
+        }
+    }
+
+    /// Lowers a `TypeId` alongside its authored `TypeReferenceHandle`, preserving
+    /// `TypeReferenceNode::Constrained` arithmetic policies on scalars and nested fixed arrays
+    /// (such as `[[i32 in |numeric_policy|::Wrapping; 3]; 3]`).
+    pub(crate) fn lower_type_for_reference(
+        &mut self,
+        machine_id: MachineId,
+        type_reference: TypeReferenceHandle,
+        type_id: TypeId,
+        spec_type_args: &[u32],
+    ) -> Checked<Option<ValueType>> {
+        if type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } =
+                *self.syntax.type_references.type_reference(type_reference)
+            && self.type_reference_has_nested_policy(element_type)
+            && let Some(row) = self.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::Array
+            && let Some(element_type_id) = TypeId::new(row.data_first)
+            && let FixedArrayExtent::Literal(extent_value) =
+                self.typed.type_pool.array_extent(type_id)
+        {
+            let element_value = self
+                .lower_type_for_reference(
+                    machine_id,
+                    element_type,
+                    element_type_id,
+                    spec_type_args,
+                )?
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("unit element type in fixed array"),
+                    )
+                })?;
+            let (element_record_id, qualification, array_multiplicity) = match element_value {
+                ValueType::Scalar(scalar_type, qual) => (
+                    self.intern_scalar_element_record(scalar_type, qual),
+                    Qualification::NONE,
+                    StructuralMultiplicity::Unrestricted,
+                ),
+                ValueType::Record(record_id, qual, _) => {
+                    let elem_mult = self
+                        .records
+                        .get(record_id)
+                        .map(|r| r.multiplicity)
+                        .unwrap_or(StructuralMultiplicity::Affine);
+                    (record_id, qual, elem_mult)
+                }
+                ValueType::Rigid(_) => {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("rigid element type in fixed array"),
+                    ));
+                }
+            };
+            let record_id = self.records.push(RecordType {
+                multiplicity: array_multiplicity,
+                cleanup: None,
+                identity: format!("[#{}; {extent_value}]", element_record_id.get()),
+                shape: StorageShape::FixedArray {
+                    element: element_record_id,
+                    qualification,
+                    length: ArrayExtent::Literal(extent_value),
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            });
+            self.record_metadata.push(LoweredRecordMetadata {
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: Vec::new(),
+            });
+            return Ok(Some(ValueType::record(record_id)));
+        }
+        let base = self.lower_type(machine_id, type_id, spec_type_args)?;
+        if let (Some(ty), Some(policy)) = (base, self.policy_for_type_reference(type_reference)) {
+            Ok(ty.qualified(Qualification::of_policy(policy)).or(Some(ty)))
+        } else {
+            Ok(base)
+        }
     }
 
     /// Lowers a canonical `TypeId` from `TypedSideTable::type_pool` to a Stage 05 `Option<ValueType>`
@@ -1828,7 +1957,12 @@ impl<'a> SideTableContext<'a> {
                                 )
                             })?;
                     let value_type = self
-                        .lower_type(machine_id, field_type_id, type_args)?
+                        .lower_type_for_reference(
+                            machine_id,
+                            field.type_reference,
+                            field_type_id,
+                            type_args,
+                        )?
                         .ok_or_else(|| {
                             refuse(
                                 machine_id,
@@ -1883,7 +2017,12 @@ impl<'a> SideTableContext<'a> {
                             )
                         })?;
                 let value_type = self
-                    .lower_type(machine_id, field_type_id, type_args)?
+                    .lower_type_for_reference(
+                        machine_id,
+                        field.type_reference,
+                        field_type_id,
+                        type_args,
+                    )?
                     .ok_or_else(|| {
                         refuse(
                             machine_id,

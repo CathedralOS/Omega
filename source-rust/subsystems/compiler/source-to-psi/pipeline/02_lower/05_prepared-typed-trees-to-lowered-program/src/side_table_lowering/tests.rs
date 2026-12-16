@@ -4368,3 +4368,130 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
         "possibly suspending call must publish a suspension crossing site"
     );
 }
+
+#[test]
+fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let i32_ref = make_named_type(&mut syntax, "i32");
+    let constraint_span =
+        syntax
+            .type_references
+            .insert_constraints([syntax_trees::types::DomainConstraint {
+                name: make_ident("Wrapping", 1),
+                arguments: HandleSpan::empty(),
+            }]);
+    let wrapped_i32_ref = syntax
+        .type_references
+        .insert_constrained(i32_ref, constraint_span);
+    let inner_arr_ref = syntax
+        .type_references
+        .insert_fixed_array(wrapped_i32_ref, 3usize);
+    let outer_arr_ref = syntax
+        .type_references
+        .insert_fixed_array(inner_arr_ref, 3usize);
+    let members = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("a", 1),
+            type_reference: outer_arr_ref,
+            ..Default::default()
+        })],
+    );
+    let data_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Matrices", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members,
+    }));
+    let data_ref = make_named_type(&mut syntax, "Matrices");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(syntax_trees::item::StateParameterNode {
+            name: make_ident("m", 2),
+            type_reference: data_ref,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("entry", 2),
+        parameters: params,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("use_matrices", 2),
+        is_public: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let data_sym = SymbolId::new(2).unwrap();
+    let machine_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, data_item, data_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    let data_ty = typed.type_pool.intern_data(data_sym.raw());
+    let inner_arr_ty = typed
+        .type_pool
+        .intern_array(
+            TypeId::I32,
+            typed_trees::side_table::FixedArrayExtent::Literal(3),
+        )
+        .expect("intern [i32; 3]");
+    let outer_arr_ty = typed
+        .type_pool
+        .intern_array(
+            inner_arr_ty,
+            typed_trees::side_table::FixedArrayExtent::Literal(3),
+        )
+        .expect("intern [[i32; 3]; 3]");
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(i32_ref).unwrap(),
+        TypeId::I32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(wrapped_i32_ref).unwrap(),
+        TypeId::I32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(inner_arr_ref).unwrap(),
+        inner_arr_ty,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(outer_arr_ref).unwrap(),
+        outer_arr_ty,
+    );
+    typed.bind_type_reference_type(dense_index.type_reference_slot(data_ref).unwrap(), data_ty);
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("data record with `[[i32 in Wrapping; 3]; 3]` must lower cleanly");
+    assert!(
+        elaboration.module.types.structural_types.len() >= 4,
+        "nested fixed array `[[i32 in Wrapping; 3]; 3]` must materialize scalar element, inner array, outer array, and owning record"
+    );
+}

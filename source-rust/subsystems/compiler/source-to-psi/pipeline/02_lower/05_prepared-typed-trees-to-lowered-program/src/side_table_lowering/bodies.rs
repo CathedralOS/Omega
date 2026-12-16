@@ -241,6 +241,7 @@ struct BodyLowerer<'a, 'ctx> {
     spec_type_args: &'a [u32],
     scope: &'a mut SlotScope,
     has_result: bool,
+    result_type: Option<ValueType>,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     collected_calls: &'a mut Vec<SideTableCallSite>,
     self_substitution: Option<Expression>,
@@ -328,6 +329,7 @@ fn lower_single_machine(
         spec_type_args: &scratch.spec_type_args,
         scope: &mut scratch.scope,
         has_result: signature.result.is_some(),
+        result_type: signature.result,
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls,
         self_substitution: None,
@@ -591,7 +593,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let is_ref = self.context.reference_access(concrete_type_id).is_some();
                 let value_type = self
                     .context
-                    .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)?
+                    .lower_type_for_reference(
+                        self.machine_id,
+                        local.type_reference,
+                        concrete_type_id,
+                        self.spec_type_args,
+                    )?
                     .ok_or_else(|| {
                         refuse(
                             self.machine_id,
@@ -599,15 +606,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Statement("unit local binding not supported"),
                         )
                     })?;
-                let value_type = if let Some(policy) =
-                    self.context.policy_for_type_reference(local.type_reference)
-                {
-                    value_type
-                        .qualified(crate::body::Qualification::of_policy(policy))
-                        .unwrap_or(value_type)
-                } else {
-                    value_type
-                };
                 let local_symbol = self
                     .context
                     .resolved
@@ -1164,7 +1162,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     hardware_registers: Vec::new(),
                     scalar_clause_slots: Vec::new(),
                     structural_clause_slots: Vec::new(),
-                    result_type: None,
+                    result_type: if is_tail { self.result_type } else { None },
                     blocks: lowered_blocks,
                     source: SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                 });
@@ -1213,7 +1211,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     hardware_registers: Vec::new(),
                     scalar_clause_slots: Vec::new(),
                     structural_clause_slots: Vec::new(),
-                    result_type: None,
+                    result_type: if is_tail { self.result_type } else { None },
                     blocks: lowered_blocks,
                     source: SourceOrigin::of(authored.source_span),
                 });
