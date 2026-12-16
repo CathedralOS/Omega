@@ -127,11 +127,11 @@ public data MachineProgress [copy] {
     rank_local: u32;
 }
 
-// Conjunctive parameter comparisons, normalized to the closed range that
-// must hold on entry. Writes replace these facts just like ordinary stores.
+// Closed mathematical bounds for scalar parameters and normal results.
+// Both i64 and u64 endpoints fit without reinterpreting the sign bit.
 public data EntryRange [copy] {
     case Unrestricted;
-    case Unsigned(minimum: u64, maximum: u64);
+    case Bounded(minimum: i128, maximum: i128);
 }
 
 // One direct Identity obligation per fact. The owner is the zero-based

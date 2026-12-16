@@ -32,10 +32,10 @@ public machine low_word(
 
 public machine within(
     range: |checks|::Interval,
-    minimum: u64,
-    maximum: u64
+    minimum: i128,
+    maximum: i128
 ) -> bool {
-    range.known && range.minimum >= (minimum as i128) && range.minimum <= range.maximum && range.maximum <= (maximum as i128)
+    range.known && range.minimum >= minimum && range.minimum <= range.maximum && range.maximum <= maximum
 }
 
 public machine within_extent(
