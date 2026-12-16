@@ -879,3 +879,206 @@ public machine disjoint_pointer_access(
     let store_end: u64 = store_start + (store_width as u64);
     load_width > 0u8 && store_width > 0u8 && load_base == store_base && (load_end <= store_start || store_end <= load_start)
 }
+
+// Mirrors `cleanup.rs::collect_settled_blocks` (`#19184`):
+// zero-cost when `settlement_blocks` is empty (returns `false`); otherwise marks
+// every settled block in `settled_flags` and fails closed (marks all `true`) if
+// any settlement block ID exceeds `settled_flags.length`.
+public machine collect_settled_blocks_into(
+    settlement_blocks: @[u32],
+    settled_flags: @mutable [bool]
+) -> bool {
+    clear_bool_slice(settled_flags, 0u64);
+    match settlement_blocks.length == 0u64 {
+        true -> false,
+        false -> {
+            let overflowed: bool = mark_loop(settlement_blocks, settled_flags, 0u64, false);
+            match overflowed {
+                true -> {
+                    fill_bool_slice(settled_flags, 0u64, true);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+
+    machine clear_bool_slice(
+        buf: @mutable [bool],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = false;
+                clear_bool_slice(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_bool_slice(
+        buf: @mutable [bool],
+        idx: u64,
+        val: bool
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = val;
+                fill_bool_slice(buf, idx + 1u64, val)
+            }
+        }
+    }
+
+    machine mark_loop(
+        blocks: @[u32],
+        flags: @mutable [bool],
+        idx: u64,
+        overflowed: bool
+    ) -> bool
+        requires idx <=
+        blocks.length
+        terminates by
+        blocks.length - idx
+    {
+        transition idx < blocks.length {
+            false -> overflowed,
+            true -> {
+                let b: u64 = blocks[idx] as u64;
+                match b < flags.length {
+                    true -> {
+                        flags[b] = true;
+                        mark_loop(blocks, flags, idx + 1u64, overflowed)
+                    },
+                    false -> mark_loop(blocks, flags, idx + 1u64, true)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::collect_vreg_use_counts_into` (`#19175`, `#19184`):
+// includes operand uses plus `VirtualRegisterOrigin::SpillAddress`,
+// `LocalStorageSlotId::Spill`, and spill `SelectedMemoryAccess` references.
+// Returns `false` if any register ID exceeds `counts.length` so callers fail closed.
+public machine count_vreg_uses_with_spills_into(
+    operand_use_vregs: @[u32],
+    spill_address_vregs: @[u32],
+    spill_slot_vregs: @[u32],
+    spill_access_vregs: @[u32],
+    counts: @mutable [u32]
+) -> bool {
+    zero_counts(counts, 0u64);
+    let ok0: bool = tally_slice(operand_use_vregs, counts, 0u64, true);
+    let ok1: bool = tally_slice(spill_address_vregs, counts, 0u64, ok0);
+    let ok2: bool = tally_slice(spill_slot_vregs, counts, 0u64, ok1);
+    tally_slice(spill_access_vregs, counts, 0u64, ok2)
+
+    machine zero_counts(
+        buf: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 0u32;
+                zero_counts(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine tally_slice(
+        vregs: @[u32],
+        buf: @mutable [u32],
+        idx: u64,
+        all_in_bounds: bool
+    ) -> bool
+        requires idx <= vregs.length
+        terminates by vregs.length - idx
+    {
+        transition idx < vregs.length {
+            false -> all_in_bounds,
+            true -> {
+                let v: u64 = vregs[idx] as u64;
+                match v < buf.length {
+                    true -> {
+                        let cur: u32 = buf[v];
+                        match cur < 4294967295u32 {
+                            true -> {
+                                buf[v] = cur + 1u32;
+                            },
+                            false -> {}
+                        };
+                        tally_slice(vregs, buf, idx + 1u64, all_in_bounds)
+                    },
+                    false -> tally_slice(vregs, buf, idx + 1u64, false)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::fold_boolean_branches` exit flag liveness (`#19175`):
+// flags are live at block exit if `flag_units` is empty, the terminator reads
+// a flag unit, or the terminator does not write/clobber flags and a successor
+// reads flags on entry.
+public machine initial_flags_live_at_block_exit(
+    flag_units_empty: bool,
+    term_reads_flag_unit: bool,
+    term_writes_or_clobbers_flag_unit: bool,
+    flags_dead_into_successors: bool
+) -> bool {
+    flag_units_empty || term_reads_flag_unit || (!term_writes_or_clobbers_flag_unit && !flags_dead_into_successors)
+}
+
+// Mirrors `cleanup.rs::fold_boolean_branches` backward flag-unit step (`#19175`):
+// only instructions matching exact condition flag units kill `flags_live`;
+// non-flag implicit defs or clobbers leave `cur_flags_live` unchanged.
+public machine step_flags_live_backward(
+    cur_flags_live: bool,
+    inst_reads_flag_unit: bool,
+    inst_writes_or_clobbers_flag_unit: bool
+) -> bool {
+    match inst_reads_flag_unit {
+        true -> true,
+        false ->
+            match inst_writes_or_clobbers_flag_unit {
+                true -> false,
+                false -> cur_flags_live
+            }
+    }
+}
+
+// Mirrors `cleanup.rs::fold_boolean_branches` Pass 1 dead-compare deletion (`#19175`, `#19184`).
+public machine can_delete_dead_compare_in_block(
+    block_has_settlement: bool,
+    flags_live: bool,
+    has_origin_dep: bool,
+    is_mem_access: bool,
+    has_pinned_or_tied: bool,
+    has_edges_or_obligations: bool,
+    can_transfer_work: bool,
+    has_work: bool
+) -> bool {
+    !block_has_settlement && !flags_live && !has_origin_dep && !is_mem_access && !has_pinned_or_tied && !has_edges_or_obligations && (can_transfer_work
+        || !has_work)
+}
+
+// Mirrors `cleanup.rs::fold_boolean_branches` Pass 2 fold gate (`#19175`, `#19184`).
+public machine can_fold_boolean_branch_in_block(
+    block_has_settlement: bool,
+    flag_units_empty: bool,
+    flags_dead_into_successors: bool,
+    all_chain_insts_unpinned_and_non_mem: bool
+) -> bool {
+    !block_has_settlement && !flag_units_empty && flags_dead_into_successors && all_chain_insts_unpinned_and_non_mem
+}
