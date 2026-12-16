@@ -201,7 +201,7 @@ machine OmegaScalarCompiler::check_slice_range(
         transition (lo >= 0) && (hi >= 0) {
             true -> constant_ordered(range, image, count, lo, hi)
             _ -> return self.check_slice_endpoints(source, state_index, before, expression, collection,
-                range, expected, OmegaSliceBacking::Constant(image, count))
+                range, expected, OmegaSliceBacking::Constant(image, count), 0)
         }
     }
     machine constant_ordered(range: OmegaRangeExpressionSyntax, image: i32, count: i32, lo: i32, hi: i32) {
@@ -257,11 +257,16 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine dynamic_range(collection: i32, range: OmegaRangeExpressionSyntax, count: i32) {
-        transition self.retain_array_slice_loan(source, collection, expected / 100000 - 4) {
-            1 -> return self.check_slice_endpoints(source, state_index, before, expression, collection,
-                range, expected, OmegaSliceBacking::Array(collection, count))
+        let saved_diag: i32 = self.diagnostic_offset;
+        transition self.check_slice_endpoints(source, state_index, before, expression, collection,
+            range, expected, OmegaSliceBacking::Array(collection, count), 0) {
+            1 -> dynamic_loan(collection, saved_diag)
             _ -> return 0
         }
+    }
+    machine dynamic_loan(collection: i32, saved_diag: i32) {
+        self.diagnostic_offset = saved_diag;
+        return self.retain_array_slice_loan(source, collection, expected / 100000 - 4);
     }
     machine available(collection: i32, lo: i32, hi: i32) {
         return self.retain_fixed_slice(source, expression, collection, lo, hi, expected);
@@ -303,23 +308,50 @@ machine OmegaScalarCompiler::check_slice_subrange(
     collection: i32, range: OmegaRangeExpressionSyntax, expected: i32
 ) -> i32 {
     let slot: i32 = self.slice_cell(source, state_index, before, collection);
+    let saved_diag: i32 = self.diagnostic_offset;
     transition (slot >= 0) && (self.can_forward_reference(source, self.view_cell_type(slot), expected) == 1) && (range.end_inclusive == 0) {
-        true -> base(slot)
+        true -> pre_start(slot, saved_diag)
         _ -> unsupported()
     }
-    machine base(slot: i32) {
-        transition self.check_forward_reference(source, state_index, before, collection, expected) {
-            1 -> return self.check_slice_endpoints(source, state_index, before, expression,
-                collection, range, expected, OmegaSliceBacking::Descriptor(slot))
+    machine pre_start(slot: i32, saved_diag: i32) {
+        transition range.has_start { 1 -> check_start(slot, saved_diag) _ -> pre_end(slot, saved_diag) }
+    }
+    machine check_start(slot: i32, saved_diag: i32) {
+        transition self.check_value(source, self.state_owners[state_index], state_index, before, range.start, 64) {
+            1 -> start_pure(slot, saved_diag)
             _ -> return 0
         }
     }
+    machine start_pure(slot: i32, saved_diag: i32) {
+        transition self.pure_value(range.start) { 1 -> pre_end(slot, saved_diag) _ -> range_unsupported() }
+    }
+    machine pre_end(slot: i32, saved_diag: i32) {
+        transition range.has_end { 1 -> check_end(slot, saved_diag) _ -> base(slot, saved_diag) }
+    }
+    machine check_end(slot: i32, saved_diag: i32) {
+        transition self.check_value(source, self.state_owners[state_index], state_index, before, range.end, 64) {
+            1 -> end_pure(slot, saved_diag)
+            _ -> return 0
+        }
+    }
+    machine end_pure(slot: i32, saved_diag: i32) {
+        transition self.pure_value(range.end) { 1 -> base(slot, saved_diag) _ -> range_unsupported() }
+    }
+    machine base(slot: i32, saved_diag: i32) {
+        self.diagnostic_offset = saved_diag;
+        transition self.check_forward_reference(source, state_index, before, collection, expected) {
+            1 -> return self.check_slice_endpoints(source, state_index, before, expression,
+                collection, range, expected, OmegaSliceBacking::Descriptor(slot), 1)
+            _ -> return 0
+        }
+    }
+    machine range_unsupported() { self.record_incomplete(4, range.operator_start); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
 machine OmegaScalarCompiler::check_slice_endpoints(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, collection: i32,
-    range: OmegaRangeExpressionSyntax, expected: i32, backing: OmegaSliceBacking
+    range: OmegaRangeExpressionSyntax, expected: i32, backing: OmegaSliceBacking, endpoints_checked: i32
 ) -> i32 {
     transition self.require_cell(source, state_index, 98304 + expression, expected) {
         1 -> start()
@@ -329,6 +361,12 @@ machine OmegaScalarCompiler::check_slice_endpoints(
         transition range.has_start { 1 -> start_value() _ -> end() }
     }
     machine start_value() {
+        transition endpoints_checked {
+            1 -> end()
+            _ -> start_eval()
+        }
+    }
+    machine start_eval() {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.start, 64) {
             1 -> start_pure()
             _ -> return 0
@@ -341,6 +379,12 @@ machine OmegaScalarCompiler::check_slice_endpoints(
         transition range.has_end { 1 -> end_value() _ -> ordering() }
     }
     machine end_value() {
+        transition endpoints_checked {
+            1 -> end_pure()
+            _ -> end_eval()
+        }
+    }
+    machine end_eval() {
         transition self.check_value(source, self.state_owners[state_index], state_index, before, range.end, 64) {
             1 -> end_pure()
             _ -> return 0

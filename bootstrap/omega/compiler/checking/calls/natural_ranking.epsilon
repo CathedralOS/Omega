@@ -1187,6 +1187,14 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, weight - 1, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, max_a, -1, 0) == 1) {
             true -> return 1
+            _ -> check_weighted_pair_u64_bounded(slot, b_slot, weight, pkind)
+        }
+    }
+    machine check_weighted_pair_u64_bounded(slot: i32, b_slot: i32, weight: i32, pkind: i32) {
+        transition (omega_unsigned_width(pkind) == 64) && (weight >= 2) && (weight <= 1048576) &&
+            (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) &&
+            (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) {
+            true -> return 1
             _ -> reject()
         }
     }
@@ -1662,9 +1670,17 @@ machine OmegaScalarCompiler::base_rank_change(
     machine weighted_pair(caller_a: i32, caller_b: i32, weight: i32, target_b_offset: i32) {
         transition (caller_b >= 0) && (weight >= 2) && (target_b_offset >= 0) && (target_b_offset < count) &&
             (self.preserve_entry_place(caller, before, caller_b, 0) == 1) {
-            true -> weighted_pair_a(caller_b, weight, self.parser.call_arguments[first + target_b_offset],
-                self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, caller_a, 0))
+            true -> weighted_pair_check(caller_a, caller_b, weight, self.parser.call_arguments[first + target_b_offset])
             _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine weighted_pair_check(caller_a: i32, caller_b: i32, weight: i32, b_actual: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::WeightedPairStrict(caller, weight, actual, b_actual, caller_a, caller_b);
+        transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(caller, before, goal) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> weighted_pair_a(caller_b, weight, b_actual,
+                self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, caller_a, 0))
         }
     }
     machine weighted_pair_a(caller_b: i32, weight: i32, b_actual: i32, a_change: OmegaRankChange) {

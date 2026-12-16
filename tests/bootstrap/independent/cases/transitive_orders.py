@@ -18377,6 +18377,267 @@ machine bad(start: @[u64], other: @[u64]) -> u64 {
     )
 
 
+def subrange_self_len_zero_field_and_guarded_weighted_rank_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data Proto [copy] {
+    step_len: u64;
+}
+
+data Bag [copy] {
+    items: [u64; 4];
+    count: u64;
+}
+
+machine write_first(out: @mutable [u64], v: u64) -> u64
+    ensures result <= out.length
+{
+    match out.length > 0u64 {
+        true -> {
+            out[0u64] = v;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine append_tail(buf: @mutable [u64], off: u64, v: u64) -> u64
+    requires off <= buf.length
+    ensures result <= buf.length
+{
+    let wrote: u64 = write_first(@mutable buf[off..buf.length], v);
+    match wrote <= buf.length - off {
+        true -> off + wrote,
+        false -> off
+    }
+}
+
+machine sum_slice(s: @mutable [u64], idx: u64, acc: u64) -> u64
+    requires idx <= s.length && acc <= 1000u64
+    terminates by s.length - idx
+{
+    match idx == s.length {
+        true -> acc,
+        false -> {
+            let v: u64 = s[idx];
+            match v <= 100u64 && acc <= 900u64 {
+                true -> sum_slice(s, idx + 1u64, acc + v),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine count_steps(proto: Proto, pos: u64, acc: u64) -> u64
+    requires pos <= proto.step_len && acc <= 1000u64
+    terminates by proto.step_len - pos
+{
+    match pos < proto.step_len {
+        false -> acc,
+        true -> match acc < 1000u64 {
+            true -> count_steps(proto, pos + 1u64, acc + 1u64),
+            false -> acc
+        }
+    }
+}
+
+machine run_proto_slice(parts: @[Proto], idx: u64) -> u64
+    requires idx < parts.length
+{
+    let c1: u64 = count_steps(parts[idx], 0u64, 0u64);
+    let c2: u64 = count_steps(Proto { step_len: 5u64 }, 3u64, 0u64);
+    match c1 <= 1000u64 && c2 <= 1000u64 {
+        true -> c1 + c2,
+        false -> 0u64
+    }
+}
+
+machine dfs_weighted(sp: u64, rem: u64, acc: u64) -> u64
+    requires sp <= 1048576u64 && rem <= 1048576u64 && acc <= 1000u64
+    terminates by 2u64 * rem + sp
+{
+    transition sp == 0u64 {
+        true -> acc,
+        false -> {
+            let next_sp_base: u64 = sp - 1u64;
+            let added: u64 = match rem >= 2u64 { true -> 2u64, false -> 0u64 };
+            let next_sp: u64 = match added <= 1048576u64 - next_sp_base {
+                true -> next_sp_base + added,
+                false -> next_sp_base
+            };
+            let next_rem: u64 = match added <= rem { true -> rem - added, false -> rem };
+            transition 2u64 * next_rem + next_sp < 2u64 * rem + sp && acc < 1000u64 {
+                true -> dfs_weighted(next_sp, next_rem, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    mutable buf: [u64; 4] = [1u64, 2u64, 0u64, 0u64];
+    let n1: u64 = append_tail(@mutable buf[..], 2u64, 9u64);
+    mutable bag: Bag = Bag { items: [3u64, 4u64, 5u64, 0u64], count: 3u64 };
+    let bag_sum: u64 = match bag.count <= 4u64 {
+        true -> sum_slice(@mutable bag.items[0u64..bag.count], 0u64, 0u64),
+        false -> 0u64
+    };
+    let ps: [Proto; 2] = [Proto { step_len: 4u64 }, Proto { step_len: 6u64 }];
+    let steps_total: u64 = run_proto_slice(@ps[0u64..2u64], 1u64);
+    let dfs_n: u64 = dfs_weighted(1u64, 4u64, 0u64);
+    match n1 == 3u64 && buf[2u64] == 9u64 && bag_sum == 12u64 && steps_total == 8u64 && dfs_n == 5u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "subrange-self-len-double-mut-borrow-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine two(a: @mutable [u64], b: @mutable [u64]) -> u64 { a.length }
+machine bad(buf: @mutable [u64]) -> u64 {
+    two(@mutable buf[..], @mutable buf[0u64..buf.length])
+}
+""",
+            1,
+            b"machine bad(",
+        ),
+        neg_case(
+            "subrange-self-len-start-past-end-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine take(a: @mutable [u64]) -> u64 { a.length }
+machine bad(buf: @mutable [u64], off: u64) -> u64 {
+    take(@mutable buf[off..buf.length])
+}
+""",
+            2,
+            b"..buf.length",
+        ),
+        neg_case(
+            "subrange-self-len-impure-end-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine take(a: @mutable [u64]) -> u64 { a.length }
+machine get_len(a: @[u64]) -> u64 ensures result <= a.length { a.length }
+machine bad(buf: @mutable [u64]) -> u64 {
+    take(@mutable buf[0u64..get_len(@buf[..])])
+}
+""",
+            2,
+            b"..get_len",
+        ),
+        neg_case(
+            "field-zero-strict-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Proto [copy] { step_len: u64; }
+machine need_lt(p: Proto, pos: u64) -> u64 requires pos < p.step_len { pos }
+machine bad(parts: @[Proto], i: u64) -> u64 requires i < parts.length {
+    need_lt(parts[i], 0u64)
+}
+""",
+            2,
+            b"need_lt(parts[i], 0u64)",
+        ),
+        neg_case(
+            "field-nonzero-slice-read-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Proto [copy] { step_len: u64; }
+machine need_le(p: Proto, pos: u64) -> u64 requires pos <= p.step_len { pos }
+machine bad(parts: @[Proto], i: u64) -> u64 requires i < parts.length {
+    need_le(parts[i], 1u64)
+}
+""",
+            2,
+            b"need_le(parts[i], 1u64)",
+        ),
+        neg_case(
+            "field-struct-literal-exceeds-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Proto [copy] { step_len: u64; }
+machine need_le(p: Proto, pos: u64) -> u64 requires pos <= p.step_len { pos }
+machine bad() -> u64 {
+    need_le(Proto { step_len: 2u64 }, 3u64)
+}
+""",
+            2,
+            b"need_le(Proto { step_len: 2u64 }, 3u64)",
+        ),
+        neg_case(
+            "weighted-pair-guard-nonstrict-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(sp: u64, rem: u64) -> u64
+    requires sp <= 1048576u64 && rem <= 1048576u64
+    terminates by 2u64 * rem + sp
+{
+    transition sp == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition 2u64 * rem + sp <= 2u64 * rem + sp {
+                true -> bad(sp, rem),
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(sp, rem)",
+        ),
+        neg_case(
+            "weighted-pair-guard-wrong-weight-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(sp: u64, rem: u64) -> u64
+    requires sp <= 1048576u64 && rem <= 1048576u64
+    terminates by 2u64 * rem + sp
+{
+    transition rem == 0u64 {
+        true -> 0u64,
+        false -> {
+            let next_rem: u64 = rem - 1u64;
+            let next_sp: u64 = match sp <= 1048574u64 { true -> sp + 2u64, false -> sp };
+            transition 3u64 * next_rem + next_sp < 3u64 * rem + sp {
+                true -> bad(next_sp, next_rem),
+                false -> 0u64
+            }
+        }
+    }
+}
+""",
+            2,
+            b"bad(next_sp, next_rem)",
+        ),
+        neg_case(
+            "weighted-pair-unbounded-entry-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(sp: u64, rem: u64) -> u64
+    terminates by 2u64 * rem + sp
+{
+    transition sp == 0u64 {
+        true -> 0u64,
+        false -> bad(sp - 1u64, rem)
+    }
+}
+""",
+            1,
+            b"machine bad(",
+        ),
+    ]
+
+    return (
+        [
+            ("subrange-self-len-zero-field-and-guarded-weighted-rank",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -18689,6 +18950,9 @@ if __name__ == "__main__":
     ms_pr103_pos, ms_pr103_neg = mut_slice_guard_order_bsearch_diff_and_call_slice_ceiling_cases()
     programs.extend(ms_pr103_pos)
     refusals.extend(ms_pr103_neg)
+    ss_pr104_pos, ss_pr104_neg = subrange_self_len_zero_field_and_guarded_weighted_rank_cases()
+    programs.extend(ss_pr104_pos)
+    refusals.extend(ss_pr104_neg)
     run_cases(__doc__, programs, refusals)
 
 
