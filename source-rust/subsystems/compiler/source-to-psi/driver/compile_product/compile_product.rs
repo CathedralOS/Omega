@@ -253,6 +253,192 @@ pub fn prepare_product_from_side_tables(
     })
 }
 
+/// End-to-end zero-`TypedTrees` Product compilation result combining
+/// Product preparation (`prepare_product_from_side_tables`) with Stage 05/06/07
+/// checking, a source-free [`checked_program_to_psi::AcceptedTerminalSummary`],
+/// and a sealed portable [`crate::PublishedPsi`].
+pub struct SideTableCompiledProduct {
+    pub prepared: SideTablePreparedProduct,
+    pub summary: checked_program_to_psi::AcceptedTerminalSummary,
+    pub publication: crate::driver::judge_lowered_source::SourcePublication,
+    pub psi: crate::PublishedPsi,
+    pub advisories: Vec<Diagnostic>,
+    pub stats: crate::driver::frontend_stats::FrontendStageStats,
+}
+
+/// Compile a settled [`crate::StageSource`] end-to-end through
+/// `prepare_product_from_side_tables` -> Stage 03/04 side-tables -> Stage 05
+/// lowering -> Stage 06 checking -> Stage 07 [`checked_program_to_psi::AcceptedTerminalSummary`]
+/// and sealed portable [`crate::PublishedPsi`], with zero `TypedTrees`.
+pub fn compile_product_via_side_tables(
+    source: &crate::StageSource<'_>,
+    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut crate::CompileTimings,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    use std::time::Instant;
+
+    let started = Instant::now();
+    let request = crate::driver::side_table_pipeline::side_table_request_from_stage_source(
+        &source.parsed,
+        &source.product,
+        None,
+        timings,
+    )?;
+    let optimization = request.optimization.clone();
+    let proof_policy = request.proof_policy;
+    let entry_specialization = request.entry_specialization;
+    let entry_machine_name = request.entry_machine_name.clone();
+    let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
+
+    let resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution)
+    });
+    stats.record_syntax(&resolved.ast);
+    stats.record_resolved_side_table(&resolved.side_table);
+    if !resolved.is_ok() {
+        return Err(resolved
+            .side_table
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!(
+                    "side-table resolution refused ({:?})",
+                    refusal.kind
+                ))
+                .with_source_span(refusal.span)
+            })
+            .collect());
+    }
+
+    let prepared_product = timings.record_scope(stages::ADMIT_POLICY, |_| {
+        prepare_product_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &source.parsed.files,
+            activation,
+            &source.product,
+        )
+    })?;
+
+    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    stats.record_typed_side_table(&typed.typed);
+    if !typed.is_ok() {
+        return Err(typed
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
+                    .with_source_span(refusal.span)
+            })
+            .collect());
+    }
+
+    let prepared_side_table =
+        typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+            &request.specialization_requests,
+        );
+    stats.record_prepared_side_table(&prepared_side_table);
+    if !prepared_side_table.is_ok() {
+        return Err(prepared_side_table
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!(
+                    "side-table preparation refused ({:?})",
+                    refusal.kind
+                ))
+            })
+            .collect());
+    }
+
+    if let Some(usage) = declaration_usage {
+        usage.observe_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &prepared_side_table,
+            &source.parsed.files,
+            entry_machine_name.as_deref(),
+        );
+    }
+
+    let elaboration = timings.record_result(stages::LOWER, || {
+        prepared_typed_trees_to_lowered_program::lower_from_side_tables(
+            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared_side_table,
+                entry_specialization,
+            },
+        )
+        .map_err(|refusal| {
+            vec![Diagnostic::error(format!(
+                "side-table lowering refused ({:?})",
+                refusal.reason
+            ))]
+        })
+    })?;
+    stats.record_lowered_elaboration(&elaboration);
+
+    // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
+    drop(prepared_side_table);
+    drop(typed);
+
+    let compilation =
+        crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
+            elaboration,
+        );
+    let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
+        lowered_program_to_checked_program::judge_publication(
+            compilation,
+            optimization,
+            proof_policy,
+        )
+    })?;
+    let advisories = accepted_advisories.get().to_vec();
+
+    let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
+        let produced = checked_program_to_psi::publish_checked_program(
+            checked.program(),
+            terminal_codec::TerminalPublication::Portable,
+            timings,
+        )?;
+        let sealed = produced.into_portable_publication().map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "side-table portable publication seal failed: {error:?}"
+            ))]
+        })?;
+        Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
+    })?;
+
+    let summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
+        Arc::clone(checked.program()),
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .with_source_map(Arc::clone(&source.parsed.files));
+
+    stats.record_baseline(started.elapsed());
+    let publication =
+        judge_lowered_source::SourcePublication::from_side_table(accepted_advisories, stats);
+
+    Ok(SideTableCompiledProduct {
+        prepared: prepared_product,
+        summary,
+        publication,
+        psi,
+        advisories,
+        stats,
+    })
+}
+
 pub(crate) struct CompletedProductSource {
     reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     pub program: Arc<crate::source_state::FrozenTypedTrees>,

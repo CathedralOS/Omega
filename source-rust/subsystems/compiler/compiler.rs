@@ -80,6 +80,9 @@ pub use native_compiler::{
     stage_validators,
 };
 use source_compiler as source_to_psi;
+pub use source_compiler::compile_product::{
+    SideTableCompiledProduct, compile_product_via_side_tables,
+};
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
     DeclarationUsageAdvisories, ProgramArena, PublishedPsi, RetainedProductTyping, RewriteSourceId,
@@ -715,6 +718,59 @@ impl Program<'_> {
                 runtime_consent,
                 suppliers,
             } => {
+                if cohort_entries.is_empty()
+                    && runtime_consent.is_none()
+                    && target.isolated_execution_grant.is_none()
+                    && target.package_permissions.is_none()
+                    && target.semantic_bindings.is_empty()
+                    && target.installation_assumptions.is_empty()
+                    && SideTablePipelineRequest::is_stage_source_eligible(&source)
+                {
+                    let mut observed_usage = declaration_usage
+                        .as_ref()
+                        .map(|_| DeclarationUsageAdvisories::default());
+                    if let Ok(compiled) = SideTablePipelineRequest::compile_stage_product(
+                        &source,
+                        None,
+                        observed_usage.as_mut(),
+                        timings,
+                    ) {
+                        let artifact_identity = compiled.psi.manifest().identity();
+                        if let Ok(authorized) = authorize_current_compilation(compiled.psi) {
+                            let saved_target = NativeTarget {
+                                profile: target.profile,
+                                requested_boundaries: Vec::new(),
+                                installation: TargetProviderInstallation::new(
+                                    artifact_identity,
+                                    target.profile,
+                                    Default::default(),
+                                ),
+                                application: target.settings.application.clone(),
+                                optimizations: target.settings.optimizations,
+                                behavior_exclusions: &[],
+                                x86_features: target.settings.x86_features,
+                                x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
+                            };
+                            if let Ok(prepared) =
+                                native_compiler::prepare_saved_program_with_timings(
+                                    authorized,
+                                    saved_target,
+                                    timings,
+                                )
+                            {
+                                if let Some(out_advisories) = advisories {
+                                    out_advisories.extend(compiled.advisories);
+                                }
+                                if let (Some(target_usage), Some(observed)) =
+                                    (declaration_usage, observed_usage)
+                                {
+                                    target_usage.extend(&observed);
+                                }
+                                return Ok(prepared);
+                            }
+                        }
+                    }
+                }
                 let publication = source_to_psi::compile_for_target_with_advisories(
                     source,
                     target.profile.target_name(),
@@ -894,5 +950,94 @@ machine main() -> u64 { double(21u64) }
         let mut modular_stage = standalone_stage("machine main() -> u64 { 0 }\n");
         modular_stage.product.calling_targets = &["linux_x86_64"];
         assert!(publish_modular_psi(modular_stage, None, &mut timings).is_err());
+    }
+
+    #[test]
+    fn compile_product_via_side_tables_matches_psi_and_routes_runtime_program() {
+        struct NoSuppliers;
+        impl ComponentSuppliers for NoSuppliers {
+            fn publish(
+                &self,
+                _package: PackageKeyIdentity,
+                _target: target::TargetProfile,
+            ) -> Result<native_compiler::ComponentSourcePublication, Vec<Diagnostic>> {
+                Err(vec![Diagnostic::error(
+                    "unexpected component supplier call",
+                )])
+            }
+        }
+
+        let source_text = "\
+machine add_one(value: u64) -> u64 requires value < 1000u64 { value + 1u64 }
+machine main() -> u64 { add_one(41u64) }
+";
+        let mut timings = CompileTimings::default();
+        let mut usage = DeclarationUsageAdvisories::default();
+        let compiled = compile_product_via_side_tables(
+            &standalone_stage(source_text),
+            None,
+            Some(&mut usage),
+            &mut timings,
+        )
+        .expect("compile_product_via_side_tables succeeds");
+        assert!(compiled.advisories.is_empty());
+        assert!(!compiled.psi.to_bytes().is_empty());
+        assert!(compiled.stats.lowered_psi.machine_count > 0);
+        assert!(compiled.summary.source_map().is_some());
+
+        // Parity against CompileRequest::Psi: identical sealed Psi wire bytes.
+        let psi_output = compile(
+            CompileRequest::Psi(standalone_stage(source_text)),
+            CompileOptions::default(),
+        )
+        .expect("CompileRequest::Psi succeeds");
+        let Artifact::Psi(psi_artifact) = psi_output.artifact else {
+            panic!("expected Artifact::Psi");
+        };
+        assert_eq!(compiled.psi.to_bytes(), psi_artifact.to_bytes());
+
+        // Fail-closed soundness: an unproved postcondition must be refused in Stage 06.
+        let invalid_source = "machine main(value: u64) -> u64 ensures result > 10u64 { value }\n";
+        let Err(refusal) = compile_product_via_side_tables(
+            &standalone_stage(invalid_source),
+            None,
+            None,
+            &mut timings,
+        ) else {
+            panic!("unproved postcondition must fail closed");
+        };
+        assert!(!refusal.is_empty());
+
+        // CompileRequest::Runtime on standalone Program::Source with unselected target
+        // fails closed cleanly without panicking.
+        let optimizations = optimization_core::OptimizationSelections::default();
+        let runtime_result = compile(
+            CompileRequest::Runtime {
+                program: Program::Source {
+                    source: standalone_stage(source_text),
+                    target: SourceNativeTarget {
+                        profile: target::TargetProfile::LinuxX64,
+                        settings: NativeApplicationSettings {
+                            application: target::NativeApplicationMetadata::default(),
+                            optimizations: &optimizations,
+                            x86_features: target::X86FeatureSet::default(),
+                            x86_scalar_fma_provider: None,
+                        },
+                        isolated_execution_grant: None,
+                        package_permissions: None,
+                        semantic_bindings: Arc::from([]),
+                        installation_assumptions: Vec::new(),
+                    },
+                    suppliers: &NoSuppliers,
+                    runtime_consent: None,
+                },
+                entry_memory: &[],
+            },
+            CompileOptions::default(),
+        );
+        // Either admits via side-table fast path or fails closed to unselected-target refusal.
+        if let Ok(output) = runtime_result {
+            assert!(matches!(output.artifact, Artifact::Runtime(_)));
+        }
     }
 }

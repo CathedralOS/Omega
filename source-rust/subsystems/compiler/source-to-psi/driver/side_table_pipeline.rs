@@ -491,6 +491,24 @@ impl SideTablePipelineRequest {
         )
     }
 
+    /// Compiles a settled [`crate::StageSource`] end-to-end through
+    /// `prepare_product_from_side_tables` -> Stage 03/04 side-tables ->
+    /// Stage 05/06/07 (`AcceptedTerminalSummary` + sealed portable `PublishedPsi`)
+    /// without constructing legacy `TypedTrees`.
+    pub fn compile_stage_product(
+        source: &crate::StageSource<'_>,
+        activation: Option<symbol_resolved_trees::side_table::SymbolId>,
+        declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+        timings: &mut CompileTimings,
+    ) -> Result<crate::compile_product::SideTableCompiledProduct, Vec<Diagnostic>> {
+        crate::compile_product::compile_product_via_side_tables(
+            source,
+            activation,
+            declaration_usage,
+            timings,
+        )
+    }
+
     /// Creates a default additive pipeline request from frozen [`syntax_trees::SyntaxTrees`].
     pub fn from_syntax_trees(syntax: syntax_trees::SyntaxTrees) -> Self {
         Self {
@@ -577,7 +595,7 @@ pub struct SideTableLoweredCompilation {
 }
 
 impl SideTableLoweredCompilation {
-    fn from_elaboration(elaboration: Elaboration) -> Self {
+    pub(crate) fn from_elaboration(elaboration: Elaboration) -> Self {
         let prepared = PreparedCompilation {
             root_purpose: RootPurpose::Execution,
             synchronization_providers: Vec::new(),
