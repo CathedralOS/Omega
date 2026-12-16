@@ -3,6 +3,7 @@
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {backend_target}/target_profile.omg as tp;
 use {wire}/codec_bytes.omg as cb;
+use {native_image}/relocations.omg as image_reloc;
 use imports.omg as imp;
 use dynamic_tables.omg as dt;
 use dynamic_relocation.omg as rel;
@@ -406,6 +407,218 @@ public machine emit_versioned_calls(
                                 @mutable workspace.fragments[..]
                             )
                     }
+                }
+            }
+        }
+    }
+}
+
+// A final image can interleave imports and place callers out of order. Map
+// each live symbol slot to its compact dynamic symbol ordinal in place.
+machine index_requests(
+    requests: @[|imp|::ElfImportRequest],
+    slots: @mutable [u32],
+    index: u64
+) -> bool
+    requires index <= requests.length
+    terminates by requests.length - index
+{
+    transition index < requests.length {
+        false -> true,
+        true -> {
+            let request: |imp|::ElfImportRequest = requests[index];
+            let slot: u64 = request.symbol_handle.slot as u64;
+            transition slot < slots.length && index < 4294967295 {
+                false -> false,
+                true -> {
+                    slots[slot] = index as u32;
+                    index_requests(requests, slots, index + 1)
+                }
+            }
+        }
+    }
+}
+
+data Placement [copy] {
+    ok: bool;
+    ordered: bool;
+    count: u64;
+}
+
+machine place_calls(
+    arch: u8,
+    symbols: @[|imp|::SymbolRecord],
+    relocations: @[|imp|::RelocationRow],
+    slots: @[u32],
+    requests: @[|imp|::ElfImportRequest],
+    calls: @mutable [Call],
+    index: u64,
+    count: u64,
+    ordered: bool
+) -> Placement
+    requires index <= relocations.length && count <= calls.length
+    ensures result.count <= calls.length
+    terminates by relocations.length - index
+{
+    let bad: Placement = Placement { .. };
+    transition index < relocations.length {
+        false -> Placement { ok: true, ordered: ordered, count: count },
+        true -> {
+            let row: |imp|::RelocationRow = relocations[index];
+            let slot: u64 = row.symbol_handle.slot as u64;
+            transition {
+                slot >= symbols.length || slot >= slots.length -> bad,
+                !symbols[slot].alive || symbols[slot].generation != row.symbol_handle.generation -> bad,
+                // Local addresses have already been resolved by the image producer.
+                symbols[slot].kind != |imp|::SYM_KIND_IMPORT -> place_calls(arch, symbols, relocations, slots, requests, calls, index + 1, count, ordered),
+                _ -> {
+                    let request: u64 = slots[slot] as u64;
+                    transition {
+                        request >= requests.length || count >= calls.length -> bad,
+                        requests[request].symbol_handle.slot != row.symbol_handle.slot || requests[request].symbol_handle.generation != row.symbol_handle.generation ->
+                            bad,
+                        row.section != |imp|::SECTION_TEXT || row.addend != 0 || row.byte_width != 4 || (row.kind != |image_reloc|::REL_KIND_X86_64_RELATIVE32 && row.kind != |image_reloc|::REL_KIND_AARCH64_BRANCH26) || !|image_reloc|::relocation_kind_arch_ok(row.kind, arch) ->
+                            bad,
+                        _ -> {
+                            let sorted: bool = ordered && (count == 0 || calls[count - 1].relocation_offset <= row.offset);
+                            calls[count] = Call { relocation_offset: row.offset, request: request };
+                            place_calls(arch, symbols, relocations, slots, requests, calls, index + 1, count + 1, sorted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// No second call array. Already ordered images skip the heap pass entirely.
+machine sift(
+    calls: @mutable [Call],
+    root: u64,
+    size: u64,
+    levels: u64
+)
+    requires size <= calls.length && root < size
+    terminates by levels
+{
+    // A heap indexed by u64 has at most 64 levels. A larger parent
+    // cannot have a child within any representable slice.
+    transition levels > 0 && root < size / 2 && root <= 9223372036854775806u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2 + 1;
+            transition left < size {
+                false -> {},
+                true -> {
+                    let child: u64 = match left + 1 < size && calls[left + 1].relocation_offset > calls[left].relocation_offset {
+                        true -> left + 1,
+                        false -> left
+                    };
+                    transition child > root && child < size && calls[child].relocation_offset > calls[root].relocation_offset {
+                        false -> {},
+                        true -> {
+                            let saved: Call = calls[root];
+                            calls[root] = calls[child];
+                            calls[child] = saved;
+                            sift(calls, child, size, levels - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify(
+    calls: @mutable [Call],
+    remaining: u64
+)
+    requires remaining <= calls.length
+    terminates by remaining
+{
+    transition remaining > 0 {
+        false -> {},
+        true -> {
+            let size: u64 = calls.length;
+            sift(calls, remaining - 1, size, 64);
+            heapify(calls, remaining - 1)
+        }
+    }
+}
+
+machine order_calls(
+    calls: @mutable [Call],
+    size: u64
+)
+    requires size <= calls.length
+    terminates by size
+{
+    transition size > 1 {
+        false -> {},
+        true -> {
+            let largest: Call = calls[0];
+            calls[0] = calls[size - 1];
+            calls[size - 1] = largest;
+            sift(calls, 0, size - 1, 64);
+            order_calls(calls, size - 1)
+        }
+    }
+}
+
+// Linux versioned functions with direct text calls. Imported data slots and
+// component plans require different dynamic sections and are refused here.
+// Scratch belongs to the caller, so unused imports do not consume PLT slots.
+public machine emit_versioned_image(
+    arch: u8,
+    entry: u64,
+    text: @[u8],
+    data: @[u8],
+    interpreter: @[u8],
+    strings: @[u8],
+    symbols: @[|imp|::SymbolRecord],
+    imports: @[|imp|::ImportRow],
+    relocations: @[|imp|::RelocationRow],
+    slots: @mutable [u32],
+    counts: @mutable [u64],
+    identities: @mutable [u64],
+    requests: @mutable [|imp|::ElfImportRequest],
+    calls: @mutable [Call],
+    text_scratch: @mutable [u8],
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> |exe|::DynamicEmitResult
+    ensures result.total_bytes <= output.length
+{
+    workspace.plan.ok = false;
+    let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
+    let admitted: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        arch,
+        |tp|::FAMILY_LINUX,
+        symbols,
+        imports,
+        relocations,
+        slots,
+        counts,
+        identities,
+        requests
+    );
+    let n: u64 = admitted.request_count;
+    transition {
+        admitted.status != |imp|::ELF_IMPORT_OK || n == 0 || n > IMPORT_CAPACITY -> bad,
+        !index_requests(@requests[..n], slots, 0) -> bad,
+        _ -> {
+            let sites: Placement = place_calls(arch, symbols, relocations, slots, @requests[..n], calls, 0, 0, true);
+            transition sites.ok {
+                false -> bad,
+                true -> {
+                    match sites.ordered {
+                        true -> {},
+                        false -> {
+                            heapify(@mutable calls[..sites.count], sites.count);
+                            order_calls(@mutable calls[..sites.count], sites.count);
+                        }
+                    };
+                    emit_versioned_calls(arch, entry, text, data, interpreter, strings, @requests[..n], @calls[..sites.count], text_scratch, workspace, output)
                 }
             }
         }
