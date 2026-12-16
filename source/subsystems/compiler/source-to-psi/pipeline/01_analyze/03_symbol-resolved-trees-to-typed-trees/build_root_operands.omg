@@ -71,26 +71,35 @@ machine product_path(
     }
 }
 
-// Retain the two designated operands in declaration order. Their names
+// Retain the designated operands in declaration order. Their names
 // belong to the Product. Resolution and schema checks happen after its
 // imports have been supplied, never by looking up a Build-side namesake.
-public machine retain_provider(
+public machine retain_product(
     source: @[u8],
     table: @|exprs|::ExpressionTable,
     site: |exprs|::TableCallExpression,
+    with_provider: bool,
     names: @mutable |symbols|::NamePool
-) -> |types|::ProviderRequest {
+) -> |types|::ProductOperands {
     let span: |rel|::PageHandleSpan = site.machine_arguments;
-    let second: u64 = span.start.arena_index as u64;
+    let first: u64 = span.start.arena_index as u64;
+    let expected: u32 = match with_provider {
+        true -> 2,
+        false -> 1
+    };
     let target: |rel|::SyntaxSourceSpan = site.target.source_span;
     transition {
-        span.count != 2 || second == 0 || span.start.generation != site.callee.generation -> |types|::ProviderRequest { .. },
-        second >= table.static_count || second >= table.static_arguments.length || second >= table.static_argument_ends.length ->
-            |types|::ProviderRequest { .. },
+        span.count != expected || first == 0 || span.start.generation != site.callee.generation -> |types|::ProductOperands { .. },
+        first > table.static_count || first > table.static_arguments.length || first > table.static_argument_ends.length -> |types|::ProductOperands { .. },
+        with_provider && (first >= table.static_count || first >= table.static_arguments.length || first >= table.static_argument_ends.length) ->
+            |types|::ProductOperands { .. },
         _ -> {
-            let subject: |types|::ProviderOperand = operand(source, table, second - 1, span.start.generation, target.source_id, target.span.end, names);
-            let provider: |types|::ProviderOperand = operand(source, table, second, span.start.generation, target.source_id, subject.written.end, names);
-            |types|::ProviderRequest { source_span: target, subject: subject, provider: provider }
+            let subject: |types|::ProductOperand = operand(source, table, first - 1, span.start.generation, target.source_id, target.span.end, names);
+            let provider: |types|::ProductOperand = match with_provider {
+                true -> operand(source, table, first, span.start.generation, target.source_id, subject.written.end, names),
+                false -> |types|::ProductOperand { .. }
+            };
+            |types|::ProductOperands { source_span: target, subject: subject, provider: provider }
         }
     }
 
@@ -102,11 +111,11 @@ public machine retain_provider(
         source_id: u64,
         after: u64,
         names: @mutable |symbols|::NamePool
-    ) -> |types|::ProviderOperand
+    ) -> |types|::ProductOperand
         requires index < table.static_arguments.length && index < table.static_argument_ends.length
     {
         let item: |exprs|::StaticMachineArgument = table.static_arguments[index];
-        let empty: |types|::ProviderOperand = |types|::ProviderOperand { .. };
+        let empty: |types|::ProductOperand = |types|::ProductOperand { .. };
         transition item {
             |exprs|::StaticMachineArgument::Name { path, application } -> {
                 let first: u64 = path.start.arena_index as u64;
@@ -131,7 +140,7 @@ public machine retain_provider(
                                     @table.path_members[..used],
                                     @table.static_arguments[..index]
                                 );
-                                |types|::ProviderOperand {
+                                |types|::ProductOperand {
                                     name: intern_path(source, @arena, name, names),
                                     written: |rel|::SyntaxSpan { start: start.span.start, end: end },
                                     applied: |exprs|::has_application(application) || application.member.arena_index != 0

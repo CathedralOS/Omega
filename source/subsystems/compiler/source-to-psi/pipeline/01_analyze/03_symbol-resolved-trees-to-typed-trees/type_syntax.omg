@@ -2475,17 +2475,18 @@ machine type_build_selection(
                         false -> |tside|::RootBindingRequest { .. }
                     };
                     let selecting: bool = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
-                    let provider: |tside|::ProviderRequest = match selecting {
-                        true -> |build_root_operands|::retain_provider(source, expressions, site, @mutable typed.selection_names),
-                        false -> |tside|::ProviderRequest { .. }
+                    let service: bool = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
+                    let operands: |tside|::ProductOperands = match selecting || service {
+                        true -> |build_root_operands|::retain_product(source, expressions, site, selecting, @mutable typed.selection_names),
+                        false -> |tside|::ProductOperands { .. }
                     };
-                    transition (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (selecting && (provider.subject.name == 0
-                            || provider.provider.name == 0)) {
+                    transition (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || ((selecting || service)
+                            && operands.subject.name == 0) || (selecting && operands.provider.name == 0) {
                         true -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                         false -> {
                             typed.selections[index] = |tside|::BuildSelection {
                                 root: request_row,
-                                provider: provider,
+                                operands: operands,
                                 route: route,
                                 protocol: plan.protocol_op,
                                 requirement_symbol: requirement,
