@@ -28,6 +28,8 @@ const TEMP2: Register = Fixed(10);
 const TEMP3: Register = Fixed(11);
 const TEMP4: Register = Fixed(12);
 const TEMP5: Register = Fixed(13);
+const TEMP6: Register = Fixed(14);
+const TEMP7: Register = Fixed(15);
 
 struct Selector {
     machine: MachineId,
@@ -379,8 +381,15 @@ impl Selector {
                     *right,
                 )?;
             }
-            Operation::SaturatingBinary { .. } => {
-                return Err("Alpha does not support saturating arithmetic".into());
+            Operation::SaturatingBinary {
+                operator,
+                left,
+                right,
+            } => {
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha saturating arithmetic requires an integer result".into());
+                };
+                self.saturating_binary(*operator, integer.as_checking(), result()?, *left, *right)?;
             }
             Operation::EstablishPrimitiveLocal { result, value, .. } => {
                 self.local_address(result.place)?;
