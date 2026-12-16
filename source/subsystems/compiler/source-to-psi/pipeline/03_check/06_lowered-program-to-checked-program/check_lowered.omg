@@ -636,6 +636,61 @@ machine init_local_states(
                     };
                 }
             };
+            let param_sym: u32 = program.locals[slot].sym_id;
+            let param_slot: u64 = (param_sym as u64) -| 1u64;
+            match |cverdict|::is_ok(verdict) && program.locals[slot].is_param && param_sym > 0u32 && param_slot < typed.binding_domains.length {
+                true -> {
+                    let dom_sym: u32 = typed.binding_domains[param_slot];
+                    let dom_slot: u64 = (dom_sym as u64) -| 1u64;
+                    match dom_sym > 0u32 && dom_slot < program.domain_bounds.length {
+                        true -> {
+                            let dom: |lpir|::DomainBounds = program.domain_bounds[dom_slot];
+                            let ty: u32 = program.locals[slot].type_id;
+                            let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, int_type_is_signed(typed, ty));
+                            match dom.carrier == ty && carrier.known {
+                                true ->
+                                    match dom.interval {
+                                        |lpir|::EntryRange::Unrestricted -> {},
+                                        |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                                            let dom_range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
+                                            match |integer_bounds|::within(dom_range, carrier.minimum, carrier.maximum) {
+                                                false -> {},
+                                                true -> {
+                                                    let prior: |cverdict|::Interval = states.ranges[slot];
+                                                    let lo: i128 = match prior.known && prior.minimum > minimum {
+                                                        true -> prior.minimum,
+                                                        false -> minimum
+                                                    };
+                                                    let hi: i128 = match prior.known && prior.maximum < maximum {
+                                                        true -> prior.maximum,
+                                                        false -> maximum
+                                                    };
+                                                    match lo <= hi {
+                                                        true -> {
+                                                            states.ranges[slot] = |cverdict|::Interval { known: true, minimum: lo, maximum: hi };
+                                                        },
+                                                        false ->
+                                                            |cverdict|::record_refusal(
+                                                                verdict,
+                                                                |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                                machine_idx,
+                                                                0,
+                                                                0,
+                                                                param_sym
+                                                            )
+                                                    };
+                                                }
+                                            };
+                                        }
+                                    },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             states.kb_mask[slot] = 0u64;
             states.kb_value[slot] = 0u64;
             states.kb_width[slot] = effective_width;
@@ -2583,21 +2638,32 @@ machine apply_field_bounds(
         receiver_val: u32,
         bound: |lpir|::FieldBound
     ) -> bool {
-        transition {
-            bound.depth == 1u64 -> owner_matches(program, typed, receiver_val, bound.owner),
-            bound.depth == 2u64 -> owner_matches(program, typed, step_parent(program, block_idx, receiver_val, bound.offsets[1]), bound.owner),
-            bound.depth == 3u64 -> {
-                let p1: u32 = step_parent(program, block_idx, receiver_val, bound.offsets[1]);
-                let p2: u32 = step_parent(program, block_idx, p1, bound.offsets[2]);
-                owner_matches(program, typed, p2, bound.owner)
-            },
-            bound.depth == 4u64 -> {
-                let p1: u32 = step_parent(program, block_idx, receiver_val, bound.offsets[1]);
-                let p2: u32 = step_parent(program, block_idx, p1, bound.offsets[2]);
-                let p3: u32 = step_parent(program, block_idx, p2, bound.offsets[3]);
-                owner_matches(program, typed, p3, bound.owner)
-            },
-            _ -> false
+        transition bound.depth >= 1u64 && bound.depth <= bound.offsets.length {
+            false -> false,
+            true -> walk_path(program, typed, block_idx, receiver_val, bound, 1u64)
+        }
+
+        machine walk_path(
+            program: @|lpir|::LoweredProgram,
+            typed: @|tside|::TypedSyntaxSideTable,
+            block_idx: u32,
+            current_val: u32,
+            bound: |lpir|::FieldBound,
+            step: u64
+        ) -> bool
+            requires step >= 1u64 && step <= bound.depth && bound.depth <= bound.offsets.length
+            terminates by bound.depth - step
+        {
+            transition step == bound.depth {
+                true -> owner_matches(program, typed, current_val, bound.owner),
+                false -> {
+                    let parent_val: u32 = step_parent(program, block_idx, current_val, bound.offsets[step]);
+                    transition parent_val == 0u32 {
+                        true -> false,
+                        false -> walk_path(program, typed, block_idx, parent_val, bound, step + 1u64)
+                    }
+                }
+            }
         }
     }
 
@@ -2620,8 +2686,8 @@ machine apply_field_bounds(
             false -> {
                 let bound: |lpir|::FieldBound = program.field_bounds[index];
                 let case_ok: bool = bound.sufficient_case == 0u32 || (active_case != 0u32 && bound.sufficient_case == active_case);
-                let matches_field: bool = case_ok && bound.depth >= 1u64 && bound.depth <= 4u64 && bound.offsets[0] == field_offset && (bound.lower
-                    || bound.upper) && matches_path(program, typed, block_idx, receiver_val, bound);
+                let matches_field: bool = case_ok && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && bound.offsets[0] == field_offset
+                    && (bound.lower || bound.upper) && matches_path(program, typed, block_idx, receiver_val, bound);
                 let next: |cverdict|::Interval = match matches_field {
                     false -> acc,
                     true -> {
@@ -3744,8 +3810,10 @@ machine check_instruction(
                                     };
                                     // A let binding initialized from an existing reference borrows
                                     // its source. Explicit OP_BORROW already registered its loan.
-                                    match |cverdict|::is_ok(verdict) && !local.is_mutable && |tside|::type_kind(@typed.pool, local.type_id) == |tside|::TY_KIND_REFERENCE
-                                            && reference_allows_write(typed, local.type_id) && inst.arg_b > 0 && ((inst.arg_b - 1) as u64) < |lpir|::MAX_LOWERED_INSTS {
+                                    match |cverdict|::is_ok(verdict) && !is_deref_ref_write && !local.is_mutable && |tside|::type_kind(
+                                            @typed.pool,
+                                            local.type_id
+                                        ) == |tside|::TY_KIND_REFERENCE && reference_allows_write(typed, local.type_id) && inst.arg_b > 0 && ((inst.arg_b - 1) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                         true -> {
                                             let source_slot: u64 = (inst.arg_b - 1) as u64;
                                             match program.insts[source_slot].op != |lpir|::OP_BORROW && workspace.val_origin_local[source_slot] != |lpir|::LOCAL_NONE {
@@ -4715,7 +4783,7 @@ machine check_instruction(
             };
             workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u32;
             |projection_bounds|::record(@mutable workspace.history, inst_slot, op);
-            match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ) && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_INT {
+            match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_DEREF) && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_INT {
                 true -> {
                     verdict.ranges[inst_slot] = |projection_bounds|::interval(
                         program,
