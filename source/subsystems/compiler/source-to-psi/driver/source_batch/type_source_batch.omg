@@ -31,8 +31,8 @@ public machine type_resolved_file(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_page_bodies(source, roots, resolved, @empty[..0], item_count, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, typed);
+            type_page_bodies(source, roots, resolved, @empty[..0], item_count, false, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
     }
@@ -53,7 +53,7 @@ public machine type_file_headers(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, typed);
             type_non_machine_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -156,6 +156,7 @@ machine type_signatures(
     root_syms: @[u32],
     root_index: u64,
     limit: u64,
+    member_owner: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -169,7 +170,10 @@ machine type_signatures(
                     match item {
                         |records|::DataItem::Definition { definition } -> {
                             let data_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
-                            |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed);
+                            match |resolve_batch|::demand_members(member_owner, data_sym, definition) {
+                                true -> |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed),
+                                false -> {}
+                            };
                         },
                         _ -> {}
                     },
@@ -207,7 +211,7 @@ machine type_signatures(
                 },
                 _ -> {}
             };
-            type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, typed)
+            type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, typed)
         },
         false -> {}
     }
@@ -416,6 +420,7 @@ machine type_page_bodies(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     root_symbols: @[u32],
     count: u64,
+    headers_only: bool,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires count <= roots.items.length
@@ -425,7 +430,7 @@ machine type_page_bodies(
         true -> |stage03_type|::infer_unannotated_types_in_cohort(source, @roots.tables, resolved, @mutable pending[..count], typed),
         false -> {}
     };
-    type_bodies(source, roots, resolved, root_symbols, 0, count, typed)
+    type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, typed)
 
     machine collect(
         roots: @|parser|::ParsedRootItems,
@@ -475,6 +480,7 @@ machine type_bodies(
     root_syms: @[u32],
     root_index: u64,
     limit: u64,
+    headers_only: bool,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -505,7 +511,7 @@ machine type_bodies(
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    match |rside|::body_deferred(resolved, machine_sym) {
+                    match headers_only || |rside|::body_deferred(resolved, machine_sym) {
                         true -> {},
                         false -> {
                             select_projection(source, roots, declaration, machine_sym, resolved, typed);
@@ -526,7 +532,7 @@ machine type_bodies(
                 },
                 _ -> {}
             };
-            type_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, typed)
+            type_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, headers_only, typed)
         },
         false -> |type_declarations|::check_array_extents(typed)
     }
@@ -582,6 +588,8 @@ machine root_symbol(
 // The type pool and symbol-indexed information belong to the module.
 // These slots instead belong to the syntax tree of one source.
 public data TypedPage {
+    headers_only: bool;
+    member_owner: u32;
     source_id: u64;
     generation: u32;
     module_scope: u32;
@@ -612,7 +620,7 @@ public data ModuleResult [copy] {
 data Pass [copy] {
     case Aliases;
     case Signatures;
-    case Bodies;
+    case Bodies(headers_only: bool);
 }
 
 // Only the active page varies. Declaration identities, signatures and the
@@ -799,6 +807,8 @@ machine visit(
     page: @mutable TypedPage
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
+    page.headers_only = binding.headers_only;
+    page.member_owner = binding.member_owner;
     let count: u64 = roots.count;
     transition {
         count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
@@ -822,16 +832,16 @@ machine visit(
                 },
                 Pass::Signatures -> {
                     load_page(page, typed);
-                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, typed);
+                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, typed);
                     match |policy_operators|::installed(typed, binding.module_scope) && |tside|::is_ok(typed) {
                         true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
                         false -> {}
                     };
                 },
-                Pass::Bodies -> {
+                Pass::Bodies { headers_only } -> {
                     load_page(page, typed);
                     select_cast_domains(source, roots, resolved, typed, 0);
-                    type_page_bodies(source, roots, resolved, @binding.root_syms[..], count, typed);
+                    type_page_bodies(source, roots, resolved, @binding.root_syms[..], count, headers_only, typed);
                 }
             };
             save_page(typed, page);
@@ -857,13 +867,50 @@ public machine type_with_entry(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable [TypedPage]
 ) -> ModuleResult {
+    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false)
+}
+
+// A query still checks aliases, signatures, constants and domain
+// predicates. The resulting pages cannot supply executable bodies.
+public machine type_imported_headers(
+    entry: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve_batch|::ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    output: @mutable [TypedPage]
+) -> ModuleResult {
+    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true)
+}
+
+machine type_imports(
+    entry: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve_batch|::ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    output: @mutable [TypedPage],
+    headers_only: bool
+) -> ModuleResult {
     transition {
+        entry_binding.headers_only != headers_only || (!headers_only && entry_binding.member_owner != 0) ->
+            ModuleResult::InvalidPage { source_id: entry_binding.source_id },
         !|rside|::is_ok(resolved) -> ModuleResult::ResolutionFailed,
         additional.length != bindings.length || output.length <= additional.length -> ModuleResult::Capacity,
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
             let saved: |resolve_batch|::ResolvedPage = current_binding(resolved);
-            let phases: [Pass; 3] = [Pass::Aliases, Pass::Signatures, Pass::Bodies];
+            let phases: [Pass; 3] = [
+                Pass::Aliases,
+                Pass::Signatures,
+                Pass::Bodies { headers_only: headers_only }
+            ];
             let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases[..], 0);
             load_binding(@saved, resolved);
             let empty: TypedPage = TypedPage { .. };
@@ -931,7 +978,8 @@ public machine type_with_entry(
                 let id: u64 = additional[index].file.source_id.index;
                 let start: u64 = additional[index].file.source.start;
                 let len: u64 = additional[index].file.source.len;
-                transition start <= bytes.length && id == bindings[index].source_id && id > output[index].source_id && bindings[index].generation > output[index].generation {
+                transition bindings[index].member_owner == 0 && bindings[index].headers_only == output[0].headers_only && start <= bytes.length
+                        && id == bindings[index].source_id && id > output[index].source_id && bindings[index].generation > output[index].generation {
                     false -> ModuleResult::InvalidPage { source_id: id },
                     true -> {
                         let tail: @[u8] = @bytes[start..bytes.length];
