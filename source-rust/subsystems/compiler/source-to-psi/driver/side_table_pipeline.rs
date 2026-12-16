@@ -5,7 +5,7 @@
 //! canonical Terminal Psi (`Elaboration`), and drops all frontend tables at the Stage 05
 //! translation cliff before Stage 06 checking (`judge_publication`) runs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -150,7 +150,288 @@ pub fn append_bundled_core_files(
     Ok(())
 }
 
+/// Package and bundled-library roots used by
+/// [`SideTablePipelineRequest::from_entry_file_with_imports`] to transitively load
+/// sibling `.omg` files and `{omega}/language/...` / `{system}/...` imports into
+/// a single [`SideTablePipelineRequest`].
+#[derive(Debug, Clone, Default)]
+pub struct SideTableImportRoots {
+    /// Path to the bundled `source/library/` root (serving `{omega}/language/<pkg>/...`
+    /// and `{<pkg>}/...` such as `{system}/console.omg`).
+    pub library_root: PathBuf,
+    /// Additional named local package roots (`(package_name, directory_path)`),
+    /// such as sibling packages referenced via `Source::Path { location: "..." }`
+    /// in a sample's `build.omg`.
+    pub named_packages: Vec<(String, PathBuf)>,
+}
+
+impl SideTableImportRoots {
+    pub fn with_library_root(library_root: impl Into<PathBuf>) -> Self {
+        Self {
+            library_root: library_root.into(),
+            named_packages: Vec::new(),
+        }
+    }
+
+    /// Scans an optional sibling `build.omg` in `entry_dir` for local
+    /// `Source::Path { location: "..." }` package roots and registers each
+    /// resolved directory by its directory stem.
+    pub fn register_build_manifest_paths(&mut self, entry_dir: &Path) {
+        let manifest_path = entry_dir.join("build.omg");
+        let Ok(manifest_text) = std::fs::read_to_string(&manifest_path) else {
+            return;
+        };
+        let mut cursor = manifest_text.as_str();
+        while let Some(pos) = cursor.find("location:") {
+            cursor = &cursor[pos + "location:".len()..];
+            let trimmed = cursor.trim_start();
+            let Some(after_quote) = trimmed.strip_prefix('"') else {
+                continue;
+            };
+            let Some(end_quote) = after_quote.find('"') else {
+                break;
+            };
+            let rel_location = &after_quote[..end_quote];
+            cursor = &after_quote[end_quote + 1..];
+            let candidate = entry_dir.join(rel_location);
+            let resolved = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+            if let Some(pkg_name) = resolved.file_name().and_then(|name| name.to_str())
+                && !self
+                    .named_packages
+                    .iter()
+                    .any(|(existing, _)| existing == pkg_name)
+            {
+                self.named_packages
+                    .push((pkg_name.to_owned(), resolved.clone()));
+            }
+        }
+    }
+
+    fn resolve_import_path(
+        &self,
+        importer_path: &Path,
+        importer_pkg_root: &Path,
+        target: &crate::SourceImportTarget,
+    ) -> Option<(PathBuf, source_admission::SourceOrigin, PathBuf)> {
+        let rel = target.path.trim_start_matches("./");
+        match target.root.as_deref() {
+            None => {
+                let importer_dir = importer_path.parent()?;
+                let candidates = [importer_pkg_root.join(rel), importer_dir.join(rel)];
+                let found = candidates
+                    .into_iter()
+                    .find(|candidate| candidate.is_file())?;
+                let canonical = std::fs::canonicalize(&found).unwrap_or(found);
+                let origin = if self.is_under_library(&canonical) {
+                    source_admission::SourceOrigin::Toolchain
+                } else {
+                    source_admission::SourceOrigin::User
+                };
+                Some((canonical, origin, importer_pkg_root.to_path_buf()))
+            }
+            Some("omega") => {
+                let stripped = rel
+                    .strip_prefix("language/")
+                    .or_else(|| rel.strip_prefix("build/"))
+                    .unwrap_or(rel);
+                let candidate = if rel.starts_with("build/") {
+                    self.library_root.join("build").join(stripped)
+                } else {
+                    self.library_root.join(stripped)
+                };
+                if candidate.is_file() {
+                    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                    let pkg_root = stripped
+                        .split('/')
+                        .next()
+                        .map(|pkg| self.library_root.join(pkg))
+                        .unwrap_or_else(|| self.library_root.clone());
+                    Some((
+                        canonical,
+                        source_admission::SourceOrigin::Toolchain,
+                        pkg_root,
+                    ))
+                } else {
+                    None
+                }
+            }
+            Some(pkg_name) => {
+                if let Some((_, pkg_dir)) = self
+                    .named_packages
+                    .iter()
+                    .find(|(name, _)| name == pkg_name)
+                {
+                    for candidate in [
+                        pkg_dir.join(rel),
+                        pkg_dir.parent().map(|p| p.join(rel)).unwrap_or_default(),
+                    ] {
+                        if candidate.is_file() {
+                            let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                            return Some((
+                                canonical,
+                                source_admission::SourceOrigin::User,
+                                pkg_dir.clone(),
+                            ));
+                        }
+                    }
+                }
+                let lib_pkg_dir = self.library_root.join(pkg_name);
+                let candidate = lib_pkg_dir.join(rel);
+                if candidate.is_file() {
+                    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                    return Some((
+                        canonical,
+                        source_admission::SourceOrigin::Toolchain,
+                        lib_pkg_dir,
+                    ));
+                }
+                None
+            }
+        }
+    }
+
+    fn is_under_library(&self, path: &Path) -> bool {
+        if self.library_root.as_os_str().is_empty() {
+            return false;
+        }
+        let canonical_lib =
+            std::fs::canonicalize(&self.library_root).unwrap_or_else(|_| self.library_root.clone());
+        path.starts_with(&canonical_lib) || path.starts_with(&self.library_root)
+    }
+}
+
 impl SideTablePipelineRequest {
+    /// Transitively loads `entry_path` together with all reachable sibling `.omg`
+    /// files and `{omega}/language/...` / `{system}/...` / local-package imports
+    /// into a single [`SideTablePipelineRequest`] with `top_level_bindings` wired
+    /// for Stage 02 side-table resolution.
+    pub fn from_entry_file_with_imports(
+        entry_path: &Path,
+        roots: &SideTableImportRoots,
+        timings: &mut CompileTimings,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let canonical_entry =
+            std::fs::canonicalize(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
+        let entry_dir = canonical_entry
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let mut loaded_paths: Vec<(PathBuf, source_text::SourceId)> = Vec::new();
+        let mut queue: Vec<(
+            PathBuf,
+            PathBuf,
+            source_text::SourceId,
+            source_admission::SourceOrigin,
+        )> = Vec::new();
+
+        let entry_text = std::fs::read_to_string(&canonical_entry).map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "failed to read entry source `{}`: {error}",
+                canonical_entry.display()
+            ))]
+        })?;
+        let entry_source_id = sources
+            .add_checked_instance(
+                canonical_entry.clone(),
+                entry_text.as_str(),
+                entry_dir.clone(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        loaded_paths.push((canonical_entry.clone(), entry_source_id));
+        queue.push((
+            canonical_entry,
+            entry_dir,
+            entry_source_id,
+            source_admission::SourceOrigin::User,
+        ));
+
+        let mut syntax = crate::SourceSyntax::new(entry_source_id);
+        let mut top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding> =
+            Vec::new();
+
+        let mut queue_cursor = 0usize;
+        while queue_cursor < queue.len() {
+            let (file_path, file_pkg_root, source_id, origin) = queue[queue_cursor].clone();
+            queue_cursor += 1;
+            let source_text = Arc::clone(
+                &sources
+                    .get(source_id)
+                    .expect("queued SourceId exists in SourceMap")
+                    .source,
+            );
+            let loaded: source_files::LoadedSources = std::iter::once(source_files::LoadedSource {
+                source_id,
+                path: file_path.clone(),
+                source: source_text,
+                origin: Some(origin),
+                scope: source_provenance::DependencyScope::Product,
+            })
+            .collect();
+            let batch =
+                crate::SourceInput(loaded).append_with_toolchain_store(&mut syntax, timings)?;
+            let summaries = batch.sources.span_or_empty(batch.batch);
+            for summary in summaries {
+                for import in &summary.imports {
+                    let Some((resolved_path, target_origin, pkg_root)) =
+                        roots.resolve_import_path(&file_path, &file_pkg_root, &import.target)
+                    else {
+                        continue;
+                    };
+                    let target_source_id = if let Some((_, existing_id)) =
+                        loaded_paths.iter().find(|(path, _)| *path == resolved_path)
+                    {
+                        *existing_id
+                    } else {
+                        let target_text =
+                            std::fs::read_to_string(&resolved_path).map_err(|error| {
+                                vec![Diagnostic::error(format!(
+                                    "failed to read imported source `{}`: {error}",
+                                    resolved_path.display()
+                                ))]
+                            })?;
+                        let new_id = sources
+                            .add_checked_instance(
+                                resolved_path.clone(),
+                                target_text.as_str(),
+                                pkg_root.clone(),
+                                None,
+                                target_origin,
+                                source_admission::SourceResolutionStratum::Base,
+                                source_provenance::DependencyScope::Product,
+                            )
+                            .source_id;
+                        loaded_paths.push((resolved_path.clone(), new_id));
+                        queue.push((resolved_path, pkg_root, new_id, target_origin));
+                        new_id
+                    };
+                    let binding = crate::source_symbols::SourceScopedTopLevelBinding::new(
+                        source_id,
+                        target_source_id,
+                        import.target.alias.clone(),
+                    );
+                    if !top_level_bindings.contains(&binding) {
+                        top_level_bindings.push(binding);
+                    }
+                }
+            }
+        }
+
+        let mut source_items = syntax.take_selected_items(&sources)?;
+        syntax.materialize_deferred(&sources, &mut source_items, timings)?;
+        let syntax_trees = Arc::unwrap_or_clone(syntax.trees);
+
+        let mut request = Self::from_syntax_trees(syntax_trees);
+        request.resolution.sources = Some(Arc::new(sources));
+        request.resolution.top_level_bindings = top_level_bindings;
+        Ok(request)
+    }
+
     /// Creates a default additive pipeline request from frozen [`syntax_trees::SyntaxTrees`].
     pub fn from_syntax_trees(syntax: syntax_trees::SyntaxTrees) -> Self {
         Self {
