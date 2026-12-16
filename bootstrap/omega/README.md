@@ -18,7 +18,7 @@ That compiler can emit Alpha bytecode for a [subset of Omega](SUBSET.md).
 
 The [hosted Build replay](../../tests/bootstrap/independent/WHOLE_REQUEST.md#replay-the-selected-hosted-build)
 resolved the Build graph on macOS ARM64. Compiling the full product from the
-seed remains open. The hosted product can emit [Alpha tapes from scalar Psi](../../source/subsystems/compiler/psi-to-alpha/README.md).
+seed remains open. The hosted product can emit [Alpha tapes from scalar Psi](../../source/subsystems/compiler/psi-to-code/targets/isa-alpha/README.md).
 Compiling the CLI itself still requires package builds, richer values and
 runtime services. Earlier self-rebuilds used a separate application and only
 established reproducibility for that application.

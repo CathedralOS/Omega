@@ -4,6 +4,7 @@
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/entry_contract_seed.rs`
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/files/product_operand.rs`
 
+use {backend_target}/image/entry_contract.omg as installed;
 use {backend_target}/target_profile.omg as targets;
 
 public const SCOPE_PRODUCT: u8 = 0u8;
@@ -28,7 +29,8 @@ public const CONTRACT_WASM32_FREESTANDING: u8 = 8u8;
 public const CONTRACT_WASM32_WASI_P2: u8 = 9u8;
 public const CONTRACT_WASM64_WASI: u8 = 10u8;
 public const CONTRACT_WASM64_FREESTANDING: u8 = 11u8;
-public const CONTRACT_COUNT: u8 = 12u8;
+public const CONTRACT_ALPHA_BOOTSTRAP: u8 = 12u8;
+public const CONTRACT_COUNT: u64 = |installed|::ENTRY_PKG_COUNT;
 
 public const SUPPLIER_NONE: u8 = 0u8;
 public const SUPPLIER_UNIQUE: u8 = 1u8;
@@ -65,7 +67,7 @@ public data PackageContractCandidate [copy] {
 // Product assembly collects physical contracts in first-use order before
 // resolving suppliers. This inventory neither binds a root nor grants custody.
 public data EntryContractSelection {
-    contracts: [u8; 12];
+    contracts: [u8; CONTRACT_COUNT];
     count: u64;
     mask: u16;
 }
@@ -152,7 +154,7 @@ public machine source_import_scope(
 public machine contract_bit(
     contract: u8
 ) -> u16 {
-    transition contract < CONTRACT_COUNT {
+    transition contract < (CONTRACT_COUNT as u8) {
         true -> {
             let shift: u16 = contract as u16;
             1u16 << shift
@@ -165,7 +167,7 @@ public machine contract_bit(
 public machine contract_closure_len(
     contract: u8
 ) -> u64 {
-    transition contract >= CONTRACT_COUNT {
+    transition (contract as u64) >= CONTRACT_COUNT {
         true -> 0u64,
         false ->
             match contract == CONTRACT_UEFI_X64 {
@@ -394,7 +396,7 @@ machine validate_partition_plan(
 ) -> SeedPlanOutcome
     requires count <= collected.length
     requires idx <= count
-    requires supplier_status_by_contract.length >= 12u64
+    requires supplier_status_by_contract.length >= CONTRACT_COUNT
     terminates by count - idx
 {
     transition idx == count {
@@ -408,7 +410,7 @@ machine validate_partition_plan(
             let c: u8 = collected[idx];
             let ci: u64 = c as u64;
             let bit: u16 = contract_bit(c);
-            transition ci >= 12u64 || (seen_mask & bit) != 0 {
+            transition ci >= CONTRACT_COUNT || (seen_mask & bit) != 0 {
                 true -> SeedPlanOutcome {
                         status: SEED_ERR_UNKNOWN_SLOT,
                         package_seeded_count: 0u64,
@@ -481,7 +483,7 @@ machine validate_partition_plan(
 
 public machine partition_seed_contracts(
     selected: @EntryContractSelection,
-    supplier_status_by_contract: @[u8; 12],
+    supplier_status_by_contract: @[u8; CONTRACT_COUNT],
     out_package_contracts: @mutable [u8],
     out_toolchain_contracts: @mutable [u8]
 ) -> SeedPlanOutcome {
@@ -530,7 +532,7 @@ machine partition_seeded_contracts(
 ) -> SeedPlanOutcome
     requires count <= collected.length
     requires idx <= count
-    requires supplier_status_by_contract.length >= 12u64
+    requires supplier_status_by_contract.length >= CONTRACT_COUNT
     requires pkg_len <= out_pkg.length
     requires tc_len <= out_tc.length
     terminates by count - idx
@@ -546,7 +548,7 @@ machine partition_seeded_contracts(
             let c: u8 = collected[idx];
             let ci: u64 = c as u64;
             let bit: u16 = contract_bit(c);
-            transition ci >= 12u64 || (seen_mask & bit) != 0 {
+            transition ci >= CONTRACT_COUNT || (seen_mask & bit) != 0 {
                 true -> SeedPlanOutcome {
                         status: SEED_ERR_UNKNOWN_SLOT,
                         package_seeded_count: pkg_len,

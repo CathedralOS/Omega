@@ -603,7 +603,9 @@ public machine test_policy_inventory_target_projection_and_preparations(
     require_true(wasm32_p2.admitted && wasm32_p2.architecture == |pp|::REPRESENTATION_ARCH_WASM32 && wasm32_p2.object_format == |pp|::REPRESENTATION_FORMAT_WASM_COMPONENT
         && wasm32_p2.pointer_size == 4u16);
     let alpha: |pp|::RepresentationTargetProjection = |pp|::project_representation_target(|pp|::TARGET_PROFILE_ALPHA_BOOTSTRAP);
-    require_true(!alpha.admitted);
+    require_true(alpha.admitted && alpha.architecture == |pp|::REPRESENTATION_ARCH_ALPHA && alpha.object_format == |pp|::REPRESENTATION_FORMAT_ALPHA_TAPE
+        && alpha.pointer_size == 8u16 && alpha.pointer_alignment == 8u16);
+    require_true(!|pp|::project_representation_target(255u8).admitted);
 
     require_true(|pp|::validate_preparation_stage(true, true, true, true, true, true));
     require_true(!|pp|::validate_preparation_stage(true, false, true, true, true, true));

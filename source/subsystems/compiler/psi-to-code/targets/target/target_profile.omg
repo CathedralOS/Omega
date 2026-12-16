@@ -14,18 +14,25 @@ public const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 1048576u64; // 0x10_0000
 public const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8388608u64; // 8 * 0x10_0000
 public const LOADER_STACK_HEADROOM_BYTES: u64 = 65536u64; // 64 * 1024
 
-// Architecture tags (internal 0..=3; wire 1..=4).
+// Architecture tags (internal 0..=4, wire 1..=5).
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
 public const ARCH_WASM64: u8 = 3u8;
+public const ARCH_ALPHA: u8 = 4u8;
 
-// ObjectFormat tags (internal 0..=4; wire 1..=5).
+// ObjectFormat tags (internal 0..=5, wire 1..=6).
 public const FMT_ELF: u8 = 0u8;
 public const FMT_MACHO: u8 = 1u8;
 public const FMT_COFF: u8 = 2u8;
 public const FMT_WASM_MODULE: u8 = 3u8;
 public const FMT_WASM_COMPONENT: u8 = 4u8;
+public const FMT_ALPHA_TAPE: u8 = 5u8;
+
+// The execution model chooses a lowering path independently of image format.
+public const MACHINE_MODEL_NONE: u8 = 0u8;
+public const MACHINE_MODEL_REGISTER: u8 = 1u8;
+public const MACHINE_MODEL_STACK: u8 = 2u8;
 
 // TargetPlatformFamily tags.
 public const FAMILY_LINUX: u8 = 0u8;
@@ -87,6 +94,7 @@ public const CC_AAPCS64: u8 = 2u8;
 public const CC_SYSTEMV_AMD64: u8 = 3u8;
 public const CC_WASM_CORE: u8 = 4u8;
 public const CC_WASM_CANONICAL_ABI: u8 = 5u8;
+public const CC_ALPHA: u8 = 6u8;
 
 // ProgramEntrySchema tags.
 public const ENTRY_SCHEMA_HOSTED_APP: u8 = 0u8;
@@ -121,6 +129,7 @@ public const ENTRY_CONTRACT_PKG_WASM32_FREESTANDING: u8 = 9u8;
 public const ENTRY_CONTRACT_PKG_WASM32_WASI_P2: u8 = 10u8;
 public const ENTRY_CONTRACT_PKG_WASM64_WASI: u8 = 11u8;
 public const ENTRY_CONTRACT_PKG_WASM64_FREESTANDING: u8 = 12u8;
+public const ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP: u8 = 13u8;
 
 // ProgramEntrySlots::resolve error codes.
 public const SLOT_RESOLVE_OK: u8 = 0u8;
@@ -550,6 +559,16 @@ public machine native_target(
     }
 }
 
+public machine machine_model(
+    target: NativeTarget
+) -> u8 {
+    match {
+        target.architecture == ARCH_X86_64 || target.architecture == ARCH_AARCH64 || target.architecture == ARCH_ALPHA -> MACHINE_MODEL_REGISTER,
+        target.architecture == ARCH_WASM32 || target.architecture == ARCH_WASM64 -> MACHINE_MODEL_STACK,
+        _ -> MACHINE_MODEL_NONE
+    }
+}
+
 public machine native_target_eq(
     a: NativeTarget,
     b: NativeTarget
@@ -592,6 +611,11 @@ public machine target_uefi_x64(
     native_target(ARCH_X86_64, FMT_COFF, 8u64, 8u64)
 }
 
+public machine target_alpha_bootstrap(
+) -> NativeTarget {
+    native_target(ARCH_ALPHA, FMT_ALPHA_TAPE, 8u64, 8u64)
+}
+
 public machine target_wasm32_wasi(
 ) -> NativeTarget {
     native_target(ARCH_WASM32, FMT_WASM_MODULE, 4u64, 4u64)
@@ -620,7 +644,7 @@ public machine target_wasm64_freestanding(
 public machine profile_has_native_realization(
     profile: u8
 ) -> bool {
-    profile_is_valid(profile) && profile != PROFILE_ALPHA_BOOTSTRAP
+    profile_is_valid(profile)
 }
 
 public machine profile_native_target(
@@ -635,6 +659,7 @@ public machine profile_native_target(
         4u8 -> target_windows_x64(),
         10u8 -> target_windows_arm64(),
         5u8 -> target_uefi_x64(),
+        8u8 -> target_alpha_bootstrap(),
         11u8 -> target_wasm32_wasi(),
         12u8 -> target_wasm32_freestanding(),
         13u8 -> target_wasm32_wasi_p2(),
@@ -846,7 +871,7 @@ public machine native_target_identity_bytes(
 public machine native_target_wire_identity_bytes(
     target: NativeTarget
 ) -> WireIdentityBytesResult {
-    transition target.architecture > ARCH_WASM64 || target.object_format > FMT_WASM_COMPONENT {
+    transition target.architecture > ARCH_ALPHA || target.object_format > FMT_ALPHA_TAPE {
         true -> WireIdentityBytesResult {
                 ok: false,
                 bytes: [
@@ -906,10 +931,10 @@ public machine native_target_from_wire_identity_bytes(
     encoded: @[u8; 18]
 ) -> WireTargetResult {
     let arch_tag: u8 = encoded[0u64];
-    transition arch_tag >= 1u8 && arch_tag <= 4u8 {
+    transition arch_tag >= 1u8 && arch_tag <= 5u8 {
         true -> {
             let fmt_tag: u8 = encoded[1u64];
-            transition fmt_tag >= 1u8 && fmt_tag <= 5u8 {
+            transition fmt_tag >= 1u8 && fmt_tag <= 6u8 {
                 true -> {
                     let ps: u64 = |cb|::u64_from_le_bytes(
                         encoded[2u64],
@@ -1145,9 +1170,9 @@ public machine profile_program_entry_slot(
                 owner: profile,
                 slot_kind: ENTRY_SLOT_KIND_PRIMARY,
                 schema: ENTRY_SCHEMA_HOSTED_APP,
-                physical_contract_package: ENTRY_CONTRACT_PKG_NONE,
-                physical_cc: CC_NONE,
-                semantic_cc: CC_NONE,
+                physical_contract_package: ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP,
+                physical_cc: CC_ALPHA,
+                semantic_cc: CC_ALPHA,
                 visible_param_count: 0u8,
                 visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
@@ -1254,6 +1279,7 @@ public machine entry_slot_physical_arrival_requirement(
                         9u8 -> "targets::macos_x86_64::MacosX64PhysicalEntry::enter",
                         4u8 -> "targets::windows_x86_64::WindowsProcessEntry::enter",
                         10u8 -> "targets::windows_arm64::WindowsArm64ProcessEntry::enter",
+                        8u8 -> "targets::alpha_bootstrap::AlphaBootstrapPhysicalEntry::enter",
                         11u8 -> "targets::wasm32_wasi::Wasm32WasiPhysicalEntry::enter",
                         12u8 -> "targets::wasm32_freestanding::Wasm32FreestandingPhysicalEntry::enter",
                         13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2PhysicalEntry::enter",
@@ -1289,6 +1315,7 @@ public machine entry_slot_boundary_schema(
                         9u8 -> "targets::macos_x86_64::MacosX64Application",
                         4u8 -> "targets::windows_x86_64::WindowsX86_64Application",
                         10u8 -> "targets::windows_arm64::WindowsArm64Application",
+                        8u8 -> "targets::alpha_bootstrap::AlphaBootstrapApplication",
                         11u8 -> "targets::wasm32_wasi::Wasm32WasiApplication",
                         12u8 -> "targets::wasm32_freestanding::Wasm32FreestandingApplication",
                         13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2Application",

@@ -152,6 +152,23 @@ public machine test_physical_calling_policy_state_plan_and_shapes()
     assert_true(sp.preemption_kind == 2u8 && sp.max_depth == 4u16);
     assert_true(|rec|::cursor_finish(csp) == |rec|::REC_OK);
 
+    // Alpha policy, highest indexed register, then an Alpha state plan with
+    // four empty state sets, provider-selected stack and no preemption.
+    mutable alpha: [u8; 128];
+    alpha[0] = 9;
+    alpha[1] = 19;
+    alpha[2] = 255;
+    alpha[3] = 4;
+    alpha[36] = 2;
+    mutable cursor: |rec|::RecCursor = |rec|::cursor_new(alpha, 38);
+    mutable policy: u8;
+    assert_true(|rec|::decode_calling_policy(@mutable cursor, @mutable policy) == |rec|::REC_OK && policy == |rec|::POLICY_ALPHA);
+    let register: |rec|::RegisterValue = |rec|::decode_register(@mutable cursor);
+    assert_true(register.status == |rec|::REC_OK && register.kind == |rec|::REG_ALPHA && register.index == 255);
+    let state: |rec|::StatePlanValue = |rec|::decode_state_plan(@mutable cursor);
+    assert_true(state.status == |rec|::REC_OK && state.regime_kind == |rec|::REGIME_ALPHA && state.stack_kind == 2);
+    assert_true(|rec|::cursor_finish(cursor) == |rec|::REC_OK);
+
     // StateSet rejects duplicate entries immediately without waiting for post-pass.
     mutable dup: [u8; 128];
     dup[0u64] = 2u8;

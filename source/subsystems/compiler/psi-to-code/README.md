@@ -1,4 +1,4 @@
-# From Psi to a native image
+# Psi to code
 
 The [hosted build](../../../application/project_build/source_to_native/application_image.omg)
 passes a checked artifact to the [artifact bridge](driver/canonical_native_pipeline/psiart_to_canonical_native.omg).
@@ -16,5 +16,28 @@ is the driver entry for a saved program.
 [Representations](representations) holds the records crossing stages.
 [Targets](targets) describes the machine and calling convention.
 [Verification](verification) holds checks on admitted and published data.
+
+The [target profile](targets/target/target_profile.omg) identifies the machine
+model. The register driver accepts an explicit register ISA and rejects unresolved or
+stack targets.
+
+## Follow a register program
+
+The [pipeline](driver/canonical_native_pipeline/canonical_native_pipeline.omg)
+coordinates admission, instruction selection, rewrites, register allocation
+and frame planning. The stages under [pipeline/](pipeline/) exchange the
+program forms in [representations/](representations/).
+
+For Alpha, follow the [bound program](representations/bound-framed-machine/bound_framed_machine_program.omg)
+into the [ISA encoder](targets/isa-alpha/README.md). This is where calls,
+frame slots and branch targets become bytes in `omega-program.tape`.
+The encoder receives the register assignments from the preceding stage.
+
+## Follow a stack program
+
+The [Wasm backend](targets/wasm/) uses [control-flow and local copy helpers](targets/wasm/lowering/cfg_stackifier.omg)
+and [module and component layout](targets/wasm/components/emit_and_component_wrap/emit_and_component_wrap.omg).
+The Omega-written CLI does not yet connect these pieces into a full Wasm build.
+For end-to-end Wasm compilation, follow the [Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs).
 
 [Compiler map](../README.md) · [Rust driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/driver.rs)

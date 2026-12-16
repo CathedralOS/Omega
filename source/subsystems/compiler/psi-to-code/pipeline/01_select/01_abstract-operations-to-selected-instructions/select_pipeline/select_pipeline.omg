@@ -1,7 +1,7 @@
 // Canonical Stage 01 (`01_abstract-operations-to-selected-instructions`) pipeline
 // composing `instruction-selection/*`, `target-lowering/control_flow_and_calls`,
 // and `slp_vectorize` to lower `representations/abstract-operations` into
-// `representations/selected-instructions` for `x86_64` and `aarch64` targets.
+// `representations/selected-instructions` for register targets.
 
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {arithmetic_policies_and_shifts}/immediate_folding.omg as imm_fold;
@@ -719,7 +719,12 @@ machine select_single_operation(
                                                                             },
                                                                         false ->
                                                                             match use_imm {
-                                                                                true -> |selected_ir|::SEL_OP_XOR_RI,
+                                                                                true ->
+                                                                                    match target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL
+                                                                                            && operation.immediate_magnitude == 1u64 {
+                                                                                        true -> |selected_ir|::SEL_OP_ALPHA_BOOL_NOT,
+                                                                                        false -> |selected_ir|::SEL_OP_XOR_RI
+                                                                                    },
                                                                                 false -> |selected_ir|::SEL_OP_XOR_RR
                                                                             }
                                                                     };
@@ -930,30 +935,52 @@ machine select_single_operation(
                                                                                                 },
                                                                                                 false -> {}
                                                                                             };
-                                                                                            let emitted_cmp: bool = emit_instruction(
-                                                                                                out_selected,
-                                                                                                |selected_ir|::SelectedInstructionEntry {
-                                                                                                    opcode: cmp_opcode,
-                                                                                                    register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
-                                                                                                    source_left_vreg: operation.left_value_id,
-                                                                                                    source_right_vreg: operation.right_value_id,
-                                                                                                    immediate_value: effective_imm,
-                                                                                                    writes_flags: true,
-                                                                                                    ..
+                                                                                            let emitted_compare: bool = match target_arch == |abstract_ir|::TARGET_ARCH_ALPHA {
+                                                                                                true ->
+                                                                                                    emit_instruction(
+                                                                                                        out_selected,
+                                                                                                        |selected_ir|::SelectedInstructionEntry {
+                                                                                                            opcode: match operation.has_immediate {
+                                                                                                                true -> |selected_ir|::SEL_OP_ALPHA_COMPARE_RI,
+                                                                                                                false -> |selected_ir|::SEL_OP_ALPHA_COMPARE_RR
+                                                                                                            },
+                                                                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                                            source_left_vreg: operation.left_value_id,
+                                                                                                            source_right_vreg: operation.right_value_id,
+                                                                                                            destination_vreg: operation.result_value_id,
+                                                                                                            immediate_value: effective_imm,
+                                                                                                            auxiliary_kind: (mat_kind & 255u64) as u8,
+                                                                                                            ..
+                                                                                                        }
+                                                                                                    ),
+                                                                                                false -> {
+                                                                                                    let emitted_cmp: bool = emit_instruction(
+                                                                                                        out_selected,
+                                                                                                        |selected_ir|::SelectedInstructionEntry {
+                                                                                                            opcode: cmp_opcode,
+                                                                                                            register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+                                                                                                            source_left_vreg: operation.left_value_id,
+                                                                                                            source_right_vreg: operation.right_value_id,
+                                                                                                            immediate_value: effective_imm,
+                                                                                                            writes_flags: true,
+                                                                                                            ..
+                                                                                                        }
+                                                                                                    );
+                                                                                                    let emitted_mat: bool = emit_instruction(
+                                                                                                        out_selected,
+                                                                                                        |selected_ir|::SelectedInstructionEntry {
+                                                                                                            opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+                                                                                                            register_class: operation.register_class,
+                                                                                                            destination_vreg: operation.result_value_id,
+                                                                                                            auxiliary_kind: (mat_kind & 255u64) as u8,
+                                                                                                            reads_flags: true,
+                                                                                                            ..
+                                                                                                        }
+                                                                                                    );
+                                                                                                    emitted_cmp && emitted_mat
                                                                                                 }
-                                                                                            );
-                                                                                            let emitted_mat: bool = emit_instruction(
-                                                                                                out_selected,
-                                                                                                |selected_ir|::SelectedInstructionEntry {
-                                                                                                    opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-                                                                                                    register_class: operation.register_class,
-                                                                                                    destination_vreg: operation.result_value_id,
-                                                                                                    auxiliary_kind: (mat_kind & 255u64) as u8,
-                                                                                                    reads_flags: true,
-                                                                                                    ..
-                                                                                                }
-                                                                                            );
-                                                                                            match emitted_cmp && emitted_mat && note_vreg_defined(
+                                                                                            };
+                                                                                            match emitted_compare && note_vreg_defined(
                                                                                                     state,
                                                                                                     operation.result_value_id,
                                                                                                     false,
@@ -991,7 +1018,7 @@ machine select_single_operation(
                                                                                             };
                                                                                             let call_slot: u64 = |call_dispatch|::classify_invocation_argument_slot(site_kind);
                                                                                             // SysV x86_64 vs AAPCS64 register argument ordering.
-                                                                                            let abi_order: [u64; 8] = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+                                                                                            let abi_order: [u64; 8] = match target_arch != |abstract_ir|::TARGET_ARCH_X86_64 {
                                                                                                 true -> [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64],
                                                                                                 false -> [7u64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64, 0u64]
                                                                                             };
@@ -1533,7 +1560,8 @@ machine select_block_terminator(
                                                     out_selected.blocks[block_index].conditional_bool_source = bool_src;
                                                     out_selected.blocks[block_index].branch_clone_plan = clone_plan;
                                                     // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
-                                                    transition block_len < 63u64 && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
+                                                    transition out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_len < 63u64
+                                                            && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
                                                         false -> {
                                                             out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                                 terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
@@ -2029,7 +2057,7 @@ public machine select_abstract_operations(
         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED, 0u64),
         true -> {
             let target_arch: u8 = abstract_program.target_arch;
-            let supported_target: bool = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let supported_target: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
             match supported_target {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
                 true -> {

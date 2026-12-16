@@ -48,17 +48,20 @@ public const PROF_WASM32_FREESTANDING: u8 = 10u8;
 public const PROF_WASM32_WASI_P2: u8 = 11u8;
 public const PROF_WASM64_WASI: u8 = 12u8;
 public const PROF_WASM64_FREESTANDING: u8 = 13u8;
+public const PROF_ALPHA_BOOTSTRAP: u8 = 14u8;
 
 public const REPR_ARCH_AARCH64: u8 = 0u8;
 public const REPR_ARCH_X86_64: u8 = 1u8;
 public const REPR_ARCH_WASM32: u8 = 2u8;
 public const REPR_ARCH_WASM64: u8 = 3u8;
+public const REPR_ARCH_ALPHA: u8 = 4u8;
 
 public const OBJ_ELF: u8 = 0u8;
 public const OBJ_MACHO: u8 = 1u8;
 public const OBJ_COFF: u8 = 2u8;
 public const OBJ_WASM_MODULE: u8 = 3u8;
 public const OBJ_WASM_COMPONENT: u8 = 4u8;
+public const OBJ_ALPHA_TAPE: u8 = 5u8;
 
 // Boundary calling policy tags (`calling_policy_tag`).
 public const CALL_MICROSOFT_X64: u8 = 0u8;
@@ -70,6 +73,7 @@ public const CALL_DARWIN_AAPCS64: u8 = 5u8;
 public const CALL_WASM32_CORE: u8 = 6u8;
 public const CALL_WASM64_CORE: u8 = 7u8;
 public const CALL_WASM_CANONICAL_ABI: u8 = 8u8;
+public const CALL_ALPHA: u8 = 9u8;
 
 // Machine register tags (`encode_machine_register`).
 public const REG_X86_RAX: u8 = 0u8;
@@ -77,6 +81,7 @@ public const REG_X86_R15: u8 = 15u8;
 public const REG_X86_XMM: u8 = 16u8;
 public const REG_AARCH64_X: u8 = 17u8;
 public const REG_AARCH64_V: u8 = 18u8;
+public const REG_ALPHA: u8 = 19u8;
 
 // Multiplicity and binding relevance tags (`declarations/data.rs`).
 public const MULT_UNRESTRICTED: u8 = 0u8;
@@ -331,7 +336,7 @@ public machine encode_representation_target(
     ensures enc.output_len <= MAX_OUT
 {
     let align_ok: bool = pointer_alignment > 0u16 && (pointer_alignment & (pointer_alignment - 1u16)) == 0u16;
-    let valid: bool = profile_tag <= PROF_WASM64_FREESTANDING && arch_tag <= REPR_ARCH_WASM64 && object_format_tag <= OBJ_WASM_COMPONENT && pointer_size > 0u16
+    let valid: bool = profile_tag <= PROF_ALPHA_BOOTSTRAP && arch_tag <= REPR_ARCH_ALPHA && object_format_tag <= OBJ_ALPHA_TAPE && pointer_size > 0u16
         && align_ok;
     match valid {
         false -> {
@@ -356,17 +361,11 @@ public machine encode_machine_register(
     requires enc.output_len <= MAX_OUT
     ensures enc.output_len <= MAX_OUT
 {
-    let valid: bool = match reg_tag <= REG_X86_R15 {
-        true -> indexed_slot == 0u8,
-        false ->
-            match reg_tag == REG_X86_XMM {
-                true -> indexed_slot < 16u8,
-                false ->
-                    match reg_tag == REG_AARCH64_X || reg_tag == REG_AARCH64_V {
-                        true -> indexed_slot < 32u8,
-                        false -> false
-                    }
-            }
+    let valid: bool = match {
+        reg_tag <= REG_X86_R15 -> indexed_slot == 0u8,
+        reg_tag == REG_X86_XMM -> indexed_slot < 16u8,
+        reg_tag == REG_AARCH64_X || reg_tag == REG_AARCH64_V -> indexed_slot < 32u8,
+        _ -> reg_tag == REG_ALPHA
     };
     match valid {
         false -> {
@@ -374,7 +373,7 @@ public machine encode_machine_register(
         },
         true -> {
             encoder_append_byte(enc, reg_tag);
-            match reg_tag >= REG_X86_XMM && reg_tag <= REG_AARCH64_V {
+            match reg_tag >= REG_X86_XMM {
                 true -> {
                     encoder_append_byte(enc, indexed_slot);
                 },

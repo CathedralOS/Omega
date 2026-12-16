@@ -239,14 +239,14 @@ public machine test_entry_emission_and_publication_facts()
     let sc_bad: |pubf|::ScopeCustodyResult = |pubf|::entry_facts_native_execution_scope_for(entry_facts, psi_id, mac_target, lin_target, 1u64, other_closure);
     require_true(sc_bad.error == |pubf|::ENTRY_ERR_SCOPE_MISMATCH);
 
-    // Host-relative CLI profile must resolve against host_target (lin_target), not the queried mac_target;
-    // non-native AlphaBootstrap profile must fail closed in scope custody.
+    // The CLI profile resolves against the host. Alpha has its own register ISA.
     mutable cli_facts: |pubf|::NativeEntryFacts = entry_facts;
     cli_facts.deployment.profile = |tp|::PROFILE_CROSS_PLATFORM_CLI;
     require_true(|pubf|::entry_facts_selected_terminal_entry(cli_facts, psi_id, 1u64, mac_target, lin_target).error == |pubf|::ENTRY_ERR_TARGET_MISMATCH);
     require_true(|pubf|::entry_facts_native_execution_scope_for(cli_facts, psi_id, mac_target, lin_target, 1u64, closure).error == |pubf|::ENTRY_ERR_SCOPE_MISMATCH);
     mutable alpha_facts: |pubf|::NativeEntryFacts = entry_facts;
     alpha_facts.deployment.profile = |tp|::PROFILE_ALPHA_BOOTSTRAP;
+    require_true(|pubf|::entry_facts_native_execution_scope_for(alpha_facts, psi_id, |tp|::target_alpha_bootstrap(), lin_target, 1u64, closure).error == |pubf|::ENTRY_OK);
     require_true(|pubf|::entry_facts_native_execution_scope_for(alpha_facts, psi_id, lin_target, lin_target, 1u64, closure).error == |pubf|::ENTRY_ERR_SCOPE_MISMATCH);
 
     // SemanticEmissionFacts target audit token lifecycle & semantic equality ignoring custody token.

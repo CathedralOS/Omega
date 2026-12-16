@@ -4,6 +4,7 @@
 // Target architecture tags for selected instructions.
 public const SEL_ARCH_X86_64: u8 = 0u8;
 public const SEL_ARCH_AARCH64: u8 = 1u8;
+public const SEL_ARCH_ALPHA: u8 = 3u8;
 
 // Register class tags.
 public const SEL_REG_CLASS_GPR64: u8 = 0u8;
@@ -61,6 +62,10 @@ public const SEL_OP_MNEG: u8 = 45u8;
 public const SEL_OP_UBFX: u8 = 46u8;
 public const SEL_OP_SBFX: u8 = 47u8;
 public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
+// Alpha materializes predicates directly, with no machine flags.
+public const SEL_OP_ALPHA_COMPARE_RR: u8 = 49u8;
+public const SEL_OP_ALPHA_COMPARE_RI: u8 = 50u8;
+public const SEL_OP_ALPHA_BOOL_NOT: u8 = 51u8;
 
 // Auxiliary tags (`auxiliary_kind`) for saturating 64-bit arithmetic and signed/unsigned division.
 public const SEL_ARITH_WRAPPING: u8 = 0u8;

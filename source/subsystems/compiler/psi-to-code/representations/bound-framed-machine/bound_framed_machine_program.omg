@@ -5,6 +5,9 @@
 
 public const BOUND_ARCH_X86_64: u8 = 0u8;
 public const BOUND_ARCH_AARCH64: u8 = 1u8;
+public const BOUND_ARCH_ALPHA: u8 = 3u8;
+public const BOUND_ABI_ALPHA: u8 = 6u8;
+public const BOUND_CODEC_ALPHA: u8 = 3u8;
 
 public const PHYS_REG_NONE: u8 = 255u8;
 public const SPILL_SLOT_NONE: u16 = 0u16;

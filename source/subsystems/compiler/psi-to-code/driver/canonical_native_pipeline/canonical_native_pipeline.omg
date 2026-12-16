@@ -64,6 +64,7 @@ machine abi_for_profile(
         |target_profile_mod|::PROFILE_LINUX_ARM64 -> |frame_proto|::ABI_AAPCS64,
         |target_profile_mod|::PROFILE_MACOS_ARM64 -> |frame_proto|::ABI_DARWIN_AAPCS64,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64 -> |frame_proto|::ABI_AAPCS64,
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP -> |frame_proto|::ABI_ALPHA,
         _ -> 0u8
     }
 }

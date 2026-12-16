@@ -4251,7 +4251,8 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8
         || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
         || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_CSEL
-        || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_MAT_BOOL || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI
+        || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT
 }
 
 machine opcode_reads_left_operand(
@@ -4267,8 +4268,9 @@ machine opcode_reads_right_operand(
         || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_DIV_RR || opcode == |selected_ir|::SEL_OP_REM_RR || opcode == |selected_ir|::SEL_OP_AND_RR
         || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR
         || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_CMP_RR
-        || opcode == |selected_ir|::SEL_OP_TEST_RR || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED
-        || opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_CSEL
+        || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_TEST_RR || opcode == |selected_ir|::SEL_OP_STORE_MEM
+        || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
+        || opcode == |selected_ir|::SEL_OP_CSEL
 }
 
 machine mark_block_instructions_uses(
@@ -5897,7 +5899,7 @@ public machine rewrite_selected_instructions(
         false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0u64),
         true -> {
             let target_arch: u8 = program.target_arch;
-            let valid_arch: bool = target_arch == |selected_ir|::SEL_ARCH_X86_64 || target_arch == |selected_ir|::SEL_ARCH_AARCH64;
+            let valid_arch: bool = target_arch == |selected_ir|::SEL_ARCH_ALPHA || target_arch == |selected_ir|::SEL_ARCH_X86_64 || target_arch == |selected_ir|::SEL_ARCH_AARCH64;
             match valid_arch {
                 false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
                 true -> {
@@ -5907,7 +5909,12 @@ public machine rewrite_selected_instructions(
                         true -> {
                             let addr_arch: u8 = to_addr_arch(target_arch);
                             mutable constants: ConstantTrackTable;
-                            let rewrite_status: u32 = rewrite_blocks_loop(program, addr_arch, 0u64, block_limit, @mutable constants);
+                            // Alpha uses the shared control-flow and liveness passes. Its instructions
+                            // do not use the hosted address modes, flags or conditional selects.
+                            let rewrite_status: u32 = match target_arch == |selected_ir|::SEL_ARCH_ALPHA {
+                                true -> |selected_ir|::REWRITE_OK,
+                                false -> rewrite_blocks_loop(program, addr_arch, 0u64, block_limit, @mutable constants)
+                            };
                             match rewrite_status != |selected_ir|::REWRITE_OK {
                                 true -> rewrite_status,
                                 false -> {
@@ -5917,7 +5924,10 @@ public machine rewrite_selected_instructions(
                                         true -> dce_status,
                                         false -> {
                                             thread_empty_jump_trampolines_all(program, block_limit);
-                                            if_convert_return_branches_all(program, block_limit);
+                                            match target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+                                                true -> if_convert_return_branches_all(program, block_limit),
+                                                false -> {}
+                                            };
                                             prune_unreachable_blocks_all(program, block_limit);
                                             |selected_ir|::REWRITE_OK
                                         }

@@ -40,7 +40,7 @@ implementing them. Keep working while a question is open.
   through source checking, portable lowering and target emission, judged by its
   own sources and end-to-end program behavior. The Rust compiler is a
   comparator, not a hidden construction stage. Extend the shared
-  [Psi to Alpha backend](source/subsystems/compiler/psi-to-alpha/) beyond
+  [Alpha target](source/subsystems/compiler/psi-to-code/targets/isa-alpha/) beyond
   standalone scalar applications to package builds, aggregate values and the
   runtime services used by the product compiler. Exercise the same
   accepted and rejected sources on Alpha and the hosted targets.

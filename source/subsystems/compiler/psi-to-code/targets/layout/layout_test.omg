@@ -61,6 +61,8 @@ machine test_carrier_geometry_and_layout_ids(
 
     let lt_ok: |lay|::LayoutTarget = |lay|::layout_target_for_profile(|tp|::PROFILE_LINUX_X64);
     assert_true(lt_ok.ok && lt_ok.has_profile && lt_ok.native.pointer_size == 8u64);
+    let alpha: |lay|::LayoutTarget = |lay|::layout_target_for_profile(|tp|::PROFILE_ALPHA_BOOTSTRAP);
+    assert_true(alpha.ok && alpha.has_profile && |tp|::native_target_eq(alpha.native, |tp|::target_alpha_bootstrap()));
     let lt_bad: |lay|::LayoutTarget = |lay|::layout_target_for_profile(250u8);
     assert_true(!lt_bad.ok && lt_bad.error == |lay|::LAYOUT_ERR_NO_LAYOUT_FACTS);
 

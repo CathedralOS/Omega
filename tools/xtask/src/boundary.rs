@@ -1695,6 +1695,9 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "backend_x86_64_encoding",
             "backend_isa_x86_64",
             "backend_isa_aarch64",
+            "backend_isa_alpha",
+            "native_selected_instructions",
+            "bound_framed_machine",
             "selected_instruction_operations",
             "selected_aegraph_dp_extract",
             "allocate_ipra",
@@ -1975,6 +1978,22 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-code/targets/isa-aarch64",
         "backend_isa_aarch64",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/targets/isa-alpha",
+        "backend_isa_alpha",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/representations/selected-instructions",
+        "native_selected_instructions",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/representations/bound-framed-machine",
+        "bound_framed_machine",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol",
+        "native_stage03_frame_protocol",
     ),
     (
         "source/subsystems/compiler/psi-to-code/targets/layout",
@@ -3696,6 +3715,38 @@ mod tests {
             "psi/semantics/descriptors/results-core",
             "psi_semantics_access_ram",
             "../../access/ram",
+            false,
+        );
+        let alpha = "psi-to-code/targets/isa-alpha";
+        check(
+            alpha,
+            "bound_framed_machine",
+            "../../representations/bound-framed-machine",
+            true,
+        );
+        check(
+            alpha,
+            "native_selected_instructions",
+            "../../representations/selected-instructions",
+            true,
+        );
+        check(
+            alpha,
+            "compiler_source_to_psi",
+            "../../../source-to-psi",
+            false,
+        );
+        let emitter = "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline";
+        check(
+            emitter,
+            "backend_isa_alpha",
+            "../../../../targets/isa-alpha",
+            true,
+        );
+        check(
+            emitter,
+            "native_stage03_frame_protocol",
+            "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol",
             false,
         );
         let wire = "psi/artifact/wire";

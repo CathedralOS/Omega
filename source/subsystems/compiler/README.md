@@ -47,9 +47,9 @@ interface. The hosted runner also calls individual stage packages directly.
 | How does a file become a checked program? | [Source to Psi](source-to-psi/README.md) | [Source representations](source-to-psi/representations) |
 | What does the checked program mean? | [Psi semantics](psi/semantics/README.md) | [Bounded](psi/semantics/proofs/bounded) and [mathematical](psi/semantics/proofs/mathematical) proofs |
 | What survives publication? | [Artifact codec](psi/artifact/codec) | [Wire records](psi/artifact/wire/README.md) and [verification](psi/verify) |
-| How does a host execute it? | [Interpreter](../interpreter/README.md) or [Psi to native](psi-to-code/README.md) | [Host services](../interpreter/host) or [target selection](psi-to-code/targets) |
+| How does a host execute it? | [Interpreter](../interpreter/README.md) or [Psi to code](psi-to-code/README.md) | [Host services](../interpreter/host) or [target selection](psi-to-code/targets) |
 
-For a scalar bootstrap program, follow [Psi to Alpha](psi-to-alpha/README.md)
+For a scalar bootstrap program, follow [the Alpha ISA encoder](psi-to-code/targets/isa-alpha/README.md)
 to see how the compiler emits a tape for `alpha_bootstrap`.
 
 The [compiler foundation](foundation) holds identities and vocabulary shared

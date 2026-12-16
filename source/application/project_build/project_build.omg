@@ -912,7 +912,6 @@ machine publish_product(
                 true -> failure("error: saved Psi verification failed"),
                 false -> failure("omega: could not publish the selected program entry to checked Psi")
             },
-        |executable|::Outcome::UnsupportedAlpha -> failure("omega: selected program is outside the supported Alpha scalar subset"),
         |executable|::Outcome::ImageBufferTooSmall -> failure("omega: target output exceeds the output buffer capacity"),
         |executable|::Outcome::EmissionFailed { stage, code, site } -> {
             mutable message: [u8; 160];

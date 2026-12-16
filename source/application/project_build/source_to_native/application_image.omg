@@ -2,7 +2,6 @@
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_psi_to_alpha}/driver.omg as alpha;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -29,7 +28,6 @@ public data Workspace {
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
     artifact: [u8; MAX_ARTIFACT_BYTES];
-    alpha_workspace: |alpha|::Workspace;
     backend_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
 }
 
@@ -39,7 +37,6 @@ public data Outcome [copy] {
     case MissingEntryContract;
     case ImageBufferTooSmall;
     case EmissionFailed(stage: u8, code: u32, site: u64);
-    case UnsupportedAlpha;
     case IdentityMismatch;
     case ManifestMismatch;
     case Ready(length: u64);
@@ -90,7 +87,6 @@ public machine emit_default_application(
                         slot.owner,
                         published.entry_machine_id,
                         published.fingerprint,
-                        @mutable workspace.alpha_workspace,
                         @mutable workspace.backend_workspace,
                         image
                     )
@@ -171,40 +167,11 @@ public machine emit_saved_application(
                 _ -> Outcome::PublicationFailed
             },
         |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-            emit_image(
-                artifact,
-                target,
-                summary.entry_machine_id,
-                summary.program_fingerprint,
-                @mutable workspace.alpha_workspace,
-                @mutable workspace.backend_workspace,
-                image
-            )
+            emit_image(artifact, target, summary.entry_machine_id, summary.program_fingerprint, @mutable workspace.backend_workspace, image)
     }
 }
 
 machine emit_image(
-    artifact: @[u8],
-    target: u8,
-    entry: u64,
-    fingerprint: [u8; 32],
-    alpha_workspace: @mutable |alpha|::Workspace,
-    native_workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
-    image: @mutable [u8]
-) -> Outcome {
-    transition target == |targets|::PROFILE_ALPHA_BOOTSTRAP {
-        true ->
-            match |alpha|::emit(artifact, entry, fingerprint, alpha_workspace, image) {
-                |alpha|::Outcome::Ready { length } -> Outcome::Ready { length: length },
-                |alpha|::Outcome::BufferTooSmall -> Outcome::ImageBufferTooSmall,
-                |alpha|::Outcome::IdentityMismatch -> Outcome::IdentityMismatch,
-                |alpha|::Outcome::Unsupported -> Outcome::UnsupportedAlpha
-            },
-        false -> emit_native(artifact, target, entry, fingerprint, native_workspace, image)
-    }
-}
-
-machine emit_native(
     artifact: @[u8],
     target: u8,
     entry: u64,

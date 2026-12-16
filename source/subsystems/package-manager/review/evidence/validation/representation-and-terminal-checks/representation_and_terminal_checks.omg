@@ -27,17 +27,20 @@ public const PROFILE_WINDOWS_X86_64: u8 = 6u8;
 public const PROFILE_WINDOWS_AARCH64: u8 = 7u8;
 public const PROFILE_WASM32_MODULE: u8 = 8u8;
 public const PROFILE_WASM32_COMPONENT: u8 = 9u8;
+public const PROFILE_ALPHA_BOOTSTRAP: u8 = 14u8;
 
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
 public const ARCH_WASM64: u8 = 3u8;
+public const ARCH_ALPHA: u8 = 4u8;
 
 public const OBJECT_ELF: u8 = 0u8;
 public const OBJECT_MACHO: u8 = 1u8;
 public const OBJECT_COFF: u8 = 2u8;
 public const OBJECT_WASM_MODULE: u8 = 3u8;
 public const OBJECT_WASM_COMPONENT: u8 = 4u8;
+public const OBJECT_ALPHA_TAPE: u8 = 5u8;
 
 const LINEAR_METHOD_LOOKUP_LIMIT: u64 = 16u64;
 
@@ -133,6 +136,7 @@ public machine validate_representation_target(
             7u8 -> expect_coordinates(target, ARCH_AARCH64, OBJECT_COFF, 8u16, 8u16),
             8u8 -> expect_coordinates(target, ARCH_WASM32, OBJECT_WASM_MODULE, 4u16, 4u16),
             9u8 -> expect_coordinates(target, ARCH_WASM32, OBJECT_WASM_COMPONENT, 4u16, 4u16),
+            14u8 -> expect_coordinates(target, ARCH_ALPHA, OBJECT_ALPHA_TAPE, 8u16, 8u16),
             _ -> CHECK_ERR_TARGET_COORDINATE_MISMATCH
         }
     }

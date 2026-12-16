@@ -831,6 +831,16 @@ public machine test_calling_target_shape_dag_and_opaque_paths(
         pointer_alignment: 8u16
     };
     assert_true(|cr|::validate_representation_target(linux_bad) == |cr|::CALL_ERR_TARGET_COORDINATES);
+    mutable alpha: |cr|::RepresentationTarget = |cr|::RepresentationTarget {
+        profile: |cr|::REPR_PROFILE_ALPHA_BOOTSTRAP,
+        architecture: |cr|::REPR_ARCH_ALPHA,
+        object_format: |cr|::REPR_FMT_ALPHA_TAPE,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    assert_true(|cr|::validate_representation_target(alpha) == |cr|::CALL_OK);
+    alpha.object_format = |cr|::REPR_FMT_WASM_MODULE;
+    assert_true(|cr|::validate_representation_target(alpha) == |cr|::CALL_ERR_TARGET_COORDINATES);
     assert_true(|cr|::contained(8u64, 8u64, 8u64, 16u64));
     assert_true(!|cr|::contained(4u64, 8u64, 8u64, 16u64));
 
