@@ -2390,3 +2390,21 @@ fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() 
         "named_float_literal_bits/invalid_local must fail closed"
     );
 }
+
+#[test]
+fn side_table_boundary_mutable_slice_reference_outputs_cover_slice_programs() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/algorithms/record_range_search/main.omg",
+        "samples/spec/language/recursive_buffer_fill/main.omg",
+    ] {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_ok(),
+            "expected `{rel}` to publish cleanly via side-table boundary reference outputs, got: {:?}",
+            res.err()
+                .and_then(|errs| errs.first().map(|diag| diag.message.clone()))
+        );
+    }
+}
