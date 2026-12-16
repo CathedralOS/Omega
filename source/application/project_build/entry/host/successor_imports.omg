@@ -1,0 +1,80 @@
+// An import in the next Build sees the aliases normalized by the
+// preparing stage. A dependency slot identifies a request only. Its
+// checked library, provider handoff and captured file must still agree.
+use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_inputs}/package_construction.omg as bytes;
+use {wire}/record_views.omg as views;
+
+public data Selection [copy] {
+    case Direct(dependency: u64, request: |imports|::PendingPackage);
+    case Missing;
+    case Invalid;
+}
+
+public machine select(
+    plan: @|planner|::ValidatedBuildPlan,
+    input: @|imports|::EntryImports,
+    index: u64
+) -> Selection {
+    let count: u64 = plan.dependency_count;
+    let size: u64 = plan.normalized_pool_len;
+    let used: u64 = input.used;
+    transition {
+        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Invalid,
+        count > plan.resolved_dependencies.length || size > plan.normalized_pool.length -> Selection::Invalid,
+        input.capture_only || input.entry_length != 0 || index >= input.package_count || input.package_count > input.packages.length || used > input.paths.length ->
+            Selection::Invalid,
+        _ -> {
+            let request: |imports|::PendingPackage = input.packages[index];
+            let start: u64 = request.root.start;
+            let path: u64 = request.path.start;
+            let length: u64 = request.path.len;
+            transition {
+                request.generation == 0 || request.ordinal >= |imports|::IMPORT_CAPACITY -> Selection::Invalid,
+                start >= path || path > used || request.root.len != path - start || length <= 4 || length > used - path -> Selection::Invalid,
+                _ -> {
+                    let alias: @[u8] = @input.paths[start..path];
+                    let member: @[u8] = @input.paths[path..path + length];
+                    transition {
+                        !|declarations|::project_name_is_valid(alias) || |bytes|::bytes_equal(alias, "omega") -> Selection::Invalid,
+                        !|declarations|::source_snapshot_relative_is_canonical(member, false) -> Selection::Invalid,
+                        member.length <= 4 || !|bytes|::bytes_equal(@member[member.length - 4..], ".omg") -> Selection::Invalid,
+                        _ -> lookup(@plan.resolved_dependencies[..count], @plan.normalized_pool[..size], alias, request, 0, Selection::Missing)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only the alias is visible here. The locator and a child's own name
+// cannot stand in for an explicit alias. Reject a second match.
+machine lookup(
+    rows: @[|planner|::ResolvedDependencyPlan],
+    pool: @[u8],
+    alias: @[u8],
+    request: |imports|::PendingPackage,
+    index: u64,
+    selected: Selection
+) -> Selection
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> selected,
+        false -> {
+            let row: |planner|::ResolvedDependencyPlan = rows[index];
+            let name: |views|::FieldSpan = |views|::FieldSpan { offset: row.alias.offset, length: row.alias.length };
+            transition {
+                row.purpose != |declarations|::PURPOSE_PRODUCT -> Selection::Invalid,
+                row.source_kind != |planner|::DEP_SOURCE_PATH && row.source_kind != |planner|::DEP_SOURCE_BUNDLED -> Selection::Invalid,
+                name.length == 0 || name.offset > pool.length || name.length > pool.length - name.offset -> Selection::Invalid,
+                !|views|::view_bytes_equal(pool, name, alias) -> lookup(rows, pool, alias, request, index + 1, selected),
+                selected in Selection::Direct -> Selection::Invalid,
+                _ -> lookup(rows, pool, alias, request, index + 1, Selection::Direct { dependency: index, request: request })
+            }
+        }
+    }
+}

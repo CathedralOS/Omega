@@ -10,6 +10,7 @@ use {build_host_requests}/activation_handles.omg as handles;
 use {pm_bundled_build_store}/catalog.omg;
 use {pm_bundled_build_store}/member.omg;
 use host/successor_plan.omg as successor;
+use host/successor_imports.omg as supplied;
 use host/staged_children_test.omg as staged;
 use host/staged_children.omg as children;
 use host/dependency_requests.omg as requests;
@@ -98,6 +99,59 @@ machine plan_next(
         @mutable manifest,
         plan
     )
+}
+
+public machine test_successor_uses_the_normalized_dependency_alias_for_each_import(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    mutable plan: |planner|::ValidatedBuildPlan;
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    mutable input: |authored|::EntryImports;
+    let path: [|ids|::Identifier; 1] = [name(13, 22)];
+    let root: |ids|::Identifier = name(5, 11);
+    check(|authored|::request("use {system}/time_host.omg;", 5, 6, root, @path[..], 7, @mutable input));
+    check(|authored|::request("use {clocks}/time_host.omg as timer;", 5, 6, root, @path[..], 8, @mutable input));
+    check(|supplied|::select(@plan, @input, 0) in |supplied|::Selection::Direct);
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Missing);
+    // The locator stays "system", but only the new alias is exported.
+    |children|::reset(@mutable buffers.work);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 6, "clocks"));
+    buffers.host.used = 12;
+    buffers.host.dependencies[0].alias = |views|::FieldSpan { offset: 6, length: 6 };
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 6, "broken"));
+    check(|supplied|::select(@plan, @input, 0) in |supplied|::Selection::Missing);
+    match |supplied|::select(@plan, @input, 1) {
+        |supplied|::Selection::Direct { dependency, request } -> {
+            check(dependency == 0 && request.source_id == 5 && request.generation == 6 && request.ordinal == 8);
+            check(|views|::view_bytes_equal(@input.paths[..], |views|::FieldSpan { offset: request.path.start, length: request.path.len }, "time_host.omg"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!buffers.host.issued[0].prepared);
+    check(|supplied|::select(@plan, @input, 2) in |supplied|::Selection::Invalid);
+    input.used = input.used -| 1;
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Invalid);
+    input.used = input.used +| 1;
+    plan.resolved_dependencies[1] = plan.resolved_dependencies[0];
+    plan.dependency_count = 2;
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Invalid);
+    plan.dependency_count = 1;
+    plan.status = |planner|::PLAN_ERR_INVALID_TARGET;
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Invalid);
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(6, |rel|::SyntaxSourceSpan { source_id: 5, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
 }
 
 public machine test_successor_keeps_child_alias_and_permitted_services_after_reuse(
