@@ -88,6 +88,7 @@ const PUBLISHED_OBJECTS: &[&str] = &[
     "fact_transport::lengths::eliminated_slice_parameter_requires_matching_original_and_lowered_edges",
     "fact_transport::tests::a_forwarded_cursor_must_use_the_same_argument_and_increment",
     "fact_transport::tests::byte_length_reuse_requires_the_whole_descriptor_and_exact_width",
+    "fact_transport::tests::division_rejects_every_single_bit_change_to_selected_or_retained_facts",
     "fact_transport::tests::exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences",
     "fact_transport::tests::fact_transport_checks_the_accounting_even_without_a_violation_record",
     "fact_transport::tests::fact_transport_denominators_conserved_across_all_violation_modes",

@@ -4314,6 +4314,73 @@ mod tests {
     }
 
     #[test]
+    fn division_rejects_every_single_bit_change_to_selected_or_retained_facts() {
+        let original = ExactOperationTokenRecord {
+            machine: MachineId::new(7).unwrap(),
+            operator: ExactArithmeticKind::Divide,
+            obligation: ObligationId::new(3).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([0xA5; 32]),
+            left_value: Some(ValueId::new(1).unwrap()),
+            right_value: Some(ValueId::new(2).unwrap()),
+        };
+        let audit = |selected: Option<AcceptedObligationFactIdentity>, retained| {
+            let selected = selected.map(|accepted_fact| {
+                let instruction = SelectedInstructionKind::ExactDivideU64 {
+                    obligation: original.obligation,
+                    accepted_fact,
+                };
+                let (operator, obligation, accepted_fact, _, _) =
+                    extract_selected_exact_instruction(instruction).unwrap();
+                SelectedExactTokenRecord {
+                    record: ExactOperationTokenRecord {
+                        operator,
+                        obligation,
+                        accepted_fact,
+                        ..original
+                    },
+                    literals: [None; 2],
+                }
+            });
+            let report = reconcile_selected_tokens_with_provenance(
+                &[original],
+                &[(original.machine, original.obligation, retained)],
+                &OperandDefinitions::default(),
+                &[],
+                &[],
+                selected.into_iter().collect(),
+                true,
+            );
+            assert!(report.denominators_conserved());
+            report
+        };
+
+        let digest = original.accepted_fact.bytes();
+        let selected = audit(Some(original.accepted_fact), digest);
+        assert!(selected.is_clean(true));
+        assert_eq!(selected.exact_tokens_retained, 1);
+        let removed = audit(None, digest);
+        assert!(removed.is_clean(true));
+        assert_eq!(removed.exact_tokens_as_provenance, 1);
+
+        for bit in 0..256 {
+            let mut changed = digest;
+            changed[bit / 8] ^= 1 << (bit % 8);
+            // A valid retained site must not excuse a corrupted selected token.
+            let forged = audit(
+                Some(AcceptedObligationFactIdentity::from_bytes(changed)),
+                digest,
+            );
+            assert!(!forged.is_clean(true), "selected bit {bit}");
+            assert_eq!(forged.exact_tokens_substituted, 1);
+            // When the operation disappears the site is the only evidence left.
+            let missing = audit(None, changed);
+            assert!(!missing.is_clean(true), "retained bit {bit}");
+            assert_eq!(missing.exact_tokens_absent, 1);
+            assert_eq!(missing.exact_tokens_as_provenance, 0);
+        }
+    }
+
+    #[test]
     fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
         let original = ExactOperationTokenRecord {
             machine: MachineId::new(7).unwrap(),
