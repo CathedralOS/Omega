@@ -715,6 +715,66 @@ public machine stack_step_end(
     }
 }
 
+// Every target, including the default, must accept the same operands.
+// Check the common label once after consuming the selector.
+public machine stack_step_branch_table(
+    values: @mutable [u8],
+    frames: @mutable [ControlFrame],
+    state: StackCheckerState,
+    count: u32
+) -> StackCheckerState {
+    let popped: StackCheckerState = stack_pop_expect(@values[..], @frames[..], state, |am|::VALTYPE_I32);
+    let depth: u64 = popped.ctrl_depth;
+    let length: u64 = count as u64;
+    transition {
+        popped.status != VALIDATE_OK -> popped,
+        length == 0 || length > depth || depth > frames.length ->
+            StackCheckerState {
+                status: VALIDATE_ERR_BAD_BRANCH_DEPTH,
+                val_depth: popped.val_depth,
+                ctrl_depth: popped.ctrl_depth
+            },
+        !compatible(@frames[depth - length..depth], 1) ->
+            StackCheckerState {
+                status: VALIDATE_ERR_TYPE_MISMATCH,
+                val_depth: popped.val_depth,
+                ctrl_depth: popped.ctrl_depth
+            },
+        _ -> stack_step_branch(values, frames, popped, 0, false)
+    }
+
+    machine compatible(
+        targets: @[ControlFrame],
+        index: u64
+    ) -> bool
+        requires index > 0 && index <= targets.length
+        terminates by targets.length - index
+    {
+        transition {
+            index == targets.length -> true,
+            label(targets[index]) != label(targets[0]) -> false,
+            _ -> compatible(targets, index + 1)
+        }
+    }
+
+    machine label(
+        frame: ControlFrame
+    ) -> u8 {
+        match frame.kind == CTRL_KIND_LOOP {
+            true ->
+                match frame.has_start_val {
+                    true -> frame.start_val,
+                    false -> 0
+                },
+            false ->
+                match frame.has_end_val {
+                    true -> frame.end_val,
+                    false -> 0
+                }
+        }
+    }
+}
+
 public machine stack_step_branch(
     val_stack: @mutable [u8],
     ctrl_stack: @mutable [ControlFrame],

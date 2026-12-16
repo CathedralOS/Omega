@@ -616,14 +616,54 @@ machine encode_prefixed_imm_bytes(
     }
 }
 
+machine encode_branch_table(
+    bytes: @mutable [u8],
+    start: u64,
+    count: u32
+) -> |leb|::EncodeResult {
+    transition count == 0 {
+        true -> |leb|::EncodeResult { status: CODEC_ERR_INVALID_ENCODING, next_cursor: start },
+        false -> {
+            let tag: |leb|::EncodeResult = push_byte(bytes, start, 0x0Eu8);
+            transition tag.status == |leb|::CODEC_OK {
+                true -> {
+                    let size: |leb|::EncodeResult = |leb|::encode_u32(bytes, tag.next_cursor, count);
+                    labels(bytes, size, 0, count)
+                },
+                false -> tag
+            }
+        }
+    }
+
+    machine labels(
+        bytes: @mutable [u8],
+        previous: |leb|::EncodeResult,
+        index: u32,
+        count: u32
+    ) -> |leb|::EncodeResult
+        requires index <= count && count > 0
+        terminates by count - index
+    {
+        transition {
+            previous.status != |leb|::CODEC_OK -> previous,
+            index == count -> |leb|::encode_u32(bytes, previous.next_cursor, count - 1),
+            _ -> {
+                let next: |leb|::EncodeResult = |leb|::encode_u32(bytes, previous.next_cursor, index);
+                labels(bytes, next, index + 1, count)
+            }
+        }
+    }
+}
+
 public machine encode_wasm_op(
     out_bytes: @mutable [u8],
     start_cursor: u64,
     op: |am|::WasmOp
 ) -> |leb|::EncodeResult {
     let simple_code: u16 = simple_op_opcode(op.kind);
-    match simple_code != SIMPLE_OP_NONE {
-        true -> push_byte(out_bytes, start_cursor, (simple_code & 0xFFu16) as u8),
+    match {
+        op.kind == |am|::OP_BR_TABLE_RANGE -> encode_branch_table(out_bytes, start_cursor, op.imm_u32),
+        simple_code != SIMPLE_OP_NONE -> push_byte(out_bytes, start_cursor, (simple_code & 0xFFu16) as u8),
         _ -> {
             let store_code: u16 = store_op_opcode(op.kind);
             match store_code != SIMPLE_OP_NONE {

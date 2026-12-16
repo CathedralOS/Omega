@@ -5,6 +5,7 @@ use {target_vocabulary}/publication.omg;
 use integer_arithmetic.omg as arithmetic;
 use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg_stackifier.omg as stackifier;
+use lowering/cfg/structure.omg;
 use components/component_model.omg as comp_model;
 use components/component_validator.omg as comp_val;
 use binary/leb128.omg as leb;
@@ -59,7 +60,7 @@ public data WasmWorkspace {
     bindings: LocalBindings;
     edge_copies: [|stackifier|::CopyPair; MAX_ARGUMENTS];
     stack_vals: [u8; MAX_ARGUMENTS];
-    ctrl_frames: [|validator|::ControlFrame; 32];
+    ctrl_frames: [|validator|::ControlFrame; MAX_OPS_POOL + 1];
     section_scratch: [u8; 4096];
     body_scratch: [u8; 4096];
     kebab_export_bytes: [u8; 128];
@@ -579,6 +580,7 @@ data FunctionBindingsPlan [copy] {
 machine bind_function_locals(
     program: @|ir|::AbstractOperationProgram,
     f: |ir|::AbstractFunctionEntry,
+    dispatch: bool,
     locals_start: u64,
     workspace: @mutable WasmWorkspace
 ) -> FunctionBindingsPlan {
@@ -595,7 +597,7 @@ machine bind_function_locals(
         _ -> {
             let cursor: u64 = plan.next_locals_cursor;
             transition {
-                count == 1 -> plan,
+                !dispatch -> plan,
                 cursor >= workspace.locals_pool.length -> FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
                 _ -> {
                     workspace.locals_pool[cursor] = |atomics|::VALTYPE_I32;
@@ -1148,9 +1150,11 @@ machine emitted(
 machine transfer(
     program: @|ir|::AbstractOperationProgram,
     function: FunctionRange,
+    flow: @|structure|::Plan,
+    pos: u64,
     target: u64,
     edge: |ir|::ScalarEdge,
-    depth: u32,
+    conditional: bool,
     cursor: u64,
     state: @mutable WasmWorkspace
 ) -> OpCursorResult
@@ -1170,13 +1174,27 @@ machine transfer(
             transition !copies.ok || copies.op_count > MAX_OPS_POOL - cursor {
                 true -> OpCursorResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
                 false -> {
-                    let pc: u64 = push_wasm_op(
-                        @mutable state.ops_pool[..],
-                        cursor + copies.op_count,
-                        |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, (target -base - 1) as u32)
-                    );
-                    let store: u64 = push_wasm_op(@mutable state.ops_pool[..], pc, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, function.locals as u32));
-                    emitted(push_wasm_op(@mutable state.ops_pool[..], store, |atomics|::wasm_op_u32(|atomics|::OP_BR, depth)))
+                    let at: u64 = cursor + copies.op_count;
+                    let dest: u64 = target -base - 1;
+                    let next: u64 = match dest < flow.position.length {
+                        true -> flow.position[dest],
+                        false -> |ir|::MAX_ABSTRACT_BLOCKS
+                    };
+                    let depth: u64 = |structure|::branch_depth(flow, pos, dest, conditional);
+                    transition {
+                        depth == |structure|::FALLTHROUGH -> emitted(at),
+                        depth > MAX_OPS_POOL || next >= |ir|::MAX_ABSTRACT_BLOCKS -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
+                        _ -> {
+                            let branch: u64 = match flow.dispatch {
+                                false -> at,
+                                true -> {
+                                    let pc: u64 = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, next as u32));
+                                    push_wasm_op(@mutable state.ops_pool[..], pc, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, function.locals as u32))
+                                }
+                            };
+                            emitted(push_wasm_op(@mutable state.ops_pool[..], branch, |atomics|::wasm_op_u32(|atomics|::OP_BR, depth as u32)))
+                        }
+                    }
                 }
             }
         }
@@ -1435,6 +1453,8 @@ public machine validate_function_wasm_ops(
                     |atomics|::OP_END -> |validator|::stack_step_end(@mutable state.stack_vals[..], @state.ctrl_frames[..], checker_state),
                     |atomics|::OP_BR ->
                         |validator|::stack_step_branch(@mutable state.stack_vals[..], @mutable state.ctrl_frames[..], checker_state, instruction.imm_u32, false),
+                    |atomics|::OP_BR_TABLE_RANGE ->
+                        |validator|::stack_step_branch_table(@mutable state.stack_vals[..], @mutable state.ctrl_frames[..], checker_state, instruction.imm_u32),
                     |atomics|::OP_BR_IF ->
                         |validator|::stack_step_branch(@mutable state.stack_vals[..], @mutable state.ctrl_frames[..], checker_state, instruction.imm_u32, true),
                     |atomics|::OP_RETURN -> {
@@ -1583,8 +1603,8 @@ public machine validate_function_wasm_ops(
     }
 }
 
-// The program counter is local to the function. For a single block
-// the return value stays on the stack and no dispatcher is necessary.
+// Determine the reachable scopes before assigning locals. Only the
+// dispatch fallback reserves a local for a program counter.
 machine lower_one_machine_to_wasm(
     program: @|ir|::AbstractOperationProgram,
     machine_index: u64,
@@ -1596,34 +1616,42 @@ machine lower_one_machine_to_wasm(
     ensures result.next_locals_cursor <= MAX_LOCALS_POOL && result.next_ops_cursor <= MAX_OPS_POOL
 {
     let f: |ir|::AbstractFunctionEntry = program.functions[machine_index];
-    let plan: FunctionBindingsPlan = bind_function_locals(program, f, locals_start, workspace);
     let first: u64 = f.row.blocks_start;
     let count: u64 = f.row.blocks_len;
     let entry: u64 = f.row.entry_block_id;
+    mutable flow: |structure|::Plan;
+    let ready: bool = entry > first && entry - first <= count && first <= program.terminators.length && count <= program.terminators.length - first
+        && |structure|::structure(@program.terminators[first..first + count], first, entry - first - 1, @mutable flow);
+    let reachable: u64 = flow.count;
+    let plan: FunctionBindingsPlan = bind_function_locals(program, f, flow.dispatch, locals_start, workspace);
     let scope: FunctionRange = FunctionRange { first: first, count: count, locals: plan.binding_count };
     transition {
+        !ready || reachable == 0 || reachable > |ir|::MAX_ABSTRACT_BLOCKS || reachable > count ->
+            LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         plan.status != WASM_COMPILE_OK -> LowerFunctionResult { status: plan.status, .. },
         plan.next_locals_cursor > MAX_LOCALS_POOL || plan.next_locals_cursor < locals_start || plan.binding_count > MAX_LOCAL_VALUES ->
             LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
         entry <= first || entry - first > count || first > program.blocks.length || count > program.blocks.length - first ->
             LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         _ -> {
-            let start: u64 = match count > 1 {
+            let start: u64 = match flow.dispatch {
                 false -> ops_start,
                 true -> {
-                    let pc: u64 = push_wasm_op(
-                        @mutable workspace.ops_pool[..],
-                        ops_start,
-                        |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, (entry - first - 1) as u32)
-                    );
+                    // Reverse postorder starts with the entry at state zero.
+                    let pc: u64 = push_wasm_op(@mutable workspace.ops_pool[..], ops_start, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0));
                     let set: u64 = push_wasm_op(@mutable workspace.ops_pool[..], pc, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, scope.locals as u32));
-                    push_wasm_op(@mutable workspace.ops_pool[..], set, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY))
+                    let repeat: u64 = push_wasm_op(@mutable workspace.ops_pool[..], set, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY));
+                    let arms: u64 = brackets(@mutable workspace.ops_pool[..], repeat, @flow, 0, reachable, true);
+                    let get: u64 = push_wasm_op(@mutable workspace.ops_pool[..], arms, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, scope.locals as u32));
+                    push_wasm_op(@mutable workspace.ops_pool[..], get, |atomics|::wasm_op_u32(|atomics|::OP_BR_TABLE_RANGE, reachable as u32))
                 }
             };
-            let body: OpCursorResult = lower_blocks(program, scope, 0, start, workspace);
-            let end: u64 = match body.status == WASM_COMPILE_OK && count > 1 && body.next_ops_cursor <= MAX_OPS_POOL {
-                false -> body.next_ops_cursor,
-                true -> {
+            let body: OpCursorResult = lower_blocks(program, scope, @flow, 0, start, workspace);
+            let end: u64 = match {
+                body.status != WASM_COMPILE_OK || body.next_ops_cursor > MAX_OPS_POOL -> body.next_ops_cursor,
+                !flow.dispatch && count == 1 && flow.rows[0].closes == 0 -> body.next_ops_cursor,
+                !flow.dispatch -> push_wasm_op(@mutable workspace.ops_pool[..], body.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE)),
+                _ -> {
                     let guard: u64 = push_wasm_op(@mutable workspace.ops_pool[..], body.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
                     let close: u64 = push_wasm_op(@mutable workspace.ops_pool[..], guard, |atomics|::wasm_op_simple(|atomics|::OP_END));
                     push_wasm_op(@mutable workspace.ops_pool[..], close, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE))
@@ -1662,6 +1690,7 @@ machine lower_one_machine_to_wasm(
 machine lower_blocks(
     program: @|ir|::AbstractOperationProgram,
     function: FunctionRange,
+    flow: @|structure|::Plan,
     offset: u64,
     cursor: u64,
     state: @mutable WasmWorkspace
@@ -1669,23 +1698,23 @@ machine lower_blocks(
     requires offset <= function.count && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
     terminates by function.count - offset
 {
-    let index: u64 = function.first +| offset;
+    let row: |structure|::Block = match offset < |ir|::MAX_ABSTRACT_BLOCKS {
+        true -> flow.rows[offset],
+        false -> |structure|::Block { .. }
+    };
+    let index: u64 = function.first +| row.offset;
     transition {
-        cursor > MAX_OPS_POOL || offset == function.count -> emitted(cursor),
-        index >= |ir|::MAX_ABSTRACT_BLOCKS -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
+        cursor > MAX_OPS_POOL || offset == flow.count || offset == function.count -> emitted(cursor),
+        offset >= |ir|::MAX_ABSTRACT_BLOCKS || row.offset >= function.count || index >= |ir|::MAX_ABSTRACT_BLOCKS ->
+            OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         _ -> {
             let block: |ir|::AbstractBlockEntry = program.blocks[index];
             let term: |ir|::AbstractTerminatorEntry = program.terminators[index];
             let start: u64 = block.operations_start;
             let count: u64 = block.operations_len;
-            let guarded: u64 = match function.count == 1 {
-                true -> cursor,
-                false -> {
-                    let get: u64 = push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, function.locals as u32));
-                    let value: u64 = push_wasm_op(@mutable state.ops_pool[..], get, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, offset as u32));
-                    let same: u64 = push_wasm_op(@mutable state.ops_pool[..], value, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQ));
-                    push_wasm_op(@mutable state.ops_pool[..], same, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY))
-                }
+            let guarded: u64 = match flow.dispatch {
+                true -> push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_simple(|atomics|::OP_END)),
+                false -> brackets(@mutable state.ops_pool[..], cursor, flow, row.first, row.opens, true)
             };
             transition {
                 guarded > MAX_OPS_POOL -> emitted(guarded),
@@ -1705,16 +1734,16 @@ machine lower_blocks(
                     transition raw > MAX_OPS_POOL {
                         true -> emitted(raw),
                         false -> {
-                            let exit: OpCursorResult = lower_exit(program, function, term, raw, state);
-                            transition exit.status != WASM_COMPILE_OK || function.count == 1 {
+                            let exit: OpCursorResult = lower_exit(program, function, flow, offset, term, raw, state);
+                            transition exit.status != WASM_COMPILE_OK {
                                 true -> exit,
                                 false -> {
-                                    let close: u64 = push_wasm_op(
-                                        @mutable state.ops_pool[..],
-                                        exit.next_ops_cursor,
-                                        |atomics|::wasm_op_simple(|atomics|::OP_END)
-                                    );
-                                    lower_blocks(program, function, offset + 1, close, state)
+                                    let ends: u64 = match flow.dispatch {
+                                        true -> 0,
+                                        false -> row.closes
+                                    };
+                                    let close: u64 = brackets(@mutable state.ops_pool[..], exit.next_ops_cursor, flow, 0, ends, false);
+                                    lower_blocks(program, function, flow, offset + 1, close, state)
                                 }
                             }
                         }
@@ -1725,9 +1754,38 @@ machine lower_blocks(
     }
 }
 
+machine brackets(
+    ops: @mutable [|atomics|::WasmOp],
+    cursor: u64,
+    flow: @|structure|::Plan,
+    i: u64,
+    count: u64,
+    opening: bool
+) -> u64
+    requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
+    ensures result <= MAX_OPS_POOL + 1
+    terminates by count
+{
+    transition {
+        count == 0 || cursor > MAX_OPS_POOL -> cursor,
+        i >= flow.scopes.length -> MAX_OPS_POOL + 1,
+        _ -> {
+            let op: |atomics|::WasmOp = match {
+                !opening -> |atomics|::wasm_op_simple(|atomics|::OP_END),
+                !flow.dispatch && flow.scopes[i].is_loop -> |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY),
+                _ -> |atomics|::wasm_op_block(|atomics|::OP_BLOCK, |atomics|::BLOCK_EMPTY)
+            };
+            let next: u64 = push_wasm_op(ops, cursor, op);
+            brackets(ops, next, flow, i + 1, count - 1, opening)
+        }
+    }
+}
+
 machine lower_exit(
     program: @|ir|::AbstractOperationProgram,
     function: FunctionRange,
+    flow: @|structure|::Plan,
+    pos: u64,
     term: |ir|::AbstractTerminatorEntry,
     cursor: u64,
     state: @mutable WasmWorkspace
@@ -1745,24 +1803,22 @@ machine lower_exit(
                 true -> push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, value.local_index)),
                 false -> cursor
             };
-            transition function.count == 1 {
+            transition function.count == 1 && flow.rows[0].closes == 0 {
                 true -> emitted(result_pos),
                 false -> emitted(push_wasm_op(@mutable state.ops_pool[..], result_pos, |atomics|::wasm_op_simple(|atomics|::OP_RETURN)))
             }
         },
-        function.count == 1 -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
-        // The loop is outside the block guard and any branch condition.
-        kind == |ir|::ADMIT_TERM_JUMP -> transfer(program, function, term.true_target_block, term.scalar_edges.taken, 1, cursor, state),
+        kind == |ir|::ADMIT_TERM_JUMP -> transfer(program, function, flow, pos, term.true_target_block, term.scalar_edges.taken, false, cursor, state),
         kind != |ir|::ADMIT_TERM_BRANCH || value.scalar != |ir|::SCALAR_TYPE_BOOL -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         _ -> {
             let get: u64 = push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, value.local_index));
             let when: u64 = push_wasm_op(@mutable state.ops_pool[..], get, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
-            let yes: OpCursorResult = transfer(program, function, term.true_target_block, term.scalar_edges.taken, 2, when, state);
+            let yes: OpCursorResult = transfer(program, function, flow, pos, term.true_target_block, term.scalar_edges.taken, true, when, state);
             transition yes.status == WASM_COMPILE_OK {
                 false -> yes,
                 true -> {
                     let otherwise: u64 = push_wasm_op(@mutable state.ops_pool[..], yes.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_ELSE));
-                    let no: OpCursorResult = transfer(program, function, term.false_target_block, term.scalar_edges.other, 2, otherwise, state);
+                    let no: OpCursorResult = transfer(program, function, flow, pos, term.false_target_block, term.scalar_edges.other, true, otherwise, state);
                     transition no.status == WASM_COMPILE_OK {
                         false -> no,
                         true -> emitted(push_wasm_op(@mutable state.ops_pool[..], no.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_END)))

@@ -13,6 +13,7 @@ use {backend_wasm}/binary/module_codec.omg;
 use {backend_wasm}/lowering/atomics_and_memory64.omg as atomics;
 use {backend_wasm}/binary/validator_binary.omg as validator;
 use stack.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {backend_wasm}/emit.omg as wasm_compiler;
 
 public data SavedPsiWasmTestBuffers {
@@ -1031,7 +1032,7 @@ public machine test_wrapping_integer_carriers(
     }
 }
 
-public machine test_dispatch_uses_the_admitted_block_and_local_ranges(
+public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
     buffers: @mutable SavedPsiWasmTestBuffers,
     backend: @mutable |stack|::ModuleWorkspace
 )
@@ -1075,6 +1076,25 @@ public machine test_dispatch_uses_the_admitted_block_and_local_ranges(
         @mutable buffers.wasm_output[..]
     );
     require_true(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.source_op_count == 68 && compiled.function_count == 2);
+
+    // A linear chain needs no program counter or branch instructions.
+    require_true(backend.target.functions[0].locals_count == 68);
+    require_true(no_control_transfer(@backend.target.ops_pool[..], backend.target.functions[0].ops_count, 0));
+
+    machine no_control_transfer(
+        ops: @[|atomics|::WasmOp],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n
+        terminates by n - i
+    {
+        transition {
+            i == n -> true,
+            i >= ops.length || ops[i].kind == |atomics|::OP_LOOP || ops[i].kind == |atomics|::OP_BR -> false,
+            _ -> no_control_transfer(ops, n, i + 1)
+        }
+    }
 
     machine fill(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
@@ -1145,16 +1165,44 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     require_true(compiled_diamond.section_count == 4u64);
     require_true(compiled_diamond.wasm_byte_length > 8u64 && compiled_diamond.wasm_byte_length <= 8192u64);
     let diamond_byte_length: u64 = compiled_diamond.wasm_byte_length;
-    let loop_hdr: [u8; 2] = [0x03u8, 0x40u8]; // loop empty
-    let if_hdr: [u8; 2] = [0x04u8, 0x40u8]; // if empty
-    let br_cond_loop: [u8; 2] = [0x0Cu8, 0x02u8]; // br 2 (from conditional if -> outer loop)
-    let br_jump_loop: [u8; 2] = [0x0Cu8, 0x01u8]; // br 1 (from jump block -> outer loop)
-    let return_op: [u8; 1] = [0x0Fu8]; // return
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..diamond_byte_length], @loop_hdr[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..diamond_byte_length], @if_hdr[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..diamond_byte_length], @br_cond_loop[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..diamond_byte_length], @br_jump_loop[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..diamond_byte_length], @return_op[..]));
+    // The diamond opens forward scopes. Each arm exits its selected
+    // block from inside the conditional, then copies into the join.
+    let block_hdr: [u8; 2] = [0x02, 0x40];
+    let loop_hdr: [u8; 2] = [0x03, 0x40];
+    let if_hdr: [u8; 2] = [0x04, 0x40];
+    let taken: [u8; 2] = [0x0C, 2];
+    let other: [u8; 2] = [0x0C, 1];
+    let return_op: [u8; 1] = [0x0F];
+    require_true(backend.target.functions[0].locals_count == 22);
+    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @block_hdr[..]));
+    require_true(!contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @loop_hdr[..]));
+    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @if_hdr[..]));
+    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @taken[..]));
+    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @other[..]));
+    require_true(contains_subsequence(@buffers.wasm_output[..diamond_byte_length], @return_op[..]));
+
+    // Give the two arms a cycle with independent entries. The true
+    // edges still carry their original 17 arguments to the return.
+    let condition: u64 = backend.plan.terminators[0].value_id;
+    backend.plan.terminators[1].terminator_kind = |ir|::ADMIT_TERM_BRANCH;
+    backend.plan.terminators[1].value_id = condition;
+    backend.plan.terminators[1].false_target_block = 3;
+    backend.plan.terminators[2].terminator_kind = |ir|::ADMIT_TERM_BRANCH;
+    backend.plan.terminators[2].value_id = condition;
+    backend.plan.terminators[2].false_target_block = 2;
+    let cycle: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::emit_program(
+        |wasm_compiler|::CoreEntry::Function,
+        "main",
+        @backend.plan,
+        @mutable backend.target,
+        @mutable buffers.wasm_output[..]
+    );
+    require_true(cycle.status == |wasm_compiler|::WASM_COMPILE_OK && cycle.validator_status == |validator|::VALIDATE_OK);
+    require_true(backend.target.functions[0].locals_count == 23);
+    let dispatch: [u8; 7] = [0x0E, 4, 0, 1, 2, 3, 3];
+    let cycle_length: u64 = cycle.wasm_byte_length;
+    require_true(cycle_length > 8 && cycle_length <= 8192);
+    require_true(contains_subsequence(@buffers.wasm_output[..cycle_length], @dispatch[..]));
 
     // 2. Multi-machine direct `SCALAR_CALL` (machine 1 calls machine 2 with 2 u64 args).
     let published_call: |canonical_publish|::CanonicalPublishResult = build_multi_machine_call_psiart_v4(buffers);
