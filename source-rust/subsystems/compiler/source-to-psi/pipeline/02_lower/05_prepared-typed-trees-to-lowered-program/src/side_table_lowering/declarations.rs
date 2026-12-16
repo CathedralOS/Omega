@@ -93,23 +93,7 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
     let skipped_proof_data = !skipped_data_symbols.is_empty();
-    let effective_entry = if context.prepared.specialization_count() > 0 {
-        entry_specialization.or_else(|| {
-            for spec_slot in 0..context.prepared.specialization_count() {
-                let entry = context.prepared.specs[spec_slot];
-                if let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
-                    && let Some(decl) = context.machine_decl(source)
-                    && matches!(decl.name.as_str(context.syntax), "main" | "entry")
-                {
-                    return Some(SpecId::from_zero_based(spec_slot));
-                }
-            }
-            None
-        })
-    } else {
-        None
-    };
-    let primary_source_id = effective_entry
+    let primary_source_id = entry_specialization
         .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
         .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
         .and_then(|source| context.machine_decl(source))
@@ -123,6 +107,24 @@ pub(crate) fn lower_declarations_and_signatures(
                     _ => None,
                 })
         });
+    let effective_entry = if context.prepared.specialization_count() > 0 {
+        entry_specialization.or_else(|| {
+            for spec_slot in 0..context.prepared.specialization_count() {
+                let entry = context.prepared.specs[spec_slot];
+                if let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
+                    && let Some(decl) = context.machine_decl(source)
+                    && matches!(decl.name.as_str(context.syntax), "main" | "entry")
+                    && primary_source_id
+                        .is_none_or(|primary| decl.name.source_span().source_id == primary)
+                {
+                    return Some(SpecId::from_zero_based(spec_slot));
+                }
+            }
+            None
+        })
+    } else {
+        None
+    };
     let has_multiple_sources = root_items.iter().any(|&h| {
         let sid = match context.syntax.items.item(h) {
             Item::Machine(m) => Some(m.name.source_span().source_id),
@@ -178,9 +180,18 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    let reachable_info = effective_entry.map(|entry_spec| {
-        collect_reachable_machine_sources(context, entry_spec, &machine_sources, extra_root_symbols)
-    });
+    let reachable_info =
+        if effective_entry.is_some() || (has_multiple_sources && primary_source_id.is_some()) {
+            Some(collect_reachable_machine_sources(
+                context,
+                effective_entry,
+                primary_source_id,
+                &machine_sources,
+                extra_root_symbols,
+            ))
+        } else {
+            None
+        };
 
     // Pass 3b: Register monomorphic bodyless / boundary machine declarations into `context.boundaries`.
     // Generic bodyless declarations (e.g. bundled `core/collections/indexing.omg` primitives)
@@ -1462,7 +1473,8 @@ impl ReachableProgramInfo {
 
 fn collect_reachable_machine_sources(
     context: &SideTableContext<'_>,
-    entry_spec: SpecId,
+    entry_spec: Option<SpecId>,
+    primary_source_id: Option<source_text::SourceId>,
     all_sources: &[(u32, MachineSource)],
     extra_root_symbols: &[u32],
 ) -> ReachableProgramInfo {
@@ -1472,36 +1484,43 @@ fn collect_reachable_machine_sources(
     let mut all_names: Vec<String> = Vec::new();
     let mut all_qualified: Vec<(String, String)> = Vec::new();
 
-    if let Some(entry_row) = context.prepared.specs.get(entry_spec.zero_based_index())
+    let mut seed_source_id = primary_source_id;
+    if let Some(spec) = entry_spec
+        && let Some(entry_row) = context.prepared.specs.get(spec.zero_based_index())
         && let Some(entry_source) =
             context.machine_source_for_symbol(entry_row.declaration_symbol_id)
     {
         reachable.push(entry_source);
         worklist.push(entry_source);
-        // Seed all machines declared in the entry file so every authored user machine
-        // (including uncalled helpers and negative-test targets) stays checked.
-        if let Some(entry_decl) = context.machine_decl(entry_source) {
-            let entry_source_id = entry_decl.name.source_span().source_id;
-            for &(_, candidate) in all_sources {
-                if let Some(cand_decl) = context.machine_decl(candidate)
-                    && cand_decl.name.source_span().source_id == entry_source_id
-                    && !reachable.contains(&candidate)
-                {
-                    reachable.push(candidate);
-                    worklist.push(candidate);
-                }
-            }
+        if seed_source_id.is_none()
+            && let Some(entry_decl) = context.machine_decl(entry_source)
+        {
+            seed_source_id = Some(entry_decl.name.source_span().source_id);
         }
-        // Seed any explicitly requested extra root symbols (e.g. target entry calling policies).
-        for &extra_symbol in extra_root_symbols {
-            if let Some(extra_source) = context.machine_source_for_symbol(extra_symbol)
-                && !reachable.contains(&extra_source)
+    }
+    // Seed all machines declared in the primary user file so every authored user machine
+    // (including uncalled helpers and negative-test targets without `main`) stays checked.
+    if let Some(entry_source_id) = seed_source_id {
+        for &(_, candidate) in all_sources {
+            if let Some(cand_decl) = context.machine_decl(candidate)
+                && cand_decl.name.source_span().source_id == entry_source_id
+                && !reachable.contains(&candidate)
             {
-                reachable.push(extra_source);
-                worklist.push(extra_source);
+                reachable.push(candidate);
+                worklist.push(candidate);
             }
         }
-    } else {
+    }
+    // Seed any explicitly requested extra root symbols (e.g. target entry calling policies).
+    for &extra_symbol in extra_root_symbols {
+        if let Some(extra_source) = context.machine_source_for_symbol(extra_symbol)
+            && !reachable.contains(&extra_source)
+        {
+            reachable.push(extra_source);
+            worklist.push(extra_source);
+        }
+    }
+    if reachable.is_empty() {
         return ReachableProgramInfo {
             sources: all_sources.iter().map(|&(_, src)| src).collect(),
             symbols: Vec::new(),
@@ -3125,5 +3144,94 @@ mod decl_tests {
             language_core::ReferenceAccess::Mutable
         );
         assert_eq!(sig.borrowed[1].referent, BorrowedReferent::Slice);
+    }
+
+    #[test]
+    fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() {
+        use prepared_source::side_table::PreparedSideTable;
+        use source_text::{SourceId, SourceSpan};
+        use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+        use syntax_trees::SyntaxTrees;
+        use syntax_trees::identifier::Identifier;
+        use syntax_trees::item::{Item, Machine, State};
+        use typed_trees::side_table::{TypedSideTable, TypedSideTableCounts};
+
+        use super::super::context::SideTableContext;
+        use super::lower_declarations_and_signatures;
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        // Primary user file (SourceId(1)) has only `write_past_top` (no `main`/`entry`).
+        let user_ident = Identifier::new(
+            "write_past_top",
+            SourceSpan::new(SourceId(1), source_text::Span::new(0, 14)),
+        );
+        let user_state = syntax.items.insert_state(&State {
+            name: user_ident.clone(),
+            ..Default::default()
+        });
+        let user_state_h = syntax.items.append_state_handle(user_state);
+        let user_item = syntax.push_root_item(Item::Machine(Machine {
+            name: user_ident,
+            states: arena::HandleSpan::from_parts(user_state_h, 1),
+            ..Default::default()
+        }));
+
+        // Imported/toolchain file (SourceId(2)) has a machine named `entry`.
+        let imported_ident = Identifier::new(
+            "entry",
+            SourceSpan::new(SourceId(2), source_text::Span::new(0, 5)),
+        );
+        let imported_state = syntax.items.insert_state(&State {
+            name: imported_ident.clone(),
+            ..Default::default()
+        });
+        let imported_state_h = syntax.items.append_state_handle(imported_state);
+        let imported_item = syntax.push_root_item(Item::Machine(Machine {
+            name: imported_ident,
+            states: arena::HandleSpan::from_parts(imported_state_h, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_user = SymbolId::from_zero_based(1);
+        let sym_imported = SymbolId::from_zero_based(2);
+        resolved.bind_item_symbol(&dense, user_item, sym_user);
+        resolved.bind_item_symbol(&dense, imported_item, sym_imported);
+
+        let typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: dense.items.len(),
+            expression_count: dense.expressions.len(),
+            statement_count: dense.statements.len(),
+            type_reference_count: dense.type_references.len(),
+            symbol_count: 4,
+        });
+
+        let mut prepared = PreparedSideTable::new();
+        prepared
+            .register_monomorphic_specialization(sym_user.raw(), 0, false, 0, 0)
+            .expect("register user spec");
+        prepared
+            .register_monomorphic_specialization(sym_imported.raw(), 0, false, 0, 0)
+            .expect("register imported spec");
+
+        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let signatures = lower_declarations_and_signatures(&mut context, None, &[])
+            .expect("primary source machine without main must lower cleanly");
+
+        assert_eq!(
+            signatures.len(),
+            1,
+            "only the primary source machine must be planned; imported `entry` must not hijack reachability"
+        );
+        assert!(
+            context.machine_for_symbol(sym_user.raw()).is_some(),
+            "primary source machine `write_past_top` must not be pruned"
+        );
+        assert!(
+            context.machine_for_symbol(sym_imported.raw()).is_none(),
+            "unreferenced imported `entry` machine must not hijack entry selection"
+        );
     }
 }
