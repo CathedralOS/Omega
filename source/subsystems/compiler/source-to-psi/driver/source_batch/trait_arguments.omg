@@ -60,7 +60,7 @@ public machine check(
                     let trait_root: |parser|::Root = roots.items[owner];
                     match trait_root {
                         |parser|::Root::Trait { declaration } ->
-                            arguments_match(source, roots, table, declaration.generics.type_parameters, arguments, 0, typed),
+                            arguments_match(source, roots, table, declaration.generics.type_parameters, arguments, arguments.count, typed),
                         _ -> mismatch(typed, application.alias)
                     }
                 },
@@ -76,16 +76,16 @@ machine arguments_match(
     table: @|symbols|::ResolvedSyntaxSideTable,
     formals: |rel|::PageHandleSpan,
     arguments: |rel|::PageHandleSpan,
-    index: u32,
+    remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    requires index <= arguments.count
-    terminates by arguments.count - index
+    terminates by remaining
 {
+    let index: u32 = arguments.count -| remaining;
     let a: u64 = (arguments.start.arena_index as u64) + (index as u64);
     let p: u64 = (formals.start.arena_index as u64) + (index as u64);
     transition {
-        index == arguments.count || !|types|::is_ok(typed) -> {},
+        remaining == 0 || !|types|::is_ok(typed) -> {},
         index >= formals.count || a == 0 || a > roots.tables.type_references.arguments.length || p == 0 || p > roots.tables.generics.types.length ->
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
@@ -102,7 +102,7 @@ machine arguments_match(
                 },
                 false -> {}
             };
-            arguments_match(source, roots, table, formals, arguments, index + 1, typed)
+            arguments_match(source, roots, table, formals, arguments, remaining - 1, typed)
         }
     }
 }
@@ -137,7 +137,17 @@ machine select_provider(
                                     let parent: |parser|::Root = roots.items[root];
                                     match parent {
                                         |parser|::Root::Trait { declaration } ->
-                                            requirements(source, roots, table, base, declaration.machines, bound.refinement_clauses, provider.members, 0, typed),
+                                            requirements(
+                                                source,
+                                                roots,
+                                                table,
+                                                base,
+                                                declaration.machines,
+                                                bound.refinement_clauses,
+                                                provider.members,
+                                                declaration.machines.count,
+                                                typed
+                                            ),
                                         _ -> mismatch(typed, provider.alias)
                                     }
                                 }
@@ -172,15 +182,15 @@ machine requirements(
     signatures: |rel|::PageHandleSpan,
     refinements: |rel|::PageHandleSpan,
     members: |rel|::PageHandleSpan,
-    index: u32,
+    remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    requires index <= signatures.count
-    terminates by signatures.count - index
+    terminates by remaining
 {
+    let index: u32 = signatures.count -| remaining;
     let id: u64 = (signatures.start.arena_index as u64) + (index as u64);
     transition {
-        index == signatures.count || !|types|::is_ok(typed) -> {},
+        remaining == 0 || !|types|::is_ok(typed) -> {},
         id == 0 || id > roots.signatures.items.length || id >(roots.signatures.used as u64) ->
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
@@ -195,7 +205,7 @@ machine requirements(
                         true -> table.symbol_name[(operation - 1) as u64],
                         false -> 0
                     };
-                    let selected: u64 = member(source, @roots.conformances, table, members, key, 0, 0);
+                    let selected: u64 = member(source, @roots.conformances, table, members, key, members.count, 0);
                     match selected > 0 && selected <= roots.conformances.items.length {
                         false -> mismatch(typed, name),
                         true -> {
@@ -209,14 +219,23 @@ machine requirements(
                                     match declaration.parameters.count == base.parameters.count && actual.blocks <= base.block_modality && actual.suspends <= base.suspend_modality {
                                         false -> mismatch(typed, name),
                                         true ->
-                                            ceilings(source, roots, table, refinements, Operation { symbol: operation, name: name, key: key }, actual, 0, typed)
+                                            ceilings(
+                                                source,
+                                                roots,
+                                                table,
+                                                refinements,
+                                                Operation { symbol: operation, name: name, key: key },
+                                                actual,
+                                                refinements.count,
+                                                typed
+                                            )
                                     }
                                 },
                                 _ -> mismatch(typed, name)
                             }
                         }
                     };
-                    requirements(source, roots, table, base_symbol, signatures, refinements, members, index + 1, typed)
+                    requirements(source, roots, table, base_symbol, signatures, refinements, members, remaining - 1, typed)
                 }
             }
         }
@@ -230,15 +249,15 @@ machine member(
     table: @|symbols|::ResolvedSyntaxSideTable,
     members: |rel|::PageHandleSpan,
     key: u32,
-    index: u32,
+    remaining: u32,
     found: u64
 ) -> u64
-    requires index <= members.count
-    terminates by members.count - index
+    terminates by remaining
 {
+    let index: u32 = members.count -| remaining;
     let id: u64 = (members.start.arena_index as u64) + (index as u64);
     transition {
-        index == members.count -> found,
+        remaining == 0 -> found,
         key == 0 || id == 0 || id > page.items.length || id >(page.used as u64) -> 0,
         _ -> {
             let item: |machines|::ConformanceMember = page.items[id - 1];
@@ -248,8 +267,8 @@ machine member(
             };
             transition {
                 matches && found != 0 -> 0,
-                matches -> member(source, page, table, members, key, index + 1, id),
-                _ -> member(source, page, table, members, key, index + 1, found)
+                matches -> member(source, page, table, members, key, remaining - 1, id),
+                _ -> member(source, page, table, members, key, remaining - 1, found)
             }
         }
     }
@@ -274,15 +293,15 @@ machine ceilings(
     refinements: |rel|::PageHandleSpan,
     operation: Operation,
     actual: Effects,
-    index: u32,
+    remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    requires index <= refinements.count
-    terminates by refinements.count - index
+    terminates by remaining
 {
+    let index: u32 = refinements.count -| remaining;
     let at: u64 = (refinements.start.arena_index as u64) + (index as u64);
     transition {
-        index == refinements.count || !|types|::is_ok(typed) -> {},
+        remaining == 0 || !|types|::is_ok(typed) -> {},
         at == 0 || at > roots.signatures.items.length || at >(roots.signatures.used as u64) -> mismatch(typed, operation.name),
         _ -> {
             let clause: |machines|::Machine = roots.signatures.items[at - 1];
@@ -293,11 +312,11 @@ machine ceilings(
                         blocks: clause.block_modality,
                         suspends: clause.suspend_modality
                     };
-                    check_axes(@roots.clauses, clause.clauses, operation, actual, limit, 0, typed)
+                    check_axes(@roots.clauses, clause.clauses, operation, actual, limit, clause.clauses.count, typed)
                 },
                 false -> {}
             };
-            ceilings(source, roots, table, refinements, operation, actual, index + 1, typed)
+            ceilings(source, roots, table, refinements, operation, actual, remaining - 1, typed)
         }
     }
 }
@@ -308,15 +327,15 @@ machine check_axes(
     operation: Operation,
     actual: Effects,
     limit: Effects,
-    index: u32,
+    remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    requires index <= clauses.count
-    terminates by clauses.count - index
+    terminates by remaining
 {
+    let index: u32 = clauses.count -| remaining;
     let id: u64 = (clauses.start.arena_index as u64) + (index as u64);
     transition {
-        index == clauses.count || !|types|::is_ok(typed) -> {},
+        remaining == 0 || !|types|::is_ok(typed) -> {},
         id == 0 || id > page.items.length || id >(page.used as u64) -> mismatch(typed, operation.name),
         _ -> {
             let kind: |machines|::ClauseKind = page.items[id - 1].kind;
@@ -327,7 +346,7 @@ machine check_axes(
                 _ -> |types|::TYPE_REFUSAL_CONTRACT_MISMATCH
             };
             transition violation == |types|::TYPE_REFUSAL_NONE {
-                true -> check_axes(page, clauses, operation, actual, limit, index + 1, typed),
+                true -> check_axes(page, clauses, operation, actual, limit, remaining - 1, typed),
                 false -> {
                     |types|::record_refusal(typed, violation, operation.name.source_span.span.start, operation.name.source_span.span.end, 0, 0);
                     typed.refusal.requirement_symbol = operation.symbol;
