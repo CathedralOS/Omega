@@ -894,6 +894,13 @@ public machine resolve_static_name(
                                                 0u32,
                                                 0u32
                                             );
+                                            match namespace_mask == |rside|::NS_TYPE {
+                                                true -> {
+                                                    resolved.refusal.missing_name = name_id;
+                                                    resolved.refusal.lookup_scope = scope_symbol;
+                                                },
+                                                false -> {}
+                                            };
                                             |rside|::SYMBOL_NONE
                                         },
                                         false -> found

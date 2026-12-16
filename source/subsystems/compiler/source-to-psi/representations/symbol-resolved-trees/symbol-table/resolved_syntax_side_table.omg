@@ -127,6 +127,10 @@ public data ResolveRefusal [copy] {
     span_end: u64;
     existing_symbol: u32;
     related_symbol: u32;
+    // A failed lexical lookup still has an interned name and a scope.
+    // Keep them distinct from symbols for declarations that do exist.
+    missing_name: u32;
+    lookup_scope: u32;
 }
 
 public data MembershipDomain [copy] {
@@ -323,7 +327,8 @@ public machine record_refusal(
                 span_start: span_start,
                 span_end: span_end,
                 existing_symbol: existing_symbol,
-                related_symbol: related_symbol
+                related_symbol: related_symbol,
+                ..
             };
         },
         false -> {}
@@ -968,7 +973,8 @@ public machine init_side_table(
         span_start: 0u64,
         span_end: 0u64,
         existing_symbol: 0u32,
-        related_symbol: 0u32
+        related_symbol: 0u32,
+        ..
     };
     clear_syms(@mutable resolved.static_syms[..], 0u64);
     clear_syms(@mutable resolved.type_syms[..], 0u64);
