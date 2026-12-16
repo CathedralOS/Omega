@@ -1,0 +1,184 @@
+// project/successor_inputs.rs. The command owns the issued registrations
+// and the acquired member for each slot. Retain a closed child's name
+// before reusing its interpreter. Only a complete batch can supply names.
+// This step neither admits a library nor marks a registration prepared.
+use receiver_inputs.omg as receiver;
+use returned_product.omg as product;
+use dependency_requests.omg as requests;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_host_requests}/registrations.omg;
+use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {omega_interpreter}/memory/storage.omg;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as codec;
+
+public data Workspace {
+    pending: u64;
+    used: u64;
+    names: [u8; |storage|::MAX_BYTE_ARENA];
+    markers: [|handles|::MintedMarker; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    prepared: [|staged|::PreparedEntry; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    issued: [|staged|::IssuedDepRequest; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    bindings: [|staged|::SuccessorBinding; |publish|::CANONICAL_MAX_STRUCT_OPS];
+}
+
+public data Result [copy] {
+    case InvalidRegistration;
+    case InvalidReturn;
+    case NotPackage;
+    case NeedsDependencies;
+    case Capacity;
+    case Retained;
+    case DuplicateAlias;
+    case InvalidName;
+    case Checked(count: u64);
+}
+
+public machine reset(
+    work: @mutable Workspace
+) {
+    work.pending = 0;
+    work.used = 0;
+}
+
+public machine retain(
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    let length: u64 = match child {
+        |receiver|::Invocation::Completed { destination, receiver_type, root_id,.. } ->
+            match destination {
+                |product|::Destination::Named { variant, length as size } ->
+                    match variant == |project|::PRODUCT_VARIANT_PACKAGE && receiver_type != 0 && root_id != 0 {
+                        true -> size,
+                        false -> 0
+                    },
+                _ -> 0
+            },
+        _ -> 0
+    };
+    let start: u64 = work.used;
+    let result: Result = match {
+        slot != work.pending || marker.status != |handles|::HANDLE_OK -> Result::InvalidRegistration,
+        !(child in |receiver|::Invocation::Completed) -> Result::InvalidReturn,
+        length == 0 -> Result::NotPackage,
+        dependencies != 0 -> Result::NeedsDependencies,
+        length > text.length || slot >= work.markers.length || slot >= work.prepared.length -> Result::Capacity,
+        _ -> {
+            let copied: |codec|::WriteResult = |codec|::write_bytes(@mutable work.names[..], start, @text[..length]);
+            match copied.ok {
+                false -> Result::Capacity,
+                true -> {
+                    work.markers[slot] = marker;
+                    // No demanded sources or package graph yet. Leave the
+                    // settled identity unset until resolution supplies it.
+                    work.prepared[slot] = |staged|::PreparedEntry {
+                        purpose: |staged|::PURPOSE_PRODUCT,
+                        ordinal: slot,
+                        package_name: |views|::FieldSpan { offset: start, length: length },
+                        ..
+                    };
+                    work.used = copied.next_pos;
+                    work.pending = slot + 1;
+                    Result::Retained
+                }
+            }
+        }
+    };
+    match result {
+        Result::Retained -> {},
+        _ -> reset(work)
+    };
+    result
+}
+
+machine issued_rows(
+    host: @|requests|::Host,
+    markers: @[|handles|::MintedMarker],
+    issued: @mutable [|staged|::IssuedDepRequest],
+    index: u64
+) -> bool
+    requires index <= markers.length
+    terminates by markers.length - index
+{
+    transition {
+        index == markers.length -> true,
+        index >= issued.length || index >= host.dependencies.length -> false,
+        _ -> {
+            let marker: |handles|::MintedMarker = markers[index];
+            let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, @host.issued[..], marker.opaque_identity, marker.structural_type);
+            transition found {
+                |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
+                    let row: |requests|::Dependency = host.dependencies[index];
+                    transition {
+                        slot != index || prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != index -> false,
+                        !(row.source in |requests|::Source::Bundled) -> false,
+                        _ -> {
+                            let alias: |staged|::Alias = match row.alias.length == 0 {
+                                true -> |staged|::Alias::Declared,
+                                false -> |staged|::Alias::Explicit { name: row.alias }
+                            };
+                            issued[index] = |staged|::IssuedDepRequest {
+                                purpose: |staged|::PURPOSE_PRODUCT,
+                                alias: alias,
+                                forwarded: false
+                            };
+                            issued_rows(host, markers, issued, index + 1)
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// A successful join borrows the immutable issuer and child name buffers.
+// All other results invalidate the entire batch, including prior bindings.
+public machine check(
+    host: @|requests|::Host,
+    work: @mutable Workspace
+) -> Result {
+    let count: u64 = work.pending;
+    let used: u64 = work.used;
+    let aliases: u64 = host.used;
+    let result: Result = match {
+        count == 0 || count != host.registrations.count || count != host.registrations.product_count || host.registrations.awaiting.found ->
+            Result::InvalidRegistration,
+        aliases > host.text.length || used > work.names.length || count > work.markers.length || count > work.issued.length || count > work.prepared.length ->
+            Result::Capacity,
+        !issued_rows(host, @work.markers[..count], @mutable work.issued[..count], 0) -> Result::InvalidRegistration,
+        _ -> {
+            mutable none: [|staged|::DemandedSource; 1];
+            let joined: |staged|::SuccessorInputsSummary = |staged|::validate_successor_inputs(
+                @none[..0],
+                0,
+                @work.prepared[..count],
+                count,
+                @work.issued[..count],
+                count,
+                @host.text[..aliases],
+                @work.names[..used],
+                @mutable work.bindings[..]
+            );
+            match {
+                joined.err == |staged|::ERR_DUPLICATE_STAGED_ALIAS -> Result::DuplicateAlias,
+                joined.err == |staged|::ERR_INVALID_STAGED_NAME -> Result::InvalidName,
+                joined.err != |staged|::STATUS_OK || joined.binding_count != count || joined.library_count != count || joined.input_count != count ->
+                    Result::InvalidRegistration,
+                _ -> Result::Checked { count: count }
+            }
+        }
+    };
+    match result {
+        Result::Checked { .. } -> {},
+        _ -> reset(work)
+    };
+    result
+}

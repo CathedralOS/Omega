@@ -1,0 +1,160 @@
+use staged_children.omg as children;
+use dependency_requests.omg as requests;
+use receiver_inputs.omg as receiver;
+use returned_product.omg as product;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_host_requests}/registrations.omg;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as codec;
+
+public data Buffers {
+    host: |requests|::Host;
+    work: |children|::Workspace;
+}
+
+public trait StagedChildrenTests {
+    machine run(
+        buffers: @mutable Buffers
+    )
+        crashes? Trap;
+}
+
+public data TestFunction = machine(buffers: @mutable Buffers) crashes? Trap;
+
+public machine with_buffers<const Test: TestFunction>()
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    Test(@mutable buffers);
+}
+
+machine require_ok(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine issue(
+    host: @mutable |requests|::Host
+)
+    crashes? Trap
+{
+    host.registrations.owner.activation_id = 7;
+    _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
+    _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
+    require_ok(host.registrations.count == 2);
+    require_ok(|codec|::patch_bytes(@mutable host.text[..], 0, "toolslibsys"));
+    host.used = 11;
+    host.dependencies[0] = |requests|::Dependency {
+        source: |requests|::Source::Bundled,
+        alias: |views|::FieldSpan { offset: 0, length: 5 },
+        locator: |views|::FieldSpan { offset: 5, length: 3 },
+        ..
+    };
+    host.dependencies[1] = |requests|::Dependency {
+        source: |requests|::Source::Bundled,
+        alias: |views|::FieldSpan { offset: 8, length: 0 },
+        locator: |views|::FieldSpan { offset: 8, length: 3 },
+        ..
+    };
+}
+
+machine named(
+    variant: u8,
+    length: u64
+) -> |receiver|::Invocation {
+    |receiver|::Invocation::Completed {
+        root_id: 1,
+        receiver_type: 2,
+        proof: |receiver|::ProofLimit::Terms { value: 7 },
+        destination: |product|::Destination::Named { variant: variant, length: length }
+    }
+}
+
+machine collect(
+    buffers: @mutable Buffers,
+    second: @[u8]
+)
+    crashes? Trap
+{
+    |children|::reset(@mutable buffers.work);
+    let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    let next: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, second.length);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(1, buffers.host.issued[1].marker, next, 0, second, @mutable buffers.work) in |children|::Result::Retained);
+}
+
+public machine test_child_names_follow_the_issued_alias_and_the_returned_product(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    collect(buffers, "system");
+    match |children|::check(@buffers.host, @mutable buffers.work) {
+        |children|::Result::Checked { count } -> require_ok(count == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(buffers.work.bindings[0].explicit && buffers.work.bindings[0].prepared_index == 0);
+    require_ok(|views|::view_bytes_equal(@buffers.host.text[..], buffers.work.bindings[0].name, "tools"));
+    require_ok(!buffers.work.bindings[1].explicit && buffers.work.bindings[1].prepared_index == 1);
+    require_ok(|views|::view_bytes_equal(@buffers.work.names[..], buffers.work.bindings[1].name, "system"));
+    require_ok(!buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
+
+    collect(buffers, "tools");
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::DuplicateAlias);
+    require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+    collect(buffers, "bad_");
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidName);
+    require_ok(buffers.work.pending == 0);
+}
+
+public machine test_child_rows_reject_foreign_markers_and_wrong_ordinals(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    collect(buffers, "system");
+    buffers.work.markers[1] = buffers.work.markers[0];
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(buffers.work.pending == 0);
+    collect(buffers, "system");
+    buffers.host.issued[1].dependency.request_ordinal = 0;
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    buffers.host.issued[1].dependency.request_ordinal = 1;
+    collect(buffers, "system");
+    buffers.host.registrations.owner.activation_id = 8;
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+}
+
+public machine test_no_child_result_survives_a_failed_return(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    let wrong: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_APPLICATION, 3);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(1, buffers.host.issued[1].marker, wrong, 0, "app", @mutable buffers.work) in |children|::Result::NotPackage);
+    require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 1, "lib", @mutable buffers.work) in |children|::Result::NeedsDependencies);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "li", @mutable buffers.work) in |children|::Result::Capacity);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, |receiver|::Invocation::ZeroProofLimit, 0, "lib", @mutable buffers.work) in |children|::Result::InvalidReturn);
+    require_ok(buffers.work.pending == 0);
+}

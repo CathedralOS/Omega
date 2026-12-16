@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use build_entry_test.omg as test;
+use staged_children_test.omg as staged;
 use receiver_inputs_test.omg as receiver;
 use returned_product_test.omg as product;
 use dependency_requests_test.omg as requests;
@@ -8,6 +9,10 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_entry" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/project/staged-handoff-and-publication" })
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" })
@@ -40,6 +45,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire" })
     );
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
+    _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|requests|::DependencyRequestTests::run, |receiver|::with_buffers>();
