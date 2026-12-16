@@ -212,6 +212,125 @@ public machine is_extension_redundant(
     }
 }
 
+public data KnownWidths [copy] {
+    has_cb: bool;
+    cb: u8;
+    has_sb: bool;
+    sb: u8;
+}
+
+public machine known_widths_none(
+) -> KnownWidths {
+    KnownWidths { has_cb: false, cb: 0u8, has_sb: false, sb: 0u8 }
+}
+
+machine max_u8(
+    a: u8,
+    b: u8
+) -> u8 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine leading_bit_width_u64(
+    v: u64
+) -> u8 {
+    match v == 0u64 {
+        true -> 0u8,
+        false -> unsigned_bits_of_u64(v)
+    }
+}
+
+// Mirrors `fold_known_widths` (`cleanup_passes.rs`, #19066) for
+// `WrappingAddI64`, `ExactAddI64`, `WrappingSubtractI64`, and `ExactSubtractI64`:
+// one extra bit covers the carry of a sum or the sign of a signed difference;
+// unsigned subtraction drops `cb` because it can wrap even for small inputs.
+// Both operands must have known bounds and the widened width must stay `< 64`.
+public machine known_widths_binary_arith(
+    is_add: bool,
+    lhs: KnownWidths,
+    rhs: KnownWidths
+) -> KnownWidths {
+    let sb_valid: bool = lhs.has_sb && rhs.has_sb && lhs.sb >= 1u8 && lhs.sb <= 64u8 && rhs.sb >= 1u8 && rhs.sb <= 64u8;
+    let sb_max: u8 = max_u8(lhs.sb, rhs.sb);
+    let out_has_sb: bool = sb_valid && sb_max < 63u8;
+    let out_sb: u8 = match out_has_sb {
+        true -> sb_max + 1u8,
+        false -> 0u8
+    };
+    let cb_valid: bool = is_add && lhs.has_cb && rhs.has_cb && lhs.cb <= 64u8 && rhs.cb <= 64u8;
+    let cb_max: u8 = max_u8(lhs.cb, rhs.cb);
+    let out_has_cb: bool = cb_valid && cb_max < 63u8;
+    let out_cb: u8 = match out_has_cb {
+        true -> cb_max + 1u8,
+        false -> 0u8
+    };
+    KnownWidths {
+        has_cb: out_has_cb,
+        cb: out_cb,
+        has_sb: out_has_sb,
+        sb: out_sb
+    }
+}
+
+// Mirrors `fold_known_widths` (`cleanup_passes.rs`) for
+// `WrappingAddI64Immediate`, `AddressOffset`, and `ExactAddI64Immediate`
+// with raw two's complement `imm_bits`.
+public machine known_widths_add_imm(
+    src: KnownWidths,
+    imm_bits: u64
+) -> KnownWidths {
+    let imm_nonneg: bool = (imm_bits & SIGN_BIT_U64) == 0u64;
+    let off_cb: u8 = leading_bit_width_u64(imm_bits);
+    let cb_max: u8 = max_u8(src.cb, off_cb);
+    let out_has_cb: bool = imm_nonneg && src.has_cb && src.cb <= 64u8 && cb_max < 64u8;
+    let out_cb: u8 = match out_has_cb {
+        true -> cb_max + 1u8,
+        false -> 0u8
+    };
+    let off_sb: u8 = signed_bits_of_i64_bits(imm_bits);
+    let sb_max: u8 = max_u8(src.sb, off_sb);
+    let out_has_sb: bool = src.has_sb && src.sb >= 1u8 && src.sb <= 64u8 && sb_max < 63u8;
+    let out_sb: u8 = match out_has_sb {
+        true -> sb_max + 1u8,
+        false -> 0u8
+    };
+    KnownWidths {
+        has_cb: out_has_cb,
+        cb: out_cb,
+        has_sb: out_has_sb,
+        sb: out_sb
+    }
+}
+
+// Mirrors `fold_known_widths` (`cleanup_passes.rs`, #19066) for
+// `ExactSubtractI64Immediate` and `WrappingSubtractI64Immediate`:
+// negates `imm_bits` (failing closed on `i64::MIN`), propagates `sb` when
+// `max(src.sb, signed_bits(-imm)) + 1 <= 63`, and never preserves `cb`.
+public machine known_widths_sub_imm(
+    src: KnownWidths,
+    imm_bits: u64
+) -> KnownWidths {
+    match !src.has_sb || src.sb == 0u8 || src.sb > 64u8 || imm_bits == SIGN_BIT_U64 {
+        true -> known_widths_none(),
+        false -> {
+            let inv: u64 = imm_bits ^ ALL_BITS_U64;
+            let neg_bits: u64 = match inv <= 18446744073709551614u64 {
+                true -> inv + 1u64,
+                false -> 0u64
+            };
+            let off_sb: u8 = signed_bits_of_i64_bits(neg_bits);
+            let sb_max: u8 = max_u8(src.sb, off_sb);
+            match sb_max < 63u8 {
+                true -> KnownWidths { has_cb: false, cb: 0u8, has_sb: true, sb: sb_max + 1u8 },
+                false -> known_widths_none()
+            }
+        }
+    }
+}
+
 public machine bit_u64(
     idx: u64
 ) -> u64
