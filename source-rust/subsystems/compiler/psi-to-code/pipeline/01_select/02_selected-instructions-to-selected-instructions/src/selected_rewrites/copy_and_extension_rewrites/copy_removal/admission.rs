@@ -576,7 +576,9 @@ fn lower_successor(
             selected_instructions::SelectedCaseDispatchSource::Local { slot } => {
                 lower_local_slot(slot, removed_register)?;
             }
-            selected_instructions::SelectedCaseDispatchSource::Borrowed { .. } => {}
+            selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                *pointer = lower_register(*pointer, removed_register)?;
+            }
         }
         for payload in &mut case.payloads {
             match &mut payload.transport {
@@ -784,5 +786,112 @@ mod tests {
             });
             assert!(read.unwrap() < write.unwrap());
         }
+    }
+
+    #[test]
+    fn copy_removal_protects_and_renumbers_borrowed_case_dispatch_pointer() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let copy_row = environment
+            .constraint(environment.selected_keys().copy_i64)
+            .unwrap();
+        let mut function = swapping_edge(&environment);
+        let value = |index| ValueId::new(index + 1).unwrap();
+
+        // Add v6 = copy(v0) (inst 4) and v7 = copy(v6) (inst 5), and attach
+        // Borrowed { pointer: v6 } on the jump successor.
+        // Without Borrowed-pointer tracking, removing inst 4 would succeed
+        // because v6 has an in-block use at inst 5.
+        for (inst_id, out_id) in [(4u32, 6u32), (5u32, 7u32)] {
+            let mut register = function.virtual_registers[0].clone();
+            register.id = VirtualRegisterId(out_id);
+            register.entry_fixed_view = None;
+            register.origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst_id),
+                source_value: value(u64::from(out_id) + 20),
+            };
+            function.virtual_registers.push(register);
+        }
+        function.blocks[0].instructions.push(instruction(
+            SelectedInstructionId(4),
+            SelectedInstructionKind::CopyI64,
+            copy_row,
+            &[VirtualRegisterId(0), VirtualRegisterId(6)],
+        ));
+        function.blocks[0].instructions.push(instruction(
+            SelectedInstructionId(5),
+            SelectedInstructionKind::CopyI64,
+            copy_row,
+            &[VirtualRegisterId(6), VirtualRegisterId(7)],
+        ));
+        let SelectedTerminator::Jump {
+            instruction: jump_inst,
+            successor,
+        } = &mut function.blocks[0].terminator
+        else {
+            panic!("expected jump terminator");
+        };
+        jump_inst.id = SelectedInstructionId(6);
+        successor.structural_case = Some(selected_instructions::SelectedStructuralCaseEdge {
+            source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                pointer: VirtualRegisterId(6),
+                byte_size: 16,
+            },
+            case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+            case_tag: 0,
+            payloads: Vec::new(),
+            cleanup_actions: Vec::new(),
+        });
+        terminator_instruction_mut(&mut function.blocks[1].terminator).id =
+            SelectedInstructionId(7);
+
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = environment.target();
+        plan.entry = function.machine;
+        plan.functions = vec![function].into();
+        let program = SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+        };
+        let budget = OptimizationWorkBudget::new(1, 1, 1000, 1, 1).unwrap();
+
+        // Inst 4 defines v6 which is used by inst 5 AND by Borrowed { pointer: v6 } -> must be refused.
+        assert!(matches!(
+            super::super::remove_selected_copy(
+                &program,
+                0,
+                SelectedInstructionId(4),
+                &environment,
+                budget,
+            ),
+            Err(CopyRemovalError::UnsupportedUse)
+        ));
+
+        // Inst 0 defines v2 -> removing v2 must succeed and shift Borrowed { pointer: v6 } to v5.
+        let rewritten = super::super::remove_selected_copy(
+            &program,
+            0,
+            SelectedInstructionId(0),
+            &environment,
+            budget,
+        )
+        .expect("removing copy 0 should succeed and renumber Borrowed case pointer");
+        let SelectedTerminator::Jump { successor, .. } =
+            &rewritten.transformed.functions[0].blocks[0].terminator
+        else {
+            panic!("expected jump terminator");
+        };
+        assert_eq!(
+            successor.structural_case.as_ref().map(|c| c.source),
+            Some(
+                selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    pointer: VirtualRegisterId(5),
+                    byte_size: 16,
+                }
+            )
+        );
     }
 }

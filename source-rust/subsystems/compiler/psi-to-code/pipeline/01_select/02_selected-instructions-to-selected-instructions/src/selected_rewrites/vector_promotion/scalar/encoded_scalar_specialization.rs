@@ -630,21 +630,28 @@ fn analyze_function(
     let mut param_forwarded: FlatMap<ParamPtrNode, Vec<(usize, ParamPtrNode)>> = FlatMap::new();
     let mut direct_calls: Vec<DirectCallInfo> = Vec::new();
 
-    // Mark any local slot written by structural edge bindings as mutably escaped.
+    // Mark any local slot written or address-published by structural edge bindings as mutably escaped.
     for block in &function.blocks {
         for succ in selected_instructions::terminator_successors(&block.terminator) {
             for binding in &succ.structural_bindings {
                 match binding.transport {
                     selected_instructions::SelectedStructuralTransport::Unused => {}
                     selected_instructions::SelectedStructuralTransport::Address {
+                        base,
                         destination,
                         ..
                     }
                     | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base,
                         destination,
                         ..
+                    } => {
+                        local_escaped_mutably.insert(destination);
+                        if let selected_instructions::SelectedAddressBase::Local(slot) = base {
+                            local_escaped_mutably.insert(slot);
+                        }
                     }
-                    | selected_instructions::SelectedStructuralTransport::WholeValue {
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
                         destination,
                         ..
                     } => {
@@ -1130,6 +1137,46 @@ fn analyze_function(
                     }
                 }
             }
+        }
+        let term = selected_instructions::terminator_instruction(&block.terminator);
+        if matches!(
+            block.terminator,
+            selected_instructions::SelectedTerminator::TailCall { .. }
+                | selected_instructions::SelectedTerminator::InvokeNoNormal { .. }
+                | selected_instructions::SelectedTerminator::OperationInvokeNoNormal { .. }
+        ) {
+            for &op_id in &term.provenance.operations {
+                unknown_call_sites.insert(semantic_vocabulary::InvocationSite::Operation(op_id));
+            }
+            for &edge_id in &term.provenance.edges {
+                unknown_call_sites
+                    .insert(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
+            }
+        }
+        for op in &term.operands {
+            if !matches!(op.access, RegisterOperandAccess::Def)
+                && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+            {
+                mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);
+            }
+        }
+        for succ in selected_instructions::terminator_successors(&block.terminator) {
+            let is_et_cont = matches!(
+                succ.role,
+                selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
+            );
+            selected_instructions::compaction::successor_registers(succ, |role, reg| {
+                let escapes = match role {
+                    selected_instructions::compaction::EdgeRegister::Argument
+                    | selected_instructions::compaction::EdgeRegister::Case => true,
+                    selected_instructions::compaction::EdgeRegister::Structural => !is_et_cont,
+                    selected_instructions::compaction::EdgeRegister::Parameter
+                    | selected_instructions::compaction::EdgeRegister::CaseParameter => false,
+                };
+                if escapes && let Some(&orig) = ptr_origin.get(&reg) {
+                    mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);
+                }
+            });
         }
     }
 
@@ -2597,5 +2644,192 @@ mod view_mutation_worklist_tests {
         assert!(!store_overlaps_entry_view_offset_8(0, 16, 8));
         assert!(store_overlaps_entry_view_offset_8(0, 0, 0));
         assert!(!store_overlaps_entry_view_offset_8(u32::MAX, 1, 8));
+    }
+
+    #[test]
+    fn edge_terminator_and_address_binding_escape_local_pointers() {
+        use register_model::RegisterOperandAccess;
+        use selected_instructions::{
+            FrameStorageSlotId, SelectedAddressBase, SelectedBlock, SelectedBlockId,
+            SelectedBlockOrigin, SelectedFunction, SelectedFunctionContracts, SelectedInstruction,
+            SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+            SelectedOperand, SelectedStructuralBinding, SelectedStructuralTransport,
+            SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator, SelectedValueBinding,
+            SelectedValueTransport,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId, PlaceId, ScalarType, ValueId};
+
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let gpr_class = env.constraint(frame_key).unwrap().operands[0].class;
+
+        let slot_edge_arg = test_local_slot(20);
+        let slot_addr_base = test_local_slot(21);
+        let slot_addr_dest = test_local_slot(22);
+        let slot_ret_ptr = test_local_slot(23);
+        let slot_clean = test_local_slot(24);
+
+        let def_op = |vreg: u32| SelectedOperand {
+            operand: 0,
+            virtual_register: VirtualRegisterId(vreg),
+            access: RegisterOperandAccess::Def,
+            class: gpr_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let use_op = |vreg: u32| SelectedOperand {
+            operand: 0,
+            virtual_register: VirtualRegisterId(vreg),
+            access: RegisterOperandAccess::Use,
+            class: gpr_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: frame_key,
+                operands,
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        let b0 = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_edge_arg),
+                        byte_offset: 0,
+                    },
+                    vec![def_op(0)],
+                ),
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_ret_ptr),
+                        byte_offset: 0,
+                    },
+                    vec![def_op(1)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_clean),
+                        byte_offset: 0,
+                    },
+                    vec![def_op(2)],
+                ),
+            ],
+            terminator: SelectedTerminator::Jump {
+                instruction: mk_inst(3, SelectedInstructionKind::Jump, vec![]),
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    source_target: BlockId::new(2).unwrap(),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: vec![SelectedValueBinding {
+                        semantic: operation_operands::values::ValueBinding {
+                            argument: ValueId::new(1).unwrap(),
+                            parameter: ValueId::new(2).unwrap(),
+                            scalar_type: ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .unwrap(),
+                            ),
+                        },
+                        transport: SelectedValueTransport::Registers {
+                            argument: VirtualRegisterId(0),
+                            parameter: VirtualRegisterId(3),
+                        },
+                    }],
+                    structural_bindings: vec![SelectedStructuralBinding {
+                        semantic: operation_operands::values::AbstractStructuralBinding {
+                            parameter: PlaceId::new(22).unwrap(),
+                            argument: terminal_psi::StructuralArgument::whole(
+                                PlaceId::new(21).unwrap(),
+                                terminal_psi::StructuralAccess::SharedBorrow,
+                            ),
+                        },
+                        transport: SelectedStructuralTransport::Address {
+                            base: SelectedAddressBase::Local(slot_addr_base),
+                            byte_offset: 0,
+                            byte_count: 16,
+                            destination: slot_addr_dest,
+                        },
+                        source_indices: vec![],
+                    }],
+                    structural_case: None,
+                    work: vec![],
+                },
+            },
+        };
+        let b1 = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(4, SelectedInstructionKind::ReturnScalar, vec![use_op(1)]),
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        };
+
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: vec![],
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![b0, b1].into(),
+        };
+
+        let analysis = super::analyze_function(&func, &FlatMap::new());
+        assert!(
+            analysis.local_escaped_mutably.contains(&slot_edge_arg),
+            "pointer passed through successor Argument binding must escape"
+        );
+        assert!(
+            analysis.local_escaped_mutably.contains(&slot_addr_base),
+            "Local base published by Address structural binding must escape"
+        );
+        assert!(
+            analysis.local_escaped_mutably.contains(&slot_addr_dest),
+            "destination written by Address structural binding must escape"
+        );
+        assert!(
+            analysis.local_escaped_mutably.contains(&slot_ret_ptr),
+            "pointer returned by ReturnScalar terminator must escape"
+        );
+        assert!(
+            !analysis.local_escaped_mutably.contains(&slot_clean),
+            "control local slot without escaping pointer stays unescaped"
+        );
     }
 }

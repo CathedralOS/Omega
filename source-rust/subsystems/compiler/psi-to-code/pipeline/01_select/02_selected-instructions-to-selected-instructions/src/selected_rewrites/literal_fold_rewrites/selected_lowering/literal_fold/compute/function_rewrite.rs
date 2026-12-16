@@ -253,6 +253,12 @@ fn redensify(
                 }
             }
             if let Some(case) = &mut successor.structural_case {
+                if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                    pointer, ..
+                } = &mut case.source
+                {
+                    *pointer = lower_register(function_index, *pointer, removed_registers)?;
+                }
                 for payload in &mut case.payloads {
                     match &mut payload.transport {
                         selected_instructions::SelectedCasePayloadTransport::Unused => {}

@@ -2060,41 +2060,14 @@ fn promote_function(
             }
         }
         for succ in terminator_successors(&block.terminator) {
-            for binding in &succ.bindings {
-                if let selected_instructions::SelectedValueTransport::Registers {
-                    argument, ..
-                } = binding.transport
-                {
-                    record_vreg_use(argument, b_idx);
+            successor_registers(succ, |role, reg| {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) {
+                    record_vreg_use(reg, b_idx);
                 }
-            }
-            for sb in &succ.structural_bindings {
-                match sb.transport {
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::WholeValue {
-                        argument: r,
-                        ..
-                    } => {
-                        record_vreg_use(r, b_idx);
-                    }
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Local(_),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Local(_),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::Unused => {}
-                }
-            }
+            });
         }
     }
 
