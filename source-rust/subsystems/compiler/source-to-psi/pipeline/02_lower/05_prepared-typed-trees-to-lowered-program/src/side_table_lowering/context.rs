@@ -3063,6 +3063,27 @@ impl<'a> SideTableContext<'a> {
             Some(language_core::ReferenceAccess::Shared)
         }
     }
+
+    /// Returns reference access if `type_id` is a `TypeKind::Reference` to a `TypeKind::Slice`.
+    pub(crate) fn slice_reference_access(
+        &self,
+        type_id: TypeId,
+    ) -> Option<language_core::ReferenceAccess> {
+        let row = self.typed.type_pool.row(type_id)?;
+        if row.kind != TypeKind::Reference {
+            return None;
+        }
+        let inner_type_id = TypeId::new(row.data_first)?;
+        let inner_row = self.typed.type_pool.row(inner_type_id)?;
+        if inner_row.kind != TypeKind::Slice {
+            return None;
+        }
+        if row.data_second == typed_trees::side_table::REFERENCE_ACCESS_MUTABLE {
+            Some(language_core::ReferenceAccess::Mutable)
+        } else {
+            Some(language_core::ReferenceAccess::Shared)
+        }
+    }
 }
 
 fn policy_for_domain_name(name: &str) -> Option<Policy> {

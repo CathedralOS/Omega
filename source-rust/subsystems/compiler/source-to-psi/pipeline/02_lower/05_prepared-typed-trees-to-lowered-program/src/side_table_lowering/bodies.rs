@@ -747,12 +747,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if let Some(access) = borrowed
                 .iter()
                 .find_map(|&(pos, acc)| (pos == position).then_some(acc))
-                && !matches!(
-                    arg_expr.kind,
-                    ExpressionKind::Borrow { .. }
-                        | ExpressionKind::CollectionView { .. }
-                        | ExpressionKind::CollectionSubslice { .. }
-                )
+                && !matches!(arg_expr.kind, ExpressionKind::Borrow { .. })
             {
                 let arg_result = arg_expr.result;
                 let arg_source = arg_expr.source;
