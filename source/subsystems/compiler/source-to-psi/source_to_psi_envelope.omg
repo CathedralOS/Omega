@@ -533,17 +533,19 @@ machine supported_machine(
         && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
         @roots.clauses,
         declaration.clauses.start.arena_index as u64,
-        declaration.clauses.count as u64
+        declaration.clauses.count as u64,
+        declaration.parameters.count > 0
     ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
 }
 
-// Stage 07 checks that a single result fact has a supported witness.
-// Crash routes must remain unguarded and possible.
-// Stage 06 has already checked the exits and calls against these clauses.
+// Unguarded crash clauses (both `crashes?` and `crashes`), operational
+// ceilings, and helper contracts checked by Stage 06 are admitted.
+// Parameterless entry machines still cannot carry `requires` clauses.
 machine supported_clauses(
     page: @|machine_decl|::ClausePage,
     first: u64,
-    count: u64
+    count: u64,
+    allow_requires: bool
 ) -> bool
     terminates by count
 {
@@ -553,13 +555,20 @@ machine supported_clauses(
         _ -> {
             let clause: |machine_decl|::OperationalClause = page.items[first - 1];
             let supported: bool = match clause.kind {
-                |machine_decl|::ClauseKind::Ensures -> clause.facts.count == 1,
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
-                    clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |lpir|::CRASH_TRAP || cause == |lpir|::CRASH_ABORT),
+                    clause.facts.count == 0 && (modality == |semantics|::MODALITY_MAY || modality == |semantics|::MODALITY_MUST) && (cause == |lpir|::CRASH_TRAP
+                        || cause == |lpir|::CRASH_ABORT),
+                |machine_decl|::ClauseKind::Requires -> allow_requires,
+                |machine_decl|::ClauseKind::Ensures -> true,
+                |machine_decl|::ClauseKind::ReachesNone -> true,
+                |machine_decl|::ClauseKind::TerminatesQuestion -> true,
+                |machine_decl|::ClauseKind::TerminatesBy -> true,
+                |machine_decl|::ClauseKind::Blocks -> true,
+                |machine_decl|::ClauseKind::Suspends -> true,
                 _ -> false
             };
             transition supported {
-                true -> supported_clauses(page, first + 1, count - 1),
+                true -> supported_clauses(page, first + 1, count - 1, allow_requires),
                 false -> false
             }
         }
@@ -726,8 +735,8 @@ machine local_integer(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool {
-    integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) == 128
-        && |tside|::type_data_a(@typed.pool, type_id) <= 1)
+    integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) >= 1
+        && |tside|::type_data_b(@typed.pool, type_id) <= 128 && |tside|::type_data_a(@typed.pool, type_id) <= 1)
 }
 
 machine signed_scalar(
