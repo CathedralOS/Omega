@@ -1,12 +1,195 @@
 //! Resolve each executed root binding to its exact visible machine. Entry checking
 //! later decides whether that machine satisfies its selected slot.
 
+use crate::compile_product::entries::entry_roots::SideTableRootBinding;
 use crate::declaration_selection::ProductEntryBinding;
 use crate::declaration_selection::RootBindingSelection;
 use crate::source_state::TypedTrees;
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 pub use source_declarations::source_selections::RootBinding;
+
+/// Side-table counterpart of [`collect_root_bindings`]: resolves each executed
+/// root binding directly over frozen `SyntaxTrees` + `ResolvedSideTable` +
+/// `SourceMap`, with zero `TypedTrees` dependency.
+pub fn collect_root_bindings_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    executed: &[ProductEntryBinding],
+) -> Result<Vec<SideTableRootBinding>, Vec<Diagnostic>> {
+    let mut bindings: Vec<SideTableRootBinding> = Vec::with_capacity(executed.len());
+    let mut diagnostics = Vec::new();
+    let mut candidates: Vec<(SymbolId, &str, bool)> = Vec::new();
+
+    for binding in executed {
+        let slot = binding.slot.as_str();
+        let (implementation, implementation_symbol) = match &binding.implementation {
+            RootBindingSelection::Described(described) => {
+                if slot != described.slot {
+                    let message = format!(
+                        "root binding slot `{slot}` does not match the product description's slot `{}`",
+                        described.slot
+                    );
+                    diagnostics.push(
+                        Diagnostic::error(message)
+                            .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
+                            .with_source_span(binding.source_span),
+                    );
+                    continue;
+                }
+                let expected_name = described.machine_name.as_str();
+                let mut matching_symbols =
+                    syntax
+                        .root_item_handles()
+                        .iter()
+                        .copied()
+                        .filter_map(|handle| {
+                            let Item::Machine(machine) = syntax.root_item(handle) else {
+                                return None;
+                            };
+                            let span = machine.name.source_span();
+                            if !sources.source_is_selected(span.source_id) {
+                                return None;
+                            }
+                            if machine.name.as_str(syntax) != expected_name {
+                                return None;
+                            }
+                            resolved.item_symbol(dense_index, handle)
+                        });
+                let Some(selected) = matching_symbols.next() else {
+                    diagnostics.push(
+                        Diagnostic::error(format!(
+                            "described root binding `{expected_name}` has no selected machine declaration"
+                        ))
+                        .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                        .with_source_span(binding.source_span),
+                    );
+                    continue;
+                };
+                if matching_symbols.next().is_some() {
+                    diagnostics.push(
+                        Diagnostic::error(format!(
+                            "described root binding `{expected_name}` is ambiguous within selected sources"
+                        ))
+                        .with_refusal_kind(DriverRefusalKind::RootBindingTargetAmbiguous)
+                        .with_source_span(binding.source_span),
+                    );
+                    continue;
+                }
+                (expected_name, selected)
+            }
+            RootBindingSelection::AuthoredPath(implementation) => {
+                let implementation = implementation.as_str();
+                let occurrence = binding.source_span;
+                if occurrence.span.start != occurrence.span.end
+                    && !sources.source_is_selected(occurrence.source_id)
+                {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "root binding's build source is absent from the selected source context",
+                        )
+                        .with_refusal_kind(DriverRefusalKind::RootBindingSourceUnselected)
+                        .with_source_span(binding.source_span),
+                    );
+                    continue;
+                }
+                let owner_package = sources
+                    .get(occurrence.source_id)
+                    .and_then(|file| file.package_identity);
+                let probe = super::ProductScope::probe(implementation);
+                let unqualified_probe = probe.rsplit("::").next().unwrap_or(probe);
+                candidates.clear();
+                let mut saw_any_name_match = false;
+                for &handle in syntax.root_item_handles() {
+                    let Item::Machine(machine) = syntax.root_item(handle) else {
+                        continue;
+                    };
+                    let machine_name = machine.name.as_str(syntax);
+                    if machine_name != unqualified_probe {
+                        continue;
+                    }
+                    saw_any_name_match = true;
+                    let span = machine.name.source_span();
+                    if !sources.source_is_selected(span.source_id) {
+                        continue;
+                    }
+                    let Some(file) = sources.get(span.source_id) else {
+                        continue;
+                    };
+                    if file.dependency_scope != source_provenance::DependencyScope::Product {
+                        continue;
+                    }
+                    let visible_from_owner =
+                        file.package_identity == owner_package || machine.is_public;
+                    if !visible_from_owner {
+                        continue;
+                    }
+                    if let Some(symbol_id) = resolved.item_symbol(dense_index, handle) {
+                        candidates.push((symbol_id, machine_name, machine.is_public));
+                    }
+                }
+                match candidates.as_slice() {
+                    [(symbol_id, _, _)] => (implementation, *symbol_id),
+                    [] => {
+                        let message = if saw_any_name_match {
+                            format!(
+                                "root binding names `{implementation}`, which is not a product declaration visible from this build source's package; borrowing Build does not grant the caller's product namespace"
+                            )
+                        } else {
+                            format!(
+                                "root binding names unknown entry machine `{implementation}` in this build source's package"
+                            )
+                        };
+                        diagnostics.push(
+                            Diagnostic::error(message)
+                                .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                                .with_source_span(binding.source_span),
+                        );
+                        continue;
+                    }
+                    _ => {
+                        diagnostics.push(
+                            Diagnostic::error(format!(
+                                "root binding `{implementation}` is ambiguous within its package"
+                            ))
+                            .with_refusal_kind(DriverRefusalKind::RootBindingTargetAmbiguous)
+                            .with_source_span(binding.source_span),
+                        );
+                        continue;
+                    }
+                }
+            }
+        };
+        if let Some(existing) = bindings.iter().find(|binding| binding.slot == slot) {
+            let message = format!(
+                "root slot `{slot}` is already bound to `{}`; it cannot also bind `{implementation}`",
+                existing.implementation
+            );
+            diagnostics.push(
+                Diagnostic::error(message)
+                    .with_refusal_kind(DriverRefusalKind::RootBindingDuplicateSlot)
+                    .with_source_span(binding.source_span),
+            );
+            continue;
+        }
+        bindings.push(SideTableRootBinding {
+            slot: slot.to_owned(),
+            implementation: implementation.to_owned(),
+            implementation_symbol,
+            source_span: Some(binding.source_span),
+        });
+    }
+    if diagnostics.is_empty() {
+        Ok(bindings)
+    } else {
+        Err(diagnostics)
+    }
+}
 
 pub fn collect_root_bindings(
     typed: &TypedTrees,
@@ -364,6 +547,92 @@ mod tests {
                 DriverRefusalKind::RootBindingTargetAmbiguous
             )),
             "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn collect_root_bindings_from_side_tables_resolves_and_refuses_duplicates() {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let source_text = "machine main() { }\n";
+        let mut sources = crate::source_inputs::SourceMap::from_files(Vec::new());
+        let source_id = sources
+            .add_with_metadata(
+                PathBuf::from("src/main.omg"),
+                source_text.to_owned(),
+                PathBuf::from("src"),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+
+        let mut syntax = syntax_trees::SyntaxTrees::default();
+        let mut scratch = tokens::TokenScratch::default();
+        let lexed =
+            source_lexer::lex_unit_reusing(source_text, &mut scratch).expect("lex main source");
+        source_parser::parse_with_origin(
+            &mut syntax,
+            source_id,
+            Arc::from(source_text),
+            Some(true),
+            &lexed,
+        )
+        .expect("parse main source");
+
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok(), "unexpected Stage 02 refusals");
+
+        let span = source_text::SourceSpan::new(source_id, source_text::Span::new(0, 7));
+        let binding = ProductEntryBinding {
+            slot: "linux_x86_64::ProgramEntry".to_owned(),
+            implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
+            source_span: span,
+        };
+
+        let bindings = collect_root_bindings_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            std::slice::from_ref(&binding),
+        )
+        .expect("main should resolve from side-tables");
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].slot, "linux_x86_64::ProgramEntry");
+        assert_eq!(bindings[0].implementation, "main");
+
+        let duplicate_errors = collect_root_bindings_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            &[binding.clone(), binding],
+        )
+        .unwrap_err();
+        assert_eq!(
+            duplicate_errors[0].refusal_kind,
+            Some(DriverRefusalKind::RootBindingDuplicateSlot.into())
+        );
+
+        let missing = ProductEntryBinding {
+            slot: "linux_x86_64::ProgramEntry".to_owned(),
+            implementation: RootBindingSelection::AuthoredPath("missing_entry".to_owned()),
+            source_span: span,
+        };
+        let missing_errors = collect_root_bindings_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            &[missing],
+        )
+        .unwrap_err();
+        assert_eq!(
+            missing_errors[0].refusal_kind,
+            Some(DriverRefusalKind::RootBindingTargetNotFound.into())
         );
     }
 }

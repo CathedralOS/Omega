@@ -6,6 +6,124 @@ use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationE
 use crate::source_state::{FrozenTypedTrees, ProductSourceIdentity};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+use syntax_trees::item::{Item, ItemHandle};
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Source-free entry contract boundary schema selected directly from frozen
+/// `SyntaxTrees` + `ResolvedSideTable`, without `TypedTrees` or `FrozenTypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableEntryContractSchema {
+    pub schema_item: ItemHandle,
+    pub schema_symbol: SymbolId,
+    pub source_id: source_text::SourceId,
+    pub schema_name: String,
+}
+
+fn trait_name_matches_schema(trait_name: &str, expected_schema: &str) -> bool {
+    trait_name == expected_schema
+        || expected_schema
+            .rsplit_once("::")
+            .is_some_and(|(_, unqualified_name)| unqualified_name == trait_name)
+}
+
+pub(crate) fn find_entry_contract_schema_in_syntax(
+    syntax: &SyntaxTrees,
+    owned_source_id: source_text::SourceId,
+    default_schema: &str,
+) -> Option<ItemHandle> {
+    let mut matching_handles = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter(|&handle| {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                return false;
+            };
+            definition.is_boundary
+                && definition.name.source_span().source_id == owned_source_id
+                && trait_name_matches_schema(definition.name.as_str(syntax), default_schema)
+        });
+    match (matching_handles.next(), matching_handles.next()) {
+        (Some(schema_handle), None) => Some(schema_handle),
+        _ => None,
+    }
+}
+
+/// Resolve the selected target's entry boundary schema symbol directly from
+/// frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap` without `TypedTrees`.
+pub(crate) fn selected_program_entry_schema_symbol_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    profile: &SourceTarget,
+    boundary_schema: Option<&str>,
+) -> Option<SymbolId> {
+    let contract = profile.entry_contract.as_ref()?;
+    let default_schema = boundary_schema.or(profile.boundary_schema)?;
+    let mut matching_files = sources.selected_files().filter(|file| contract.owns(file));
+    let (Some(file), None) = (matching_files.next(), matching_files.next()) else {
+        return None;
+    };
+    let schema_item = find_entry_contract_schema_in_syntax(syntax, file.source_id, default_schema)?;
+    resolved.item_symbol(dense_index, schema_item)
+}
+
+/// Select the exact entry contract boundary schema directly from frozen
+/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, without `TypedTrees`.
+pub fn select_program_entry_contract_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    profile: &SourceTarget,
+    boundary_schema: Option<&str>,
+) -> Result<SideTableEntryContractSchema, Vec<Diagnostic>> {
+    let refuse = |reason: String| {
+        vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
+    };
+    let contract = profile.entry_contract.as_ref().ok_or_else(|| {
+        refuse(format!(
+            "target `{}` has no physical entry contract",
+            profile.name,
+        ))
+    })?;
+    let default_schema = boundary_schema
+        .or(profile.boundary_schema)
+        .ok_or_else(|| refuse("selected target entry has no boundary schema".into()))?;
+    let mut matching_files = sources.selected_files().filter(|file| contract.owns(file));
+    let (Some(file), None) = (matching_files.next(), matching_files.next()) else {
+        return Err(refuse(format!(
+            "target `{}` entry contract does not have one exact selected source occurrence",
+            profile.name
+        )));
+    };
+    let schema_item = find_entry_contract_schema_in_syntax(syntax, file.source_id, default_schema)
+        .ok_or_else(|| {
+            refuse(
+                "selected entry contract source does not declare one exact boundary schema".into(),
+            )
+        })?;
+    let schema_symbol = resolved
+        .item_symbol(dense_index, schema_item)
+        .ok_or_else(|| {
+            refuse(
+                "selected entry contract boundary schema has no Stage 02 symbol assignment".into(),
+            )
+        })?;
+    let Item::Trait(definition) = syntax.root_item(schema_item) else {
+        return Err(refuse(
+            "selected entry contract item is not a boundary trait declaration".into(),
+        ));
+    };
+    Ok(SideTableEntryContractSchema {
+        schema_item,
+        schema_symbol,
+        source_id: file.source_id,
+        schema_name: definition.name.as_str(syntax).to_owned(),
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct SelectedProgramEntryContractSource {
@@ -445,5 +563,103 @@ mod tests {
         )
         .unwrap_err();
         assert!(duplicate[0].message.contains("more than one bound"));
+    }
+
+    #[test]
+    fn select_program_entry_contract_from_side_tables_resolves_unique_boundary_schema() {
+        use super::{
+            select_program_entry_contract_from_side_tables,
+            selected_program_entry_schema_symbol_from_side_tables,
+        };
+        use crate::compile_product::source_targets::SourceEntryContract;
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let contract_source =
+            "public boundary trait EntryBoundary {\n    machine run() reaches none;\n}\n";
+        let installed_root = PathBuf::from("toolchain/targets");
+        let relative_source = "entry.omg";
+        let manifest_identity = "test_target";
+        let digest = source_provenance::entry_contract_digest(
+            manifest_identity,
+            relative_source,
+            contract_source.as_bytes(),
+        );
+
+        let mut sources = crate::source_inputs::SourceMap::from_files(Vec::new());
+        let source_id = sources
+            .add_with_metadata(
+                installed_root.join(relative_source),
+                contract_source.to_owned(),
+                installed_root.clone(),
+                None,
+                source_admission::SourceOrigin::ToolchainContract,
+            )
+            .source_id;
+
+        let mut syntax = syntax_trees::SyntaxTrees::default();
+        let mut scratch = tokens::TokenScratch::default();
+        let lexed = source_lexer::lex_unit_reusing(contract_source, &mut scratch)
+            .expect("lex contract source");
+        source_parser::parse_with_origin(
+            &mut syntax,
+            source_id,
+            Arc::from(contract_source),
+            Some(true),
+            &lexed,
+        )
+        .expect("parse contract source");
+
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok(), "unexpected Stage 02 refusals");
+
+        let mut target = sample_target("linux_x86_64", "linux_x86_64", "ProgramEntry", None);
+        target.boundary_schema = Some("linux_x86_64::EntryBoundary");
+        target.entry_contract = Some(SourceEntryContract {
+            manifest_identity,
+            relative_source,
+            package_owner: None,
+            installed_root,
+            source_digest: digest,
+        });
+
+        let selected = select_program_entry_contract_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            &target,
+            None,
+        )
+        .expect("unique boundary trait should be admitted");
+        assert_eq!(selected.schema_name, "EntryBoundary");
+        assert_eq!(selected.source_id, source_id);
+        assert_eq!(
+            selected_program_entry_schema_symbol_from_side_tables(
+                &resolved.ast,
+                &resolved.dense_index,
+                &resolved.side_table,
+                &sources,
+                &target,
+                None,
+            ),
+            Some(selected.schema_symbol)
+        );
+
+        let missing = select_program_entry_contract_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            &target,
+            Some("linux_x86_64::MissingBoundary"),
+        )
+        .unwrap_err();
+        assert_eq!(
+            missing[0].refusal_kind,
+            Some(DriverRefusalKind::EntryContractInvalid.into())
+        );
     }
 }
