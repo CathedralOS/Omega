@@ -668,6 +668,45 @@ public machine test_product_source_contract_handoff()
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.entry_contracts.count == 0 && plan.binding_count == 0);
 }
 
+// One package can supply two aliases. Keep the service ceilings on their
+// individual edges, even when the other purpose reuses the same name.
+public machine test_parallel_aliases_share_a_package_and_keep_their_service_ranges()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
+    let bundled: u8 = |planner|::DEP_SOURCE_BUNDLED;
+    let product: u8 = |build_decls|::PURPOSE_PRODUCT;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    require_true(|planner|::manifest_add_dependency(@mutable manifest, bundled, product, "system", false, ""));
+    require_true(|planner|::manifest_add_service(@mutable manifest, 0, "Read", false));
+    require_true(|planner|::manifest_add_dependency(@mutable manifest, bundled, product, "system", true, "output"));
+    require_true(|planner|::manifest_add_service(@mutable manifest, 1, "Write", false));
+    require_true(|planner|::manifest_add_dependency(@mutable manifest, bundled, |build_decls|::PURPOSE_BUILD, "system", true, "output"));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 3);
+    let first: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[0];
+    let second: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[1];
+    require_true(|dep_graph|::digest_eq(@first.package_digest, @second.package_digest));
+    require_true(first.service_start == 0 && first.service_count == 1);
+    require_true(second.service_start == 1 && second.service_count == 1);
+    require_true(plan.service_count == 2 && plan.services[0].length == 4 && plan.services[1].length == 5);
+    require_true(plan.resolved_dependencies[2].purpose == |build_decls|::PURPOSE_BUILD && plan.resolved_dependencies[2].service_count == 0);
+
+    // Unknown purposes cannot introduce a new alias scope.
+    manifest.dependencies[2].purpose = 255;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+
+    // An alias collision still fails when the package keys differ.
+    manifest.dependencies[2].purpose = product;
+    manifest.dependencies[2].locator = manifest.dependencies[1].alias;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+}
+
 // The compiler's own Build exceeds 32 requests. Exercise the whole
 // closure and normalized text, including the last row and its alias.
 public machine test_compiler_sized_direct_dependency_set()
