@@ -415,9 +415,8 @@ machine build_arith_bitwise_compare_psiart_v4(
 
 // Multi-block diamond CFG with conditional branch and block-argument join:
 //   block 1: c = (10u64 < 20u64); branch c ? block 2 : block 3
-//   block 2: a = 100u64; jump block 4(a)
-//   block 3: b = 200u64; jump block 4(b)
-//   block 4(joined: u64): return joined
+//   blocks 2 and 3 pass 17 alternating u64 and bool values to block 4.
+//   block 4 returns the last argument (100 or 200, depending on c).
 machine build_multi_block_diamond_psiart_v4(
     buffers: @mutable SavedPsiWasmTestBuffers
 ) -> |canonical_publish|::CanonicalPublishResult {
@@ -477,14 +476,9 @@ machine build_multi_block_diamond_psiart_v4(
     };
     buffers.publish_input.op_count = 5u64;
 
-    // Edge arguments for Jump to block 4
-    buffers.publish_input.args[0u64] = 4u64;
-    buffers.publish_input.args[1u64] = 5u64;
-    buffers.publish_input.arg_count = 2u64;
-
-    // Block 4 parameter: value 6 (u64)
-    buffers.publish_input.blocks.params[0u64] = |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_type };
-    buffers.publish_input.blocks.param_count = 1u64;
+    join_arguments(@mutable buffers.publish_input, 0);
+    buffers.publish_input.arg_count = 34;
+    buffers.publish_input.blocks.param_count = 17;
 
     buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -519,7 +513,7 @@ machine build_multi_block_diamond_psiart_v4(
                 edge: 3u64,
                 target: 4u64,
                 argument_start: 0u64,
-                argument_count: 1u64
+                argument_count: 17
             }
         }
     };
@@ -533,18 +527,18 @@ machine build_multi_block_diamond_psiart_v4(
             successor: |scalar_body|::ScalarSuccessor {
                 edge: 4u64,
                 target: 4u64,
-                argument_start: 1u64,
-                argument_count: 1u64
+                argument_start: 17,
+                argument_count: 17
             }
         }
     };
     buffers.publish_input.blocks.rows[3u64] = |scalar_body|::ScalarBlock {
         id: 4u64,
         first_param: 0u64,
-        param_count: 1u64,
+        param_count: 17,
         first_op: 5u64,
         op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 6u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 22 }
     };
     buffers.publish_input.blocks.count = 4u64;
 
@@ -564,11 +558,42 @@ machine build_multi_block_diamond_psiart_v4(
         first_block: 0u64,
         block_count: 4u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_type },
+        result: |scalar_body|::ScalarValue { id: 22, scalar_type: word_type },
         ..
     };
     buffers.publish_input.machine_count = 1u64;
     |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
+
+    machine join_arguments(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        index: u64
+    )
+        requires index <= 17
+        terminates by 17 - index
+    {
+        transition index < 17 {
+            false -> {},
+            true -> {
+                let word: bool = index % 2 == 0;
+                input.args[index] = match word {
+                    true -> 4,
+                    false -> 3
+                };
+                input.args[17 + index] = match word {
+                    true -> 5,
+                    false -> 3
+                };
+                input.blocks.params[index] = |scalar_body|::ScalarValue {
+                    id: index + 6,
+                    scalar_type: match word {
+                        true -> |scalar_body|::unsigned_type(64),
+                        false -> |scalar_body|::boolean_type()
+                    }
+                };
+                join_arguments(input, index + 1)
+            }
+        }
+    }
 }
 
 // Multi-machine module with direct `SCALAR_CALL`:
