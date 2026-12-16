@@ -224,37 +224,54 @@ public machine enqueue_local(
     }
 }
 
+// A repeated alias or successor needs no new path bytes. Match its stem
+// against the existing, validated spelling before checking append capacity.
 machine reserve(
     name: @[u8],
     imports: @mutable EntryImports
 ) -> Reservation {
     let used: u64 = imports.used;
-    let end: u64 = used +| name.length;
-    let limit: u64 = end +| 4;
+    let entry: u64 = imports.entry_length;
     let count: u64 = imports.local_count;
+    let slot: u64 = lookup_local(imports, name, true);
     transition {
-        count > imports.local_paths.length -> Reservation::Invalid,
-        used >= end || end > imports.paths.length || end >= limit || used >= limit || used > imports.paths.length || limit > imports.paths.length || end - used != name.length || limit - end != 4 ->
-            Reservation::Invalid,
+        name.length == 0 || count > imports.local_paths.length || entry > used || used > imports.paths.length || slot > count -> Reservation::Invalid,
+        entry > 0 && entry <= imports.paths.length && matches_path(@imports.paths[..entry], name, true) -> Reservation::Entry,
+        slot < count -> Reservation::Local { slot: slot },
+        count >= imports.local_paths.length -> Reservation::Invalid,
         _ -> {
-            copy_path(@mutable imports.paths[used..end], name, 0);
-            copy_path(@mutable imports.paths[end..limit], ".omg", 0);
-            let relative: @[u8] = @imports.paths[used..limit];
-            let slot: u64 = local_slot(imports, relative);
-            let entry: u64 = imports.entry_length;
+            let end: u64 = used +| name.length;
+            let limit: u64 = end +| 4;
             transition {
-                !|files|::is_normal_relative_omg(relative) || slot > count || entry > used -> Reservation::Invalid,
-                entry > 0 && entry <= imports.paths.length && |bytes|::bytes_equal(@imports.paths[..entry], relative) -> Reservation::Entry,
-                slot < count -> Reservation::Local { slot: slot },
-                count >= imports.local_paths.length -> Reservation::Invalid,
+                used >= end || end > imports.paths.length || end >= limit || used >= limit || limit > imports.paths.length || end - used != name.length || limit - end != 4 ->
+                    Reservation::Invalid,
                 _ -> {
-                    imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
-                    imports.used = limit;
-                    imports.local_count = count + 1;
-                    Reservation::Local { slot: count }
+                    copy_path(@mutable imports.paths[used..end], name, 0);
+                    copy_path(@mutable imports.paths[end..limit], ".omg", 0);
+                    transition |files|::is_normal_relative_omg(@imports.paths[used..limit]) {
+                        false -> Reservation::Invalid,
+                        true -> {
+                            imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
+                            imports.used = limit;
+                            imports.local_count = count + 1;
+                            Reservation::Local { slot: count }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+machine matches_path(
+    path: @[u8],
+    name: @[u8],
+    stem: bool
+) -> bool {
+    transition stem {
+        false -> |bytes|::bytes_equal(path, name),
+        true ->
+            path.length > 4 && path.length - 4 == name.length && |bytes|::bytes_equal(@path[..path.length - 4], name) && |files|::is_normal_relative_omg(path)
     }
 }
 
@@ -263,10 +280,18 @@ public machine local_slot(
     imports: @EntryImports,
     relative: @[u8]
 ) -> u64 {
+    lookup_local(imports, relative, false)
+}
+
+machine lookup_local(
+    imports: @EntryImports,
+    relative: @[u8],
+    stem: bool
+) -> u64 {
     let count: u64 = imports.local_count;
     let used: u64 = imports.used;
     transition count <= imports.local_paths.length && used <= imports.paths.length {
-        true -> find(@imports.paths[..used], @imports.local_paths[..count], relative, 0),
+        true -> find(@imports.paths[..used], @imports.local_paths[..count], relative, stem, 0),
         false -> IMPORT_CAPACITY
     }
 
@@ -274,6 +299,7 @@ public machine local_slot(
         pool: @[u8],
         paths: @[|custody|::TextSpan],
         name: @[u8],
+        stem_only: bool,
         index: u64
     ) -> u64
         requires index <= paths.length
@@ -287,8 +313,8 @@ public machine local_slot(
                 let end: u64 = start +| len;
                 transition {
                     start > end || end > pool.length || end - start != len -> IMPORT_CAPACITY,
-                    |bytes|::bytes_equal(@pool[start..end], name) -> index,
-                    _ -> find(pool, paths, name, index + 1)
+                    matches_path(@pool[start..end], name, stem_only) -> index,
+                    _ -> find(pool, paths, name, stem_only, index + 1)
                 }
             }
         }
