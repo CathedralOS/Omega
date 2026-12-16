@@ -162,6 +162,8 @@ public data ParameterComparison [copy] {
     owner: u64;
     left: u32;
     right: u32;
+    left_length: bool;
+    right_length: bool;
     carrier: u32;
 }
 
