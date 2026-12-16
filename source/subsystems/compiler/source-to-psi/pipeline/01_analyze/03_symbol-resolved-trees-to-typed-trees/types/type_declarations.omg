@@ -1055,6 +1055,11 @@ public machine lower_type_or_application(
                                                             },
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_sym) ->
                                                                 close_provider_alias(tables, resolved, base_sym, arguments, lifetime_arguments.count, typed),
+                                                            // A lifetime-only declaration has no slots for type arguments.
+                                                            base_kind == |rside|::KIND_DATA && arguments.count != 0 && elided_lifetime_application(resolved, base_sym) -> {
+                                                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, arguments.count);
+                                                                |tside|::TYPE_NONE
+                                                            },
                                                             base_kind == |rside|::KIND_DATA && lifetime_arguments.count > 0 && arguments.count == 0 ->
                                                                 lifetime_instance(tables, resolved, base_sym, lifetime_arguments.count, arguments, stack, typed),
                                                             _ -> {
