@@ -16,7 +16,7 @@ mod domain_access_plans;
 #[path = "fixed_layouts/fixed_layouts.rs"]
 mod fixed_layouts;
 mod frontier;
-pub(crate) use frontier::PreCheckEvaluation;
+pub(crate) use frontier::{DeferredRequestFrontier, PreCheckEvaluation};
 
 mod demands;
 pub(crate) use demands::{demanded_declarations, from_supplied_roots};

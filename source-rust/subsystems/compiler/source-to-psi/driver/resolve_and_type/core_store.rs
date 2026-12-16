@@ -38,9 +38,15 @@ const BASE_PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-base-payload-v2";
 const MAXIMUM_CORE_ENTRY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_IN_PROCESS_CORES: usize = 8;
 
-pub(super) struct PrecheckedBaseEntry<T = ProjectedTypingBase> {
-    pub(super) typing: T,
+pub(super) struct PrecheckedBaseEntry {
+    pub(super) typing: ProjectedTypingBase,
     pub(super) pending_pre_checks: Vec<PreCheckEvaluation>,
+    pub(super) recorded_requests: Result<(), Vec<diagnostics::Diagnostic>>,
+}
+
+struct DecodedBaseEntry {
+    typing: SeededTypingBase,
+    pending_pre_checks: Vec<PreCheckEvaluation>,
 }
 
 pub(super) enum LoadedPrecheckedCore {
@@ -704,6 +710,7 @@ pub(super) fn load_prechecked_base_by_key(
         return Some(PrecheckedBaseEntry {
             typing: base.entry.typing.clone(),
             pending_pre_checks: base.entry.pending_pre_checks.clone(),
+            recorded_requests: base.entry.recorded_requests.clone(),
         });
     }
     let backend = core_store::backend()?;
@@ -711,14 +718,18 @@ pub(super) fn load_prechecked_base_by_key(
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("base", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
     let decoded = decode_base_entry(&bytes, &key, activation_sources)?;
+    let typing = decoded.typing.into_prechecked_projection().ok()?;
+    let recorded_requests = PreCheckEvaluation::require_recorded_requests(typing.typed());
     let restored = PrecheckedBaseEntry {
-        typing: decoded.typing.into_prechecked_projection().ok()?,
+        typing,
         pending_pre_checks: decoded.pending_pre_checks,
+        recorded_requests,
     };
     retain_prechecked_projection(
         key,
         &restored.typing,
         &restored.pending_pre_checks,
+        &restored.recorded_requests,
         retain_in_process,
         declarations_only,
     );
@@ -729,6 +740,7 @@ pub(super) fn retain_prechecked_projection(
     key: [u8; 32],
     typing: &ProjectedTypingBase,
     pending_pre_checks: &[PreCheckEvaluation],
+    recorded_requests: &Result<(), Vec<diagnostics::Diagnostic>>,
     retain_in_process: bool,
     declarations_only: bool,
 ) {
@@ -741,6 +753,7 @@ pub(super) fn retain_prechecked_projection(
                 entry: PrecheckedBaseEntry {
                     typing: typing.clone(),
                     pending_pre_checks: pending_pre_checks.to_vec(),
+                    recorded_requests: recorded_requests.clone(),
                 },
             }),
         );
@@ -1029,7 +1042,7 @@ fn decode_base_entry(
     bytes: &[u8],
     expected_key: &[u8; 32],
     activation_sources: &Arc<SourceMap>,
-) -> Option<PrecheckedBaseEntry<SeededTypingBase>> {
+) -> Option<DecodedBaseEntry> {
     use record_storage::Record;
     let header_len = BASE_HEADER_BYTES;
     if bytes.len() < header_len || &bytes[..BASE_MAGIC.len()] != BASE_MAGIC {
@@ -1037,7 +1050,7 @@ fn decode_base_entry(
     }
     let stored_digest = &bytes[BASE_MAGIC.len()..header_len];
     let payload = &bytes[header_len..];
-    let decode_payload = || -> Option<PrecheckedBaseEntry<SeededTypingBase>> {
+    let decode_payload = || -> Option<DecodedBaseEntry> {
         let mut reader =
             record_storage::RecordReader::<()>::new(payload, core_record_limits()).ok()?;
         let stored_sources = SourceMap::read(&mut reader).ok()?;
@@ -1056,7 +1069,7 @@ fn decode_base_entry(
         .ok()?;
         let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut reader).ok()?;
         reader.finish().ok()?;
-        Some(PrecheckedBaseEntry {
+        Some(DecodedBaseEntry {
             typing: SeededTypingBase::from_parts(resolved, Arc::new(typed)),
             pending_pre_checks: restore_pre_checks(stored_pre_checks),
         })
