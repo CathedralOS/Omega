@@ -21,14 +21,19 @@ pub struct SourceInvocationSite<'a> {
 }
 
 #[derive(Debug, Clone)]
+struct LegacyCheckedCallOrigin {
+    source: ProductSourceIdentity,
+    call: source_state::expression::ExpressionHandle,
+}
+
+#[derive(Debug, Clone)]
 pub struct CheckedSourceCall {
     entry: MachineId,
-    source: ProductSourceIdentity,
+    legacy: Option<LegacyCheckedCallOrigin>,
     request: std::sync::Weak<source_state::TypedTrees>,
     requester: SymbolHandle,
     machine: SymbolHandle,
     caller: SymbolHandle,
-    call: source_state::expression::ExpressionHandle,
     emitted: Option<(MachineId, InvocationSite)>,
     template: Option<SymbolHandle>,
 }
@@ -36,6 +41,10 @@ pub struct CheckedSourceCall {
 impl CheckedSourceCall {
     pub const fn entry(&self) -> MachineId {
         self.entry
+    }
+
+    pub const fn is_source_free(&self) -> bool {
+        self.legacy.is_none()
     }
 
     pub const fn requesting_source(&self) -> &std::sync::Weak<source_state::TypedTrees> {
@@ -58,12 +67,33 @@ impl CheckedSourceCall {
     }
 
     pub fn require_site(&self, current: &SourceInvocationSite<'_>) -> Result<(), String> {
+        let Some(legacy) = &self.legacy else {
+            return Err("evaluation receipt belongs to another source invocation".into());
+        };
         if self.entry == current.entry
             && self.requester == current.requester
             && self.machine == current.machine
-            && self.call == current.call
-            && self.source.is_for(current.source)
+            && legacy.call == current.call
+            && legacy.source.is_for(current.source)
             && std::ptr::eq(self.request.as_ptr(), Arc::as_ptr(current.request_source))
+        {
+            Ok(())
+        } else {
+            Err("evaluation receipt belongs to another source invocation".into())
+        }
+    }
+
+    pub fn require_source_free_site(
+        &self,
+        current: &SourceFreeInvocationSite,
+    ) -> Result<(), String> {
+        if self.legacy.is_none()
+            && self.entry == current.entry
+            && self.machine == current.machine
+            && self.requester == current.requester
+            && self.caller == current.caller
+            && self.emitted == current.emitted
+            && self.template == current.template
         {
             Ok(())
         } else {
@@ -109,12 +139,14 @@ impl SourceInvocationSite<'_> {
     ) -> PublishedSourceInvocation<'a> {
         let call = CheckedSourceCall {
             entry: self.entry,
-            source: ProductSourceIdentity::new(self.source),
+            legacy: Some(LegacyCheckedCallOrigin {
+                source: ProductSourceIdentity::new(self.source),
+                call: self.call,
+            }),
             request: Arc::downgrade(self.request_source),
             requester: self.requester,
             machine: self.machine,
             caller,
-            call: self.call,
             emitted: call_site,
             template,
         };
@@ -150,9 +182,57 @@ impl<'a> PublishedSourceFreeInvocation<'a> {
     pub fn into_parts(self) -> (SourceFreeInvocationSite, PublishedInvocationProgram<'a>) {
         (self.site, self.program)
     }
+
+    /// Convert an authenticated source-free invocation into a source-free
+    /// [`CheckedSourceCall`] and its executable view for evaluation accounting.
+    pub fn into_checked_parts(self) -> (CheckedSourceCall, PublishedInvocationProgram<'a>) {
+        let call = CheckedSourceCall {
+            entry: self.site.entry,
+            legacy: None,
+            request: std::sync::Weak::new(),
+            requester: self.site.requester,
+            machine: self.site.machine,
+            caller: self.site.caller,
+            emitted: self.site.emitted,
+            template: self.site.template,
+        };
+        (call, self.program)
+    }
 }
 
 impl SourceFreeInvocationSite {
+    pub const fn entry(&self) -> MachineId {
+        self.entry
+    }
+
+    pub const fn machine(&self) -> SymbolHandle {
+        self.machine
+    }
+
+    pub const fn requester(&self) -> SymbolHandle {
+        self.requester
+    }
+
+    pub const fn caller(&self) -> SymbolHandle {
+        self.caller
+    }
+
+    pub const fn machine_template(&self) -> Option<SymbolHandle> {
+        self.template
+    }
+
+    pub const fn emitted_site(&self) -> Option<(MachineId, InvocationSite)> {
+        self.emitted
+    }
+
+    pub fn require_site(&self, current: &Self) -> Result<(), String> {
+        if self == current {
+            Ok(())
+        } else {
+            Err("evaluation receipt belongs to another source invocation".into())
+        }
+    }
+
     pub fn issue<'a>(
         self,
         _: PublicationIssuer,
@@ -162,5 +242,71 @@ impl SourceFreeInvocationSite {
             site: self,
             program,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::OperationId;
+
+    fn test_symbol(index: u32) -> SymbolHandle {
+        SymbolHandle::from_parts(index, 1)
+    }
+
+    #[test]
+    fn source_free_invocation_site_checks_identity_and_fails_closed_on_mismatch() {
+        let entry = MachineId::new(1).expect("nonzero machine id");
+        let operation = OperationId::new(4).expect("nonzero operation id");
+        let site = SourceFreeInvocationSite {
+            entry,
+            machine: test_symbol(10),
+            requester: test_symbol(20),
+            caller: test_symbol(30),
+            emitted: Some((entry, InvocationSite::Operation(operation))),
+            template: Some(test_symbol(40)),
+        };
+
+        assert_eq!(site.entry(), entry);
+        assert_eq!(site.machine(), test_symbol(10));
+        assert_eq!(site.requester(), test_symbol(20));
+        assert_eq!(site.caller(), test_symbol(30));
+        assert_eq!(
+            site.emitted_site(),
+            Some((entry, InvocationSite::Operation(operation)))
+        );
+        assert_eq!(site.machine_template(), Some(test_symbol(40)));
+        assert!(site.require_site(&site).is_ok());
+
+        let mut mismatched = site;
+        mismatched.machine = test_symbol(11);
+        assert!(site.require_site(&mismatched).is_err());
+
+        let checked = CheckedSourceCall {
+            entry: site.entry,
+            legacy: None,
+            request: std::sync::Weak::new(),
+            requester: site.requester,
+            machine: site.machine,
+            caller: site.caller,
+            emitted: site.emitted,
+            template: site.template,
+        };
+        assert!(checked.is_source_free());
+        assert!(checked.require_source_free_site(&site).is_ok());
+        assert!(checked.require_source_free_site(&mismatched).is_err());
+
+        // A source-free call must fail closed if checked against a legacy TypedTrees site.
+        let frozen = Arc::new(source_state::FrozenTypedTrees::default());
+        let request_trees = Arc::new(source_state::TypedTrees::default());
+        let legacy_site = SourceInvocationSite {
+            source: &frozen,
+            entry,
+            request_source: &request_trees,
+            machine: site.machine,
+            requester: site.requester,
+            call: source_state::expression::ExpressionHandle::default(),
+        };
+        assert!(checked.require_site(&legacy_site).is_err());
     }
 }

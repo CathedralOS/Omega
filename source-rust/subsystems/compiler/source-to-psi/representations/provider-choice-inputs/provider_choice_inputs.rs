@@ -60,6 +60,115 @@ pub struct NativeBuildSupply {
     pub evaluation: std::sync::Arc<build_model::receipts::NativeBuildEvaluation>,
 }
 
+/// Source-free summary of a closed requirement application used to validate
+/// native bindings without `TypedTrees`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClosedRequirementApplicationSummary {
+    pub template: SymbolHandle,
+    pub declaring_trait: SymbolHandle,
+    pub signature_symbol: SymbolHandle,
+}
+
+/// Source-free summary of a boundary trait requirement declaration used to
+/// validate and materialize native bindings without `TypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundaryRequirementSummary {
+    pub owner_symbol: SymbolHandle,
+    pub owner_is_boundary: bool,
+    pub owner_has_static_parameters: bool,
+    pub requirement_symbol: SymbolHandle,
+    pub declared_in_owner: bool,
+    pub callable_identity: String,
+}
+
+/// Source-free lookup surface for validating native binding selections and
+/// resolving applied requirement identities without reading `TypedTrees`.
+pub trait NativeBindingRequirementLookup {
+    fn requirement_summary(&self, symbol: SymbolHandle) -> Option<BoundaryRequirementSummary>;
+
+    fn closed_requirement_application(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<ClosedRequirementApplicationSummary>;
+
+    fn product_requirement_application(
+        &self,
+        application: ProviderApplicationId,
+    ) -> Result<ClosedRequirementApplicationSummary, String>;
+
+    fn requirement_application_matches_owner_scope(
+        &self,
+        requirement: SymbolHandle,
+        owner: SymbolHandle,
+    ) -> bool;
+}
+
+impl NativeBindingRequirementLookup for source_state::TypedTrees {
+    fn requirement_summary(&self, symbol: SymbolHandle) -> Option<BoundaryRequirementSummary> {
+        let (owner, requirement) = self.trait_machine_signature(symbol)?;
+        let declaration = self
+            .closed_requirement_application(symbol)
+            .map_or(symbol, |closed| closed.template);
+        let declared_in_owner = self
+            .trait_machine_signatures(owner)
+            .iter()
+            .any(|signature| signature.symbol == declaration);
+        let owner_has_static_parameters =
+            !self.trait_type_parameters(owner).is_empty() || !owner.lifetime_parameters.is_empty();
+        Some(BoundaryRequirementSummary {
+            owner_symbol: owner.symbol,
+            owner_is_boundary: owner.is_boundary,
+            owner_has_static_parameters,
+            requirement_symbol: requirement.symbol,
+            declared_in_owner,
+            callable_identity: self.trait_requirement_callable_identity_text(owner, requirement),
+        })
+    }
+
+    fn closed_requirement_application(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<ClosedRequirementApplicationSummary> {
+        let closed = source_state::TypedTrees::closed_requirement_application(self, symbol)?;
+        Some(ClosedRequirementApplicationSummary {
+            template: closed.template,
+            declaring_trait: closed.declaring_trait,
+            signature_symbol: symbol,
+        })
+    }
+
+    fn product_requirement_application(
+        &self,
+        application: ProviderApplicationId,
+    ) -> Result<ClosedRequirementApplicationSummary, String> {
+        let closed = source_state::TypedTrees::product_requirement_application(
+            self,
+            source_application(application),
+        )?;
+        Ok(ClosedRequirementApplicationSummary {
+            template: closed.template,
+            declaring_trait: closed.declaring_trait,
+            signature_symbol: closed.signature.symbol,
+        })
+    }
+
+    fn requirement_application_matches_owner_scope(
+        &self,
+        requirement: SymbolHandle,
+        owner: SymbolHandle,
+    ) -> bool {
+        let Some((trait_definition, _)) = self.trait_machine_signature(requirement) else {
+            return false;
+        };
+        if trait_definition.symbol != owner {
+            return false;
+        }
+        let scope =
+            source_state::trait_definition::AppliedTraitScope::abstract_scope(trait_definition);
+        self.requirement_application_matches_contract_scope(requirement, &scope)
+    }
+}
+
 impl NativeBuildSupply {
     fn materialization_with_identity(
         &self,
@@ -86,9 +195,18 @@ impl NativeBuildSupply {
         typed: &source_state::TypedTrees,
         requirement: SymbolHandle,
     ) -> Result<Option<build_model::receipts::NativeBindingMaterialization>, String> {
+        self.materialization_for_with(typed, requirement)
+    }
+
+    /// Source-free materialization lookup backed by [`NativeBindingRequirementLookup`].
+    pub fn materialization_for_with(
+        &self,
+        lookup: &dyn NativeBindingRequirementLookup,
+        requirement: SymbolHandle,
+    ) -> Result<Option<build_model::receipts::NativeBindingMaterialization>, String> {
         let Some(identity) = self
             .selection
-            .requirement_identity_for(typed, requirement)?
+            .requirement_identity_for_with(lookup, requirement)?
         else {
             return Ok(None);
         };
@@ -105,42 +223,48 @@ impl NativeBindingSelection {
         typed: &source_state::TypedTrees,
         requirement: SymbolHandle,
     ) -> Result<Option<String>, String> {
+        self.requirement_identity_for_with(typed, requirement)
+    }
+
+    /// Source-free requirement identity resolution backed by
+    /// [`NativeBindingRequirementLookup`].
+    pub fn requirement_identity_for_with(
+        &self,
+        lookup: &dyn NativeBindingRequirementLookup,
+        requirement: SymbolHandle,
+    ) -> Result<Option<String>, String> {
         if requirement != self.requirement {
             if self.application.is_some() {
                 return Ok(None);
             }
-            let Some(closed) = typed.closed_requirement_application(requirement) else {
+            let Some(closed) = lookup.closed_requirement_application(requirement) else {
                 return Ok(None);
             };
             if closed.template != self.requirement || closed.declaring_trait != self.subject {
                 return Ok(None);
             }
         }
-        require_canonical_requirement(self, typed)?;
-        let (owner, authored) = typed
-            .trait_machine_signature(self.requirement)
+        require_canonical_requirement_with(self, lookup)?;
+        let authored = lookup
+            .requirement_summary(self.requirement)
             .ok_or("native binding lost its authored requirement signature")?;
-        if typed.trait_requirement_callable_identity_text(owner, authored)
-            != self.requirement_identity
-        {
+        if authored.callable_identity != self.requirement_identity {
             return Err("native binding lost its checked requirement identity".into());
         }
-        if requirement != self.requirement {
-            let scope = source_state::trait_definition::AppliedTraitScope::abstract_scope(owner);
-            if !typed.requirement_application_matches_contract_scope(requirement, &scope) {
-                return Err("native binding application changed its declaring trait scope".into());
-            }
+        if requirement != self.requirement
+            && !lookup
+                .requirement_application_matches_owner_scope(requirement, authored.owner_symbol)
+        {
+            return Err("native binding application changed its declaring trait scope".into());
         }
-        let (actual_owner, actual) = typed
-            .trait_machine_signature(requirement)
-            .filter(|(actual_owner, actual)| {
-                actual_owner.symbol == owner.symbol && actual.symbol == requirement
+        let actual = lookup
+            .requirement_summary(requirement)
+            .filter(|actual| {
+                actual.owner_symbol == authored.owner_symbol
+                    && actual.requirement_symbol == requirement
             })
             .ok_or("native binding application lost its exact requirement signature")?;
-        Ok(Some(typed.trait_requirement_callable_identity_text(
-            actual_owner,
-            actual,
-        )))
+        Ok(Some(actual.callable_identity))
     }
 }
 
@@ -282,16 +406,25 @@ pub fn require_canonical_requirement(
     selection: &NativeBindingSelection,
     typed: &source_state::TypedTrees,
 ) -> Result<(), String> {
-    let (subject, requirement) = requirement_owner(typed, selection.requirement)?;
+    require_canonical_requirement_with(selection, typed)
+}
+
+/// Source-free canonical requirement validation backed by
+/// [`NativeBindingRequirementLookup`].
+pub fn require_canonical_requirement_with(
+    selection: &NativeBindingSelection,
+    lookup: &dyn NativeBindingRequirementLookup,
+) -> Result<(), String> {
+    let (subject, requirement) = requirement_owner_with(lookup, selection.requirement)?;
     if subject != selection.subject {
         return Err("native binding changes its declaring boundary trait".into());
     }
     if let Some(application) = selection.application {
-        let closed = typed.product_requirement_application(source_application(application))?;
-        if closed.declaring_trait != subject || closed.signature.symbol != requirement {
+        let closed = lookup.product_requirement_application(application)?;
+        if closed.declaring_trait != subject || closed.signature_symbol != requirement {
             return Err("native binding application selects another closed requirement".into());
         }
-    } else if typed.closed_requirement_application(requirement).is_some() {
+    } else if lookup.closed_requirement_application(requirement).is_some() {
         return Err("native binding lost its complete requirement application".into());
     }
     Ok(())
@@ -303,24 +436,26 @@ pub fn requirement_owner(
     typed: &source_state::TypedTrees,
     symbol: SymbolHandle,
 ) -> Result<(SymbolHandle, SymbolHandle), String> {
-    let (owner, _) = typed
-        .trait_machine_signature(symbol)
-        .filter(|(owner, requirement)| owner.is_boundary && requirement.symbol == symbol)
+    requirement_owner_with(typed, symbol)
+}
+
+/// Source-free boundary requirement owner lookup backed by
+/// [`NativeBindingRequirementLookup`].
+pub fn requirement_owner_with(
+    lookup: &dyn NativeBindingRequirementLookup,
+    symbol: SymbolHandle,
+) -> Result<(SymbolHandle, SymbolHandle), String> {
+    let summary = lookup
+        .requirement_summary(symbol)
+        .filter(|summary| summary.owner_is_boundary && summary.requirement_symbol == symbol)
         .ok_or("native binding requirement lost its exact boundary declaration")?;
-    let declaration = typed
-        .closed_requirement_application(symbol)
-        .map_or(symbol, |closed| closed.template);
-    if !typed
-        .trait_machine_signatures(owner)
-        .iter()
-        .any(|signature| signature.symbol == declaration)
-    {
+    if !summary.declared_in_owner {
         return Err("native binding requirement has no exact declaring requirement".into());
     }
-    if !typed.trait_type_parameters(owner).is_empty() || !owner.lifetime_parameters.is_empty() {
+    if summary.owner_has_static_parameters {
         return Err("native binding needs its complete declaring trait application".into());
     }
-    Ok((owner.symbol, symbol))
+    Ok((summary.owner_symbol, symbol))
 }
 
 #[cfg(test)]
@@ -456,5 +591,135 @@ mod tests {
         };
         assert!(mk_fam(5).same_declaration_as(&mk_fam(5)));
         assert!(!mk_fam(5).same_declaration_as(&mk_fam(6)));
+    }
+
+    #[derive(Default)]
+    struct StubRequirementLookup {
+        summaries: Vec<BoundaryRequirementSummary>,
+        closed_applications: Vec<(SymbolHandle, ClosedRequirementApplicationSummary)>,
+        product_applications: Vec<(ProviderApplicationId, ClosedRequirementApplicationSummary)>,
+        scope_matches: bool,
+    }
+
+    impl NativeBindingRequirementLookup for StubRequirementLookup {
+        fn requirement_summary(&self, symbol: SymbolHandle) -> Option<BoundaryRequirementSummary> {
+            self.summaries
+                .iter()
+                .find(|entry| entry.requirement_symbol == symbol)
+                .cloned()
+        }
+
+        fn closed_requirement_application(
+            &self,
+            symbol: SymbolHandle,
+        ) -> Option<ClosedRequirementApplicationSummary> {
+            self.closed_applications
+                .iter()
+                .find(|(key, _)| *key == symbol)
+                .map(|(_, summary)| *summary)
+        }
+
+        fn product_requirement_application(
+            &self,
+            application: ProviderApplicationId,
+        ) -> Result<ClosedRequirementApplicationSummary, String> {
+            self.product_applications
+                .iter()
+                .find(|(key, _)| *key == application)
+                .map(|(_, summary)| *summary)
+                .ok_or_else(|| "missing product requirement application".into())
+        }
+
+        fn requirement_application_matches_owner_scope(
+            &self,
+            _requirement: SymbolHandle,
+            _owner: SymbolHandle,
+        ) -> bool {
+            self.scope_matches
+        }
+    }
+
+    #[test]
+    fn source_free_requirement_lookup_validates_direct_and_applied_bindings() {
+        let owner = sym(10);
+        let template_req = sym(11);
+        let applied_req = sym(12);
+        let lookup = StubRequirementLookup {
+            summaries: vec![
+                BoundaryRequirementSummary {
+                    owner_symbol: owner,
+                    owner_is_boundary: true,
+                    owner_has_static_parameters: false,
+                    requirement_symbol: template_req,
+                    declared_in_owner: true,
+                    callable_identity: "pkg::Boundary::op".into(),
+                },
+                BoundaryRequirementSummary {
+                    owner_symbol: owner,
+                    owner_is_boundary: true,
+                    owner_has_static_parameters: false,
+                    requirement_symbol: applied_req,
+                    declared_in_owner: true,
+                    callable_identity: "pkg::Boundary::op<u64>".into(),
+                },
+            ],
+            closed_applications: vec![(
+                applied_req,
+                ClosedRequirementApplicationSummary {
+                    template: template_req,
+                    declaring_trait: owner,
+                    signature_symbol: applied_req,
+                },
+            )],
+            product_applications: Vec::new(),
+            scope_matches: true,
+        };
+
+        let selection = NativeBindingSelection {
+            application: None,
+            subject: owner,
+            requirement: template_req,
+            requirement_identity: "pkg::Boundary::op".into(),
+            service_declaration: [1; 32],
+            target: ProductTarget::from_canonical_name("linux_x86_64").expect("valid target"),
+            locator: semantic_vocabulary::NativeBindingLocator::Syscall { number: 1 },
+            producer: NativeBindingProducer {
+                callable_identity: "build::bind".into(),
+                package: pkg(1),
+                declaration_path: "build::bind".into(),
+            },
+            source_occurrence_digest: [3; 32],
+            supplier_package: pkg(1),
+            source_span: source_text::SourceSpan::default(),
+        };
+
+        assert_eq!(
+            requirement_owner_with(&lookup, template_req).expect("valid boundary owner"),
+            (owner, template_req)
+        );
+        assert!(require_canonical_requirement_with(&selection, &lookup).is_ok());
+        assert_eq!(
+            selection
+                .requirement_identity_for_with(&lookup, template_req)
+                .expect("direct requirement resolves"),
+            Some("pkg::Boundary::op".to_owned())
+        );
+        assert_eq!(
+            selection
+                .requirement_identity_for_with(&lookup, applied_req)
+                .expect("applied generic requirement resolves"),
+            Some("pkg::Boundary::op<u64>".to_owned())
+        );
+
+        // Fail closed when the declaring trait scope no longer matches.
+        let mismatched_scope = StubRequirementLookup {
+            scope_matches: false,
+            ..lookup
+        };
+        assert!(
+            selection
+                .requirement_identity_for_with(&mismatched_scope, applied_req)
+                .is_err()
+        );
     }
 }

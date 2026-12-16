@@ -128,3 +128,32 @@ pub struct SourceDependencyCallSummary {
     pub span: source_text::SourceSpan,
     pub origin: Option<semantic_vocabulary::dependency_reach::DependencyCallOrigin>,
 }
+
+/// Dense frozen-syntax slot coordinate for a source-free call or construction
+/// correspondence entry, replacing typed-tree `SourceNode` handles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceFreeNodeSlot {
+    Expression(u32),
+    Statement(u32),
+}
+
+/// Source-free counterpart of `SourceCallCorrespondence` keyed by dense frozen
+/// syntax slot rather than typed-tree handles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceFreeCallSummary<Site = semantic_vocabulary::InvocationSite> {
+    pub machine: MachineId,
+    pub source_member: MachineId,
+    pub site: Site,
+    pub owner: symbols::SymbolHandle,
+    pub slot: SourceFreeNodeSlot,
+}
+
+/// Source-free counterpart of `SourceFormCorrespondence::constructions` keyed
+/// by dense frozen expression slot rather than typed-tree `ExpressionHandle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceFreeConstructionSummary {
+    pub machine: MachineId,
+    pub operation: OperationId,
+    pub owner: symbols::SymbolHandle,
+    pub expression_slot: u32,
+}

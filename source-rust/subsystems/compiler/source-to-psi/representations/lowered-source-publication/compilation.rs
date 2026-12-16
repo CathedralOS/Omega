@@ -68,3 +68,30 @@ pub struct ProgramEntryContractSelection<'source> {
     pub physical_source_digest: [u8; 32],
     pub implementation: SymbolHandle,
 }
+
+/// Source-free compilation request carrying only roots, subjects, purpose, and
+/// selected declarations without `TypedTrees`, `BoundCallableShape`, or `Supply`.
+#[derive(Debug, Clone, Copy)]
+pub struct SourceFreeCompilationRequest<'a> {
+    pub declaration_metadata: &'a [SymbolHandle],
+    pub entries: &'a [SymbolHandle],
+    pub subjects: &'a [Option<PackageKeyIdentity>],
+    pub purpose: source_provenance::DependencyScope,
+    pub selected: &'a [SymbolHandle],
+}
+
+impl<'a> SourceFreeCompilationRequest<'a> {
+    pub const fn into_compilation(self) -> Compilation<'a> {
+        Compilation {
+            declaration_metadata: self.declaration_metadata,
+            entries: self.entries,
+            subjects: self.subjects,
+            purpose: self.purpose,
+            selected: self.selected,
+            bindings: &[],
+            calling: None,
+            providers: None,
+            supplies: &[],
+        }
+    }
+}

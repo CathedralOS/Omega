@@ -107,8 +107,24 @@ pub fn declaration_custody(
     typed: &TypedTrees,
     symbol: SymbolHandle,
 ) -> Result<DeclarationCustody, &'static str> {
-    if !symbol.is_valid() || !typed.symbols.symbols().nodes().is_valid(symbol) {
+    declaration_custody_with(symbol, |handle| {
+        typed
+            .symbols
+            .symbols()
+            .nodes()
+            .is_valid(handle)
+            .then(|| typed.symbols.declaration_custody(handle))
+    })
+}
+
+/// Source-free declaration custody lookup that fails closed on invalid or
+/// missing symbols without requiring `TypedTrees`.
+pub fn declaration_custody_with(
+    symbol: SymbolHandle,
+    lookup: impl FnOnce(SymbolHandle) -> Option<DeclarationCustody>,
+) -> Result<DeclarationCustody, &'static str> {
+    if !symbol.is_valid() {
         return Err("declaration custody has a missing or stale symbol");
     }
-    Ok(typed.symbols.declaration_custody(symbol))
+    lookup(symbol).ok_or("declaration custody has a missing or stale symbol")
 }

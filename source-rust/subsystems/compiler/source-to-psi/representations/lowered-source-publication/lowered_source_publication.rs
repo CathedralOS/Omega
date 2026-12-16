@@ -12,11 +12,15 @@ pub mod provider_selections;
 pub mod selection_questions;
 pub mod source_roster;
 
-pub use compilation::{CallingPolicySelections, Compilation, ProgramEntryContractSelection};
+pub use compilation::{
+    CallingPolicySelections, Compilation, ProgramEntryContractSelection,
+    SourceFreeCompilationRequest,
+};
 pub use correspondence::{
     DesignatedOperands, RequirementInvocation, RequirementReview, RequirementReviewMetadata,
     RequirementService, SourceCorrespondence, SourceDependencyCallSummary,
-    SourceFormCorrespondence,
+    SourceFormCorrespondence, SourceFreeCallSummary, SourceFreeConstructionSummary,
+    SourceFreeNodeSlot,
 };
 
 use crate::issuer::LoweringIssuer;
@@ -70,5 +74,91 @@ impl LoweredSourcePublication {
 
     pub const fn source(&self) -> &PublicationSource {
         &self.source
+    }
+}
+
+/// Source-free publication metadata emitted by additive side-table Stage 05
+/// lowering without retaining `PreparedTypedTrees` or `FrozenTypedTrees`.
+pub struct SourceFreePublicationSource {
+    pub publication: terminal_codec::TerminalPublication,
+    pub correspondence: SourceCorrespondence,
+    pub roster: Option<source_roster::SourceCompilationRoster>,
+}
+
+/// A source-free lowered program bound to its publication metadata by Stage 05's
+/// [`LoweringIssuer`] capability without `PreparedTypedTrees` or `FrozenTypedTrees`.
+pub struct LoweredSourceFreePublication {
+    program: TerminalCompilation,
+    source: SourceFreePublicationSource,
+}
+
+impl CompilationForPublication for LoweredSourceFreePublication {
+    type Source = SourceFreePublicationSource;
+
+    fn into_program_and_source(self) -> (TerminalCompilation, Self::Source) {
+        (self.program, self.source)
+    }
+}
+
+impl LoweredSourceFreePublication {
+    /// Bind a source-free lowered program to its publication metadata. Only
+    /// stage 05 links [`LoweringIssuer`], enforced by `mbx xtask check-boundary`.
+    pub fn from_lowering(
+        _issuer: LoweringIssuer,
+        program: TerminalCompilation,
+        source: SourceFreePublicationSource,
+    ) -> Self {
+        Self { program, source }
+    }
+
+    pub const fn program(&self) -> &TerminalCompilation {
+        &self.program
+    }
+
+    pub const fn source(&self) -> &SourceFreePublicationSource {
+        &self.source
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::issuer::LOWERING;
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+
+    #[test]
+    fn lowered_source_free_publication_round_trips_program_and_metadata() {
+        let source = SourceFreePublicationSource {
+            publication: terminal_codec::TerminalPublication::default(),
+            correspondence: SourceCorrespondence::default(),
+            roster: None,
+        };
+        let lowered = LoweredSourceFreePublication::from_lowering(
+            LOWERING,
+            TerminalCompilation::FormationFailures(Vec::new()),
+            source,
+        );
+        assert!(lowered.source().roster.is_none());
+        let (_program, returned_source) = lowered.into_program_and_source();
+        assert!(returned_source.correspondence.forms.is_empty());
+    }
+
+    #[test]
+    fn declaration_custody_with_rejects_invalid_or_missing_symbols() {
+        let invalid = symbols::SymbolHandle::invalid();
+        assert!(
+            selection_questions::declaration_custody_with(invalid, |_| {
+                Some(DeclarationCustody::Toolchain)
+            })
+            .is_err()
+        );
+        let valid = symbols::SymbolHandle::from_parts(3, 1);
+        assert!(selection_questions::declaration_custody_with(valid, |_| None).is_err());
+        assert_eq!(
+            selection_questions::declaration_custody_with(valid, |_| {
+                Some(DeclarationCustody::Toolchain)
+            }),
+            Ok(DeclarationCustody::Toolchain)
+        );
     }
 }

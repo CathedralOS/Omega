@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use build_model::values::BuildTimeValue;
 use published_source_invocation::{
-    CheckedSourceCall, PublishedInvocationProgram, PublishedSourceInvocation, SourceInvocationSite,
+    CheckedSourceCall, PublishedInvocationProgram, PublishedSourceFreeInvocation,
+    PublishedSourceInvocation, SourceFreeInvocationSite, SourceInvocationSite,
 };
 use typed_trees::source_state;
 
@@ -75,6 +76,15 @@ pub struct SourceInvocationInputs<'a> {
     pub inputs: &'a Arc<[BuildTimeValue]>,
 }
 
+/// Source-free invocation inputs for additive side-table callers that record
+/// compile-time evaluations without `FrozenTypedTrees` or `TypedTrees`.
+pub struct SourceFreeInvocationInputs<'a> {
+    pub site: SourceFreeInvocationSite,
+    pub requested_by_constant: bool,
+    pub arguments: &'a Arc<[BuildTimeValue]>,
+    pub inputs: &'a Arc<[BuildTimeValue]>,
+}
+
 /// The interpreter's result and the evidence of the work it actually performed.
 pub struct RecordedSourceInvocation {
     value: Result<build_time_evaluation::invocations::InvocationValue, String>,
@@ -83,15 +93,17 @@ pub struct RecordedSourceInvocation {
 }
 
 impl RecordedSourceInvocation {
-    pub fn record(
-        call: SourceInvocationInputs<'_>,
-        published: PublishedSourceInvocation<'_>,
+    fn record_checked(
+        checked: CheckedSourceCall,
+        program: PublishedInvocationProgram<'_>,
+        requested_by_constant: bool,
+        constant_input: Option<Arc<source_state::TypedTrees>>,
+        arguments: &Arc<[BuildTimeValue]>,
+        inputs: &Arc<[BuildTimeValue]>,
         admission: build_model::admission::AdmittedCompilerEvaluation,
         meter: &build_model::work::EvaluationWorkMeter,
         run: Result<build_time_evaluation::invocations::InvocationOutcome, String>,
     ) -> Result<Self, String> {
-        let (checked, program) = published.into_parts();
-        checked.require_site(&call.site)?;
         let account = meter
             .payment()
             .invocation()
@@ -119,16 +131,11 @@ impl RecordedSourceInvocation {
                 reason: reason.clone(),
             },
         };
-        let constant_source = call
-            .site
-            .request_source
-            .const_declaration_by_symbol(call.site.requester)
-            .map(|_| Arc::clone(call.site.request_source));
         let receipt = PureTerminalEvaluationReceipt {
             site: checked,
-            requested_by_constant: constant_source.is_some(),
-            arguments: Arc::clone(call.arguments),
-            inputs: Arc::clone(call.inputs),
+            requested_by_constant,
+            arguments: Arc::clone(arguments),
+            inputs: Arc::clone(inputs),
             admission,
             execution,
             account,
@@ -140,8 +147,59 @@ impl RecordedSourceInvocation {
         Ok(Self {
             value,
             receipt,
-            constant_input: constant_source,
+            constant_input,
         })
+    }
+
+    pub fn record(
+        call: SourceInvocationInputs<'_>,
+        published: PublishedSourceInvocation<'_>,
+        admission: build_model::admission::AdmittedCompilerEvaluation,
+        meter: &build_model::work::EvaluationWorkMeter,
+        run: Result<build_time_evaluation::invocations::InvocationOutcome, String>,
+    ) -> Result<Self, String> {
+        let (checked, program) = published.into_parts();
+        checked.require_site(&call.site)?;
+        let constant_source = call
+            .site
+            .request_source
+            .const_declaration_by_symbol(call.site.requester)
+            .map(|_| Arc::clone(call.site.request_source));
+        Self::record_checked(
+            checked,
+            program,
+            constant_source.is_some(),
+            constant_source,
+            call.arguments,
+            call.inputs,
+            admission,
+            meter,
+            run,
+        )
+    }
+
+    /// Record a compile-time invocation published through the source-free
+    /// additive side-table path without retaining `TypedTrees`.
+    pub fn record_source_free(
+        call: SourceFreeInvocationInputs<'_>,
+        published: PublishedSourceFreeInvocation<'_>,
+        admission: build_model::admission::AdmittedCompilerEvaluation,
+        meter: &build_model::work::EvaluationWorkMeter,
+        run: Result<build_time_evaluation::invocations::InvocationOutcome, String>,
+    ) -> Result<Self, String> {
+        let (checked, program) = published.into_checked_parts();
+        checked.require_source_free_site(&call.site)?;
+        Self::record_checked(
+            checked,
+            program,
+            call.requested_by_constant,
+            None,
+            call.arguments,
+            call.inputs,
+            admission,
+            meter,
+            run,
+        )
     }
 
     /// Keep the work that ran even when its caller refuses the returned observations.
@@ -187,8 +245,29 @@ impl PureTerminalEvaluationReceipt {
     )> {
         self.site.emitted_site()
     }
+    pub const fn is_source_free(&self) -> bool {
+        self.site.is_source_free()
+    }
+    pub const fn requested_by_constant(&self) -> bool {
+        self.requested_by_constant
+    }
     pub fn require_site(&self, current: &SourceInvocationInputs<'_>) -> Result<(), String> {
         self.site.require_site(&current.site)?;
+        if !Arc::ptr_eq(&self.arguments, current.arguments)
+            || !Arc::ptr_eq(&self.inputs, current.inputs)
+        {
+            return Err("evaluation receipt belongs to another call's inputs".into());
+        }
+        Ok(())
+    }
+    pub fn require_source_free_site(
+        &self,
+        current: &SourceFreeInvocationInputs<'_>,
+    ) -> Result<(), String> {
+        self.site.require_source_free_site(&current.site)?;
+        if self.requested_by_constant != current.requested_by_constant {
+            return Err("evaluation receipt belongs to another source invocation".into());
+        }
         if !Arc::ptr_eq(&self.arguments, current.arguments)
             || !Arc::ptr_eq(&self.inputs, current.inputs)
         {
