@@ -586,3 +586,224 @@ machine test_operation_permissions_flat_tables()
     assert_true(|sq|::declared_find_row(@dup_declared[..], 2u64, 10u64) == 2u64);
     assert_true(|sq|::declared_find_row(@dup_declared[..], 5u64, 10u64) == 5u64);
 }
+
+machine test_borrowed_block_params_precomputation_and_sorted_lookups()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `#19687` (`Declared::new` + `is_borrowed_block_parameter`):
+    // 1. Positive + fail-closed negative twins for candidate block/place uniqueness.
+    let cands: [|sq|::BorrowedBlockParamCandidate; 7] = [
+        |sq|::BorrowedBlockParamCandidate { place: 40u64, block_id: 2u64, position: 1u64 }, // valid
+        |sq|::BorrowedBlockParamCandidate { place: 10u64, block_id: 1u64, position: 0u64 }, // valid
+        |sq|::BorrowedBlockParamCandidate { place: 20u64, block_id: 3u64, position: 0u64 }, // dup block 3 -> excluded
+        |sq|::BorrowedBlockParamCandidate { place: 30u64, block_id: 4u64, position: 0u64 }, // missing block 4 -> excluded
+        |sq|::BorrowedBlockParamCandidate { place: 50u64, block_id: 5u64, position: 0u64 }, // dup place row 50 -> excluded
+        |sq|::BorrowedBlockParamCandidate { place: 60u64, block_id: 6u64, position: 0u64 }, // wrong kind (not block param) -> excluded
+        |sq|::BorrowedBlockParamCandidate { place: 70u64, block_id: 7u64, position: 2u64 } // wrong position (row says 1) -> excluded
+    ];
+    let block_ids: [u64; 8] = [1u64, 2u64, 3u64, 3u64, 5u64, 6u64, 7u64, 99u64];
+    let place_rows: [|sq|::StructuralPlaceKindRow; 8] = [
+        |sq|::StructuralPlaceKindRow {
+            place: 10u64,
+            is_block_param: true,
+            block_id: 1u64,
+            position: 0u64
+        },
+        |sq|::StructuralPlaceKindRow {
+            place: 40u64,
+            is_block_param: true,
+            block_id: 2u64,
+            position: 1u64
+        },
+        |sq|::StructuralPlaceKindRow {
+            place: 20u64,
+            is_block_param: true,
+            block_id: 3u64,
+            position: 0u64
+        },
+        |sq|::StructuralPlaceKindRow {
+            place: 30u64,
+            is_block_param: true,
+            block_id: 4u64,
+            position: 0u64
+        },
+        |sq|::StructuralPlaceKindRow {
+            place: 50u64,
+            is_block_param: true,
+            block_id: 5u64,
+            position: 0u64
+        },
+        |sq|::StructuralPlaceKindRow {
+            place: 50u64,
+            is_block_param: true,
+            block_id: 5u64,
+            position: 0u64
+        },
+        |sq|::StructuralPlaceKindRow {
+            place: 60u64,
+            is_block_param: false,
+            block_id: 6u64,
+            position: 0u64
+        },
+        |sq|::StructuralPlaceKindRow {
+            place: 70u64,
+            is_block_param: true,
+            block_id: 7u64,
+            position: 1u64
+        }
+    ];
+    mutable sb: [u64; 8];
+    mutable sbc: [u8; 8];
+    mutable sc: [|sq|::BorrowedBlockParamCandidate; 8];
+    mutable spc: [u8; 8];
+    mutable spm: [bool; 8];
+    mutable out_places: [u64; 8];
+
+    let count: u64 = |sq|::collect_borrowed_block_params(
+        @cands[..],
+        @block_ids[..],
+        @place_rows[..],
+        @mutable sb[..],
+        @mutable sbc[..],
+        @mutable sc[..],
+        @mutable spc[..],
+        @mutable spm[..],
+        @mutable out_places[..]
+    );
+    assert_true(count == 2u64);
+    assert_true(out_places[0u64] == 10u64 && out_places[1u64] == 40u64);
+    assert_true(|sq|::is_borrowed_block_parameter(@out_places[..], count, 10u64));
+    assert_true(|sq|::is_borrowed_block_parameter(@out_places[..], count, 40u64));
+    assert_true(!|sq|::is_borrowed_block_parameter(@out_places[..], count, 20u64));
+    assert_true(!|sq|::is_borrowed_block_parameter(@out_places[..], count, 30u64));
+    assert_true(!|sq|::is_borrowed_block_parameter(@out_places[..], count, 50u64));
+    assert_true(!|sq|::is_borrowed_block_parameter(@out_places[..], count, 60u64));
+    assert_true(!|sq|::is_borrowed_block_parameter(@out_places[..], count, 70u64));
+    assert_true(!|sq|::is_borrowed_block_parameter(@out_places[..], 0u64, 10u64));
+
+    // 2. Duplicate candidate place fails closed (excluded).
+    let dup_cands: [|sq|::BorrowedBlockParamCandidate; 2] = [
+        |sq|::BorrowedBlockParamCandidate { place: 10u64, block_id: 1u64, position: 0u64 },
+        |sq|::BorrowedBlockParamCandidate { place: 10u64, block_id: 1u64, position: 0u64 }
+    ];
+    assert_true(|sq|::collect_borrowed_block_params(
+        @dup_cands[..],
+        @block_ids[..],
+        @place_rows[..],
+        @mutable sb[..],
+        @mutable sbc[..],
+        @mutable sc[..],
+        @mutable spc[..],
+        @mutable spm[..],
+        @mutable out_places[..]
+    ) == 0u64);
+
+    // 3. Insufficient scratch/output capacity fails closed (returns 0).
+    mutable tiny_out: [u64; 2];
+    assert_true(|sq|::collect_borrowed_block_params(
+        @cands[..],
+        @block_ids[..],
+        @place_rows[..],
+        @mutable sb[..],
+        @mutable sbc[..],
+        @mutable sc[..],
+        @mutable spc[..],
+        @mutable spm[..],
+        @mutable tiny_out[..]
+    ) == 0u64);
+
+    // 4. Sorted declared-root and domain lookups (dense base-offset, sparse binary search, and duplicate rejection).
+    let empty_m: |sq|::MembershipsSummary = |sq|::MembershipsSummary {
+        whole_start: 0u64,
+        whole_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    let sorted_roots: [|sq|::DeclaredRootRow; 4] = [
+        |sq|::DeclaredRootRow { place: 10u64, carrier: 1u64, memberships: empty_m },
+        |sq|::DeclaredRootRow { place: 11u64, carrier: 1u64, memberships: empty_m },
+        |sq|::DeclaredRootRow { place: 15u64, carrier: 1u64, memberships: empty_m },
+        |sq|::DeclaredRootRow { place: 42u64, carrier: 1u64, memberships: empty_m }
+    ];
+    assert_true(|sq|::declared_find_row_sorted(@sorted_roots[..], 4u64, 10u64) == 0u64);
+    assert_true(|sq|::declared_find_row_sorted(@sorted_roots[..], 4u64, 11u64) == 1u64);
+    assert_true(|sq|::declared_find_row_sorted(@sorted_roots[..], 4u64, 15u64) == 2u64);
+    assert_true(|sq|::declared_find_row_sorted(@sorted_roots[..], 4u64, 42u64) == 3u64);
+    assert_true(|sq|::declared_find_row_sorted(@sorted_roots[..], 4u64, 13u64) == 4u64);
+    let dup_roots: [|sq|::DeclaredRootRow; 2] = [
+        |sq|::DeclaredRootRow { place: 10u64, carrier: 1u64, memberships: empty_m },
+        |sq|::DeclaredRootRow { place: 10u64, carrier: 2u64, memberships: empty_m }
+    ];
+    assert_true(|sq|::declared_find_row_sorted(@dup_roots[..], 2u64, 10u64) == 2u64);
+
+    let sorted_domains: [|dr|::DomainDeclRow; 4] = [
+        |dr|::DomainDeclRow {
+            id: 5u64,
+            carrier: 100u64,
+            semantic_domain: 5u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        },
+        |dr|::DomainDeclRow {
+            id: 6u64,
+            carrier: 100u64,
+            semantic_domain: 6u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        },
+        |dr|::DomainDeclRow {
+            id: 12u64,
+            carrier: 100u64,
+            semantic_domain: 12u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        },
+        |dr|::DomainDeclRow {
+            id: 30u64,
+            carrier: 100u64,
+            semantic_domain: 30u64,
+            complete_predicate_theory: true,
+            has_content_projection: false,
+            content_observes_no_storage: false,
+            has_predicate: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_establishment_routes: false,
+            has_access_rules: false,
+            req_start: 0u64,
+            req_len: 0u64
+        }
+    ];
+    assert_true(|dr|::find_domain_row_sorted(@sorted_domains[..], 4u64, 5u64) == 0u64);
+    assert_true(|dr|::find_domain_row_sorted(@sorted_domains[..], 4u64, 6u64) == 1u64);
+    assert_true(|dr|::find_domain_row_sorted(@sorted_domains[..], 4u64, 12u64) == 2u64);
+    assert_true(|dr|::find_domain_row_sorted(@sorted_domains[..], 4u64, 30u64) == 3u64);
+    assert_true(|dr|::find_domain_row_sorted(@sorted_domains[..], 4u64, 9u64) == 4u64);
+    let dup_domains: [|dr|::DomainDeclRow; 2] = [sorted_domains[0u64], sorted_domains[0u64]];
+    assert_true(|dr|::find_domain_row_sorted(@dup_domains[..], 2u64, 5u64) == 2u64);
+}
