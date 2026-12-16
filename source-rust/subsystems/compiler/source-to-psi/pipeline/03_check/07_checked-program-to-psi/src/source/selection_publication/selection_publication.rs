@@ -5,11 +5,19 @@
 //! - [`declarations`] assigns canonical declaration identities and callable scopes.
 //! - [`package_callables`] collects opened-package callable contracts.
 
+pub(crate) mod context;
 mod declarations;
 mod package_callables;
 mod questions;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use context::TypedTreesSelectionContext;
+pub use context::{
+    InvocationNodeSummary, RequirementCallValidationRequest, SelectionSourceContext,
+    SelectionSourceFileMetadata, SourceFreeSelectionContext, SourceFreeSymbolEntry,
+    ValidatedCleanupSummary,
+};
 
 use diagnostics::Diagnostic;
 use semantic_vocabulary::source_selections::{SelectionForm, SelectionQuestions};
@@ -25,7 +33,7 @@ use questions::Questions;
 
 #[derive(Clone, Copy)]
 pub(crate) struct SelectionSourceView<'a> {
-    source: &'a FrozenTypedTrees,
+    context: &'a dyn SelectionSourceContext,
     elaboration: &'a terminal_check_tables::program::Elaboration,
     correspondence: &'a lowered_source_publication::SourceCorrespondence,
 }
@@ -36,31 +44,23 @@ impl<'a> SelectionSourceView<'a> {
         elaboration: &'a terminal_check_tables::program::Elaboration,
         correspondence: &'a lowered_source_publication::SourceCorrespondence,
     ) -> Self {
+        Self::with_context(source, elaboration, correspondence)
+    }
+
+    pub(crate) fn with_context(
+        context: &'a dyn SelectionSourceContext,
+        elaboration: &'a terminal_check_tables::program::Elaboration,
+        correspondence: &'a lowered_source_publication::SourceCorrespondence,
+    ) -> Self {
         Self {
-            source,
+            context,
             elaboration,
             correspondence,
         }
     }
 
-    pub(crate) fn from_lowered(
-        lowered: &'a lowered_source_publication::LoweredSourcePublication,
-    ) -> Option<Self> {
-        let terminal_check_tables::TerminalCompilation::Prepared(prepared) = lowered.program()
-        else {
-            return None;
-        };
-        let elaboration = prepared.closure.as_ref().ok()?;
-        lowered.source().correspondence.forms.first()?.as_ref()?;
-        Some(Self {
-            source: lowered.source().owner.trees(),
-            elaboration,
-            correspondence: &lowered.source().correspondence,
-        })
-    }
-
-    pub(crate) fn source(&self) -> &'a FrozenTypedTrees {
-        self.source
+    pub(crate) fn context(&self) -> &'a dyn SelectionSourceContext {
+        self.context
     }
 
     pub(crate) fn elaboration(&self) -> &'a terminal_check_tables::program::Elaboration {
@@ -89,7 +89,7 @@ impl<'a> SelectionSourceView<'a> {
     pub(crate) fn dependency_calls(
         &self,
     ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        crate::production::accepted::dependency_calls_for(self.source, &self.correspondence().calls)
+        self.context.dependency_calls(&self.correspondence().calls)
     }
 }
 
@@ -184,7 +184,13 @@ pub(crate) fn prepare(
     module: &TerminalModule,
     consent: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
 ) -> Result<PreparedSelections, Diagnostic> {
-    prepare_view(source.selection_view(), module, consent)
+    let context = TypedTreesSelectionContext::new(source.source().as_ref());
+    let view = SelectionSourceView::with_context(
+        &context,
+        source.closure().elaboration(),
+        source.correspondence_set(),
+    );
+    prepare_view(view, module, consent)
 }
 
 pub(crate) fn prepare_view(
@@ -219,16 +225,16 @@ pub(crate) fn prepare_view(
             return false;
         };
         let Some(consent) = consent else { return false };
-        let symbols = &source.source().symbols;
+        let context = source.context();
         let Some(span) = source
             .elaboration()
             .machines
             .get(id)
-            .and_then(|symbol| symbols.symbol_provenance_source_span(*symbol))
+            .and_then(|symbol| context.symbol_provenance_source_span(*symbol))
         else {
             return false;
         };
-        symbols.source_map().is_some_and(|map| {
+        context.source_map().is_some_and(|map| {
             consent.allows_selection(&map, span, span, source_provenance::DependencyScope::Build)
         })
     });

@@ -170,15 +170,139 @@ fn judge_entry(
 }
 
 #[cfg(test)]
+pub(crate) fn empty_test_machine(
+    id: semantic_vocabulary::MachineId,
+    entry: semantic_vocabulary::BlockId,
+    contract_id: semantic_vocabulary::ContractId,
+) -> terminal_psi::TerminalMachine {
+    terminal_psi::TerminalMachine {
+        call_formations: Vec::new(),
+        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::default(),
+        id,
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Vec::new(),
+        block_entry_claims: Vec::new(),
+        loan_completions: Vec::new(),
+        content_identity_reshuffles: Vec::new(),
+        content_partition_compositions: Vec::new(),
+        entry,
+        blocks: Vec::new(),
+        contract: terminal_psi::MachineContract {
+            id: contract_id,
+            declaration: None,
+            selected_application: None,
+            parameters: Vec::new(),
+            parameter_order: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: terminal_psi::TerminalMachineResult::Unit,
+            result_lifetimes: None,
+            entry_claims: Vec::new(),
+            declared_service_reach: None,
+            declared_synchronous_entries: None,
+            declared_crash_routes: None,
+            declared_suspension: None,
+            declared_blocking: None,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            declared_must_crash: false,
+            published_may_suspend: false,
+            published_may_block: false,
+            closed_reach_application: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+            published_writes: None,
+            termination: semantic_vocabulary::Termination::NoGuarantee,
+            content_entry_claims: Vec::new(),
+            crash_routes: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
+            requires: Vec::new(),
+            source_checked_requires: Vec::new(),
+            ensures: Vec::new(),
+            outcome_specific_ensures: Vec::new(),
+        },
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn empty_test_elaboration(
+    module: terminal_psi::TerminalModule,
+) -> terminal_check_tables::program::Elaboration {
+    terminal_check_tables::program::Elaboration {
+        installation_bound_refinement: None,
+        module,
+        tables: Default::default(),
+        sources: Default::default(),
+        boundaries: Default::default(),
+        boundary_owners: Default::default(),
+        names: Default::default(),
+        domain_sources: Default::default(),
+        calling_relationship_spans: Vec::new(),
+        machines: Default::default(),
+        private_inputs: Vec::new(),
+        private_helpers: Vec::new(),
+        requirements: Vec::new(),
+        root_witness_callees: Vec::new(),
+        requirement_ceilings: Default::default(),
+        selections: Vec::new(),
+        applications: Vec::new(),
+        value_parameters: Default::default(),
+        generic_binders: Vec::new(),
+        generic_storage: Vec::new(),
+        nominal_types: Vec::new(),
+        nominal_calls: Vec::new(),
+        value_arguments: Default::default(),
+        generic_templates: Vec::new(),
+        conformance_witnesses: Vec::new(),
+        supplied: Vec::new(),
+        provider_candidate_intents: Vec::new(),
+        witness_boundary_conformances: Vec::new(),
+        undeclared: Vec::new(),
+        check_form_envelopes: Vec::new(),
+        static_reach_parameters: Vec::new(),
+        static_reach_applications: Vec::new(),
+        static_reach_summaries: Vec::new(),
+        generic_callable_declarations: Vec::new(),
+        reach: Default::default(),
+        external_provider_candidates: Vec::new(),
+        static_schemas: Vec::new(),
+        static_conformances: Vec::new(),
+        predicate_sources: Vec::new(),
+        clause_applications: Vec::new(),
+    }
+}
+
+#[cfg(test)]
 pub(crate) use production::accepted::DeclaredRequirementApplication;
 
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
-pub use build::receiver::CheckedBuildReceiver;
+pub use build::companions::{
+    BuildBoundaryClassification, BuildCompanionsSourceContext, BuildPreludeOperandKind,
+    BuildSelectionCallSummary, DeclaredBuildSelectionOccurrence, SourceFreeBuildCompanionsContext,
+};
+pub use build::receiver::{
+    BuildReceiverRecordSummary, BuildReceiverSourceContext, CheckedBuildReceiver,
+    SourceFreeBuildReceiverContext, StaticBuildReceiverContext, check_build_receiver,
+};
 pub use production::accepted::{
     AcceptedTerminalSource, DeclaredBoundaryRequirement, PreparedTerminalPublication,
     boundary_requirements_declared_for, publish_checked_program,
 };
+pub use production::invocation_site::{
+    InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceContext,
+    InvocationSiteSourceSummary, SourceFreeInvocationSiteContext, StaticInvocationSiteContext,
+    check_invocation_with_context, check_invocation_with_summary,
+};
 pub use source::publication::{SourcePublication, check_lowered_selections};
+pub use source::selection_publication::{
+    InvocationNodeSummary, RequirementCallValidationRequest, SelectionSourceContext,
+    SelectionSourceFileMetadata, SourceFreeSelectionContext, SourceFreeSymbolEntry,
+    ValidatedCleanupSummary,
+};
 pub use source::selections::TerminalSourceSelections;
 
 pub use build::bindings::{
