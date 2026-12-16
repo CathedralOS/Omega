@@ -123,7 +123,12 @@ pub(crate) fn publish_stage_with_typing(
     let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
         #[cfg(feature = "publication-profile")]
         let _window = profile::start(timings.is_enabled(), "publish");
-        if matches!(entry, ProductEntry::PackageReview) {
+        // A root application is reviewed as an executable even when the
+        // package manager requested the judgment. Only entryless package
+        // inventories can carry pending native registrations.
+        if matches!(entry, ProductEntry::PackageReview)
+            && checked.terminal_publication.accepted()?.entry().is_none()
+        {
             checked.terminal_publication.review_package(
                 &product.optimizations,
                 product.declaration_scope.as_deref().map(|scope| scope as _),
