@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use product/imported_member_test.omg as imported;
 use product/query_answers_test.omg as query_answers;
 use product/product_imports_test.omg as deferred;
+use product/native_imports_test.omg as native_selection;
 use product/query_identities_test.omg as identities;
 use product/query_signatures_test.omg as signatures;
 use build_entry_test.omg as test;
@@ -117,6 +118,7 @@ machine build(
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
+    _ = builder.tests.group::<|native_selection|::NativeImportSelectionTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|identities|::QueryIdentityTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|signatures|::QuerySignatureTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|installed|::InstalledRequestTests::run, |receiver|::with_buffers>();

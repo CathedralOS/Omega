@@ -89,7 +89,36 @@ machine spelling<'page>(
     }
 }
 
-// Query and group callers check their own occurrence and clear output
+// An executed selection belongs to the checked Build machine at its
+// original declaration span, even if another page repeats the name.
+machine owns_call(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    source: @[u8],
+    author: |syntax|::SyntaxSourceSpan
+) -> bool {
+    let parent: u64 = (scope as u64) -| 1;
+    let start: u64 = author.span.start;
+    let end: u64 = author.span.end;
+    transition {
+        !|symbols|::is_ok(resolved) || !resolved.has_file_selection || scope == 0 || scope > resolved.symbol_count -> false,
+        parent >= |symbols|::MAX_SYMBOLS || !resolved.module_in_build_scope[parent] || start >= end || end > source.length -> false,
+        _ -> {
+            let name: u32 = |symbols|::lookup_name_id(@resolved.names, @source[start..end]);
+            let id: u32 = |symbols|::find_direct_child_in_namespace(resolved, scope, name, |symbols|::NS_VALUE);
+            let slot: u64 = (id as u64) -| 1;
+            transition {
+                id == 0 || slot >= |symbols|::MAX_SYMBOLS || resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
+                _ -> {
+                    let declaration: |syntax|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
+                    declaration.source_id == author.source_id && declaration.span.start == start && declaration.span.end == end
+                }
+            }
+        }
+    }
+}
+
+// Query, group and native callers check their own occurrence and clear output
 // before looking up an individual operand in the issuing page.
 machine select_operand(
     source: @[u8],

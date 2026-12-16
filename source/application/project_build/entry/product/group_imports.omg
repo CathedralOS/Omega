@@ -37,33 +37,6 @@ machine current(
     }
 }
 
-machine owns_call(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    scope: u32,
-    source: @[u8],
-    author: |syntax|::SyntaxSourceSpan
-) -> bool {
-    let parent: u64 = (scope as u64) -| 1;
-    let start: u64 = author.span.start;
-    let end: u64 = author.span.end;
-    transition {
-        !|symbols|::is_ok(resolved) || !resolved.has_file_selection || scope == 0 || scope > resolved.symbol_count -> false,
-        parent >= |symbols|::MAX_SYMBOLS || !resolved.module_in_build_scope[parent] || start >= end || end > source.length -> false,
-        _ -> {
-            let name: u32 = |symbols|::lookup_name_id(@resolved.names, @source[start..end]);
-            let id: u32 = |symbols|::find_direct_child_in_namespace(resolved, scope, name, |symbols|::NS_VALUE);
-            let slot: u64 = (id as u64) -| 1;
-            transition {
-                id == 0 || slot >= |symbols|::MAX_SYMBOLS || resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
-                _ -> {
-                    let declaration: |syntax|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
-                    declaration.source_id == author.source_id && declaration.span.start == start && declaration.span.end == end
-                }
-            }
-        }
-    }
-}
-
 public machine select(
     session: @|installed|::Session,
     index: u64,
@@ -97,7 +70,7 @@ public machine select(
             transition {
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start ->
                     |deferred|::Selection::Refused,
-                !owns_call(resolved, scope, source, author) || call.span.start >= call.span.end || call.span.end >= subject.written.start ->
+                !|deferred|::owns_call(resolved, scope, source, author) || call.span.start >= call.span.end || call.span.end >= subject.written.start ->
                     |deferred|::Selection::Refused,
                 fixture.name == 0 && (fixture.applied || fixture.written.start != 0 || fixture.written.end != 0) -> |deferred|::Selection::Refused,
                 requirement.length == 0 || (fixture.name != 0 && (fixture.written.start <= subject.written.end || adapter.length == 0)) ->
