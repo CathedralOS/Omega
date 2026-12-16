@@ -1090,6 +1090,33 @@ mod tests {
     use super::*;
     use semantic_vocabulary::IntegerType;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mapped_errno_is_shared_only_within_the_invocation() {
+        let mapped = || {
+            FilesystemContext::new(TerminalFilesystemDelegation::Mapped(Default::default()))
+                .unwrap()
+        };
+        let first = mapped();
+        let slot = first.clone();
+        let second = mapped();
+        first.posix_errno().unwrap().set(13);
+        assert_eq!(slot.posix_errno().unwrap().get(), 13);
+        assert_eq!(second.posix_errno().unwrap().get(), 0);
+        for delegation in [
+            TerminalFilesystemDelegation::Unprovided,
+            TerminalFilesystemDelegation::StandardStreamsOnly,
+            TerminalFilesystemDelegation::HostNamespace,
+        ] {
+            assert!(
+                FilesystemContext::new(delegation)
+                    .unwrap()
+                    .posix_errno()
+                    .is_none()
+            );
+        }
+    }
+
     fn canonical_filesystem_module() -> terminal_psi::TerminalModule {
         use application_identity::type_identity::encoding::{
             CoordinateTag, atom, bare, byte_atom, compound,

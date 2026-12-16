@@ -44,7 +44,8 @@ fn a_psi_product_reads_its_own_mount_and_writes_only_to_its_output() {
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
-    // The Product only creates this file after reading R and observing EACCES on a write-open.
+    // Creation requires reading R, refusing the write-open, resolving /r/x,
+    // and distinguishing a missing file from an ungranted path via errno.
     assert!(output.join("x").is_file());
     assert_eq!(fs::read(input.join("x")).unwrap(), b"R");
     assert_eq!(fs::read(build.join("x")).unwrap(), b"B");

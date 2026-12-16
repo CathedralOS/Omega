@@ -1,5 +1,7 @@
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {system}/calling.omg as abi;
+use {system}/filesystem.omg;
+use {system}/filesystem_host.omg as paths;
 use {system}/families/posix/byte_view_calling.omg as byte_views;
 
 public boundary trait Files {
@@ -58,7 +60,53 @@ public LinuxArm64FilesProvider satisfies Files {
         LinuxArm64Files::close(fd)
     }
 }
-public machine main() reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+// Resolve a relative guest name, then force two distinct errors through
+// the same guest errno slot. Neither call may see the process namespace.
+machine check_paths() -> bool blocks? reaches |authority|::FilesystemMetadataQuery {
+    mutable output: [u8; 16];
+    let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("r/x" as + |paths|::Path, @mutable output[..]);
+    transition result {
+        |filesystem|::UnitResult::Ok -> blocks? check_name(output),
+        _ -> (false)
+    }
+    machine check_name(output: [u8; 16]) -> bool blocks? {
+        transition output[0] == 47u8 && output[1] == 114u8 && output[2] == 47u8
+            && output[3] == 120u8 && output[4] == 0u8 {
+            true -> blocks? missing(),
+            _ -> (false)
+        }
+    }
+    machine missing() -> bool blocks? {
+        mutable output: [u8; 16];
+        let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("/r/missing" as + |paths|::Path, @mutable output[..]);
+        transition result {
+            |filesystem|::UnitResult::Error { kind } -> blocks? missing_kind(kind),
+            _ -> (false)
+        }
+    }
+    machine missing_kind(kind: |filesystem|::ErrorKind) -> bool blocks? {
+        transition kind {
+            |filesystem|::ErrorKind::NotFound -> blocks? outside(),
+            _ -> (false)
+        }
+    }
+    machine outside() -> bool blocks? {
+        mutable output: [u8; 16];
+        let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("/main.omg" as + |paths|::Path, @mutable output[..]);
+        transition result {
+            |filesystem|::UnitResult::Error { kind } -> denied_kind(kind),
+            _ -> (false)
+        }
+    }
+    machine denied_kind(kind: |filesystem|::ErrorKind) -> bool {
+        transition kind {
+            |filesystem|::ErrorKind::PermissionDenied -> (true),
+            _ -> (false)
+        }
+    }
+}
+
+public machine main() blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable path: [u8; 4096];
     // Null-terminated /r/x in the kernel's fixed path buffer.
     path[0] = 47u8;
@@ -70,7 +118,8 @@ public machine main() reaches |authority|::FilesystemContentRead + |authority|::
     let actual: i64 = Files::read(fd, @mutable contents, 1u64);
     let closed: i32 = Files::close(fd);
     let denied: i32 = Files::openat(-100i32, @path, 1i32, 0i32);
-    transition actual == 1i64 && contents[0] == 82u8 && denied == -13i32 && closed == 0i32 {
+    let paths_ok: bool = blocks? check_paths();
+    transition paths_ok && actual == 1i64 && contents[0] == 82u8 && denied == -13i32 && closed == 0i32 {
         true -> success(), _ -> done()
     }
     machine success() reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
