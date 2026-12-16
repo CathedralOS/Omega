@@ -1,3 +1,4 @@
+use linked_executable.omg as linker;
 use version_requirements.omg as requirements;
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
@@ -12,6 +13,7 @@ use imports.omg as imp;
 public data ElfTestBufs {
     file_buf: [u8; 16384];
     table_buf: [u8; 512];
+    linker: |linker|::Workspace;
     sysv: |dt|::ElfSysvHash;
     gnu: |dt|::ElfGnuHash;
     dyn_plan: |dl|::DynamicLayoutPlan;
@@ -1791,4 +1793,180 @@ public machine version_requirements_group_interleaved_imports(
     );
     require_ok(split.ok && split.need_count == 2 && split.auxiliary_count == 2);
     require_ok(versions[1] == 3 && versions[2] == 1 && versions[3] == 2);
+}
+
+public trait LinkedElfTests {
+    machine run(
+        bufs: @mutable ElfTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_linked_elf_exit(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies LinkedElfTests::run
+    crashes? Trap
+{
+    let text: [u8; 12] = [191, 37, 0, 0, 0, 232, 0, 0, 0, 0, 15, 11];
+    let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0libc.so.6\0";
+    let interpreter: @[u8] = "/lib64/ld-linux-x86-64.so.2\0";
+    mutable requests: [|imp|::ElfImportRequest; 1] = [|imp|::ElfImportRequest { plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |tp|::ARCH_X86_64, object: |dt|::NameSpan { start: 18, len: 9 }, symbol: |dt|::NameSpan { start: 13, len: 4 }, version: |dt|::NameSpan { start: 1, len: 11 }, reloc_count: 1,.. }];
+    mutable sites: [|linker|::Call; 1] = [|linker|::Call { relocation_offset: 6, request: 0 }];
+    let image: |de|::DynamicEmitResult = |linker|::emit_versioned_calls(
+        |tp|::ARCH_X86_64,
+        0,
+        @text[..],
+        "",
+        interpreter,
+        strings,
+        @requests[..],
+        @sites[..],
+        @mutable bufs.table_buf[..],
+        @mutable bufs.linker,
+        @mutable bufs.file_buf[..]
+    );
+    require_ok(image.status == |de|::DYN_EMIT_OK && image.total_bytes > 4096);
+    let versym: u64 = bufs.linker.plan.sections[5].file_offset;
+    let verneed: u64 = bufs.linker.plan.sections[6].file_offset;
+    match versym < 16380 && verneed < 16352 {
+        true -> require_ok(bufs.file_buf[versym + 2] == 2 && bufs.file_buf[verneed + 4] == 18 && bufs.file_buf[verneed + 24] == 1),
+        false -> {
+            crash Trap;
+        }
+    };
+    require_ok(bufs.file_buf[4102] == 22 && bufs.file_buf[4103] == 0 && bufs.file_buf[4104] == 0 && bufs.file_buf[4105] == 0);
+    // Validate the second architecture with its own interpreter and GLIBC baseline.
+    let arm: [u8; 12] = [160, 4, 128, 82, 0, 0, 0, 148, 0, 0, 32, 212];
+    requests[0].target_arch = |tp|::ARCH_AARCH64;
+    requests[0].version.len = 10;
+    requests[0].symbol.start = 12;
+    requests[0].object.start = 17;
+    sites[0].relocation_offset = 4;
+    mutable arm_output: [u8; 147456];
+    let arm_image: |de|::DynamicEmitResult = |linker|::emit_versioned_calls(
+        |tp|::ARCH_AARCH64,
+        0,
+        @arm[..],
+        "",
+        "/lib/ld-linux-aarch64.so.1\0",
+        "\0GLIBC_2.17\0exit\0libc.so.6\0",
+        @requests[..],
+        @sites[..],
+        @mutable bufs.table_buf[..],
+        @mutable bufs.linker,
+        @mutable arm_output[..]
+    );
+    require_ok(arm_image.status == |de|::DYN_EMIT_OK && arm_output[18] == 183);
+    // No call, short scratch and malformed name spans all refuse before overwriting output.
+    requests[0].target_arch = |tp|::ARCH_X86_64;
+    requests[0].version.len = 11;
+    requests[0].symbol.start = 13;
+    requests[0].object.start = 18;
+    sites[0].relocation_offset = 6;
+    require_ok(|linker|::emit_versioned_calls(
+        |tp|::ARCH_X86_64,
+        0,
+        @text[..],
+        "",
+        interpreter,
+        strings,
+        @requests[..],
+        @sites[..0],
+        @mutable bufs.table_buf[..],
+        @mutable bufs.linker,
+        @mutable arm_output[..]
+    ).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(|linker|::emit_versioned_calls(
+        |tp|::ARCH_X86_64,
+        0,
+        @text[..],
+        "",
+        interpreter,
+        strings,
+        @requests[..],
+        @sites[..],
+        @mutable bufs.table_buf[..11],
+        @mutable bufs.linker,
+        @mutable arm_output[..]
+    ).status == |de|::DYN_EMIT_ERR_BUFFER_TOO_SMALL);
+    requests[0].version.start = 2;
+    require_ok(|linker|::emit_versioned_calls(
+        |tp|::ARCH_X86_64,
+        0,
+        @text[..],
+        "",
+        interpreter,
+        strings,
+        @requests[..],
+        @sites[..],
+        @mutable bufs.table_buf[..],
+        @mutable bufs.linker,
+        @mutable arm_output[..]
+    ).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(arm_output[18] == 183);
+}
+
+// Two imported functions share the same library and version. A second call
+// to the first one must reuse its slot without introducing another symbol.
+public machine test_linked_elf_shared_provider(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies LinkedElfTests::run
+    crashes? Trap
+{
+    let text: [u8; 15] = [232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 232, 0, 0, 0, 0];
+    let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0getpid\0libc.so.6\0";
+    let interpreter: @[u8] = "/lib64/ld-linux-x86-64.so.2\0";
+    let first: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+        plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
+        target_arch: |tp|::ARCH_X86_64,
+        object: |dt|::NameSpan { start: 25, len: 9 },
+        symbol: |dt|::NameSpan { start: 18, len: 6 },
+        version: |dt|::NameSpan { start: 1, len: 11 },
+        reloc_count: 2,
+        ..
+    };
+    mutable requests: [|imp|::ElfImportRequest; 2] = [first, first];
+    requests[1].symbol = |dt|::NameSpan { start: 13, len: 4 };
+    requests[1].reloc_count = 1;
+    requests[1].symbol_handle.slot = 1;
+    requests[1].import_row = 1;
+    mutable calls: [|linker|::Call; 3] = [
+        |linker|::Call { relocation_offset: 1, request: 0 },
+        |linker|::Call { relocation_offset: 6, request: 0 },
+        |linker|::Call { relocation_offset: 11, request: 1 }
+    ];
+    let image: |de|::DynamicEmitResult = |linker|::emit_versioned_calls(
+        |tp|::ARCH_X86_64,
+        0,
+        @text[..],
+        "",
+        interpreter,
+        strings,
+        @requests[..],
+        @calls[..],
+        @mutable bufs.table_buf[..],
+        @mutable bufs.linker,
+        @mutable bufs.file_buf[..]
+    );
+    require_ok(image.status == |de|::DYN_EMIT_OK);
+    require_ok(bufs.linker.plan.sections[6].info == 1 && bufs.linker.plan.sections[6].byte_size == 32);
+    require_ok(bufs.linker.plan.sections[10].byte_size == 48 && bufs.linker.plan.sections[12].byte_size == 304);
+    require_ok(bufs.linker.versions[1] == 2 && bufs.linker.versions[2] == 2);
+    require_ok(bufs.file_buf[4097] == 27 && bufs.file_buf[4102] == 22 && bufs.file_buf[4107] == 33);
+    calls[1].relocation_offset = 1;
+    require_ok(|linker|::emit_versioned_calls(
+        |tp|::ARCH_X86_64,
+        0,
+        @text[..],
+        "",
+        interpreter,
+        strings,
+        @requests[..],
+        @calls[..],
+        @mutable bufs.table_buf[..],
+        @mutable bufs.linker,
+        @mutable bufs.file_buf[..]
+    ).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
 }
