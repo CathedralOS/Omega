@@ -1144,15 +1144,23 @@ public machine bind_callable(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
         _ -> {
             let source_id: u64 = resolved.type_syms[id - 1] as u64;
-            transition {
-                source_id == 0 || source_id > typed.callable_contracts.length || typed.sym_types[source_id - 1] != ty || typed.callable_contracts[source_id - 1].signature == 0 ->
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
-                require_closed && !typed.callable_contracts[source_id - 1].service_reach_is_explicit ->
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start, span.end, 0, ty),
-                destination == 0 -> {},
-                _ -> {
-                    typed.callable_contracts[destination - 1] = typed.callable_contracts[source_id - 1];
-                    typed.waiting[destination - 1] = typed.waiting[source_id - 1];
+            transition source_id > 0 && source_id <= typed.callable_contracts.length {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                true -> {
+                    let source: u64 = source_id - 1;
+                    let contract: |tside|::CallableContract = typed.callable_contracts[source];
+                    transition {
+                        typed.sym_types[source] != ty || contract.signature == 0 ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                        require_closed && !contract.service_reach_is_explicit ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start, span.end, 0, ty),
+                        destination == 0 -> {},
+                        _ -> {
+                            let slot: u64 = destination - 1;
+                            typed.callable_contracts[slot] = contract;
+                            typed.waiting[slot] = typed.waiting[source];
+                        }
+                    }
                 }
             }
         }
