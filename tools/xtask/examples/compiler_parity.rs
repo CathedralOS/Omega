@@ -217,10 +217,13 @@ fn main() {
             let next = build.join("omega-program");
             assert!(next.is_file(), "Stage {stage} missing at {next:?}");
             let bytes = launch(&next, &root, stage);
-            let probe = root.join(format!("probe-{stage}"));
-            fs::create_dir(&probe).unwrap();
-            write_chain(&probe, 4, false);
-            calls(&probe, &next, 4, false);
+            // Include the Trap twin so an empty successful image cannot pass.
+            for wrong in [false, true] {
+                let probe = root.join(format!("probe-{stage}-{wrong}"));
+                fs::create_dir(&probe).unwrap();
+                write_chain(&probe, 4, wrong);
+                calls(&probe, &next, 4, wrong);
+            }
             (next, bytes)
         };
         launch(&first, &root, 1);
