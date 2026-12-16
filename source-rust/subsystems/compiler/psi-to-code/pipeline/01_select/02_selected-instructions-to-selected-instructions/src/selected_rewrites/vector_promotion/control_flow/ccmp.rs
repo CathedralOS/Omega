@@ -13,13 +13,17 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
 use selected_instructions::{
-    SelectI64Condition, SelectedBlock, SelectedConstraintKeys, SelectedFunction,
-    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind, SelectedTerminator,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    LocalStorageSlotId, SelectI64Condition, SelectedBlock, SelectedConstraintKeys,
+    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedTerminator, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
+    terminator_successors,
 };
 use semantic_vocabulary::IntegerValue;
 
 use super::cleanup::{make_operands, merge_provenance_into as merge_provenance_data};
+use super::strength_reduce::{
+    compute_flags_live_on_entry, flags_dead_into_successors, spill_register_of_memory_access,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoolCombineOp {
@@ -223,7 +227,12 @@ fn rewrite_select_to_materialize_boolean(
     inst.clobbers = mat_row.clobbers.clone();
 }
 
-fn nzcv_live_after(block: &SelectedBlock, after_idx: usize, nzcv_units: &[RegisterUnitId]) -> bool {
+fn nzcv_live_after(
+    block: &SelectedBlock,
+    after_idx: usize,
+    nzcv_units: &[RegisterUnitId],
+    flags_live_on_entry: &[bool],
+) -> bool {
     for inst in &block.instructions[after_idx + 1..] {
         if inst_reads_nzcv(inst, nzcv_units) {
             return true;
@@ -232,7 +241,14 @@ fn nzcv_live_after(block: &SelectedBlock, after_idx: usize, nzcv_units: &[Regist
             return false;
         }
     }
-    inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units)
+    let term = terminator_instruction(&block.terminator);
+    if inst_reads_nzcv(term, nzcv_units) {
+        return true;
+    }
+    if inst_writes_nzcv(term, nzcv_units) {
+        return false;
+    }
+    !flags_dead_into_successors(&block.terminator, flags_live_on_entry)
 }
 
 const fn combine_uniform_op(
@@ -265,6 +281,7 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
         .unwrap_or(0);
     let mut uses = vec![0usize; max_id + 1];
     let mut def_counts = vec![0u8; max_id + 1];
+    let mut block_entry_param_seen = StampSet::new();
     let bump_def = |defs: &mut Vec<u8>, v: VirtualRegisterId| {
         let idx = v.0 as usize;
         if idx >= defs.len() {
@@ -272,11 +289,6 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
         }
         defs[idx] = defs[idx].saturating_add(1);
     };
-    for reg in &function.virtual_registers {
-        if reg.origin.is_entry_defined() || reg.entry_fixed_view.is_some() {
-            bump_def(&mut def_counts, reg.id);
-        }
-    }
     let mut bump_use = |v: VirtualRegisterId| {
         let idx = v.0 as usize;
         if idx >= uses.len() {
@@ -284,6 +296,28 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
         }
         uses[idx] += 1;
     };
+    for reg in &function.virtual_registers {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+                && block_entry_param_seen.insert(reg.id.0))
+        {
+            bump_def(&mut def_counts, reg.id);
+        }
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            bump_use(register);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            bump_use(register);
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role) {
+            bump_use(register);
+        }
+    }
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -315,7 +349,9 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
                     bump_use(reg);
                 }
                 EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
-                    bump_def(&mut def_counts, reg);
+                    if block_entry_param_seen.insert(reg.0) {
+                        bump_def(&mut def_counts, reg);
+                    }
                 }
             });
         }
@@ -427,6 +463,7 @@ pub(super) fn fold_select_chains_to_ccmp(
     }
 
     let (mut use_counts, is_multi_def) = count_vreg_uses_and_multi_def(function);
+    let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
     let mut rehomed_to_op0: Vec<SelectedInstructionId> = Vec::new();
     let mut scratch = CcmpBlockScratch::default();
     let mut any_changed = false;
@@ -442,6 +479,7 @@ pub(super) fn fold_select_chains_to_ccmp(
             let folded = fold_one_select_in_block(
                 block,
                 nzcv_units,
+                &flags_live_on_entry,
                 ccmp_reg_row,
                 ccmp_imm_row,
                 mat_row,
@@ -497,6 +535,7 @@ pub(super) fn fold_select_chains_to_ccmp(
 fn fold_one_select_in_block(
     block: &mut SelectedBlock,
     nzcv_units: &[RegisterUnitId],
+    flags_live_on_entry: &[bool],
     ccmp_reg_row: &RegisterInstructionConstraint,
     ccmp_imm_row: &RegisterInstructionConstraint,
     mat_row: &RegisterInstructionConstraint,
@@ -529,7 +568,7 @@ fn fold_one_select_in_block(
             && !inst_writes_nzcv(inst, nzcv_units)
             && is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             && let Some(cmp2_idx) = flag_track.live_plain_compare
-            && !nzcv_live_after(block, i, nzcv_units)
+            && !nzcv_live_after(block, i, nzcv_units, flags_live_on_entry)
         {
             let t_vreg = inst.operands[0].virtual_register;
             let f_vreg = inst.operands[1].virtual_register;
@@ -928,5 +967,228 @@ mod tests {
         assert!(ccmp_form_for(&compare, SelectI64Condition::Equal, true).is_none());
         compare.operands[0].access = RegisterOperandAccess::Use;
         assert!(ccmp_form_for(&compare, SelectI64Condition::Equal, true).is_some());
+    }
+
+    #[test]
+    fn nzcv_live_after_respects_cross_block_flag_readers() {
+        use selected_instructions::{
+            SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedSuccessor,
+            SelectedSuccessorRole,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId};
+
+        let nzcv = RegisterUnitId(99);
+        let jump_block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::CompareI64Zero,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: vec![nzcv],
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: RegisterConstraintKey::instruction(2),
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: BlockId::new(2).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        };
+        let make_succ = |reads: bool| SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::MaterializeBooleanEqual,
+                constraint: RegisterConstraintKey::instruction(3),
+                operands: Vec::new(),
+                implicit_uses: if reads { vec![nzcv] } else { Vec::new() },
+                implicit_defs: if reads { Vec::new() } else { vec![nzcv] },
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: RegisterConstraintKey::instruction(4),
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        };
+
+        let blocks_live: SelectedBlocks = vec![jump_block.clone(), make_succ(true)].into();
+        let live_table = compute_flags_live_on_entry(&blocks_live, &[nzcv]);
+        assert!(nzcv_live_after(&blocks_live[0], 0, &[nzcv], &live_table));
+
+        let blocks_dead: SelectedBlocks = vec![jump_block, make_succ(false)].into();
+        let dead_table = compute_flags_live_on_entry(&blocks_dead, &[nzcv]);
+        assert!(!nzcv_live_after(&blocks_dead[0], 0, &[nzcv], &dead_table));
+    }
+
+    #[test]
+    fn count_vreg_uses_counts_spill_references_and_block_parameters() {
+        use selected_instructions::{
+            SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+            SelectedLocalStorageSlot, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+            SelectedMemoryAccessRole, VirtualRegister,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, ValueId,
+        };
+
+        let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).expect("i64"));
+        let vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: RegisterClassId(0),
+            scalar_type: i64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: Vec::new(),
+                    edges: Vec::new(),
+                },
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(1),
+                    },
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: vec![SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(5),
+                    origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
+                    place: PlaceId::new(1).unwrap(),
+                    byte_offset: 0,
+                    byte_count: 8,
+                    role: SelectedMemoryAccessRole::ReadLocal {
+                        slot: LocalStorageSlotId::Spill {
+                            register: VirtualRegisterId(2),
+                        },
+                    },
+                }],
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    vreg(
+                        0,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                    ),
+                    vreg(
+                        1,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 0,
+                        },
+                    ),
+                    vreg(
+                        2,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 0,
+                        },
+                    ),
+                    vreg(
+                        3,
+                        VirtualRegisterOrigin::SpillAddress {
+                            instruction: SelectedInstructionId(4),
+                            register: VirtualRegisterId(0),
+                        },
+                    ),
+                    vreg(
+                        4,
+                        VirtualRegisterOrigin::BlockParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            block: SelectedBlockId(0),
+                            parameter_index: 0,
+                        },
+                    ),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(6),
+                    kind: SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Signed(0),
+                    },
+                    constraint: RegisterConstraintKey::instruction(1),
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(4),
+                        access: RegisterOperandAccess::Def,
+                        class: RegisterClassId(0),
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(7),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: RegisterConstraintKey::instruction(2),
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        let (uses, is_multi_def) = count_vreg_uses_and_multi_def(&func);
+        assert_eq!(vreg_use_count(&uses, VirtualRegisterId(0)), 1);
+        assert_eq!(vreg_use_count(&uses, VirtualRegisterId(1)), 1);
+        assert_eq!(vreg_use_count(&uses, VirtualRegisterId(2)), 1);
+        assert_eq!(vreg_use_count(&uses, VirtualRegisterId(3)), 0);
+        assert!(is_multi_def_vreg(&is_multi_def, VirtualRegisterId(4)));
     }
 }
