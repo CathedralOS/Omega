@@ -1,0 +1,148 @@
+// build/companions.rs::binding. A path binding has two emitted calls.
+// Keep their Product operands together under the Build publication identity.
+// The host still has to resolve both names in the selecting package.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+
+public data Site [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+public data Binding [copy] {
+    prepare: Site;
+    bind: Site;
+    request: |types|::RootBindingRequest;
+}
+
+public data Bindings {
+    names: |symbols|::NamePool;
+    rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
+    count: u64;
+}
+
+// A selection can be lowered more than once. Link the commit to the
+// exact preparation instruction that supplied its activation.
+public data Pending {
+    by_instruction: [u64; |ir|::MAX_LOWERED_INSTS];
+    count: u64;
+}
+
+machine keep(
+    source: @|symbols|::NamePool,
+    name: u32,
+    destination: @mutable |symbols|::NamePool
+) -> u32 {
+    let slot: u64 = (name as u64) -| 1;
+    transition {
+        name == 0 || name > source.count || slot >= source.starts.length || slot >= source.lengths.length -> 0,
+        _ -> {
+            let start: u64 = source.starts[slot] as u64;
+            let end: u64 = start + (source.lengths[slot] as u64);
+            transition start < end && end <= (source.byte_len as u64) && end <= source.bytes.length {
+                true -> |symbols|::intern_name(destination, @source.bytes[start..end]),
+                false -> 0
+            }
+        }
+    }
+}
+
+// Called only for the exact installed pair checked by build_requests.
+public machine retain(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    site: Site,
+    pending: @mutable Pending,
+    bindings: @mutable Bindings
+) -> bool {
+    transition {
+        site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
+        slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= pending.by_instruction.length -> false,
+        _ -> {
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            let id: u64 = inst.selection as u64;
+            let input: u64 = inst.arg_b as u64;
+            transition {
+                inst.op != |ir|::OP_BOUNDARY_CALL || inst.imm_u64 != 1 || input >= program.args.length || input >= (program.arg_count as u64) -> false,
+                id == 0 || id > typed.selection_count || id > typed.selections.length -> false,
+                _ -> {
+                    let row: |types|::BuildSelection = typed.selections[id - 1];
+                    transition {
+                        row.root.source_span.span.start >= row.root.source_span.span.end -> false,
+                        inst.arg_a == row.prepare -> prepare(@typed.selection_names, row.root, slot, site, pending, bindings),
+                        inst.arg_a == row.commit -> commit(program, program.args[input] as u64, inst.selection, row.prepare, site, pending, bindings),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare(
+    names: @|symbols|::NamePool,
+    root: |types|::RootBindingRequest,
+    slot: u64,
+    site: Site,
+    pending: @mutable Pending,
+    bindings: @mutable Bindings
+) -> bool {
+    let at: u64 = bindings.count;
+    transition {
+        at >= bindings.rows.length || pending.count > at || slot >= pending.by_instruction.length || pending.by_instruction[slot] != 0 -> false,
+        _ -> {
+            let key: u32 = keep(names, root.slot, @mutable bindings.names);
+            let implementation: u32 = keep(names, root.implementation, @mutable bindings.names);
+            transition key != 0 && implementation != 0 {
+                false -> false,
+                true -> {
+                    bindings.rows[at] = Binding {
+                        prepare: site,
+                        request: |types|::RootBindingRequest {
+                            source_span: root.source_span,
+                            slot: key,
+                            implementation: implementation
+                        },
+                        ..
+                    };
+                    bindings.count = at + 1;
+                    pending.by_instruction[slot] = at + 1;
+                    pending.count = pending.count + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine commit(
+    program: @|ir|::LoweredProgram,
+    value: u64,
+    selection: u32,
+    application: u32,
+    site: Site,
+    pending: @mutable Pending,
+    bindings: @mutable Bindings
+) -> bool {
+    transition {
+        value == 0 || value > program.insts.length || value > pending.by_instruction.length || pending.count == 0 -> false,
+        _ -> {
+            let source: |ir|::LoweredInst = program.insts[value - 1];
+            let index: u64 = pending.by_instruction[value - 1];
+            transition {
+                source.selection != selection || source.arg_a != application || index == 0 || index > bindings.count || index > bindings.rows.length -> false,
+                bindings.rows[index - 1].prepare.machine_id != site.machine_id -> false,
+                _ -> {
+                    bindings.rows[index - 1].bind = site;
+                    pending.by_instruction[value - 1] = 0;
+                    pending.count = pending.count - 1;
+                    true
+                }
+            }
+        }
+    }
+}
