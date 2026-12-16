@@ -547,6 +547,7 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
     require_ok(|checker|::is_admitted(@verdict));
     // 3 discharged obligations: OP_DIV + OP_SHL + OP_INDEX_READ.
     require_ok(verdict.discharged_obligations == 3u32);
+    require_ok(elem_val == 12 && verdict.index_minimum_length[11] == 4 && verdict.index_minimum_length[10] == 0);
 
     // A bounded parameter expression discharges the trapping shift. Removing
     // the count mask brings back the operation's own Trap obligation.
@@ -935,6 +936,54 @@ public machine test_reference_field_write_preserves_binding_and_loan_checks()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
 
+public machine test_length_guard_is_retained_at_the_index_read()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
+    let view: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_SHARED, 0);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let binding: u32 = |lpir|::append_local(@mutable program, 2, view, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let enough: u32 = |lpir|::append_block(@mutable program);
+    let short: u32 = |lpir|::append_block(@mutable program);
+    let observed: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, view, binding, 0, 0);
+    let length: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, observed, 0, 0);
+    let index: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 3);
+    let guard: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_GT, |tside|::TYPE_BOOL, length, index, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, guard, 0, enough, short);
+    |lpir|::begin_block_insts(@mutable program, enough);
+    let receiver: u32 = |lpir|::append_inst(@mutable program, enough, |lpir|::OP_LOAD_LOCAL, view, binding, 0, 0);
+    let read: u32 = |lpir|::append_inst(@mutable program, enough, |lpir|::OP_INDEX_READ, |tside|::TYPE_U8, receiver, index, 0);
+    |lpir|::set_block_terminator(@mutable program, enough, |lpir|::TERM_RETURN, read, 0, 0, 0);
+    |lpir|::begin_block_insts(@mutable program, short);
+    let zero: u32 = |lpir|::append_inst(@mutable program, short, |lpir|::OP_CONST_UINT, |tside|::TYPE_U8, 0, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, short, |lpir|::TERM_RETURN, zero, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 1,
+        return_type: |tside|::TYPE_U8,
+        entry_block: entry,
+        block_count: 3,
+        local_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    require_ok(guard == 4 && read == 6 && verdict.index_minimum_length[5] == 4);
+    require_ok(verdict.index_minimum_length[1] == 0 && verdict.index_minimum_length[2] == 0 && verdict.index_minimum_length[4] == 0);
+    program.insts[3].op = |lpir|::OP_GE;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(verdict.refusal.inst_index == read && verdict.index_minimum_length[5] == 0);
+}
+
 public machine test_reference_index_write_preserves_bounds()
     satisfies CheckLoweredTests::run
     crashes? Trap
@@ -963,9 +1012,11 @@ public machine test_reference_index_write_preserves_bounds()
     program.insts[1].imm_u64 = 4294967296;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
+    require_ok(verdict.index_minimum_length[3] == 4294967297);
     program.insts[1].imm_u64 = 4294967297;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(verdict.index_minimum_length[3] == 0);
     let symbolic: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::ConstParameter { symbol: 1 });
     let open_array: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, symbolic, |tside|::REF_ACCESS_MUTABLE, 0);
     program.locals[0].type_id = open_array;

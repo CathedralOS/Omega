@@ -18,6 +18,10 @@ Explicit `terminates?` callers may call other machines that opt out.
 
 The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
 
+## Index bounds
+
+For each proved index read or write, the [checker](check_lowered.omg) records the minimum length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). For example, on the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. A later read of the same local can have a different bound. Zero means no proof. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
+
 ## Fixed array returns
 
 [Return checking](check_arith.omg) compares the declared array result with the shape of the [lowered value](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values). When both shapes are resolved, their element types and counts must agree. For example, forwarding a call that returns `[u8; 2]` as `[u16; 1]` fails type equality even though both occupy two bytes.
