@@ -268,3 +268,68 @@ fn resolve_refusals_transition_side_table_out_of_ok_state() {
     assert!(!table.is_ok());
     assert_eq!(table.refusals(), &[refusal]);
 }
+
+#[test]
+fn sparse_resolved_indices_rehash_overwrite_and_fallback_on_external_mutation() {
+    let mut table = ResolvedSideTable::default();
+    let group = SymbolId::from_zero_based(999);
+    for idx in (1..=120u32).rev() {
+        let src = SourceId((idx as usize) * 100);
+        table.record_file_alias(FileAliasEntry {
+            importer_source: src,
+            alias_name: idx,
+            target_scope: SymbolId::from_zero_based(idx as usize),
+            same_instance: idx % 2 == 0,
+        });
+        let sym = SymbolId::from_zero_based(idx as usize);
+        table.record_machine_overload(MachineOverloadEntry {
+            machine_symbol: sym,
+            free: true,
+            group,
+            first_parameter_slot: idx,
+        });
+    }
+    assert_eq!(table.file_aliases.len(), 120);
+    assert_eq!(table.machine_overloads.len(), 120);
+
+    // Overwrite existing entries without growing backing vectors.
+    let updated_alias = FileAliasEntry {
+        importer_source: SourceId(4200),
+        alias_name: 42,
+        target_scope: SymbolId::from_zero_based(777),
+        same_instance: true,
+    };
+    table.record_file_alias(updated_alias);
+    let sym42 = SymbolId::from_zero_based(42);
+    let updated_overload = MachineOverloadEntry {
+        machine_symbol: sym42,
+        free: false,
+        group,
+        first_parameter_slot: 888,
+    };
+    table.record_machine_overload(updated_overload);
+    assert_eq!(table.file_aliases.len(), 120);
+    assert_eq!(table.machine_overloads.len(), 120);
+    assert_eq!(table.file_alias(SourceId(4200), 42), Some(updated_alias));
+    assert_eq!(table.file_alias(SourceId(4200), 43), None);
+    assert_eq!(table.machine_overload(sym42), Some(updated_overload));
+
+    // External mutation falls back cleanly on lookup and self-heals on next upsert.
+    let manual_alias = FileAliasEntry {
+        importer_source: SourceId(99_999),
+        alias_name: 7,
+        target_scope: SymbolId::from_zero_based(555),
+        same_instance: false,
+    };
+    table.file_aliases.push(manual_alias);
+    assert_eq!(table.file_alias(SourceId(99_999), 7), Some(manual_alias));
+    let next_alias = FileAliasEntry {
+        importer_source: SourceId(99_999),
+        alias_name: 8,
+        target_scope: SymbolId::from_zero_based(556),
+        same_instance: true,
+    };
+    table.record_file_alias(next_alias);
+    assert_eq!(table.file_alias(SourceId(99_999), 7), Some(manual_alias));
+    assert_eq!(table.file_alias(SourceId(99_999), 8), Some(next_alias));
+}
