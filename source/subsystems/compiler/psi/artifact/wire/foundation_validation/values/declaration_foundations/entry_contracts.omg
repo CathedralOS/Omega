@@ -134,30 +134,37 @@ public machine entry_for_execution(
     identity_count: u64,
     target: @[u8]
 ) -> u64 {
-    let count: u64 = counts.program_entry_contract_count;
-    let slot: u64 = select(semantic, @tables.program_entry_contracts[..], count, target);
-    transition {
-        slot >= count || slot >= tables.program_entry_contracts.length || identity_count > names.length -> 0,
-        _ -> {
-            let selected: |providers|::ProgramEntryContractRow = tables.program_entry_contracts[slot];
-            match |policy|::admitted(semantic, counts, tables, @names[..identity_count], selected.schema_declaration, selected.schema_application) {
-                true -> selected.entry,
-                false -> 0
-            }
+    transition identity_count <= names.length {
+        false -> 0,
+        true -> {
+            let selected: |providers|::ProgramEntryContractRow = selected_contract(semantic, counts, tables, @names[..identity_count], target, true);
+            selected.entry
         }
     }
 }
 
-public machine entry_for_target(
+// Return the whole row so admission retains the same schema application
+// and physical source commitment as the target lookup. A zero entry is
+// never a machine in a closed catalog.
+public machine selected_contract(
     semantic: @[u8],
-    entries: @[|providers|::ProgramEntryContractRow],
-    count: u64,
-    target: @[u8]
-) -> u64 {
-    let slot: u64 = select(semantic, entries, count, target);
-    match slot < count && slot < entries.length {
-        true -> entries[slot].entry,
-        false -> 0
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    names: @[|prefix|::IdentitySlot],
+    target: @[u8],
+    require_policy: bool
+) -> |providers|::ProgramEntryContractRow {
+    let count: u64 = counts.program_entry_contract_count;
+    let slot: u64 = select(semantic, @tables.program_entry_contracts[..], count, target);
+    transition slot < count && slot < tables.program_entry_contracts.length {
+        false -> |providers|::ProgramEntryContractRow { .. },
+        true -> {
+            let row: |providers|::ProgramEntryContractRow = tables.program_entry_contracts[slot];
+            match !require_policy || |policy|::admitted(semantic, counts, tables, names, row.schema_declaration, row.schema_application) {
+                true -> row,
+                false -> |providers|::ProgramEntryContractRow { .. }
+            }
+        }
     }
 }
 
