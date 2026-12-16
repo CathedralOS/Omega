@@ -16,6 +16,8 @@ use commands/source.omg as source_command;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
 use {system}/console.omg as out;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vm;
@@ -137,6 +139,16 @@ machine packages_usage_message(
     }
 }
 
+// The capture inventory stays live through the entire compiler invocation.
+// Keep it and the parser buffers off the native entry stack.
+data CommandWorkspace {
+    inputs: |capture|::Inventory;
+    names: |compile|::TargetNames;
+    argument: [u8; 4096];
+}
+
+domain<T> T::CommandMemory;
+
 public machine run()
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -144,16 +156,64 @@ public machine run()
     crashes? Abort
     terminates?
 {
-    mutable argument: [u8; 4096];
-    mutable names: |compile|::TargetNames = |compile|::TargetNames { .. };
-    mutable inputs: |capture|::Inventory = |capture|::Inventory { .. };
-    let command: |args|::Invocation = blocks? |parser|::parse(@mutable argument[..], @mutable names, @mutable inputs);
+    let size: u64 = size_of::<CommandWorkspace>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition rounded >= size && rounded > 0 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: invalid command workspace size");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(1);
+                },
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<CommandWorkspace in CommandMemory, CommandWorkspace> in |run|::Run::Live<CommandWorkspace in CommandMemory, CommandWorkspace> = |run|::Run::initialize_zeroed::<CommandWorkspace in CommandMemory, CommandWorkspace>(move extent);
+                    blocks? dispatch(|run|::Run::as_mut_slice::<CommandWorkspace in CommandMemory, CommandWorkspace>(@mutable storage));
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<CommandWorkspace in CommandMemory, CommandWorkspace>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                }
+            }
+        }
+    }
+}
+
+machine dispatch(
+    slots: @mutable [CommandWorkspace]
+)
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    match slots.length > 0 {
+        true -> blocks? execute(@mutable slots[0]),
+        false -> {
+            |err|::ErrorConsole::write_line("omega: command workspace unavailable");
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    };
+}
+
+machine execute(
+    work: @mutable CommandWorkspace
+)
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    let command: |args|::Invocation = blocks? |parser|::parse(@mutable work.argument[..], @mutable work.names, @mutable work.inputs);
     match command {
         |args|::Invocation::Help -> {
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            let success: bool = blocks? |compile_cmd|::run_build(request, @names, @inputs, @mutable argument[..]);
+            let success: bool = blocks? |compile_cmd|::run_build(request, @work.names, @work.inputs, @mutable work.argument[..]);
             match success {
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(1)
@@ -164,7 +224,7 @@ public machine run()
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::InputUsage { issue, run } -> {
-            |capture|::report(@inputs, issue);
+            |capture|::report(@work.inputs, issue);
             match run {
                 true -> |usage|::run(true),
                 false -> |usage|::help(true)
@@ -180,7 +240,7 @@ public machine run()
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::BuildUsage { reason } -> {
-            build_usage_error(reason, @argument[..]);
+            build_usage_error(reason, @work.argument[..]);
             |usage|::help(true);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
@@ -248,9 +308,9 @@ public machine run()
         },
         |args|::Invocation::RewriteUnknownRule { length } -> {
             |err|::ErrorConsole::write("unknown rewrite rule `");
-            match length <= argument.length {
+            match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@argument[0..length]);
+                    |err|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
@@ -260,9 +320,9 @@ public machine run()
         },
         |args|::Invocation::RewriteDuplicateRule { length } -> {
             |err|::ErrorConsole::write("duplicate rewrite rule `");
-            match length <= argument.length {
+            match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@argument[0..length]);
+                    |err|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
@@ -286,9 +346,9 @@ public machine run()
         },
         |args|::Invocation::UnknownSource { length } -> {
             |err|::ErrorConsole::write("unknown source command `");
-            match length <= argument.length {
+            match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@argument[0..length]);
+                    |err|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
@@ -306,9 +366,9 @@ public machine run()
         },
         |args|::Invocation::UnknownPsi { length } -> {
             |err|::ErrorConsole::write("unknown psi command `");
-            match length <= argument.length {
+            match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@argument[0..length]);
+                    |err|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
@@ -325,7 +385,7 @@ public machine run()
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index } -> {
-            transition length <= argument.length {
+            transition length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
@@ -336,7 +396,7 @@ public machine run()
                         |args|::ProfileActionKind::Emit -> |inspect_cmd|::ProfileRequest::Emit { arg_index: profile_arg_index },
                         |args|::ProfileActionKind::Verify -> |inspect_cmd|::ProfileRequest::Verify { arg_index: profile_arg_index }
                     };
-                    blocks? |inspect_cmd|::run_artifact(@argument[0..length], has_max_bytes, max_bytes, profile_req);
+                    blocks? |inspect_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, profile_req);
                 }
             }
         },
@@ -349,19 +409,19 @@ public machine run()
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::RunSource { length, options, tests } -> {
-            transition length <= argument.length {
+            transition length <= work.argument.length {
                 false -> |process_exit|::ProcessExit::exit_process(1),
-                true -> blocks? |run_cmd|::run_source(@inputs, @argument[..length], options, tests)
+                true -> blocks? |run_cmd|::run_source(@work.inputs, @work.argument[..length], options, tests)
             }
         },
         |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options } -> {
-            transition length <= argument.length {
+            transition length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
-                    blocks? |run_cmd|::run_artifact(@argument[0..length], has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options);
+                    blocks? |run_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options);
                 }
             }
         },
@@ -387,9 +447,9 @@ public machine run()
         },
         |args|::Invocation::UnknownPackages { length } -> {
             |err|::ErrorConsole::write("unknown packages command `");
-            match length <= argument.length {
+            match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@argument[0..length]);
+                    |err|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
@@ -422,17 +482,17 @@ public machine run()
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::PackagesAuditProject { has_project, project_length, details, offline as _ } -> {
-            transition !has_project || project_length <= argument.length {
+            transition !has_project || project_length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
                     let project_slice: @[u8] = match has_project {
-                        true -> @argument[0..project_length],
+                        true -> @work.argument[0..project_length],
                         false -> "."
                     };
-                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@names);
+                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names);
                     transition targets.ok && targets.count <= targets.profiles.length {
                         false -> {
                             |usage|::packages_audit(true);
@@ -444,28 +504,28 @@ public machine run()
             }
         },
         |args|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev } -> {
-            transition locator_length <= argument.length {
+            transition locator_length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
-                    blocks? |packages_cmd|::run_source_audit(is_git, @argument[0..locator_length], has_rev);
+                    blocks? |packages_cmd|::run_source_audit(is_git, @work.argument[0..locator_length], has_rev);
                 }
             }
         },
         |args|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length } -> {
-            transition !has_project || project_length <= argument.length {
+            transition !has_project || project_length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
                     let project_slice: @[u8] = match has_project {
-                        true -> @argument[0..project_length],
+                        true -> @work.argument[0..project_length],
                         false -> "."
                     };
-                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@names);
+                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names);
                     transition targets.ok {
                         false -> {
                             match selection.update {
@@ -474,14 +534,15 @@ public machine run()
                             };
                             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
                         },
-                        true -> blocks? |packages_cmd|::run_package_command(selection, @inputs.arguments, resume, discard_review, has_project, project_slice)
+                        true ->
+                            blocks? |packages_cmd|::run_package_command(selection, @work.inputs.arguments, resume, discard_review, has_project, project_slice)
                     }
                 }
             }
         },
         |args|::Invocation::ParseSource { length } -> {
-            let success: bool = match length <= argument.length {
-                true -> blocks? |source_command|::parse_file(@argument[0..length]),
+            let success: bool = match length <= work.argument.length {
+                true -> blocks? |source_command|::parse_file(@work.argument[0..length]),
                 false -> {
                     |err|::ErrorConsole::write_line("omega: invalid source path length");
                     false

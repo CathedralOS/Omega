@@ -246,6 +246,14 @@ machine open_project(
     }
 }
 
+// The per-target directory buffers and staged path must remain live
+// until all images have been published and the leases released.
+data BatchWorkspace {
+    project: |build|::Project;
+    dirs: |output|::Directories;
+    path: [u8; 8192];
+}
+
 domain<T> T::ProjectMemory;
 
 machine execute_targets(
@@ -261,7 +269,7 @@ machine execute_targets(
     crashes? Trap
     crashes? Abort
 {
-    let size: u64 = size_of::<|build|::Project>();
+    let size: u64 = size_of::<BatchWorkspace>();
     let rounded: u64 = |vm|::page_round_up_4k(size);
     transition rounded >= size && rounded > 0 {
         false -> {
@@ -275,16 +283,16 @@ machine execute_targets(
                     false
                 },
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<|build|::Project in ProjectMemory, |build|::Project> in |run|::Run::Live<|build|::Project in ProjectMemory, |build|::Project> = |run|::Run::initialize_zeroed::<|build|::Project in ProjectMemory, |build|::Project>(move extent);
+                    mutable storage: |run|::Run<BatchWorkspace in ProjectMemory, BatchWorkspace> in |run|::Run::Live<BatchWorkspace in ProjectMemory, BatchWorkspace> = |run|::Run::initialize_zeroed::<BatchWorkspace in ProjectMemory, BatchWorkspace>(move extent);
                     let ok: bool = blocks? prepare_targets(
                         entry,
                         directory,
                         targets,
                         request,
                         inputs,
-                        |run|::Run::as_mut_slice::<|build|::Project in ProjectMemory, |build|::Project>(@mutable storage)
+                        |run|::Run::as_mut_slice::<BatchWorkspace in ProjectMemory, BatchWorkspace>(@mutable storage)
                     );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|build|::Project in ProjectMemory, |build|::Project>(move storage);
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<BatchWorkspace in ProjectMemory, BatchWorkspace>(move storage);
                     |vm|::VirtualMemoryHost::deallocate(move retired);
                     ok
                 }
@@ -299,7 +307,30 @@ machine prepare_targets(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    slots: @mutable [|build|::Project]
+    slots: @mutable [BatchWorkspace]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition slots.length > 0 {
+        true -> blocks? prepare_batch(entry, directory, targets, request, inputs, @mutable slots[0]),
+        false -> {
+            unavailable();
+            false
+        }
+    }
+}
+
+machine prepare_batch(
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    batch: @mutable BatchWorkspace
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
     blocks?
@@ -310,7 +341,7 @@ machine prepare_targets(
     transition {
         !request.input.saved -> {
             mutable none: [|prefix|::IdentitySlot; 1];
-            blocks? prepare_snapshot("", @mutable none[..0], entry, directory, targets, request, inputs, slots)
+            blocks? prepare_snapshot("", @mutable none[..0], entry, directory, targets, request, inputs, batch)
         },
         !request.input.trusted -> {
             |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
@@ -335,7 +366,7 @@ machine prepare_targets(
                                     false
                                 },
                                 |index_pages|::Allocation::Ready { index } -> {
-                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, slots)
+                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, batch)
                                 }
                             },
                         false -> false
@@ -356,7 +387,7 @@ machine prepare_indexed(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    slots: @mutable [|build|::Project]
+    batch: @mutable BatchWorkspace
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
     blocks?
@@ -366,7 +397,7 @@ machine prepare_indexed(
 {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
-    let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, slots);
+    let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch);
     |index_pages|::release(move active);
     accepted
 }
@@ -379,7 +410,7 @@ machine prepare_snapshot(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    slots: @mutable [|build|::Project]
+    batch: @mutable BatchWorkspace
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
     blocks?
@@ -390,27 +421,25 @@ machine prepare_snapshot(
     let host_id: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
     let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
-    mutable dirs: |output|::Directories = |output|::Directories { .. };
-    mutable path: [u8; 8192];
     transition {
-        slots.length > 0 && request.input.saved && !|saved|::check(artifact, ids, request.input, @mutable slots[0].emission) -> false,
-        slots.length > 0 && parts.parent_end <= entry.length -> {
-            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable dirs);
-            transition dirs.count > 0 && dirs.count <= dirs.rows.length {
+        request.input.saved && !|saved|::check(artifact, ids, request.input, @mutable batch.project.emission) -> false,
+        parts.parent_end <= entry.length -> {
+            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
+            transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
                 false -> {
                     unavailable();
                     false
                 },
                 true -> {
-                    let result: |staged|::Preparation = match dirs.any_active && !request.input.saved {
-                        true -> blocks? |staged|::prepare(parts, entry, windows, @mutable path[..]),
+                    let result: |staged|::Preparation = match batch.dirs.any_active && !request.input.saved {
+                        true -> blocks? |staged|::prepare(parts, entry, windows, @mutable batch.path[..]),
                         false -> |staged|::Preparation::Unavailable
                     };
-                    let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
+                    let rows: @[|output|::Directory] = @batch.dirs.rows[..batch.dirs.count];
                     let admitted: |inventory|::Admission = blocks? |inventory|::admit(
                         inputs,
                         result,
-                        @mutable path[..],
+                        @mutable batch.path[..],
                         match request.mode in |compile|::ProjectBuildModeKind::Check {
                             true -> |inventory|::Mode::Check,
                             false -> |inventory|::Mode::Build
@@ -418,7 +447,18 @@ machine prepare_snapshot(
                     );
                     let ok: bool = match admitted {
                         |inventory|::Admission::Selected { entry as selected } ->
-                            blocks? compile_batch(artifact, ids, rows, dirs.batch, selected, entry, @path[..], request, inputs, @mutable slots[0]),
+                            blocks? compile_batch(
+                                artifact,
+                                ids,
+                                rows,
+                                batch.dirs.batch,
+                                selected,
+                                entry,
+                                @batch.path[..],
+                                request,
+                                inputs,
+                                @mutable batch.project
+                            ),
                         |inventory|::Admission::Refused -> false
                     };
                     let reported: bool = match ok && request.report_arg_index != 0 {
