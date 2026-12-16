@@ -110,6 +110,97 @@ machine decode_row(
     read_tick(encoded, id, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable table)
 }
 
+// Rust compiler 4757cf74740, linux_x86_64. The first two operation rows
+// come from storing read(i32) and calling it with the literal 7. The last
+// one calls a stored machine with no arguments and no result.
+// invoke.psi SHA-256 335a3b87c52337bdca4c679767dbea16edf77a85b1216f262a95d22da1fac11c
+// zero.psi SHA-256 8679843d394ff5d59266f3706820a54b1903d67ef4fc576bb65f6416218d3a2d
+public machine test_rust_machine_selection_and_runtime_calls()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let selected: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x8a\x01\0\0\0\0\0\0\0\0";
+    let invoked: @[u8] = "\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\0\0\0\0\0\0\0\0\x8b\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let unit: @[u8] = "\x02\0\0\0\0\0\0\0\0\0\0\x8b\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let callable: |body|::ScalarType = |body|::callable_type(1);
+    require_true(!|body|::same_type(callable, |body|::callable_type(2)));
+    mutable select: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 1,
+        kind: |body|::SELECT_MACHINE,
+        callee: 1,
+        result: |body|::ScalarValue { id: 1, scalar_type: callable },
+        ..
+    };
+    mutable call: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3,
+        kind: |body|::CALL_MACHINE,
+        callee: 1,
+        left: 1,
+        argument_count: 1,
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::signed_type(32) },
+        ..
+    };
+    let finish: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::CALL_MACHINE,
+        callee: 1,
+        left: 1,
+        result: |body|::ScalarValue { id: 0, scalar_type: |body|::unit_result_type() },
+        ..
+    };
+    mutable args: [u64; 1] = [2];
+    mutable out: [u8; 96];
+    expect(select, @args[..0], selected, @mutable out[..]);
+    expect(call, @args[..], invoked, @mutable out[..]);
+    expect(finish, @args[..0], unit, @mutable out[..]);
+    require_true(!|body|::write_operation(@args[..], @mutable out[..84], 0, call).ok);
+    require_true(!|body|::write_operation(@args[..0], @mutable out[..], 0, call).ok);
+    args[0] = 0;
+    require_true(!|body|::write_operation(@args[..], @mutable out[..], 0, call).ok);
+    args[0] = 2;
+    call.left = 0;
+    require_true(!|body|::write_operation(@args[..], @mutable out[..], 0, call).ok);
+    call.left = 1;
+    call.callee = 0;
+    require_true(!|body|::write_operation(@args[..], @mutable out[..], 0, call).ok);
+    select.callee = 0;
+    require_true(!|body|::write_operation(@args[..0], @mutable out[..], 0, select).ok);
+    select.callee = 1;
+    select.result.scalar_type = |body|::callable_type(0);
+    require_true(!|body|::write_operation(@args[..0], @mutable out[..], 0, select).ok);
+
+    machine expect(
+        op: |body|::ScalarOperation,
+        actuals: @[u64],
+        expected: @[u8],
+        output: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let written: |bytes|::WriteResult = |body|::write_operation(actuals, output, 0, op);
+        require_true(written.ok && written.next_pos == expected.length);
+        compare(output, expected, 0)
+    }
+
+    machine compare(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64
+    )
+        requires index <= expected.length
+        terminates by expected.length - index
+        crashes? Trap
+    {
+        transition {
+            index == expected.length -> {},
+            index >= actual.length || actual[index] != expected[index] -> {
+                crash Trap;
+            },
+            _ -> compare(actual, expected, index + 1)
+        }
+    }
+}
+
 public machine test_unit_result_matches_the_terminator()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
